@@ -19,34 +19,36 @@ const OWN: [&str; 4] = ["say", "listen", "voice", "common"];
 /// must.
 pub type Log = (BoxMakeWriter, Option<WorkerGuard>);
 
-/// What the log lets through, with `RUST_LOG` as `asked`: voice's own at
-/// info, unless that names a level for any of its crates or one for
-/// everything, which is then the user's word on it. Adding info after
-/// reading it, as PSST once did, left `RUST_LOG=say=debug` and
-/// `RUST_LOG=debug` saying nothing more of voice.
+/// What the log lets through, with `RUST_LOG` as `asked`: each of voice's
+/// own crates at info, unless that names a level for the crate, or one
+/// for everything, which is then the user's word on it; what it says of
+/// one crate leaves the others alone, as PSST's did of any other crate.
+/// Adding info after reading it, as PSST once did, left
+/// `RUST_LOG=say=debug` and `RUST_LOG=debug` saying nothing more of it.
 pub fn filter(asked: Option<&str>) -> EnvFilter {
     let asked = asked.unwrap_or_default();
+    let directives: Vec<&str> = asked.split(',').map(str::trim).collect();
     let level = |word: &str| word.parse::<tracing::Level>().is_ok() || word == "off";
-    let theirs = asked.split(',').map(str::trim).any(|directive| {
-        let target = directive.split(['=', '[']).next().unwrap_or(directive);
-        level(&directive.to_lowercase())
-            || OWN
-                .iter()
-                .any(|own| target == *own || target.starts_with(&format!("{own}::")))
-    });
-    let own = |filter: EnvFilter, directive: &str| match directive.parse() {
+    let bare = directives.iter().any(|d| level(&d.to_lowercase()));
+    let named = |own: &str| {
+        directives.iter().any(|d| {
+            let target = d.split(['=', '[']).next().unwrap_or(d);
+            target == own || target.starts_with(&format!("{own}::"))
+        })
+    };
+    let add = |filter: EnvFilter, directive: &str| match directive.parse() {
         Ok(directive) => filter.add_directive(directive),
         Err(_) => filter,
     };
     let mut filter = EnvFilter::builder().parse_lossy(asked);
-    if !theirs {
-        for crate_name in OWN {
-            filter = own(filter, &format!("{crate_name}=info"));
+    if !bare {
+        for own in OWN.into_iter().filter(|own| !named(own)) {
+            filter = add(filter, &format!("{own}=info"));
         }
     }
     // misaki-rs logs every text it phonemises via the `log` crate's
     // tracing bridge: off, whatever level is asked for.
-    own(filter, "misaki_rs=off")
+    add(filter, "misaki_rs=off")
 }
 
 /// A daily rotating appender in `common::paths::log_dir()`, named
@@ -161,10 +163,9 @@ mod tests {
         })
     }
 
-    /// Each part logs at info until `RUST_LOG` says otherwise for voice,
-    /// by a level for one of its crates or one for everything, which is
-    /// then the user's word for all of them; what it says of another
-    /// crate leaves voice's alone.
+    /// Each part logs at info until `RUST_LOG` says otherwise for it, by
+    /// a level of its own or one for everything; what it says of another
+    /// crate, voice's other part included, leaves the part's alone.
     #[test]
     fn rust_log_sets_the_parts_own_level_and_info_is_only_the_default() {
         const INFO: (bool, bool) = (false, true);
@@ -172,10 +173,11 @@ mod tests {
         const NOTHING: (bool, bool) = (false, false);
         assert_eq!(logged(None), [INFO, INFO]);
         assert_eq!(logged(Some("")), [INFO, INFO]);
-        assert_eq!(logged(Some("say=debug")), [DEBUG, NOTHING]);
-        assert_eq!(logged(Some("listen=debug")), [NOTHING, DEBUG]);
-        assert_eq!(logged(Some("voice=debug")), [NOTHING, NOTHING]);
-        assert_eq!(logged(Some("say::foo=debug")), [DEBUG, NOTHING]);
+        assert_eq!(logged(Some("say=debug")), [DEBUG, INFO]);
+        assert_eq!(logged(Some("listen=debug")), [INFO, DEBUG]);
+        assert_eq!(logged(Some("voice=debug")), [INFO, INFO]);
+        assert_eq!(logged(Some("say::foo=debug")), [DEBUG, INFO]);
+        assert_eq!(logged(Some("say=warn")), [NOTHING, INFO], "its own word");
         assert_eq!(logged(Some("say=debug,listen=info")), [DEBUG, INFO]);
         assert_eq!(logged(Some("debug")), [DEBUG, DEBUG]);
         assert_eq!(logged(Some("hyper=debug")), [INFO, INFO]);

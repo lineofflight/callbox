@@ -465,7 +465,7 @@ async fn say(
     // Checked here too: JSON has no nan or infinity; either would arrive as
     // no speed at all.
     if let Err(e) = say::config::Overrides::new(voice.as_deref(), speed, None) {
-        anyhow::bail!("{e}");
+        anyhow::bail!("{}", refused(&e));
     }
     let response = post(config, "/say")
         .await?
@@ -473,9 +473,21 @@ async fn say(
         .send()
         .await?;
     if !response.status().is_success() {
-        anyhow::bail!("{}", response.text().await?.trim_end());
+        anyhow::bail!("{}", refused(response.text().await?.trim_end()));
     }
     Ok(())
+}
+
+/// `message`, a refusal of `--voice` or `--speed`, named for the flag it
+/// came from: say words it for a setting in the file (`voice: …`), which
+/// behind `voice:` on the command line would read as a stutter.
+fn refused(message: &str) -> String {
+    for setting in ["voice", "speed"] {
+        if let Some(rest) = message.strip_prefix(&format!("{setting}: ")) {
+            return format!("--{setting} {rest}");
+        }
+    }
+    message.to_string()
 }
 
 /// A POST to `path` on the running daemon; an error, as `running` says
@@ -1117,5 +1129,28 @@ mod tests {
         assert_eq!(Verb::Release.command(), ipc::Command::Release);
         assert_eq!(Verb::Toggle.command(), ipc::Command::Toggle);
         assert_eq!(Verb::Cancel.command(), ipc::Command::Cancel);
+    }
+
+    /// say refuses a voice or speed as it would a setting in the file; on
+    /// the command line the flag is named instead.
+    #[test]
+    fn a_refused_voice_or_speed_names_its_flag() {
+        let bad_voice = say::config::Overrides::new(Some("xx_nobody"), None, None).unwrap_err();
+        assert_eq!(
+            refused(&bad_voice),
+            "--voice \"xx_nobody\" is not a Kokoro voice (see `voice config`)"
+        );
+        let bad_speed = say::config::Overrides::new(None, Some(9.0), None).unwrap_err();
+        assert!(bad_speed.starts_with("speed: "), "{bad_speed}");
+        assert!(
+            refused(&bad_speed).starts_with("--speed 9"),
+            "{}",
+            refused(&bad_speed)
+        );
+        assert_eq!(
+            refused("text is too long"),
+            "text is too long",
+            "others as they are"
+        );
     }
 }

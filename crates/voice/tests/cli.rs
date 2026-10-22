@@ -113,7 +113,7 @@ fn say_refuses_an_unknown_voice() {
     assert!(!output.status.success());
     assert_eq!(
         String::from_utf8(output.stderr).unwrap(),
-        "voice: voice: \"xx_nobody\" is not a Kokoro voice (see `voice config`)\n"
+        "voice: --voice \"xx_nobody\" is not a Kokoro voice (see `voice config`)\n"
     );
 }
 
