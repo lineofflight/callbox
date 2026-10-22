@@ -1,0 +1,1423 @@
+//! The speak flow: validate, queue, return.
+//! Two worker threads drain the queue in order: one synthesises, one plays.
+//! An utterance is synthesised a sentence at a time (see `tts::sentences`),
+//! so its first sentence plays while the next is made, each queued to
+//! follow the one before it after a short pause, as one reply rather than
+//! stitched clips. Each utterance carries its language and the voice and
+//! speed of the agent that asked for it; every language is spoken in that
+//! voice, its accent included.
+
+use crate::config::Settings;
+use crate::engine::{Output, Pcm, Tts};
+use crate::language::Language;
+use crate::mute::Mute;
+use crate::store::{self, Recorder, ReplyKey};
+use crate::tts::sentences::pieces;
+use crate::voices::Voice;
+use anyhow::{Result, anyhow, bail};
+use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
+use std::time::{Duration, Instant};
+
+/// The request itself was malformed, as opposed to speech failing at run
+/// time. Callers can tell the two apart with `downcast_ref`.
+#[derive(Debug)]
+pub struct InvalidText(pub String);
+
+impl std::fmt::Display for InvalidText {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for InvalidText {}
+
+/// A queued utterance. `since` is the output generation when it was
+/// accepted; any interrupt after that discards it. `done` is its place
+/// among those queued or playing, given up when the utterance is dropped,
+/// however that happens.
+struct Utterance {
+    text: String,
+    language: Language,
+    settings: Settings,
+    since: u64,
+    done: Claim,
+    /// The reply this utterance was queued as, for `store`; `None` for
+    /// `/say`, which is the user's own preview and is never recorded.
+    reply: Option<ReplyKey>,
+}
+
+/// What the synthesiser hands the player, in order.
+enum Synthesised {
+    /// A piece of an utterance, ready to follow the one before it.
+    Piece { pcm: Pcm, since: u64 },
+    /// The end of an utterance, which counts as speaking until all of it
+    /// has played.
+    End {
+        since: u64,
+        done: Claim,
+        reply: Option<ReplyKey>,
+    },
+}
+
+pub struct Speech {
+    /// Utterances queued or playing.
+    pending: Arc<AtomicUsize>,
+    output: Arc<dyn Output>,
+    queue: Sender<Utterance>,
+    max_chars: usize,
+    /// Whether agents' `say` is muted; `/say` ignores it.
+    mute: Mute,
+    /// Where a queued reply's row goes, shared with the synth and play
+    /// threads.
+    recorder: Arc<dyn Recorder>,
+    /// Where every agent reply is also written out, if anywhere.
+    log: Option<Transcript>,
+}
+
+/// Every agent reply, appended to a file as a line of JSON with its agent,
+/// text and language, for an eval to see what was said: the file `voice
+/// run say --serve-only --speak-log FILE` names.
+pub struct Transcript(std::sync::Mutex<std::fs::File>);
+
+impl Transcript {
+    /// Appends to the file at `path`, created if missing.
+    pub fn open(path: &std::path::Path) -> Result<Self> {
+        let file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .map_err(|e| anyhow!("cannot open {}: {e}", path.display()))?;
+        Ok(Self(std::sync::Mutex::new(file)))
+    }
+
+    fn write(&self, agent: &str, text: &str, language: Language) {
+        use std::io::Write;
+        let line = serde_json::json!({ "agent": agent, "text": text, "language": language.code() });
+        let mut file = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Err(e) = writeln!(file, "{line}") {
+            tracing::warn!("speech log: {e}");
+        }
+    }
+}
+
+impl Speech {
+    /// `fallback` speaks an utterance whose own voice cannot be readied:
+    /// the user's voice. Replies are queued and spoken but never
+    /// recorded; see `recording`.
+    pub fn new(
+        tts: Arc<dyn Tts>,
+        output: Arc<dyn Output>,
+        max_chars: usize,
+        fallback: &'static Voice,
+    ) -> Self {
+        let silent = Arc::new(store::Silent);
+        Self::recording(tts, output, max_chars, fallback, silent)
+    }
+
+    /// As `new`, but records every agent reply through `recorder`, off
+    /// the caller's thread, once it is known how long it played.
+    pub fn recording(
+        tts: Arc<dyn Tts>,
+        output: Arc<dyn Output>,
+        max_chars: usize,
+        fallback: &'static Voice,
+        recorder: Arc<dyn Recorder>,
+    ) -> Self {
+        let (queue, utterances) = mpsc::channel();
+        // A rendezvous: synthesis runs ahead of playback no further than the
+        // player takes pieces, which is all of an utterance for an output
+        // that queues and one piece for one that plays each whole.
+        let (ready, synthesised) = mpsc::sync_channel(0);
+        let (out, rec) = (output.clone(), recorder.clone());
+        spawn("say-synth", move || {
+            synthesise(utterances, tts, fallback, out, ready, rec)
+        });
+        let (out, rec) = (output.clone(), recorder.clone());
+        spawn("say-play", move || play(synthesised, out, rec));
+        Self {
+            pending: Arc::default(),
+            output,
+            queue,
+            max_chars,
+            mute: Mute::default(),
+            recorder,
+            log: None,
+        }
+    }
+
+    /// As it was, and writing every agent reply to `log` as well.
+    pub fn logging(self, log: Transcript) -> Self {
+        Self {
+            log: Some(log),
+            ..self
+        }
+    }
+
+    /// Validates text: trims and checks length. Returns the trimmed text or an error.
+    fn checked(&self, text: &str) -> Result<String> {
+        let text = text.trim().to_string();
+        let chars = text.chars().count();
+        if chars == 0 || chars > self.max_chars {
+            return Err(InvalidText(format!(
+                "speech must contain 1 to {} characters",
+                self.max_chars
+            ))
+            .into());
+        }
+        Ok(text)
+    }
+
+    /// Enqueues a validated utterance, recorded as `agent`'s reply when
+    /// given one.
+    fn enqueue(
+        &self,
+        text: String,
+        language: Language,
+        settings: Settings,
+        agent: Option<String>,
+    ) -> Result<()> {
+        // Refused with the reason, where it would be queued and never
+        // heard.
+        self.output.check()?;
+        // Captured before it counts as speaking, so an interrupt at any
+        // point from here on discards this utterance.
+        let since = self.output.generation();
+        let done = Claim::new(&self.pending);
+        let reply = agent.map(|agent| {
+            let key = store::next_reply_key();
+            let characters = text.chars().count() as u32;
+            self.recorder.queue_reply(
+                key,
+                store::Reply {
+                    at: crate::db::now(),
+                    agent,
+                    voice: settings.voice.id.to_string(),
+                    language: language.code().to_string(),
+                    characters,
+                },
+            );
+            key
+        });
+        let utterance = Utterance {
+            text,
+            language,
+            settings,
+            since,
+            done,
+            reply,
+        };
+        // Fails only once the workers are gone. The utterance is dropped with
+        // the error, and no longer counts as speaking.
+        if self.queue.send(utterance).is_err() {
+            bail!("speech worker stopped");
+        }
+        Ok(())
+    }
+
+    /// Whether anything is queued or playing.
+    pub fn speaking(&self) -> bool {
+        self.pending.load(Ordering::SeqCst) > 0
+    }
+
+    /// Queues `text`, written in `language`, to be spoken with
+    /// `settings`, and returns without waiting for any audio. Never
+    /// recorded: for `/say`, the user's own preview.
+    pub fn speak(&self, text: &str, language: Language, settings: Settings) -> Result<()> {
+        let text = self.checked(text)?;
+        self.enqueue(text, language, settings, None)
+    }
+
+    /// Queues `text` as `agent`'s reply, to be spoken with `settings`,
+    /// recorded once it is known how long it played, and logged first if
+    /// there is a log.
+    pub fn speak_for(
+        &self,
+        agent: &str,
+        text: &str,
+        language: Language,
+        settings: Settings,
+    ) -> Result<()> {
+        let text = self.checked(text)?;
+        if let Some(log) = &self.log {
+            log.write(agent, &text, language);
+        }
+        self.enqueue(text, language, settings, Some(agent.to_string()))
+    }
+
+    /// Speaks `text` in place of whatever is playing or queued. Text that
+    /// is refused interrupts nothing. Never recorded: for `/say`, the
+    /// user's own preview.
+    pub fn cut_in(&self, text: &str, language: Language, settings: Settings) -> Result<()> {
+        let text = self.checked(text)?;
+        self.output.interrupt();
+        self.enqueue(text, language, settings, None)
+    }
+
+    /// Stops what is playing and drops what is queued. Nothing is muted:
+    /// what is said next plays.
+    pub fn hush(&self) {
+        self.output.interrupt();
+    }
+
+    /// Mutes agent speech until `unmute`, or for `span`: stops what is
+    /// playing and drops what is queued. Muting again replaces the span.
+    pub fn mute(&self, span: Option<Duration>) {
+        self.mute.set(span);
+        self.output.interrupt();
+    }
+
+    /// Unmutes agent speech. Idempotent.
+    pub fn unmute(&self) {
+        self.mute.clear();
+    }
+
+    /// Whether agent speech is muted.
+    pub fn muted(&self) -> bool {
+        self.mute.is_on()
+    }
+
+    /// How long a timed mute has left.
+    pub fn unmute_in(&self) -> Option<Duration> {
+        self.mute.left()
+    }
+}
+
+/// Synthesises queued utterances in order, a piece at a time, and hands
+/// each piece to the player, stopping at an interrupt. An utterance whose
+/// voice cannot be readied, say because its download failed, is spoken in
+/// `fallback` at its own speed and in its own language. A piece that fails
+/// is left out.
+fn synthesise(
+    utterances: Receiver<Utterance>,
+    tts: Arc<dyn Tts>,
+    fallback: &'static Voice,
+    output: Arc<dyn Output>,
+    ready: SyncSender<Synthesised>,
+    recorder: Arc<dyn Recorder>,
+) {
+    for Utterance {
+        text,
+        language,
+        settings,
+        since,
+        done,
+        reply,
+    } in utterances
+    {
+        if output.generation() != since {
+            // Dropped before anything played: 0 ms, resolved here since
+            // nothing about this utterance reaches the player.
+            if let Some(key) = reply {
+                recorder.reply_played(key, 0);
+            }
+            continue;
+        }
+        let voice = match guarded(|| tts.prepare(settings.voice)) {
+            Ok(()) => settings.voice,
+            Err(e) => {
+                tracing::warn!(
+                    "voice {}: {e:#}; speaking with {}",
+                    settings.voice.id,
+                    fallback.id
+                );
+                fallback
+            }
+        };
+        for piece in pieces(&text, language) {
+            if output.generation() != since {
+                break;
+            }
+            let spoken = guarded(|| tts.synthesize_in(piece.text, language, voice, settings.speed));
+            // An interrupt during synthesis: nothing more reaches the speaker.
+            if output.generation() != since {
+                break;
+            }
+            let pcm = match spoken {
+                Ok(pcm) => pcm,
+                Err(e) => {
+                    tracing::warn!("speech synthesis: {e:#}");
+                    continue;
+                }
+            };
+            let pause = if piece.ends_sentence {
+                SENTENCE_PAUSE
+            } else {
+                CLAUSE_PAUSE
+            };
+            let pcm = shaped(pcm, pause, settings.speed, settings.volume);
+            if ready.send(Synthesised::Piece { pcm, since }).is_err() {
+                return;
+            }
+        }
+        if ready.send(Synthesised::End { since, done, reply }).is_err() {
+            return;
+        }
+    }
+}
+
+/// Queues each piece to follow the one before it, and at the end of an
+/// utterance waits for it to play. An interrupt ends the wait at once.
+/// Timed in wall-clock milliseconds from the first piece queued to the
+/// end of the wait, which is 0 for an utterance that never queued a
+/// piece and less than the whole utterance for one cut off partway;
+/// recorded through `recorder` for whichever reply this utterance was.
+fn play(synthesised: Receiver<Synthesised>, output: Arc<dyn Output>, recorder: Arc<dyn Recorder>) {
+    let mut started: Option<Instant> = None;
+    for item in synthesised {
+        let played = match item {
+            Synthesised::Piece { pcm, since } => {
+                started.get_or_insert_with(Instant::now);
+                guarded(|| output.queue_since(since, &pcm.samples, pcm.rate))
+            }
+            Synthesised::End { since, done, reply } => {
+                let played = guarded(|| output.drain_since(since));
+                // Stopped for every utterance, so that one that is no
+                // reply, a preview, adds nothing to the reply after it.
+                let ms = started.take().map_or(0, |s| s.elapsed().as_millis() as u64);
+                if let Some(key) = reply {
+                    recorder.reply_played(key, ms);
+                }
+                drop(done);
+                played
+            }
+        };
+        if let Err(e) = played {
+            tracing::warn!("speech playback: {e:#}");
+        }
+    }
+}
+
+/// Silence after a sentence at speed 1.0: about what Kokoro leaves between
+/// two sentences it speaks in one go.
+const SENTENCE_PAUSE: Duration = Duration::from_millis(400);
+/// Silence after a clause of a sentence spoken in pieces.
+const CLAUSE_PAUSE: Duration = Duration::from_millis(150);
+/// Quieter than this, a window at a piece's edge is silence: -60 dBFS.
+const SILENCE_RMS: f32 = 0.001;
+/// The windows a piece's edges are judged in.
+const WINDOW: Duration = Duration::from_millis(10);
+/// Kept either side of a piece's sound when its silence is trimmed.
+const MARGIN: Duration = Duration::from_millis(10);
+/// The ramp at either end of a piece, so no edge clicks.
+const FADE: Duration = Duration::from_millis(5);
+/// What a piece plays at, at volume 1.0: Kokoro peaks near full scale,
+/// as loud as mastered music, and speech belongs under it.
+const LEVEL: f64 = 0.5;
+
+/// Samples in `pause` at `rate`, spoken at `speed`.
+fn silence(pause: Duration, rate: u32, speed: f64) -> usize {
+    (pause.as_secs_f64() * f64::from(rate) / speed).round() as usize
+}
+
+/// `pcm` ready to follow the piece before it: the silence Kokoro leaves
+/// around its speech trimmed, its ends faded, scaled to `volume` of
+/// `LEVEL`, and `pause` of silence at `speed` after it, so every piece is
+/// spaced alike.
+fn shaped(pcm: Pcm, pause: Duration, speed: f64, volume: f64) -> Pcm {
+    let Pcm { samples, rate } = pcm;
+    let window = silence(WINDOW, rate, 1.0).max(1);
+    let margin = silence(MARGIN, rate, 1.0);
+    let loud = |w: &[f32]| crate::engine::rms(w) >= SILENCE_RMS;
+    let windows: Vec<&[f32]> = samples.chunks(window).collect();
+    let (start, end) = match (
+        windows.iter().position(|w| loud(w)),
+        windows.iter().rposition(|w| loud(w)),
+    ) {
+        (Some(first), Some(last)) => (
+            (first * window).saturating_sub(margin),
+            ((last + 1) * window + margin).min(samples.len()),
+        ),
+        _ => (0, 0),
+    };
+    let mut out: Vec<f32> = samples[start..end]
+        .iter()
+        .map(|s| s * (LEVEL * volume) as f32)
+        .collect();
+    let fade = silence(FADE, rate, 1.0).min(out.len() / 2);
+    let n = out.len();
+    for i in 0..fade {
+        let gain = i as f32 / fade as f32;
+        out[i] *= gain;
+        out[n - 1 - i] *= gain;
+    }
+    out.resize(n + silence(pause, rate, speed), 0.0);
+    Pcm { samples: out, rate }
+}
+
+/// Runs engine work, turning a panic into an error so the worker lives on.
+fn guarded<T>(work: impl FnOnce() -> Result<T>) -> Result<T> {
+    catch_unwind(AssertUnwindSafe(work)).unwrap_or_else(|_| Err(anyhow!("engine panicked")))
+}
+
+fn spawn(name: &str, work: impl FnOnce() + Send + 'static) {
+    std::thread::Builder::new()
+        .name(name.into())
+        .spawn(work)
+        .expect("spawn speech worker");
+}
+
+/// One utterance's place among those queued or playing, given up when
+/// dropped.
+struct Claim(Arc<AtomicUsize>);
+
+impl Claim {
+    fn new(pending: &Arc<AtomicUsize>) -> Self {
+        pending.fetch_add(1, Ordering::SeqCst);
+        Self(pending.clone())
+    }
+}
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::engine::{RecordingTts, ToneTts};
+    use crate::tts::g2p::{Phonemizer, Phonemizers};
+    use crate::voices::{Accent, default_voice, find};
+    use std::sync::Mutex;
+    use std::sync::atomic::AtomicU64;
+    use std::time::Instant;
+
+    /// 20 ms of tone per character at 24 kHz.
+    const PER_CHAR: usize = 480;
+
+    /// What a sentence of `chars` characters queues at `speed`: its tone,
+    /// then the pause after it.
+    fn sentence(chars: usize, speed: f64) -> usize {
+        chars * PER_CHAR + silence(SENTENCE_PAUSE, 24_000, speed)
+    }
+
+    const ENGLISH: Language = Language::English;
+
+    /// Logs the length of each utterance it starts and takes `delay` to play
+    /// it, stopping early on an interrupt, as the real player does.
+    #[derive(Default)]
+    struct FakeSpeaker {
+        delay: Duration,
+        generation: AtomicU64,
+        played: Mutex<Vec<usize>>,
+    }
+
+    impl FakeSpeaker {
+        fn played(&self) -> Vec<usize> {
+            self.played.lock().unwrap().clone()
+        }
+    }
+
+    impl Output for FakeSpeaker {
+        fn play_since(&self, since: u64, samples: &[f32], _rate: u32) -> Result<bool> {
+            if self.generation() != since {
+                return Ok(true);
+            }
+            self.played.lock().unwrap().push(samples.len());
+            let deadline = Instant::now() + self.delay;
+            while Instant::now() < deadline {
+                if self.generation() != since {
+                    return Ok(true);
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Ok(false)
+        }
+
+        fn interrupt(&self) {
+            self.generation.fetch_add(1, Ordering::SeqCst);
+        }
+
+        fn generation(&self) -> u64 {
+            self.generation.load(Ordering::SeqCst)
+        }
+    }
+
+    fn speech_with(tts: Arc<dyn Tts>, delay: Duration) -> (Speech, Arc<FakeSpeaker>) {
+        let output = Arc::new(FakeSpeaker {
+            delay,
+            ..FakeSpeaker::default()
+        });
+        (
+            Speech::new(tts, output.clone(), 600, default_voice()),
+            output,
+        )
+    }
+
+    fn speech(delay: Duration) -> (Speech, Arc<FakeSpeaker>) {
+        speech_with(Arc::new(ToneTts), delay)
+    }
+
+    /// Speaks English with the default settings.
+    fn say(speech: &Speech, text: &str) -> Result<()> {
+        speech.speak(text, ENGLISH, Settings::default())
+    }
+
+    #[test]
+    fn a_piece_is_scaled_to_its_volume() {
+        let tone = Pcm {
+            samples: vec![0.8; 4_800],
+            rate: 24_000,
+        };
+        let peak = |pcm: &Pcm| pcm.samples.iter().fold(0f32, |m, s| m.max(s.abs()));
+        // Kokoro peaks near full scale; at 1.0 a piece plays at half of it.
+        let near = |got: f32, want: f32| (got - want).abs() < 1e-6;
+        let loud = peak(&shaped(tone.clone(), Duration::ZERO, 1.0, 1.0));
+        assert!(near(loud, 0.4), "{loud}");
+        let half = peak(&shaped(tone, Duration::ZERO, 1.0, 0.5));
+        assert!(near(half, 0.2), "{half}");
+    }
+
+    fn settings(voice: &str, speed: f64) -> Settings {
+        Settings {
+            voice: find(voice).unwrap(),
+            speed,
+            ..Settings::default()
+        }
+    }
+
+    fn wait_until(what: &str, done: impl Fn() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !done() {
+            assert!(Instant::now() < deadline, "timed out waiting for {what}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn speak_returns_before_playback() {
+        let (s, output) = speech(Duration::from_millis(300));
+        let started = Instant::now();
+        say(&s, "hello").unwrap();
+        assert!(started.elapsed() < Duration::from_millis(100));
+        assert!(s.speaking(), "queued speech counts as speaking");
+        wait_until("playback", || !output.played().is_empty());
+        assert!(s.speaking(), "still playing");
+        wait_until("the queue to drain", || !s.speaking());
+    }
+
+    #[test]
+    fn consecutive_calls_play_in_order() {
+        let (s, output) = speech(Duration::from_millis(20));
+        for text in ["a", "bb", "ccc"] {
+            say(&s, text).unwrap();
+        }
+        wait_until("the queue to drain", || !s.speaking());
+        let played = [1, 2, 3].map(|n| sentence(n, 1.0));
+        assert_eq!(output.played(), played);
+    }
+
+    #[test]
+    fn enforces_length_after_trimming() {
+        let (s, _) = speech(Duration::ZERO);
+        for bad in ["   ".to_string(), "x".repeat(601)] {
+            let err = say(&s, &bad).unwrap_err();
+            assert!(err.downcast_ref::<InvalidText>().is_some(), "{err}");
+        }
+        assert!(!s.speaking(), "invalid text is never queued");
+        assert!(say(&s, &format!(" {} ", "x".repeat(600))).is_ok());
+    }
+
+    /// An output with no device: nothing it is given would be heard.
+    struct NoDevice;
+
+    impl Output for NoDevice {
+        fn play_since(&self, _since: u64, _samples: &[f32], _rate: u32) -> Result<bool> {
+            bail!("no default output device")
+        }
+
+        fn interrupt(&self) {}
+
+        fn generation(&self) -> u64 {
+            0
+        }
+
+        fn check(&self) -> Result<()> {
+            bail!("say has nothing to speak through: no default output device")
+        }
+    }
+
+    #[test]
+    fn speech_with_nothing_to_play_it_is_refused_with_the_reason_and_never_queued() {
+        let tts = Arc::new(RecordingTts::default());
+        let s = Speech::new(tts.clone(), Arc::new(NoDevice), 600, default_voice());
+        let err = say(&s, "hello").unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            "say has nothing to speak through: no default output device"
+        );
+        assert!(err.downcast_ref::<InvalidText>().is_none(), "not the text");
+        assert!(!s.speaking(), "never queued");
+        assert!(tts.calls().is_empty(), "nor synthesised");
+        let err = say(&s, "   ").unwrap_err();
+        assert!(err.downcast_ref::<InvalidText>().is_some(), "text first");
+    }
+
+    #[test]
+    fn interrupt_stops_playback_and_clears_the_queue() {
+        let (s, output) = speech(Duration::from_millis(500));
+        for text in ["a", "bb", "ccc"] {
+            say(&s, text).unwrap();
+        }
+        wait_until("the first utterance", || !output.played().is_empty());
+        output.interrupt();
+        wait_until("the queue to clear", || !s.speaking());
+        assert_eq!(output.played(), vec![sentence(1, 1.0)]);
+
+        say(&s, "dddd").unwrap();
+        wait_until("the queue to drain", || !s.speaking());
+        assert_eq!(
+            output.played(),
+            vec![sentence(1, 1.0), sentence(4, 1.0)],
+            "speech after the interrupt plays"
+        );
+    }
+
+    #[test]
+    fn hush_stops_playback_and_clears_the_queue_but_mutes_nothing() {
+        let (s, output) = speech(Duration::from_millis(500));
+        for text in ["a", "bb", "ccc"] {
+            say(&s, text).unwrap();
+        }
+        wait_until("the first utterance", || !output.played().is_empty());
+        s.hush();
+        wait_until("the queue to clear", || !s.speaking());
+        assert_eq!(output.played(), vec![sentence(1, 1.0)]);
+        assert!(!s.muted());
+
+        say(&s, "dddd").unwrap();
+        wait_until("the queue to drain", || !s.speaking());
+        assert_eq!(
+            output.played(),
+            vec![sentence(1, 1.0), sentence(4, 1.0)],
+            "what is said next plays"
+        );
+    }
+
+    #[test]
+    fn mute_stops_playback_and_clears_the_queue() {
+        let (s, output) = speech(Duration::from_millis(500));
+        assert!(!s.muted());
+        for text in ["a", "bb", "ccc"] {
+            say(&s, text).unwrap();
+        }
+        wait_until("the first utterance", || !output.played().is_empty());
+        s.mute(None);
+        assert!(s.muted());
+        wait_until("the queue to clear", || !s.speaking());
+        let first = vec![sentence(1, 1.0)];
+        assert_eq!(output.played(), first, "the rest never played");
+    }
+
+    #[test]
+    fn unmute_restores_speaking() {
+        let (s, output) = speech(Duration::ZERO);
+        s.mute(None);
+        s.unmute();
+        assert!(!s.muted());
+        say(&s, "ccc").unwrap();
+        wait_until("the queue to drain", || !s.speaking());
+        assert_eq!(output.played(), vec![sentence(3, 1.0)]);
+    }
+
+    #[test]
+    fn mute_and_unmute_are_idempotent() {
+        let (s, _output) = speech(Duration::ZERO);
+        s.mute(None);
+        s.mute(None);
+        assert!(s.muted());
+        s.unmute();
+        s.unmute();
+        assert!(!s.muted());
+    }
+
+    /// An interrupt that comes while Kokoro is still synthesising.
+    struct InterruptedDuringSynthesis(Arc<FakeSpeaker>);
+    impl Tts for InterruptedDuringSynthesis {
+        fn synthesize(&self, text: &str, voice: &Voice, speed: f64) -> Result<Pcm> {
+            self.0.interrupt();
+            ToneTts.synthesize(text, voice, speed)
+        }
+    }
+
+    #[test]
+    fn interrupt_during_synthesis_skips_playback() {
+        let output = Arc::new(FakeSpeaker::default());
+        let tts = Arc::new(InterruptedDuringSynthesis(output.clone()));
+        let s = Speech::new(tts, output.clone(), 600, default_voice());
+        say(&s, "hello").unwrap();
+        wait_until("the queue to clear", || !s.speaking());
+        assert!(
+            output.played().is_empty(),
+            "nothing played over the recording"
+        );
+    }
+
+    /// Fails on "fail", panics on "boom", and speaks anything else.
+    struct FlakyTts;
+    impl Tts for FlakyTts {
+        fn synthesize(&self, text: &str, voice: &Voice, speed: f64) -> Result<Pcm> {
+            match text {
+                "fail" => bail!("engine error"),
+                "boom" => panic!("engine bug"),
+                _ => ToneTts.synthesize(text, voice, speed),
+            }
+        }
+    }
+
+    #[test]
+    fn a_panicking_synthesis_still_clears_speaking() {
+        let (s, output) = speech_with(Arc::new(FlakyTts), Duration::ZERO);
+        say(&s, "boom").unwrap();
+        wait_until("the queue to clear", || !s.speaking());
+        say(&s, "ok").unwrap();
+        wait_until("the queue to drain", || !s.speaking());
+        let ok = vec![sentence(2, 1.0)];
+        assert_eq!(output.played(), ok, "the worker survived");
+    }
+
+    /// Phonemises each text with misaki, as Kokoro does before it speaks,
+    /// then speaks like `ToneTts`.
+    struct MisakiTts(Arc<Phonemizer>);
+    impl Tts for MisakiTts {
+        fn synthesize(&self, text: &str, voice: &Voice, speed: f64) -> Result<Pcm> {
+            self.0.phonemize(text)?;
+            ToneTts.synthesize(text, voice, speed)
+        }
+    }
+
+    /// misaki-rs panics on a word ending in a letter outside ASCII and
+    /// "ing", slicing inside the letter. Until it reads such a word the
+    /// sentence holding it is dropped; either way the one after it is
+    /// spoken, by the same phonemiser.
+    #[test]
+    fn a_sentence_misaki_panics_on_does_not_stop_the_next() {
+        let tts = MisakiTts(Phonemizers::default().get(Accent::American));
+        let (s, output) = speech_with(Arc::new(tts), Duration::ZERO);
+        for text in ["I'm sautéing the config.", "学习ing", "ok"] {
+            say(&s, text).unwrap();
+        }
+        wait_until("the queue to drain", || !s.speaking());
+        let last = output.played().last().copied();
+        assert_eq!(last, Some(sentence(2, 1.0)), "the worker survived");
+    }
+
+    #[test]
+    fn synthesis_errors_are_logged_not_returned() {
+        let (s, output) = speech_with(Arc::new(FlakyTts), Duration::ZERO);
+        for text in ["fail", "ok"] {
+            say(&s, text).unwrap();
+        }
+        wait_until("the queue to drain", || !s.speaking());
+        assert_eq!(output.played(), vec![sentence(2, 1.0)]);
+    }
+
+    struct BrokenSpeaker;
+    impl Output for BrokenSpeaker {
+        fn play_since(&self, _since: u64, _samples: &[f32], _rate: u32) -> Result<bool> {
+            bail!("output stream failed")
+        }
+        fn interrupt(&self) {}
+        fn generation(&self) -> u64 {
+            0
+        }
+    }
+
+    #[test]
+    fn playback_errors_are_logged_not_returned() {
+        let s = Speech::new(
+            Arc::new(ToneTts),
+            Arc::new(BrokenSpeaker),
+            600,
+            default_voice(),
+        );
+        for text in ["one", "two"] {
+            say(&s, text).unwrap();
+        }
+        wait_until("the queue to drain", || !s.speaking());
+    }
+
+    #[test]
+    fn each_utterance_is_spoken_with_its_own_voice_and_speed() {
+        let tts = Arc::new(RecordingTts::default());
+        let (s, output) = speech_with(tts.clone(), Duration::ZERO);
+        let american = settings("af_heart", 1.2);
+        let british = settings("bm_george", 0.8);
+        for (text, settings) in [("one", american), ("two", british), ("three", american)] {
+            s.speak(text, ENGLISH, settings).unwrap();
+        }
+        wait_until("the queue to drain", || !s.speaking());
+        assert_eq!(
+            tts.calls(),
+            [("af_heart", 1.2), ("bm_george", 0.8), ("af_heart", 1.2)]
+        );
+        assert_eq!(output.played().len(), 3);
+    }
+
+    #[test]
+    fn a_voice_that_cannot_be_readied_falls_back_to_the_user_voice() {
+        let tts = Arc::new(RecordingTts::missing(&["af_sky"]));
+        let (s, output) = speech_with(tts.clone(), Duration::ZERO);
+        s.speak("one", ENGLISH, settings("af_sky", 1.3)).unwrap();
+        s.speak("two", ENGLISH, settings("af_heart", 1.1)).unwrap();
+        wait_until("the queue to drain", || !s.speaking());
+        assert_eq!(
+            tts.calls(),
+            [("bf_emma", 1.3), ("af_heart", 1.1)],
+            "the fallback keeps the utterance's speed"
+        );
+        assert_eq!(output.played(), [sentence(3, 1.3), sentence(3, 1.1)]);
+    }
+
+    #[test]
+    fn english_is_spoken_in_the_agents_voice_whatever_its_accent() {
+        let tts = Arc::new(RecordingTts::default());
+        let (s, _) = speech_with(tts.clone(), Duration::ZERO);
+        for id in ["ff_siwis", "ef_dora", "hm_psi"] {
+            s.speak("hello", ENGLISH, settings(id, 1.0)).unwrap();
+        }
+        wait_until("the queue to drain", || !s.speaking());
+        assert_eq!(
+            tts.calls(),
+            [("ff_siwis", 1.0), ("ef_dora", 1.0), ("hm_psi", 1.0)]
+        );
+        assert_eq!(tts.languages(), [ENGLISH; 3]);
+    }
+
+    #[test]
+    fn every_language_is_spoken_in_the_agents_own_voice() {
+        let tts = Arc::new(RecordingTts::default());
+        let (s, output) = speech_with(tts.clone(), Duration::ZERO);
+        for (text, language, voice) in [
+            ("uno", Language::Spanish, "em_alex"),
+            ("dos", Language::Spanish, "bf_emma"),
+            ("tres", Language::Portuguese, "ef_dora"),
+            ("quatre", Language::French, "ff_siwis"),
+            ("cinque", Language::Italian, "af_heart"),
+        ] {
+            s.speak(text, language, settings(voice, 1.2)).unwrap();
+        }
+        wait_until("the queue to drain", || !s.speaking());
+        assert_eq!(
+            tts.calls(),
+            [
+                ("em_alex", 1.2),
+                ("bf_emma", 1.2),
+                ("ef_dora", 1.2),
+                ("ff_siwis", 1.2),
+                ("af_heart", 1.2),
+            ],
+            "no voice is swapped for another"
+        );
+        assert_eq!(
+            tts.languages(),
+            [
+                Language::Spanish,
+                Language::Spanish,
+                Language::Portuguese,
+                Language::French,
+                Language::Italian,
+            ]
+        );
+        assert_eq!(output.played().len(), 5);
+    }
+
+    #[test]
+    fn a_missing_voice_falls_back_to_the_daemon_voice_in_any_language() {
+        let tts = Arc::new(RecordingTts::missing(&["hf_alpha"]));
+        let (s, _) = speech_with(tts.clone(), Duration::ZERO);
+        s.speak("namaste", Language::Hindi, settings("hf_alpha", 0.9))
+            .unwrap();
+        wait_until("the queue to drain", || !s.speaking());
+        assert_eq!(tts.calls(), [("bf_emma", 0.9)]);
+        assert_eq!(tts.languages(), [Language::Hindi]);
+    }
+
+    /// Takes `per_char` per character to synthesise, as Kokoro takes longer
+    /// over longer text, speaks like `ToneTts`, and notes when each
+    /// synthesis finished.
+    struct Slow {
+        per_char: Duration,
+        finished: Mutex<Vec<Instant>>,
+    }
+
+    impl Slow {
+        fn new(per_char: Duration) -> Arc<Self> {
+            Arc::new(Self {
+                per_char,
+                finished: Mutex::default(),
+            })
+        }
+
+        fn finished(&self) -> Vec<Instant> {
+            self.finished.lock().unwrap().clone()
+        }
+    }
+
+    impl Tts for Slow {
+        fn synthesize(&self, text: &str, voice: &Voice, speed: f64) -> Result<Pcm> {
+            std::thread::sleep(self.per_char * text.chars().count() as u32);
+            self.finished.lock().unwrap().push(Instant::now());
+            ToneTts.synthesize(text, voice, speed)
+        }
+    }
+
+    /// Plays like a speaker `PACE` times faster than real time, noting
+    /// when each run of samples arrives and how many it holds. Streaming,
+    /// it queues each run after the last, as the real player does, and
+    /// notes each wait in silence for one to arrive; otherwise it plays
+    /// each whole before taking the next.
+    #[derive(Default)]
+    struct Clock {
+        streams: bool,
+        generation: AtomicU64,
+        arrived: Mutex<Vec<(Instant, usize)>>,
+        /// When what has been queued will have played.
+        until: Mutex<Option<Instant>>,
+        gaps: Mutex<Vec<Duration>>,
+    }
+
+    const PACE: f64 = 4.0;
+
+    impl Clock {
+        fn streaming() -> Self {
+            Self {
+                streams: true,
+                ..Self::default()
+            }
+        }
+
+        fn arrived(&self) -> Vec<(Instant, usize)> {
+            self.arrived.lock().unwrap().clone()
+        }
+
+        fn gaps(&self) -> Vec<Duration> {
+            self.gaps.lock().unwrap().clone()
+        }
+
+        fn lasts(samples: &[f32], rate: u32) -> Duration {
+            Duration::from_secs_f64(samples.len() as f64 / f64::from(rate) / PACE)
+        }
+
+        /// Waits until `deadline`, or an interrupt after `since`.
+        fn wait(&self, since: u64, deadline: Instant) -> bool {
+            while Instant::now() < deadline {
+                if self.generation() != since {
+                    return true;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            self.generation() != since
+        }
+    }
+
+    impl Output for Clock {
+        fn play_since(&self, since: u64, samples: &[f32], rate: u32) -> Result<bool> {
+            if self.generation() != since {
+                return Ok(true);
+            }
+            let now = Instant::now();
+            self.arrived.lock().unwrap().push((now, samples.len()));
+            Ok(self.wait(since, now + Self::lasts(samples, rate)))
+        }
+
+        fn queue_since(&self, since: u64, samples: &[f32], rate: u32) -> Result<bool> {
+            if !self.streams {
+                return self.play_since(since, samples, rate);
+            }
+            if self.generation() != since {
+                return Ok(true);
+            }
+            let now = Instant::now();
+            self.arrived.lock().unwrap().push((now, samples.len()));
+            let mut until = self.until.lock().unwrap();
+            let start = match *until {
+                Some(until) if until < now => {
+                    self.gaps.lock().unwrap().push(now - until);
+                    now
+                }
+                Some(until) => until,
+                None => now,
+            };
+            *until = Some(start + Self::lasts(samples, rate));
+            Ok(false)
+        }
+
+        fn drain_since(&self, since: u64) -> Result<bool> {
+            let until = *self.until.lock().unwrap();
+            Ok(self.wait(since, until.unwrap_or_else(Instant::now)))
+        }
+
+        fn interrupt(&self) {
+            self.generation.fetch_add(1, Ordering::SeqCst);
+        }
+
+        fn generation(&self) -> u64 {
+            self.generation.load(Ordering::SeqCst)
+        }
+    }
+
+    const FIRST: &str = "Right, all three tests pass now.";
+    const SECOND: &str = "I have also tidied up the fixtures they share, so the next \
+                          change should be quicker.";
+    const REPLY: &str = "Right, all three tests pass now. I have also tidied up the \
+                         fixtures they share, so the next change should be quicker.";
+
+    #[test]
+    fn the_first_sentence_plays_while_the_rest_is_synthesised() {
+        let per_char = Duration::from_millis(2);
+        let output = Arc::new(Clock::default());
+        let tts = Slow::new(per_char);
+        let s = Speech::new(tts.clone(), output.clone(), 600, default_voice());
+        let started = Instant::now();
+        say(&s, REPLY).unwrap();
+        wait_until("the reply to play", || !s.speaking());
+        let first = output.arrived()[0].0;
+        let whole = per_char * REPLY.chars().count() as u32;
+        let sentence = per_char * FIRST.chars().count() as u32;
+        eprintln!(
+            "first audio after {:?}: the first sentence takes {sentence:?} to \
+             synthesise, the whole reply {whole:?}",
+            first - started
+        );
+        let finished = tts.finished();
+        assert_eq!(finished.len(), 2, "synthesised whole");
+        assert!(first >= finished[0] && first < finished[1]);
+    }
+
+    fn stream(tts: Arc<dyn Tts>) -> (Speech, Arc<Clock>) {
+        let output = Arc::new(Clock::streaming());
+        let s = Speech::new(tts, output.clone(), 600, default_voice());
+        (s, output)
+    }
+
+    #[test]
+    fn each_sentence_is_queued_before_the_one_before_it_has_played() {
+        let (s, output) = stream(Slow::new(Duration::from_millis(1)));
+        say(&s, REPLY).unwrap();
+        wait_until("the reply to play", || !s.speaking());
+        let lengths: Vec<usize> = output.arrived().iter().map(|&(_, n)| n).collect();
+        let sentences = [FIRST, SECOND].map(|t| sentence(t.chars().count(), 1.0));
+        assert_eq!(lengths, sentences);
+        assert!(
+            output.gaps().is_empty(),
+            "silence between: {:?}",
+            output.gaps()
+        );
+    }
+
+    #[test]
+    fn a_sentence_that_is_not_ready_in_time_is_waited_for() {
+        let (s, output) = stream(Slow::new(Duration::from_millis(60)));
+        say(&s, "One. Two.").unwrap();
+        wait_until("the reply to play", || !s.speaking());
+        let lengths: Vec<usize> = output.arrived().iter().map(|&(_, n)| n).collect();
+        assert_eq!(lengths, [sentence(4, 1.0); 2], "all of it, in order");
+        assert_eq!(output.gaps().len(), 1, "one wait, in silence");
+    }
+
+    #[test]
+    fn a_reply_is_spoken_a_sentence_at_a_time_in_its_voice_speed_and_language() {
+        let tts = Arc::new(RecordingTts::default());
+        let (s, output) = speech_with(tts.clone(), Duration::ZERO);
+        let dora = settings("ef_dora", 1.25);
+        let said = s.speak("¿Listo? Sí. Hecho.", Language::Spanish, dora);
+        said.unwrap();
+        wait_until("the reply to play", || !s.speaking());
+        assert_eq!(tts.texts(), ["¿Listo?", "Sí.", "Hecho."]);
+        assert_eq!(tts.calls(), [("ef_dora", 1.25); 3]);
+        assert_eq!(tts.languages(), [Language::Spanish; 3]);
+        let played = [7, 3, 6].map(|n| sentence(n, 1.25));
+        assert_eq!(output.played(), played, "each followed by a pause");
+    }
+
+    #[test]
+    fn a_clause_of_a_long_sentence_is_followed_by_a_shorter_pause() {
+        let tts = Arc::new(RecordingTts::default());
+        let (s, output) = speech_with(tts.clone(), Duration::ZERO);
+        let clause = "the quick brown fox jumps over the lazy dog again";
+        say(&s, &format!("{clause}, {clause}, {clause}, {clause}.")).unwrap();
+        wait_until("the reply to play", || !s.speaking());
+        let half = format!("{clause}, {clause}").chars().count() + 1;
+        assert_eq!(tts.texts().len(), 2);
+        let clause_pause = silence(CLAUSE_PAUSE, 24_000, 1.0);
+        assert_eq!(
+            output.played(),
+            [half * PER_CHAR + clause_pause, sentence(half, 1.0)]
+        );
+    }
+
+    /// Speaks like `ToneTts` inside 250 ms of silence before and 650 ms
+    /// after, as Kokoro does.
+    struct Padded;
+    impl Tts for Padded {
+        fn synthesize(&self, text: &str, voice: &Voice, speed: f64) -> Result<Pcm> {
+            let tone = ToneTts.synthesize(text, voice, speed)?;
+            let mut samples = vec![0.0; 6_000];
+            samples.extend(tone.samples);
+            samples.extend([0.0; 15_600]);
+            Ok(Pcm { samples, ..tone })
+        }
+    }
+
+    /// Keeps each run of samples it is given, and plays none of it.
+    #[derive(Default)]
+    struct Kept {
+        generation: AtomicU64,
+        runs: Mutex<Vec<Vec<f32>>>,
+    }
+
+    impl Output for Kept {
+        fn play_since(&self, _since: u64, samples: &[f32], _rate: u32) -> Result<bool> {
+            self.runs.lock().unwrap().push(samples.to_vec());
+            Ok(false)
+        }
+        fn interrupt(&self) {
+            self.generation.fetch_add(1, Ordering::SeqCst);
+        }
+        fn generation(&self) -> u64 {
+            self.generation.load(Ordering::SeqCst)
+        }
+    }
+
+    #[test]
+    fn silence_around_a_sentence_is_trimmed_so_it_starts_at_once() {
+        let output = Arc::new(Kept::default());
+        let tts = Arc::new(Padded);
+        let s = Speech::new(tts, output.clone(), 600, default_voice());
+        say(&s, "Hello.").unwrap();
+        wait_until("the reply to play", || !s.speaking());
+        let runs = output.runs.lock().unwrap().clone();
+        let run = &runs[0];
+        let margin = silence(MARGIN, 24_000, 1.0);
+        let window = silence(WINDOW, 24_000, 1.0);
+        let sound = run.iter().position(|s| s.abs() > 0.01).unwrap();
+        assert!(sound < margin + window, "sound starts {sound} samples in");
+        let tone = 6 * PER_CHAR;
+        let pause = silence(SENTENCE_PAUSE, 24_000, 1.0);
+        assert!(
+            run.len() <= margin + tone + margin + pause && run.len() >= tone + pause,
+            "{} samples",
+            run.len()
+        );
+    }
+
+    /// Speaks every character as 20 ms at 0.5, loud from its first sample
+    /// to its last.
+    struct Loud;
+    impl Tts for Loud {
+        fn synthesize(&self, text: &str, _voice: &Voice, _speed: f64) -> Result<Pcm> {
+            let samples = vec![0.5; text.chars().count() * PER_CHAR];
+            Ok(Pcm {
+                samples,
+                rate: 24_000,
+            })
+        }
+    }
+
+    #[test]
+    fn a_piece_fades_in_and_out_so_its_edges_do_not_click() {
+        let output = Arc::new(Kept::default());
+        let s = Speech::new(Arc::new(Loud), output.clone(), 600, default_voice());
+        say(&s, "Hello.").unwrap();
+        wait_until("the reply to play", || !s.speaking());
+        let run = output.runs.lock().unwrap()[0].clone();
+        let fade = silence(FADE, 24_000, 1.0);
+        let sound = &run[..6 * PER_CHAR];
+        // `Loud`'s 0.5, at the default volume.
+        let full = 0.5 * (LEVEL * crate::config::DEFAULT_VOLUME) as f32;
+        assert_eq!(sound[0], 0.0, "it starts from silence");
+        for i in 1..fade {
+            let (rising, falling) = (sound[i], sound[sound.len() - 1 - i]);
+            assert!(rising > sound[i - 1] && rising < full, "{i}: {rising}");
+            assert!(
+                falling > sound[sound.len() - i] && falling < full,
+                "{i}: {falling}"
+            );
+        }
+        assert_eq!(sound[sound.len() - 1], 0.0, "it ends in silence");
+        assert!(sound[fade..sound.len() - fade].iter().all(|&s| s == full));
+    }
+
+    #[test]
+    fn an_interrupt_drops_the_sentences_not_yet_played() {
+        let tts = Arc::new(RecordingTts::default());
+        let (s, output) = speech_with(tts.clone(), Duration::from_millis(300));
+        say(&s, "One. Two. Three. Four.").unwrap();
+        wait_until("the first sentence", || !output.played().is_empty());
+        s.mute(None);
+        wait_until("the queue to clear", || !s.speaking());
+        assert_eq!(output.played(), [sentence(4, 1.0)]);
+        assert!(
+            tts.texts().len() <= 2,
+            "synthesis stopped: {:?}",
+            tts.texts()
+        );
+    }
+
+    #[test]
+    fn an_interrupt_stops_a_streamed_reply_at_once() {
+        let (s, output) = stream(Arc::new(ToneTts));
+        say(&s, REPLY).unwrap();
+        wait_until("the reply to start", || !output.arrived().is_empty());
+        let interrupted = Instant::now();
+        output.interrupt();
+        wait_until("the queue to clear", || !s.speaking());
+        assert!(interrupted.elapsed() < Duration::from_millis(100));
+    }
+
+    #[test]
+    fn cutting_in_keeps_the_language() {
+        let tts = Arc::new(RecordingTts::default());
+        let (s, output) = speech_with(tts.clone(), Duration::ZERO);
+        s.cut_in("hola", Language::Spanish, Settings::default())
+            .unwrap();
+        wait_until("the queue to drain", || !s.speaking());
+        assert_eq!(output.generation(), 1, "it interrupted");
+        assert_eq!(tts.calls(), [("bf_emma", 1.0)]);
+        assert_eq!(tts.languages(), [Language::Spanish]);
+    }
+
+    /// Records every call it is given, for tests to inspect: what
+    /// `speak_for` queues, and what the play thread later reports.
+    #[derive(Default)]
+    struct FakeRecorder {
+        queued: Mutex<Vec<(ReplyKey, store::Reply)>>,
+        played: Mutex<Vec<(ReplyKey, u64)>>,
+    }
+
+    impl FakeRecorder {
+        fn queued(&self) -> Vec<(ReplyKey, store::Reply)> {
+            self.queued.lock().unwrap().clone()
+        }
+
+        fn played(&self) -> Vec<(ReplyKey, u64)> {
+            self.played.lock().unwrap().clone()
+        }
+    }
+
+    impl Recorder for FakeRecorder {
+        fn queue_reply(&self, key: ReplyKey, reply: store::Reply) {
+            self.queued.lock().unwrap().push((key, reply));
+        }
+
+        fn reply_played(&self, key: ReplyKey, played_ms: u64) {
+            self.played.lock().unwrap().push((key, played_ms));
+        }
+    }
+
+    fn speech_recording(
+        tts: Arc<dyn Tts>,
+        delay: Duration,
+    ) -> (Speech, Arc<FakeSpeaker>, Arc<FakeRecorder>) {
+        let output = Arc::new(FakeSpeaker {
+            delay,
+            ..FakeSpeaker::default()
+        });
+        let recorder = Arc::new(FakeRecorder::default());
+        let speech = Speech::recording(tts, output.clone(), 600, default_voice(), recorder.clone());
+        (speech, output, recorder)
+    }
+
+    #[test]
+    fn speak_for_queues_a_reply_with_its_agent_voice_language_and_characters() {
+        let (s, _output, recorder) = speech_recording(Arc::new(ToneTts), Duration::ZERO);
+        let settings = settings("bf_emma", 1.0);
+        s.speak_for("claude", "hi there", Language::English, settings)
+            .unwrap();
+        wait_until("the queue to drain", || !s.speaking());
+        let queued = recorder.queued();
+        assert_eq!(queued.len(), 1);
+        let (_, reply) = &queued[0];
+        assert_eq!(reply.agent, "claude");
+        assert_eq!(reply.voice, "bf_emma");
+        assert_eq!(reply.language, "en");
+        assert_eq!(reply.characters, "hi there".chars().count() as u32);
+    }
+
+    #[test]
+    fn a_reply_that_plays_reports_more_than_zero_played_ms() {
+        let (s, _output, recorder) = speech_recording(Arc::new(ToneTts), Duration::ZERO);
+        s.speak_for("claude", "hello there", ENGLISH, Settings::default())
+            .unwrap();
+        wait_until("the queue to drain", || !s.speaking());
+        let played = recorder.played();
+        assert_eq!(played.len(), 1);
+        assert_eq!(played[0].0, recorder.queued()[0].0, "the same reply");
+    }
+
+    #[test]
+    fn speak_and_cut_in_never_record_a_reply() {
+        let (s, _output, recorder) = speech_recording(Arc::new(ToneTts), Duration::ZERO);
+        say(&s, "a preview").unwrap();
+        s.cut_in("another", ENGLISH, Settings::default()).unwrap();
+        wait_until("the queue to drain", || !s.speaking());
+        assert!(recorder.queued().is_empty(), "never queued as a reply");
+        assert!(recorder.played().is_empty());
+    }
+
+    /// A preview is no reply, but it starts the same stopwatch: left
+    /// running, it would count all the time since as the next reply's.
+    #[test]
+    fn a_preview_adds_nothing_to_the_next_replys_played_ms() {
+        let (s, _output, recorder) = speech_recording(Arc::new(ToneTts), Duration::ZERO);
+        say(&s, "a preview").unwrap();
+        wait_until("the preview to play", || !s.speaking());
+        let wait = Duration::from_millis(300);
+        std::thread::sleep(wait);
+        s.speak_for("claude", "hello there", ENGLISH, Settings::default())
+            .unwrap();
+        wait_until("the reply to play", || !s.speaking());
+        let played = recorder.played();
+        assert_eq!(played.len(), 1);
+        assert!(played[0].1 < wait.as_millis() as u64, "{} ms", played[0].1);
+    }
+
+    #[test]
+    fn a_reply_dropped_before_any_sound_reports_zero_played_ms() {
+        let (s, output, recorder) = speech_recording(Arc::new(ToneTts), Duration::from_millis(300));
+        s.speak_for("claude", "first", ENGLISH, Settings::default())
+            .unwrap();
+        wait_until("the first utterance", || !output.played().is_empty());
+        s.speak_for("claude", "second", ENGLISH, Settings::default())
+            .unwrap();
+        output.interrupt();
+        wait_until("the queue to clear", || !s.speaking());
+        s.speak_for("claude", "third", ENGLISH, Settings::default())
+            .unwrap();
+        wait_until("the queue to drain", || !s.speaking());
+
+        let queued = recorder.queued();
+        let second_key = queued
+            .iter()
+            .find(|(_, r)| r.characters == "second".chars().count() as u32)
+            .unwrap()
+            .0;
+        let played = recorder.played();
+        let second_played = played.iter().find(|(k, _)| *k == second_key).unwrap();
+        assert_eq!(second_played.1, 0, "queued but never reached the speaker");
+    }
+
+    #[test]
+    fn a_reply_cut_off_partway_reports_less_than_the_whole() {
+        let (s, output, recorder) = speech_recording(Arc::new(ToneTts), Duration::from_millis(300));
+        s.speak_for(
+            "claude",
+            "One. Two. Three. Four.",
+            ENGLISH,
+            Settings::default(),
+        )
+        .unwrap();
+        wait_until("the first sentence", || !output.played().is_empty());
+        output.interrupt();
+        wait_until("the queue to clear", || !s.speaking());
+
+        let played = recorder.played();
+        assert_eq!(played.len(), 1);
+        assert!(played[0].1 > 0, "some of it played");
+    }
+}

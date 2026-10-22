@@ -1,0 +1,60 @@
+[package]
+name = "say"
+description = "A voice for your agents."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+axum = "0.8"
+common = { path = "../common" }
+cpal.workspace = true
+hex = "0.4"
+jpreprocess = "0.15"
+jpreprocess-core = "0.15"
+misaki-rs = { version = "0.6.0", default-features = false }
+ort = { version = "=2.0.0-rc.13" }
+regex = "1"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "http2", "stream", "json"] }
+rmcp = { version = "3.4", features = ["server", "macros", "transport-streamable-http-server"] }
+rusqlite = { version = "0.40.2", default-features = false, features = ["bundled"] }
+schemars = "1"
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+tokio = { version = "1.53", features = ["rt-multi-thread", "macros", "sync", "time", "signal"] }
+tokio-util = "0.7"
+toml.workspace = true
+toml_edit.workspace = true
+tracing.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+ort = { version = "=2.0.0-rc.13", features = ["coreml"] }
+libproc = "0.14"
+objc2.workspace = true
+objc2-app-kit.workspace = true
+
+# Local calendar fields for history's timestamps (`localtime_r`), on the
+# platforms that have them.
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+# Win32, for everything say asks Windows; already in the build there,
+# through tokio.
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
+[dev-dependencies]
+hound.workspace = true
+rmcp = { version = "3.4", features = ["client", "transport-streamable-http-client-reqwest", "reqwest"] }
+tempfile.workspace = true
+tracing-subscriber.workspace = true
+# The ear the round trips in `tests/<language>.rs` hear say's speech
+# with. say itself only speaks.
+whisper-rs = { version = "0.16", features = ["tracing_backend"] }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+whisper-rs = { version = "0.16", features = ["tracing_backend", "metal"] }

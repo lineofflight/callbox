@@ -33,7 +33,8 @@ pub struct Entries {
 /// The entries in `text`. A line splits at its first colon: the terms
 /// before it, and the ways the last of them is said after it. Pieces are
 /// trimmed; blank ones, `#` comments and lines, and a term repeated in any
-/// casing are skipped, and only the first `MAX_TERMS` terms count.
+/// casing are skipped, and only the first `MAX_TERMS` terms count. A term
+/// commented out takes the ways it is said with it.
 pub fn entries(text: &str) -> Entries {
     let mut seen = HashSet::new();
     let mut found = Entries::default();
@@ -42,9 +43,14 @@ pub fn entries(text: &str) -> Entries {
             continue;
         }
         let (terms, said) = line.split_once(':').unwrap_or((line, ""));
-        let terms: Vec<&str> = pieces(terms).collect();
+        // Comments count here, so that one takes what is said after it.
+        let terms: Vec<&str> = terms
+            .split(',')
+            .map(str::trim)
+            .filter(|term| !term.is_empty())
+            .collect();
         for (i, term) in terms.iter().enumerate() {
-            if !seen.insert(term.to_lowercase()) {
+            if term.starts_with('#') || !seen.insert(term.to_lowercase()) {
                 continue;
             }
             if found.entries.len() == MAX_TERMS {
@@ -116,6 +122,18 @@ mod tests {
         let e = entries("Herdr: herder\nherdr: hurder\n");
         assert_eq!(e.entries.len(), 1);
         assert_eq!(e.entries[0].said, vec!["herder"]);
+    }
+
+    #[test]
+    fn a_term_commented_out_takes_the_ways_it_is_said_with_it() {
+        let e = entries("Kokoro, #Adweek: ad week\n");
+        assert_eq!(
+            e.entries,
+            vec![Entry {
+                term: "Kokoro".into(),
+                said: vec![]
+            }]
+        );
     }
 
     #[test]

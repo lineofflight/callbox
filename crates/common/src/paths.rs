@@ -31,10 +31,7 @@ pub struct Paths {
 impl Paths {
     /// The paths on `os`, with `var` as its environment.
     pub fn resolve(os: Os, var: impl Fn(&str) -> Option<OsString>) -> Paths {
-        let home = var("HOME")
-            .or_else(|| var("USERPROFILE"))
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("."));
+        let home = home_in(&var);
         // The XDG specification ignores a relative path, as an empty one is.
         let xdg = |name: &str| var(name).map(PathBuf::from).filter(|dir| dir.is_absolute());
 
@@ -87,6 +84,20 @@ impl Paths {
     pub fn here() -> Paths {
         Paths::resolve(Os::HERE, |name| std::env::var_os(name))
     }
+}
+
+/// The home directory in `var`'s environment: `HOME`, else `USERPROFILE`,
+/// else the current directory.
+fn home_in(var: impl Fn(&str) -> Option<OsString>) -> PathBuf {
+    var("HOME")
+        .or_else(|| var("USERPROFILE"))
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+/// The home directory every path here is under, and `~` stands for.
+pub fn home() -> PathBuf {
+    home_in(|name| std::env::var_os(name))
 }
 
 pub fn config_dir() -> PathBuf {

@@ -1,0 +1,16 @@
+pub mod fallback;
+pub mod french;
+pub mod g2p;
+pub mod hindi;
+pub mod ipa;
+pub mod italian;
+pub mod japanese;
+pub mod kokoro;
+pub mod lexicon;
+pub mod multilingual;
+pub mod normalize;
+pub mod numbers;
+pub mod portuguese;
+pub mod sentences;
+pub mod spanish;
+pub mod tagger;
