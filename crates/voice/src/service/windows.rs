@@ -442,10 +442,19 @@ pub fn apply_stop(
 }
 
 /// `restart`, against `scheduler`: ends and runs the task again if Task
-/// Scheduler has it, and says so, or says what to do instead.
-fn restart_under(part: Part, scheduler: &impl Scheduler) -> anyhow::Result<String> {
+/// Scheduler has it from this profile's file, and says so, or says what
+/// to do instead. As `decide_stop` has it, a task is only this profile's
+/// when its file is under this `%LOCALAPPDATA%` (`task_present`): with
+/// none here, the task is another's, and Task Scheduler is not asked
+/// anything, so `voice config` run under a temporary profile never
+/// restarts the user's own listen.
+fn restart_under(
+    part: Part,
+    scheduler: &impl Scheduler,
+    task_present: bool,
+) -> anyhow::Result<String> {
     let part = part.name();
-    if !scheduler.is_installed() {
+    if !task_present || !scheduler.is_installed() {
         return Ok(format!(
             "{part} is not running under Task Scheduler; restart a `voice run {part}` yourself to apply the change"
         ));
@@ -654,11 +663,12 @@ pub async fn stop(part: Part) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Starts `part` again if Task Scheduler runs it, so a changed setting
-/// applies. Says what happened.
+/// Starts `part` again if Task Scheduler runs it from this profile's
+/// file, so a changed setting applies. Says what happened.
 #[cfg(windows)]
 pub fn restart(part: Part) -> anyhow::Result<String> {
-    restart_under(part, &scheduler(part)?)
+    let paths = Paths::under(&local(), part);
+    restart_under(part, &scheduler(part)?, paths.task.exists())
 }
 
 /// How often the supervisor looks at its daemon and at its console.
@@ -1273,17 +1283,37 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            restart_under(Part::Listen, &installed).unwrap(),
+            restart_under(Part::Listen, &installed, true).unwrap(),
             "listen restarted to apply the change"
         );
         assert_eq!(*installed.calls.borrow(), ["end", "run"]);
 
         let missing = FakeScheduler::default();
         assert_eq!(
-            restart_under(Part::Listen, &missing).unwrap(),
+            restart_under(Part::Listen, &missing, true).unwrap(),
             "listen is not running under Task Scheduler; restart a `voice run listen` yourself to apply the change"
         );
         assert!(missing.calls.borrow().is_empty());
+    }
+
+    /// What keeps `voice config`, run under a temporary profile, from
+    /// restarting the user's own listen after a save: a task installed
+    /// from a file that is not under this `%LOCALAPPDATA%` is not this
+    /// profile's.
+    #[test]
+    fn a_task_installed_from_another_profiles_file_is_not_restarted() {
+        let installed = FakeScheduler {
+            installed: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            restart_under(Part::Listen, &installed, false).unwrap(),
+            "listen is not running under Task Scheduler; restart a `voice run listen` yourself to apply the change"
+        );
+        assert!(
+            installed.calls.borrow().is_empty(),
+            "Task Scheduler is not touched"
+        );
     }
 
     #[test]

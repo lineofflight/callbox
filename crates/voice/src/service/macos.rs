@@ -302,11 +302,19 @@ pub fn apply_stop(
     Ok(())
 }
 
-/// `restart`, against `launchctl`: starts the job again if it is loaded,
-/// and says so, or says what to do instead.
-fn restart_under(part: Part, launchctl: &impl Launchctl) -> anyhow::Result<String> {
+/// `restart`, against `launchctl`: starts the job again if it is loaded
+/// from this home's plist, and says so, or says what to do instead. As
+/// `decide_stop` has it, a job is only this home's when its plist is
+/// under this home (`plist_present`): with none here, the job is another
+/// home's, and launchd is not asked anything, so `voice config` run
+/// under a temporary home never restarts the user's own listen.
+fn restart_under(
+    part: Part,
+    launchctl: &impl Launchctl,
+    plist_present: bool,
+) -> anyhow::Result<String> {
     let part = part.name();
-    if !launchctl.is_loaded() {
+    if !plist_present || !launchctl.is_loaded() {
         return Ok(format!(
             "{part} is not running under launchd; restart a `voice run {part}` yourself to apply the change"
         ));
@@ -451,10 +459,11 @@ pub async fn stop(part: Part) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Starts `part` again if launchd runs it, so a changed setting applies.
-/// Says what happened.
+/// Starts `part` again if launchd runs it from this home's plist, so a
+/// changed setting applies. Says what happened.
 pub fn restart(part: Part) -> anyhow::Result<String> {
-    restart_under(part, &System(part))
+    let paths = Paths::under(&common::paths::home(), part);
+    restart_under(part, &System(part), paths.plist.exists())
 }
 
 #[cfg(test)]
@@ -1013,16 +1022,33 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            restart_under(Part::Listen, &loaded).unwrap(),
+            restart_under(Part::Listen, &loaded, true).unwrap(),
             "listen restarted to apply the change"
         );
         assert_eq!(*loaded.calls.borrow(), ["restart"]);
 
         let unloaded = FakeLaunchctl::default();
         assert_eq!(
-            restart_under(Part::Listen, &unloaded).unwrap(),
+            restart_under(Part::Listen, &unloaded, true).unwrap(),
             "listen is not running under launchd; restart a `voice run listen` yourself to apply the change"
         );
         assert!(unloaded.calls.borrow().is_empty());
+    }
+
+    /// What keeps `voice config`, run under a temporary home or a shell
+    /// whose `HOME` is elsewhere, from restarting the user's own listen
+    /// after a save: a job loaded from a plist that is not under this
+    /// home is not this home's.
+    #[test]
+    fn a_job_loaded_from_another_homes_plist_is_not_restarted() {
+        let loaded = FakeLaunchctl {
+            loaded: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            restart_under(Part::Listen, &loaded, false).unwrap(),
+            "listen is not running under launchd; restart a `voice run listen` yourself to apply the change"
+        );
+        assert!(loaded.calls.borrow().is_empty(), "launchd is not touched");
     }
 }

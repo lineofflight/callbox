@@ -1,7 +1,9 @@
-//! `voice config`: the settings screen. It edits the user file, which the
-//! daemon reads again when it changes: the default settings on one tab, the
-//! current project's entry on another, then the agents, the daemon's
-//! status and the stats. It previews voices through the daemon's `/say`.
+//! `voice config`: the settings screen. It edits the user file, which say
+//! reads again when it changes: say's settings on one tab, the current
+//! project's entry on another, then the agents, then listen's settings,
+//! say's status and the stats. It previews voices through say's `/say`.
+//! listen reads the file as it starts, so `run` says whether one of its
+//! settings was saved, for the caller to start it again.
 
 pub mod app;
 pub mod logo;
@@ -27,7 +29,8 @@ use tokio::runtime::Handle;
 
 /// Runs the screen until the user quits. Blocks, so call it off the async
 /// threads; previews go out on `runtime` to the daemon at `base_url`.
-pub fn run(runtime: Handle, base_url: String) -> Result<()> {
+/// True when a listen setting was saved, so its daemon needs a restart.
+pub fn run(runtime: Handle, base_url: String) -> Result<bool> {
     if !std::io::stdout().is_terminal() {
         bail!("voice config needs a terminal");
     }
@@ -63,6 +66,9 @@ pub fn run(runtime: Handle, base_url: String) -> Result<()> {
     app.vocabulary = Vocabulary::open(Some(path.with_file_name(vocabulary::FILE)));
     app.cache_dir = models::cache_dir().ok();
     app.set_named_agents(named_agents(&config));
+    // listen's settings, from the same file's `[listen]`.
+    let (listen_config, _) = listen::config::Config::load(&path);
+    app.listen = listen::tui::app::App::new(&listen_config);
     let logo = logo::State::new();
     let mut terminal = ratatui::init();
     let result = event_loop(
@@ -86,10 +92,11 @@ fn event_loop(
     runtime: &Handle,
     base_url: &str,
     logo: &logo::State,
-) -> Result<()> {
+) -> Result<bool> {
     let (sent, previews) = mpsc::channel();
     let (health_sent, healths) = mpsc::channel();
     let (stats_sent, stats_polls) = mpsc::channel();
+    let (listen_sent, listen_polls) = mpsc::channel();
     // The daemon binds its port before loading models, so a preview
     // during startup must not hang waiting for it to answer.
     let client = say::mcp::client(Some(Duration::from_secs(2)));
@@ -104,15 +111,20 @@ fn event_loop(
     // (from `r`) also fetches at once rather than waiting out the rest
     // of `STATS_POLL`.
     let mut last_stats_poll: Option<(Instant, stats::Range)> = None;
+    // `None` while the Listen tab is not showing, so entering it gathers
+    // listen's status right away; then every `poll_interval`.
+    let mut last_listen_poll: Option<Instant> = None;
+    // Whether a listen setting reached the file: its daemon reads the
+    // file only as it starts, so the caller starts it again.
+    let mut listen_saved = false;
     loop {
         terminal.draw(|frame| view::draw(frame, app, file, logo))?;
         // A short wait for a key, so a preview's outcome shows without one.
         let effects = if event::poll(Duration::from_millis(50))?
             && let Event::Key(key) = event::read()?
             && key.kind == KeyEventKind::Press
-            && let Some(key) = mapped(key.code, key.modifiers)
         {
-            app.update(key)
+            keyed(app, key.code, key.modifiers)
         } else {
             vec![]
         };
@@ -124,6 +136,9 @@ fn event_loop(
         }
         while let Ok(data) = stats_polls.try_recv() {
             app.polled_stats(data);
+        }
+        while let Ok(status) = listen_polls.try_recv() {
+            app.polled_listen(status);
         }
         let poll_every = poll_interval(app.tab);
         let now = Instant::now();
@@ -146,9 +161,20 @@ fn event_loop(
                 let _ = stats_sent.send(fetch_stats(range));
             });
         }
+        // listen's status asks its daemon over its socket: off this
+        // thread, as the health polls are.
+        if app.tab != Tab::Listen {
+            last_listen_poll = None;
+        } else if last_listen_poll.is_none_or(|at| now.duration_since(at) >= poll_every) {
+            last_listen_poll = Some(now);
+            let listen_sent = listen_sent.clone();
+            runtime.spawn_blocking(move || {
+                let _ = listen_sent.send(listen::tui::status::gather());
+            });
+        }
         for effect in effects {
             match effect {
-                Effect::Quit => return Ok(()),
+                Effect::Quit => return Ok(listen_saved),
                 Effect::Preview {
                     voice,
                     speed,
@@ -174,6 +200,11 @@ fn event_loop(
                         Scope::Project(dir) => settings::unset_project(path, dir, key),
                         Scope::Agent(name) => settings::unset_agent(path, name, key),
                     };
+                    written(app, path, saved);
+                }
+                Effect::Listen(setting) => {
+                    let saved = listen::tui::save(path, &setting);
+                    listen_saved |= saved.is_ok();
                     written(app, path, saved);
                 }
             }
@@ -235,6 +266,22 @@ async fn fetch_health(client: &reqwest::Client, url: &str) -> status::Health {
         return status::Health::Unreachable;
     };
     status::health(&body)
+}
+
+/// What a terminal key does: Tab, Shift-Tab and Ctrl-C what they do on
+/// every tab; the rest go to listen's settings as listen reads them,
+/// letters and the space included, while those have focus, else to the
+/// screen's own.
+fn keyed(app: &mut App, code: KeyCode, modifiers: KeyModifiers) -> Vec<Effect> {
+    match mapped(code, modifiers) {
+        Some(key @ (Key::Tab | Key::Quit)) => app.update(key),
+        _ if app.listen_focused() => match listen::tui::mapped(code, modifiers) {
+            Some(key) => app.update_listen(key),
+            None => vec![],
+        },
+        Some(key) => app.update(key),
+        None => vec![],
+    }
 }
 
 /// The screen's key for a terminal key, if it has one.
@@ -690,9 +737,65 @@ mod tests {
 
     #[test]
     fn health_polls_faster_on_the_status_tab() {
-        assert_eq!(poll_interval(Tab::Default), Duration::from_secs(2));
+        assert_eq!(poll_interval(Tab::Say), Duration::from_secs(2));
         assert_eq!(poll_interval(Tab::Project), Duration::from_secs(2));
+        assert_eq!(poll_interval(Tab::Listen), Duration::from_secs(2));
         assert_eq!(poll_interval(Tab::Status), Duration::from_secs(1));
+    }
+
+    /// The screen on the Listen tab, listen's rows focused.
+    fn on_listen() -> App {
+        let mut app = App::new(Settings::default(), None, None);
+        while app.tab != Tab::Listen {
+            app.update(Key::Tab);
+        }
+        app
+    }
+
+    #[test]
+    fn on_listen_s_tab_letters_and_the_space_type_rather_than_play_or_change() {
+        let mut app = on_listen();
+        for _ in 0..4 {
+            keyed(&mut app, KeyCode::Down, KeyModifiers::NONE);
+        }
+        keyed(&mut app, KeyCode::Enter, KeyModifiers::NONE);
+        for c in "say hi".chars() {
+            assert!(
+                keyed(&mut app, KeyCode::Char(c), KeyModifiers::NONE).is_empty(),
+                "{c:?}"
+            );
+        }
+        assert_eq!(
+            app.listen.mode,
+            listen::tui::app::Mode::Edit("say hi".into())
+        );
+        assert_eq!(
+            keyed(&mut app, KeyCode::Enter, KeyModifiers::NONE),
+            vec![Effect::Listen(listen::tui::app::Setting::OnStart(
+                "say hi".into()
+            ))]
+        );
+    }
+
+    #[test]
+    fn tab_and_ctrl_c_do_on_listen_s_tab_what_they_do_everywhere() {
+        let mut app = on_listen();
+        assert!(keyed(&mut app, KeyCode::Tab, KeyModifiers::NONE).is_empty());
+        assert_eq!(app.tab, Tab::Status);
+        let mut app = on_listen();
+        assert!(keyed(&mut app, KeyCode::BackTab, KeyModifiers::SHIFT).is_empty());
+        assert_eq!(app.tab, Tab::Status, "Shift-Tab switches too");
+        let mut app = on_listen();
+        assert_eq!(
+            keyed(&mut app, KeyCode::Char('c'), KeyModifiers::CONTROL),
+            vec![Effect::Quit]
+        );
+        // Off listen's rows, `p` previews again.
+        let mut app = App::new(Settings::default(), None, None);
+        assert!(matches!(
+            keyed(&mut app, KeyCode::Char('p'), KeyModifiers::NONE).as_slice(),
+            [Effect::Preview { .. }]
+        ));
     }
 
     #[tokio::test]

@@ -815,7 +815,11 @@ fn dispatch(command: Command) -> anyhow::Result<()> {
         Command::Models { part, fetch } => runtime.block_on(models(&Config::load(), part, fetch)),
         Command::Config => {
             let config = Config::load();
-            voice::tui::run(runtime.handle().clone(), config.base_url())
+            // A listen setting saved applies once its daemon starts again.
+            if voice::tui::run(runtime.handle().clone(), config.base_url())? {
+                println!("{}", service::restart(Part::Listen)?);
+            }
+            Ok(())
         }
         Command::Devices => {
             print!("{}", say::audio::playback::list_devices()?);

@@ -4,6 +4,7 @@
 
 use super::stats;
 use super::status;
+use listen::tui::app as listen_app;
 use say::config::{Overrides, Settings};
 use say::settings::{self, Kind, Os, SETTINGS, Setting, Value};
 use say::vocabulary::Vocabulary;
@@ -63,25 +64,38 @@ pub enum Focus {
 /// Whose settings the screen shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
-    /// The user settings, which every agent starts from.
-    Default,
+    /// say's user settings, which every agent starts from.
+    Say,
     /// The current project's entry over them.
     Project,
     /// Each agent's own entry, over its project's and the user's.
     Agents,
+    /// listen's settings, and what its daemon says.
+    Listen,
     /// The daemon, connected agents, config and models.
     Status,
     /// Agents' replies, read from the database.
     Stats,
 }
 
+/// Every tab in screen order; Project shows only inside a project.
+pub const TABS: [Tab; 6] = [
+    Tab::Say,
+    Tab::Project,
+    Tab::Agents,
+    Tab::Listen,
+    Tab::Status,
+    Tab::Stats,
+];
+
 impl Tab {
     /// Its name on the tab row.
     pub fn label(self) -> &'static str {
         match self {
-            Tab::Default => "Default",
+            Tab::Say => "Say",
             Tab::Project => "Project",
             Tab::Agents => "Agents",
+            Tab::Listen => "Listen",
             Tab::Status => "Status",
             Tab::Stats => "Stats",
         }
@@ -114,6 +128,8 @@ pub enum Effect {
         speed: f64,
         volume: f64,
     },
+    /// Save `setting` into the file's `[listen]` table.
+    Listen(listen_app::Setting),
     Quit,
 }
 
@@ -220,10 +236,15 @@ pub struct App {
     /// once a poll rather than on every frame.
     pub stats_overview: stats::Overview,
     pub stats_agents: stats::AgentsView,
+    /// listen's settings, hosted on the Listen tab: its own cursor and
+    /// mode, fed listen's keys while that tab's list has focus.
+    pub listen: listen_app::App,
+    /// What listen's daemon and files say, as last gathered.
+    pub listen_status: listen::tui::status::Status,
 }
 
 impl App {
-    /// The screen for `saved`, opening on the Default tab with the list
+    /// The screen for `saved`, opening on the Say tab with the list
     /// focused. `status` is shown until something replaces it.
     pub fn new(saved: Settings, project: Option<Project>, status: Option<String>) -> Self {
         let voices: Vec<_> = voices::in_order().collect();
@@ -236,7 +257,7 @@ impl App {
             named_agents: Vec::new(),
             agents: Vec::new(),
             agent: None,
-            tab: Tab::Default,
+            tab: Tab::Say,
             focus: Focus::List,
             row: 0,
             agent_row: 0,
@@ -254,6 +275,15 @@ impl App {
             stats_data: stats::Data::default(),
             stats_overview: stats::Overview::default(),
             stats_agents: stats::AgentsView::default(),
+            listen: listen_app::App::new(&listen::config::Config::default()),
+            // Nothing yet: the first poll of the Listen tab fills it in.
+            listen_status: listen::tui::status::Status {
+                daemon: None,
+                config_file: String::new(),
+                vocabulary_file: String::new(),
+                terms: 0,
+                models: Vec::new(),
+            },
         }
     }
 
@@ -274,6 +304,11 @@ impl App {
         self.stats_overview = stats::overview(&data);
         self.stats_agents = stats::agents_view(&data);
         self.stats_data = data;
+    }
+
+    /// After a poll of listen's daemon and files.
+    pub fn polled_listen(&mut self, status: listen::tui::status::Status) {
+        self.listen_status = status;
     }
 
     /// The file's own agent entries, replacing what was last read; set
@@ -430,8 +465,34 @@ impl App {
             Focus::Agents => self.update_agent_list(key),
             _ if self.tab == Tab::Status => self.update_status(key),
             _ if self.tab == Tab::Stats => self.update_stats(key),
+            _ if self.tab == Tab::Listen => match listen_key(key) {
+                Some(key) => self.update_listen(key),
+                None => vec![],
+            },
             _ => self.update_settings(key),
         }
+    }
+
+    /// Whether keys go to listen's settings right now: the Listen tab,
+    /// with its list rather than the tab bar focused. The loop then maps
+    /// them as listen does, so every letter and the space type too.
+    pub fn listen_focused(&self) -> bool {
+        self.tab == Tab::Listen && self.focus == Focus::List
+    }
+
+    /// `key` on listen's settings, its effects translated: a save is
+    /// this screen's, ↑ off its first row reaches the tab bar, and its
+    /// Esc and `q` quit as Esc does everywhere here.
+    pub fn update_listen(&mut self, key: listen_app::Key) -> Vec<Effect> {
+        let mut effects = Vec::new();
+        for effect in self.listen.update(key) {
+            match effect {
+                listen_app::Effect::Save(setting) => effects.push(Effect::Listen(setting)),
+                listen_app::Effect::Leave => self.focus = Focus::Tabs,
+                listen_app::Effect::Quit => effects.push(Effect::Quit),
+            }
+        }
+        effects
     }
 
     /// `key` on the tab bar: ←→ move the current tab, clamped at either
@@ -458,6 +519,7 @@ impl App {
                 self.row = 0;
                 self.agent_row = 0;
                 self.stats_scroll = 0;
+                self.listen.cursor = 0;
                 vec![]
             }
             _ => vec![],
@@ -554,7 +616,7 @@ impl App {
         }
     }
 
-    /// `key` on the Default or Project tab's settings, or a drilled-into
+    /// `key` on the Say or Project tab's settings, or a drilled-into
     /// agent's: the list or the picker for the setting under its cursor.
     /// ↑ from the list's first row moves focus to the tab bar; Esc on
     /// the list goes back to the Agents tab's own list while drilled
@@ -670,27 +732,23 @@ impl App {
         }
     }
 
-    /// The tabs in screen order: Default, then Project if there is one,
-    /// then Agents, then Status, then Stats.
+    /// The tabs in screen order, `TABS` less Project outside a project.
     pub fn tab_sequence(&self) -> Vec<Tab> {
-        let mut tabs = vec![Tab::Default];
-        if self.project.is_some() {
-            tabs.push(Tab::Project);
-        }
-        tabs.push(Tab::Agents);
-        tabs.push(Tab::Status);
-        tabs.push(Tab::Stats);
-        tabs
+        TABS.into_iter()
+            .filter(|&tab| tab != Tab::Project || self.project.is_some())
+            .collect()
     }
 
     /// To the next tab, wrapping from the last back to the first, and
-    /// down to the list, closing a picker or a drilled-into agent
-    /// unsaved. A row the next tab lacks moves to its last.
+    /// down to the list, closing a picker, a drilled-into agent or
+    /// listen's key picker or edit unsaved. A row the next tab lacks
+    /// moves to its last.
     fn switch(&mut self) {
         let tabs = self.tab_sequence();
         let i = tabs.iter().position(|&t| t == self.tab).unwrap_or(0);
         self.tab = tabs[(i + 1) % tabs.len()];
         self.close_agent();
+        self.listen.mode = listen_app::Mode::List;
         self.focus = if self.tab == Tab::Agents {
             Focus::Agents
         } else {
@@ -779,6 +837,25 @@ impl App {
             _ => {}
         }
     }
+}
+
+/// listen's key for one of this screen's, on the Listen tab: the arrows,
+/// Enter, Esc and ⌫ are the same there, and `p` and `r` are letters, so
+/// typed into On start rather than playing or cycling anything. Tab and
+/// Ctrl-C never reach here; `update` takes them first.
+fn listen_key(key: Key) -> Option<listen_app::Key> {
+    Some(match key {
+        Key::Up => listen_app::Key::Up,
+        Key::Down => listen_app::Key::Down,
+        Key::Left => listen_app::Key::Left,
+        Key::Right => listen_app::Key::Right,
+        Key::Enter => listen_app::Key::Enter,
+        Key::Esc => listen_app::Key::Esc,
+        Key::Backspace => listen_app::Key::Backspace,
+        Key::Play => listen_app::Key::Char('p'),
+        Key::Range => listen_app::Key::Char('r'),
+        Key::Tab | Key::Quit => return None,
+    })
 }
 
 /// Where `voice` is in `voices`; the first row if it is not there.
@@ -882,11 +959,13 @@ mod tests {
         app.update(Key::Tab);
         assert_eq!(app.tab, Tab::Agents, "the next tab in the cycle");
         app.update(Key::Tab);
+        assert_eq!(app.tab, Tab::Listen);
+        app.update(Key::Tab);
         assert_eq!(app.tab, Tab::Status);
         app.update(Key::Tab);
         assert_eq!(app.tab, Tab::Stats);
         app.update(Key::Tab);
-        assert_eq!(app.tab, Tab::Default);
+        assert_eq!(app.tab, Tab::Say);
         assert_eq!(app.setting().key, "speed");
         app.update(Key::Down);
         assert_eq!(app.setting().key, "volume");
@@ -1195,7 +1274,7 @@ mod tests {
     #[test]
     fn the_screen_opens_on_the_default_tab_and_tab_cycles_through_status() {
         let mut app = project_app(Settings::default(), Overrides::default());
-        assert_eq!((app.tab, app.focus), (Tab::Default, Focus::List));
+        assert_eq!((app.tab, app.focus), (Tab::Say, Focus::List));
         assert!(app.update(Key::Tab).is_empty());
         assert_eq!(
             (app.tab, app.focus),
@@ -1210,11 +1289,13 @@ mod tests {
             "its own list, not the settings one"
         );
         app.update(Key::Tab);
+        assert_eq!((app.tab, app.focus), (Tab::Listen, Focus::List));
+        app.update(Key::Tab);
         assert_eq!(app.tab, Tab::Status);
         app.update(Key::Tab);
         assert_eq!(app.tab, Tab::Stats);
         app.update(Key::Tab);
-        assert_eq!(app.tab, Tab::Default, "wraps back around");
+        assert_eq!(app.tab, Tab::Say, "wraps back around");
     }
 
     #[test]
@@ -1223,11 +1304,13 @@ mod tests {
         assert!(app.update(Key::Tab).is_empty());
         assert_eq!((app.tab, app.focus), (Tab::Agents, Focus::Agents));
         app.update(Key::Tab);
+        assert_eq!((app.tab, app.focus), (Tab::Listen, Focus::List));
+        app.update(Key::Tab);
         assert_eq!((app.tab, app.focus), (Tab::Status, Focus::List));
         app.update(Key::Tab);
         assert_eq!(app.tab, Tab::Stats);
         app.update(Key::Tab);
-        assert_eq!(app.tab, Tab::Default);
+        assert_eq!(app.tab, Tab::Say);
     }
 
     #[test]
@@ -1286,11 +1369,13 @@ mod tests {
         app.update(Key::Up);
         assert_eq!(app.focus, Focus::Tabs);
         assert!(app.update(Key::Left).is_empty(), "already on the first tab");
-        assert_eq!(app.tab, Tab::Default);
+        assert_eq!(app.tab, Tab::Say);
         app.update(Key::Right);
         assert_eq!(app.tab, Tab::Project);
         app.update(Key::Right);
         assert_eq!(app.tab, Tab::Agents);
+        app.update(Key::Right);
+        assert_eq!(app.tab, Tab::Listen);
         app.update(Key::Right);
         assert_eq!(app.tab, Tab::Status);
         app.update(Key::Right);
@@ -1300,13 +1385,15 @@ mod tests {
         app.update(Key::Left);
         assert_eq!(app.tab, Tab::Status);
         app.update(Key::Left);
+        assert_eq!(app.tab, Tab::Listen);
+        app.update(Key::Left);
         assert_eq!(app.tab, Tab::Agents);
         app.update(Key::Left);
         assert_eq!(app.tab, Tab::Project);
         app.update(Key::Left);
-        assert_eq!(app.tab, Tab::Default);
+        assert_eq!(app.tab, Tab::Say);
         app.update(Key::Left);
-        assert_eq!(app.tab, Tab::Default, "no wrap at the start either");
+        assert_eq!(app.tab, Tab::Say, "no wrap at the start either");
     }
 
     #[test]
@@ -1315,6 +1402,7 @@ mod tests {
             let mut app = app();
             app.update(Key::Up); // to the tab bar
             app.update(Key::Right); // to Agents
+            app.update(Key::Right); // to Listen
             app.update(Key::Right); // to Status
             assert_eq!((app.tab, app.focus), (Tab::Status, Focus::Tabs));
             assert!(app.update(key).is_empty(), "{key:?}");
@@ -1340,6 +1428,90 @@ mod tests {
         app.update(Key::Up);
         assert_eq!(app.focus, Focus::Tabs);
         assert_eq!(app.update(Key::Esc), vec![Effect::Quit]);
+    }
+
+    #[test]
+    fn listen_s_tab_comes_after_the_agents() {
+        assert_eq!(
+            TABS.map(Tab::label),
+            ["Say", "Project", "Agents", "Listen", "Status", "Stats"]
+        );
+    }
+
+    /// `app` on the Listen tab, its list focused.
+    fn to_listen(mut app: App) -> App {
+        while app.tab != Tab::Listen {
+            app.update(Key::Tab);
+        }
+        assert_eq!(app.focus, Focus::List);
+        app
+    }
+
+    #[test]
+    fn on_listen_s_tab_the_keys_change_listen_s_settings() {
+        let mut app = to_listen(app());
+        for _ in 0..3 {
+            assert!(app.update(Key::Down).is_empty());
+        }
+        assert_eq!(app.listen.row(), listen_app::Row::Volume);
+        assert_eq!(
+            app.update(Key::Right),
+            vec![Effect::Listen(listen_app::Setting::Volume(50))]
+        );
+        assert_eq!(app.listen.volume, 50);
+    }
+
+    #[test]
+    fn up_from_listen_s_first_row_reaches_the_tab_row() {
+        let mut app = to_listen(app());
+        assert!(app.update(Key::Up).is_empty());
+        assert_eq!((app.tab, app.focus), (Tab::Listen, Focus::Tabs));
+        assert!(app.update(Key::Down).is_empty());
+        assert_eq!(app.focus, Focus::List, "back down to listen's rows");
+    }
+
+    #[test]
+    fn typing_on_start_types_p_rather_than_previewing() {
+        let mut app = to_listen(app());
+        for _ in 0..4 {
+            app.update(Key::Down);
+        }
+        assert_eq!(app.listen.row(), listen_app::Row::OnStart);
+        app.update(Key::Enter);
+        assert_eq!(app.listen.mode, listen_app::Mode::Edit(String::new()));
+        for key in [Key::Play, Key::Range] {
+            assert!(app.update(key).is_empty(), "{key:?} previews nothing");
+        }
+        assert_eq!(app.listen.mode, listen_app::Mode::Edit("pr".into()));
+        assert_eq!(
+            app.update_listen(listen_app::Key::Char(' ')),
+            vec![],
+            "a space is typed too"
+        );
+        assert_eq!(app.listen.mode, listen_app::Mode::Edit("pr ".into()));
+    }
+
+    #[test]
+    fn listen_s_esc_and_q_quit_from_its_list() {
+        let mut escaped = to_listen(app());
+        assert_eq!(escaped.update(Key::Esc), vec![Effect::Quit]);
+        let mut quit = to_listen(app());
+        assert_eq!(
+            quit.update_listen(listen_app::Key::Char('q')),
+            vec![Effect::Quit]
+        );
+    }
+
+    #[test]
+    fn tab_from_listen_s_picker_closes_it_unsaved() {
+        let mut app = to_listen(app());
+        app.update(Key::Enter);
+        assert_eq!(app.listen.mode, listen_app::Mode::Picker(0));
+        app.update(Key::Down);
+        assert!(app.update(Key::Tab).is_empty());
+        assert_eq!((app.tab, app.focus), (Tab::Status, Focus::List));
+        assert_eq!(app.listen.mode, listen_app::Mode::List);
+        assert_eq!(app.listen.key, listen::config::Key::RightCommand);
     }
 
     #[test]

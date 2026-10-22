@@ -233,7 +233,7 @@ fn the_list_renders_the_file_s_voice_and_speed() {
     let screen = Screen::open(home.path(), cwd.path());
 
     let text = screen.wait_for_text("George");
-    assert!(text.contains("Config  Default"), "the title: {text:?}");
+    assert!(text.contains("Config  Say"), "the title: {text:?}");
     assert!(text.contains("Voice"), "{text:?}");
     assert!(text.contains("Speed"), "{text:?}");
     assert!(text.contains("1.1"), "the file's speed: {text:?}");
@@ -317,7 +317,7 @@ fn esc_in_the_list_exits_cleanly_and_restores_the_terminal() {
     let home = tempfile::tempdir().unwrap();
     let cwd = tempfile::tempdir().unwrap();
     let mut screen = Screen::open(home.path(), cwd.path());
-    screen.wait_for_text("Default");
+    screen.wait_for_text("Say");
 
     screen.send(ESC);
     let status = screen.wait_for_exit();
@@ -338,7 +338,7 @@ fn a_repository_s_working_directory_gets_a_project_tab() {
     let screen = Screen::open(home.path(), cwd.path());
 
     let text = screen.wait_for_text("Project");
-    assert!(text.contains("Default"), "{text:?}");
+    assert!(text.contains("Say"), "{text:?}");
     assert!(text.contains("Volume"), "the default tab has it: {text:?}");
 
     // Volume is user-wide, so the project's tab has no row for it.
@@ -356,18 +356,22 @@ fn the_status_tab_reads_not_running_and_is_reached_with_arrows() {
     let home = tempfile::tempdir().unwrap();
     let cwd = tempfile::tempdir().unwrap();
     let screen = Screen::open(home.path(), cwd.path());
-    screen.wait_for_text("Default");
+    screen.wait_for_text("Say");
 
     screen.send(UP); // from the list's first row to the tab bar
     let text = screen.wait_for("the tab bar's own hints", |s| s.contains("return"));
     assert!(text.contains("switch"), "{text:?}");
     assert!(text.contains("close"), "{text:?}");
 
-    screen.send(RIGHT); // Default -> Agents
-    screen.send(RIGHT); // Agents -> Status
+    screen.send(RIGHT); // Say -> Agents
+    screen.send(RIGHT); // Agents -> Listen
+    screen.send(RIGHT); // Listen -> Status
     screen.send(DOWN); // down to the Status tab's own rows
-    let text = screen.wait_for_text("Daemon");
+    // The Listen tab on the way has a Daemon row too; the hint to start
+    // say is the Status tab's alone.
+    let text = screen.wait_for_text("voice start say");
     for expected in [
+        "Daemon",
         "Not running",
         "voice start say",
         "Agents",
@@ -379,15 +383,16 @@ fn the_status_tab_reads_not_running_and_is_reached_with_arrows() {
         assert!(text.contains(expected), "{expected:?} in {text:?}");
     }
 
-    // ← clamps at Default rather than wrapping past it.
+    // ← clamps at Say rather than wrapping past it.
     screen.send(UP); // from the Status tab back to the tab bar
     screen.send(LEFT);
     screen.send(LEFT);
+    screen.send(LEFT);
     screen.send(DOWN);
-    // "Speed" is a Default row, never a Status one, so waiting for it
+    // "Speed" is a Say row, never a Status one, so waiting for it
     // means the switch and the return to the list both landed.
     let text = screen.wait_for_text("Speed");
-    assert!(!text.contains("Daemon"), "back on Default: {text:?}");
+    assert!(!text.contains("Daemon"), "back on Say: {text:?}");
 }
 
 /// A daemon still starting, on a free port, served for as long as the
@@ -434,10 +439,11 @@ fn the_status_tab_finds_the_daemon_past_a_proxy_in_the_environment() {
     let home = tempfile::tempdir().unwrap();
     let cwd = tempfile::tempdir().unwrap();
     let screen = Screen::open_at(port, &env, home.path(), cwd.path());
-    screen.wait_for_text("Default");
+    screen.wait_for_text("Say");
 
-    screen.send(TAB); // Default -> Agents
-    screen.send(TAB); // Agents -> Status
+    screen.send(TAB); // Say -> Agents
+    screen.send(TAB); // Agents -> Listen
+    screen.send(TAB); // Listen -> Status
     let text = screen.wait_for_text("Starting");
     assert!(!text.contains("Not running"), "{text:?}");
 }
@@ -486,10 +492,11 @@ fn the_stats_tab_shows_the_empty_state_with_no_database() {
     let home = tempfile::tempdir().unwrap();
     let cwd = tempfile::tempdir().unwrap();
     let screen = Screen::open(home.path(), cwd.path());
-    screen.wait_for_text("Default");
+    screen.wait_for_text("Say");
 
-    screen.send(TAB); // Default -> Agents
-    screen.send(TAB); // Agents -> Status
+    screen.send(TAB); // Say -> Agents
+    screen.send(TAB); // Agents -> Listen
+    screen.send(TAB); // Listen -> Status
     screen.send(TAB); // Status -> Stats
     let text = screen.wait_for_text("Nothing yet");
     assert!(text.contains("Overview"), "{text:?}");
@@ -544,10 +551,11 @@ fn the_stats_tab_shows_the_replies_in_the_database() {
     );
     let cwd = tempfile::tempdir().unwrap();
     let screen = Screen::open(home.path(), cwd.path());
-    screen.wait_for_text("Default");
+    screen.wait_for_text("Say");
 
-    screen.send(TAB); // Default -> Agents
-    screen.send(TAB); // Agents -> Status
+    screen.send(TAB); // Say -> Agents
+    screen.send(TAB); // Agents -> Listen
+    screen.send(TAB); // Listen -> Status
     screen.send(TAB); // Status -> Stats
     let text = screen.wait_for_text("Chattiest agent  codex (100%)");
     for figure in [
@@ -563,4 +571,41 @@ fn the_stats_tab_shows_the_replies_in_the_database() {
     screen.send(RIGHT); // Overview -> Agents
     let text = screen.wait_for_text("Replies 1 · Listening 3s");
     assert!(text.contains("codex (100%)"), "{text:?}");
+}
+
+/// The Listen tab, after Agents: listen's settings in the same screen,
+/// saved under `[listen]` in the same file. Under a home with no agent
+/// of listen's, quitting says to restart it by hand, and touches nothing.
+#[test]
+fn the_listen_tab_changes_listen_s_settings() {
+    let home = home_with("bf_emma", "1.0");
+    let cwd = tempfile::tempdir().unwrap();
+    let mut screen = Screen::open(home.path(), cwd.path());
+    screen.wait_for_text("Say");
+
+    screen.send(TAB); // Say -> Agents
+    screen.send(TAB); // Agents -> Listen
+    let text = screen.wait_for_text("Right Command");
+    assert!(text.contains("Key"), "{text:?}");
+    assert!(text.contains("Sounds    on"), "{text:?}");
+
+    screen.send(DOWN); // to Latency
+    screen.send(DOWN); // to Sounds
+    screen.send(RIGHT); // on -> off, saved at once
+    screen.wait_for_text("Sounds    off");
+
+    screen.send(ESC);
+    screen.wait_for_text("voice run listen");
+    let status = screen.wait_for_exit();
+    assert!(status.success(), "{status:?}");
+    assert!(
+        !screen.alternate_screen_after_exit(),
+        "the alternate screen was left entered"
+    );
+    let text = config_toml(&home);
+    assert!(
+        text.starts_with("voice = \"bf_emma\"\nspeed = 1.0\n"),
+        "{text}"
+    );
+    assert!(text.ends_with("[listen]\nsounds = false\n"), "{text}");
 }

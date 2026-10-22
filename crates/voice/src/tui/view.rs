@@ -8,6 +8,7 @@ use super::app::{App, Focus, Tab};
 use super::logo;
 use super::stats;
 use super::status;
+use listen::tui::app as listen_app;
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
 use ratatui::style::{Color, Modifier, Style, Stylize};
@@ -71,6 +72,9 @@ pub fn draw(frame: &mut Frame, app: &App, file: &str, logo: &logo::State) {
             Band::Body => match app.tab {
                 Tab::Status => status_view(frame, app, inner, file),
                 Tab::Stats => stats_view(frame, app, inner),
+                Tab::Listen => {
+                    listen::tui::view::draw_in(frame, inner, &app.listen, &app.listen_status)
+                }
                 Tab::Agents if app.agent.is_none() => agent_list(frame, app, inner),
                 _ => match app.focus {
                     Focus::Picker => picker(frame, app, inner),
@@ -101,7 +105,7 @@ fn bands(app: &App, height: u16, file: &str) -> Vec<(Band, u16)> {
     // Room for the project or agent note on a settings tab, so switching
     // keeps the rows still; the Status and Stats tabs and the Agents
     // tab's own list have no per-setting help.
-    let settings_tab = matches!(app.tab, Tab::Default | Tab::Project)
+    let settings_tab = matches!(app.tab, Tab::Say | Tab::Project)
         || (app.tab == Tab::Agents && app.agent.is_some());
     let help = if !settings_tab {
         0
@@ -110,9 +114,10 @@ fn bands(app: &App, height: u16, file: &str) -> Vec<(Band, u16)> {
     } else {
         1
     };
-    // The Status and Stats tabs' bodies are a fixed dump, not a picker,
-    // so they take all they want rather than giving way at five choices.
-    let body_cap = if matches!(app.tab, Tab::Status | Tab::Stats) {
+    // The Status, Stats and Listen tabs' bodies are a fixed dump, not a
+    // picker, so they take all they want rather than giving way at five
+    // choices.
+    let body_cap = if matches!(app.tab, Tab::Status | Tab::Stats | Tab::Listen) {
         wanted
     } else {
         2 + 5
@@ -157,7 +162,8 @@ fn wanted(app: &App, file: &str) -> u16 {
     match app.tab {
         Tab::Status => return status_lines(app, file).len() as u16,
         Tab::Stats => return stats_wanted(app),
-        Tab::Default | Tab::Project | Tab::Agents => {}
+        Tab::Listen => return listen_wanted(app),
+        Tab::Say | Tab::Project | Tab::Agents => {}
     }
     if app.tab == Tab::Agents && app.agent.is_none() {
         return app.agents.len().max(1) as u16;
@@ -169,6 +175,21 @@ fn wanted(app: &App, file: &str) -> u16 {
         (Focus::SubTabs, _) => unreachable!("Focus::SubTabs only occurs on the Stats tab"),
     };
     rows as u16
+}
+
+/// The rows the Listen tab's body fills: listen's settings, a blank,
+/// then its status lines, as `listen::tui::view::draw_in` lays them out;
+/// while the key picker is open, room for it under the Key row too.
+fn listen_wanted(app: &App) -> u16 {
+    let status = &app.listen_status;
+    let daemon = 1 + status.daemon.as_ref().map_or(0, Vec::len);
+    let status_lines = 1 + daemon + 2 + status.models.len();
+    let rows = listen_app::ROWS.len() + 1 + status_lines;
+    let picker = match app.listen.mode {
+        listen_app::Mode::Picker(_) => 1 + listen::config::Key::ALL.len() + 2,
+        _ => 0,
+    };
+    rows.max(picker) as u16
 }
 
 /// `area` less the columns everything under the title is indented by.
@@ -468,6 +489,9 @@ fn key_hints(app: &App) -> Line<'static> {
     if app.focus == Focus::SubTabs {
         return hint_line(&[("←/→", "switch"), ("↓", "return"), ("Esc", "close")]);
     }
+    if app.tab == Tab::Listen {
+        return listen_hints(app);
+    }
     if app.tab == Tab::Status {
         return hint_line(&[("↑", "tabs"), ("Esc", "close")]);
     }
@@ -521,6 +545,26 @@ fn stats_hints(app: &App) -> Line<'static> {
     }
     hints.push(("Esc", "close"));
     hint_line(&hints)
+}
+
+/// The Listen tab's hints, from listen's mode: on its list Enter changes
+/// the row and ←/→ cycle it, `↑ tabs` from its top row; the key picker
+/// browses and chooses; the On start edit saves on Enter.
+fn listen_hints(app: &App) -> Line<'static> {
+    match &app.listen.mode {
+        listen_app::Mode::List => {
+            let mut hints = vec![("Enter", "change"), ("←/→", "cycle")];
+            if app.listen.cursor == 0 {
+                hints.push(("↑", "tabs"));
+            }
+            hints.push(("Esc", "close"));
+            hint_line(&hints)
+        }
+        listen_app::Mode::Picker(_) => {
+            hint_line(&[("↑/↓", "browse"), ("Enter", "choose"), ("Esc", "cancel")])
+        }
+        listen_app::Mode::Edit(_) => hint_line(&[("Enter", "save"), ("Esc", "cancel")]),
+    }
 }
 
 /// The Agents tab's own list hints: `Enter to open` only when there is
@@ -1217,7 +1261,7 @@ mod tests {
             rows[0]
         );
         assert!(
-            rows[1].starts_with("Config  Default  Project  Agents  Status  "),
+            rows[1].starts_with("Config  Say  Project  Agents  Listen  Status  "),
             "Config leads the tabs: {:?}",
             rows[1]
         );
@@ -1251,7 +1295,7 @@ mod tests {
             rows[0]
         );
         assert!(
-            rows[1].starts_with("Config  Default  Agents  Status  "),
+            rows[1].starts_with("Config  Say  Agents  Listen  Status  "),
             "{:?}",
             rows[1]
         );
@@ -1294,7 +1338,7 @@ mod tests {
         let app = pressed(project_tab(fenrir()), &[Key::Enter]);
         let rows = trimmed(&app, 100, 14);
         assert!(
-            rows[1].starts_with("Config  Default  Project  Agents  Status"),
+            rows[1].starts_with("Config  Say  Project  Agents  Listen  Status"),
             "{rows:#?}"
         );
         let title = row_with(&rows, "Voice for ~/code/website");
@@ -1566,24 +1610,26 @@ mod tests {
         let mut app = project_app(fenrir());
         let rows = trimmed(&app, 100, 30);
         assert!(
-            rows[1].starts_with("Config  Default  Project  Agents  Status"),
+            rows[1].starts_with("Config  Say  Project  Agents  Listen  Status"),
             "{:?}",
             rows[1]
         );
         assert!(!rows.iter().any(|r| r.contains(WEBSITE)), "not on this tab");
-        let tab = |app: &App, name| cell(app, "Default  Project  Agents  Status", name);
-        assert_eq!(tab(&app, "Default").fg, Color::LightBlue, "lit");
-        assert_eq!(tab(&app, "Default").bg, Color::Reset, "not filled");
+        let tab = |app: &App, name| cell(app, "Say  Project  Agents  Listen  Status", name);
+        assert_eq!(tab(&app, "Say").fg, Color::LightBlue, "lit");
+        assert_eq!(tab(&app, "Say").bg, Color::Reset, "not filled");
         assert_eq!(tab(&app, "Project").fg, Color::Reset);
         app.update(Key::Tab);
-        assert_eq!(tab(&app, "Default").fg, Color::Reset);
+        assert_eq!(tab(&app, "Say").fg, Color::Reset);
         assert_eq!(tab(&app, "Project").fg, Color::LightBlue);
 
         app.update(Key::Up);
         assert_eq!(app.focus, Focus::Tabs);
         assert!(filled(&tab(&app, "Project")), "filled");
-        assert_eq!(tab(&app, "Default").bg, Color::Reset);
+        assert_eq!(tab(&app, "Say").bg, Color::Reset);
         app.update(Key::Right);
+        app.update(Key::Right);
+        assert!(filled(&tab(&app, "Listen")));
         app.update(Key::Right);
         assert!(filled(&tab(&app, "Status")));
     }
@@ -1592,7 +1638,7 @@ mod tests {
     fn without_a_project_the_tab_bar_still_shows_default_and_status() {
         let app = app();
         let rows = screen(&app, 100, 30);
-        assert!(rows.iter().any(|r| r.contains("Default")));
+        assert!(rows.iter().any(|r| r.contains("Say")));
         assert!(rows.iter().any(|r| r.contains("Status")));
         assert!(!rows.iter().any(|r| r.contains("Project")));
         assert_eq!(
@@ -1840,12 +1886,24 @@ mod tests {
                 },
             ]
         };
+        let listens = || {
+            [
+                listen_tab(),
+                pressed(listen_tab(), &[Key::Up]),
+                pressed(listen_tab(), &[Key::Enter]),
+                pressed(
+                    listen_tab(),
+                    &[Key::Down, Key::Down, Key::Down, Key::Down, Key::Enter],
+                ),
+            ]
+        };
         let screens = || {
             open(app)
                 .into_iter()
                 .chain(open(|| project_tab(fenrir())))
                 .chain(open(with_status))
                 .chain(statuses())
+                .chain(listens())
                 .chain(stats_screens())
         };
         for (width, height) in [
@@ -1864,7 +1922,7 @@ mod tests {
         }
     }
 
-    /// The Default tab, having pressed Up from the list's first row.
+    /// The Say tab, having pressed Up from the list's first row.
     fn tabs_focused() -> App {
         let mut app = app();
         app.update(Key::Up);
@@ -1881,9 +1939,9 @@ mod tests {
             "no list cursor while the tab bar has focus: {rows:#?}"
         );
         row_with(&rows, "Voice"); // the row is still there, just unmarked
-        let tab = |app: &App, name| cell(app, "Default  Agents  Status", name);
+        let tab = |app: &App, name| cell(app, "Say  Agents  Listen  Status", name);
         assert!(
-            filled(&tab(&focused, "Default")),
+            filled(&tab(&focused, "Say")),
             "the current tab is filled the same either way"
         );
     }
@@ -1897,7 +1955,7 @@ mod tests {
     }
 
     /// The cursor column stays reserved when focus moves to the tab bar
-    /// and back, on the Default and Project lists.
+    /// and back, on the Say and Project lists.
     #[test]
     fn the_cursor_column_stays_put_when_the_tab_bar_takes_and_loses_focus() {
         let column_of = |app: &App, text: &str| {
@@ -1949,6 +2007,94 @@ mod tests {
             app.update(Key::Tab);
         }
         app
+    }
+
+    /// The Say tab's app, moved onto the Listen tab, listen's status
+    /// gathered: no daemon, a vocabulary of two terms, the model there.
+    fn listen_tab() -> App {
+        let mut app = app();
+        while app.tab != Tab::Listen {
+            app.update(Key::Tab);
+        }
+        app.polled_listen(listen::tui::status::Status {
+            daemon: None,
+            config_file: "~/.config/voice/config.toml".into(),
+            vocabulary_file: "~/.config/voice/vocabulary.txt".into(),
+            terms: 2,
+            models: vec![("Core ML", true)],
+        });
+        app
+    }
+
+    /// listen's rows and status sit in the body, under PSST's title and
+    /// tab bar and over its hints, with listen's own hint beside each row.
+    #[test]
+    fn the_listen_tab_draws_listen_s_rows_inside_the_frame() {
+        let app = listen_tab();
+        let rows = trimmed(&app, 100, 30);
+        assert!(
+            rows[0].starts_with("voice ") && rows[0].ends_with(" ~/.config/voice/config.toml"),
+            "{:?}",
+            rows[0]
+        );
+        assert!(
+            rows[1].starts_with("Config  Say  Agents  Listen  Status  Stats"),
+            "{:?}",
+            rows[1]
+        );
+        assert_eq!(
+            rows[3..9],
+            [
+                "  > Key       Right Command         tap or hold to dictate",
+                "    Latency   640 ms                light on the battery",
+                "    Sounds    on                    a sound as dictation starts and stops",
+                "    Volume    20%                   of your volume, while you dictate",
+                "    On start  none                  command run as a dictation starts",
+                "    History   on                    keeps the last 10 for voice history; off forgets them",
+            ]
+        );
+        // The heading, not the tab of the same name.
+        let status = rows.iter().position(|r| r == "  Status").unwrap();
+        assert_eq!(rows[status + 1], "  Daemon      not running");
+        assert_eq!(
+            rows[status + 2],
+            "  Config      ~/.config/voice/config.toml"
+        );
+        assert_eq!(
+            rows[status + 3],
+            "  Vocabulary  ~/.config/voice/vocabulary.txt (2 terms)"
+        );
+        assert_eq!(rows[status + 4], "  Models      Core ML: present");
+        assert_eq!(
+            hints(&app),
+            "Enter to change · ←/→ to cycle · ↑ to tabs · Esc to close"
+        );
+        assert!(rows.iter().any(|r| r.contains("Esc to close")), "{rows:#?}");
+    }
+
+    #[test]
+    fn listen_s_hints_follow_its_mode() {
+        let app = pressed(listen_tab(), &[Key::Down]);
+        assert_eq!(hints(&app), "Enter to change · ←/→ to cycle · Esc to close");
+        let app = pressed(listen_tab(), &[Key::Enter]);
+        assert_eq!(
+            hints(&app),
+            "↑/↓ to browse · Enter to choose · Esc to cancel"
+        );
+        let rows = screen(&app, 100, 30);
+        for key in ["Right Option", "Right Shift", "F19"] {
+            row_with(&rows, key);
+        }
+        let app = pressed(
+            listen_tab(),
+            &[Key::Down, Key::Down, Key::Down, Key::Down, Key::Enter],
+        );
+        assert_eq!(hints(&app), "Enter to save · Esc to cancel");
+        let app = pressed(listen_tab(), &[Key::Up]);
+        assert_eq!(
+            hints(&app),
+            "←/→/Tab to switch · ↓ to return · Esc to close"
+        );
     }
 
     #[test]
@@ -2282,7 +2428,7 @@ mod tests {
         }
     }
 
-    /// The Default tab's app, moved onto the Stats tab with `data`
+    /// The Say tab's app, moved onto the Stats tab with `data`
     /// already polled.
     fn stats_app(data: stats::Data) -> App {
         let mut app = App::new(Settings::default(), None, None);
