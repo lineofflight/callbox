@@ -1,15 +1,17 @@
 #!/bin/sh
-# Build Voice.app signed with the Developer ID, have Apple notarise it,
-# staple the ticket and zip it for a GitHub release, and render the
-# Homebrew cask for the tap. Apple Silicon macOS only.
+# Check the code, build Voice.app signed with the Developer ID, have Apple
+# notarise it, staple the ticket and zip it for a GitHub release, and
+# render the Homebrew cask for the tap. Apple Silicon macOS only.
 #
-# Usage: scripts/release.sh <version> [--dry-run | --publish]
+# Usage: scripts/release.sh <version> [--dry-run | --no-wait | --publish]
 #
 #   --dry-run   signs with whichever identity scripts/bundle.sh finds and
 #               skips notarising and stapling. Produces
-#               dist/Voice-<version>-macos-arm64.zip and dist/voice.rb,
-#               touching nothing outside dist/ and target/, and never
-#               GitHub. Safe to run any time.
+#               dist/Voice-<version>-macos-arm64.zip, its .sha256 and
+#               dist/voice.rb, touching nothing outside dist/ and target/,
+#               and never GitHub. Safe to run any time.
+#   --no-wait   submits to Apple and stops there, printing how to finish
+#               once Apple accepts it.
 #   --publish   also tags, pushes the tag, and creates the GitHub release.
 #               Not run by an agent; a human runs this by hand once the
 #               zip and the cask have been reviewed.
@@ -28,7 +30,7 @@
 set -eu
 
 usage() {
-	echo "usage: $0 <version> [--dry-run | --publish]" >&2
+	echo "usage: $0 <version> [--dry-run | --no-wait | --publish]" >&2
 	exit 1
 }
 
@@ -37,15 +39,15 @@ step() {
 }
 
 version=""
-dry_run=0
-publish=0
+mode=""
 for arg in "$@"; do
 	case "$arg" in
-	--dry-run)
-		dry_run=1
-		;;
-	--publish)
-		publish=1
+	--dry-run | --no-wait | --publish)
+		if [ -n "$mode" ]; then
+			echo "release: --dry-run, --no-wait and --publish are mutually exclusive" >&2
+			exit 1
+		fi
+		mode="$arg"
 		;;
 	-*)
 		usage
@@ -59,10 +61,6 @@ for arg in "$@"; do
 	esac
 done
 [ -n "$version" ] || usage
-if [ "$dry_run" -eq 1 ] && [ "$publish" -eq 1 ]; then
-	echo "release: --dry-run and --publish are mutually exclusive" >&2
-	exit 1
-fi
 
 cd "$(dirname "$0")/.."
 
@@ -92,12 +90,14 @@ if [ "$cargo_version" != "$version" ]; then
 	exit 1
 fi
 
-# The bundle's version, which Finder and macOS show.
-plist_version=$(plutil -extract CFBundleShortVersionString raw macos/Info.plist)
-if [ "$plist_version" != "$version" ]; then
-	echo "release: macos/Info.plist is at $plist_version, not $version" >&2
-	exit 1
-fi
+# The bundle's versions, which Finder and macOS show.
+for key in CFBundleShortVersionString CFBundleVersion; do
+	plist_version=$(plutil -extract "$key" raw macos/Info.plist)
+	if [ "$plist_version" != "$version" ]; then
+		echo "release: macos/Info.plist's $key is $plist_version, not $version" >&2
+		exit 1
+	fi
+done
 
 if ! command -v cargo-about >/dev/null 2>&1; then
 	echo "release: cargo-about is needed for the notices; install it with:" >&2
@@ -111,6 +111,15 @@ if [ "${VOICE_RELEASE_SKIP_CHANGELOG_CHECK:-0}" != "1" ]; then
 		exit 1
 	fi
 fi
+
+step "cargo fmt --all --check"
+cargo fmt --all --check
+
+step "cargo clippy --workspace --all-targets -- -D warnings"
+cargo clippy --workspace --all-targets -- -D warnings
+
+step "cargo test --workspace"
+cargo test --workspace
 
 step "cargo build --release"
 cargo build --release
@@ -130,7 +139,7 @@ rm -rf "$dist"
 mkdir -p "$dist"
 # Into the app's Resources, by scripts/bundle.sh, before it signs.
 sh scripts/notices.sh "$dist/THIRD_PARTY_NOTICES.md"
-if [ "$dry_run" -eq 1 ]; then
+if [ "$mode" = --dry-run ]; then
 	scripts/bundle.sh "$dist"
 else
 	scripts/bundle.sh "$dist" --require-timestamp
@@ -140,10 +149,10 @@ else
 	fi
 fi
 codesign --display --verbose=2 "$app"
+ditto -c -k --keepParent "$app" "$zip"
 
-if [ "$dry_run" -eq 1 ]; then
+if [ "$mode" = --dry-run ]; then
 	step "Skipping notarisation (--dry-run)"
-	ditto -c -k --keepParent "$app" "$zip"
 else
 	step "Notarising"
 	if [ -n "${NOTARY_KEY:-}" ]; then
@@ -151,26 +160,56 @@ else
 	else
 		set -- --keychain-profile "${VOICE_NOTARY_PROFILE:-lineofflight}"
 	fi
-	ditto -c -k --keepParent "$app" "$zip"
-	xcrun notarytool submit "$zip" "$@" --wait
+
+	if [ "$mode" = --no-wait ]; then
+		xcrun notarytool submit "$zip" "$@"
+		echo "when Apple accepts it: xcrun stapler staple $app, zip it again with ditto -c -k --keepParent $app $zip,"
+		echo "and fill in packaging/homebrew/voice.rb with its shasum -a 256"
+		exit 0
+	fi
+
+	notarize_log="$dist/notarytool.json"
+	if ! xcrun notarytool submit "$zip" "$@" --wait --output-format json >"$notarize_log"; then
+		echo "release: notarytool submit failed" >&2
+		cat "$notarize_log" >&2 2>/dev/null || true
+		exit 1
+	fi
+
+	notarize_status=$(sed -n 's/.*"status" *: *"\([^"]*\)".*/\1/p' "$notarize_log" | head -n1)
+	if [ "$notarize_status" != "Accepted" ]; then
+		submission_id=$(sed -n 's/.*"id" *: *"\([^"]*\)".*/\1/p' "$notarize_log" | head -n1)
+		echo "release: notarisation status was '$notarize_status'" >&2
+		if [ -n "$submission_id" ]; then
+			log_path="$dist/notarytool-log.json"
+			xcrun notarytool log "$submission_id" "$@" "$log_path" 2>/dev/null || true
+			echo "release: log saved to $log_path" >&2
+			echo "release: or see https://appstoreconnect.apple.com/notary/submissions/$submission_id" >&2
+		fi
+		exit 1
+	fi
+
+	step "Stapling"
 	xcrun stapler staple "$app"
 	rm "$zip"
 	ditto -c -k --keepParent "$app" "$zip"
 	spctl -a -vv -t exec "$app"
 fi
 
-sha256=$(shasum -a 256 "$zip" | awk '{print $1}')
+checksum_file="$zip.sha256"
+(cd "$dist" && shasum -a 256 "${zip##*/}" >"${checksum_file##*/}")
+sha256=$(awk '{print $1}' "$checksum_file")
 echo "Wrote $zip"
-echo "SHA-256 $sha256"
+echo "Wrote $checksum_file"
 
 step "Rendering the Homebrew cask"
 
+# The template's opening comment is for this repo, not the tap.
 cask="$dist/voice.rb"
-sed -e "s/@@VERSION@@/$version/" -e "s/@@SHA256@@/$sha256/" \
+sed -e '/^#/d' -e "s/@@VERSION@@/$version/" -e "s/@@SHA256@@/$sha256/" \
 	packaging/homebrew/voice.rb >"$cask"
 echo "Wrote $cask"
 
-if [ "$publish" -eq 1 ]; then
+if [ "$mode" = --publish ]; then
 	step "Publishing v$version"
 
 	changelog_notes=$(awk -v heading="## $version" '
@@ -183,7 +222,7 @@ if [ "$publish" -eq 1 ]; then
 
 	git tag "v$version"
 	git push origin "v$version"
-	gh release create "v$version" "$zip" \
+	gh release create "v$version" "$zip" "$checksum_file" \
 		--title "v$version" --notes-file "$notes_file"
 
 	cat <<EOT
@@ -198,7 +237,7 @@ EOT
 else
 	step "Done"
 	echo "Review $zip and $cask."
-	if [ "$dry_run" -eq 0 ]; then
+	if [ -z "$mode" ]; then
 		echo "Run again with --publish to tag, push and create the GitHub release."
 	fi
 fi

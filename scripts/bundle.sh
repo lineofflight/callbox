@@ -6,8 +6,8 @@
 #
 # The identity is VOICE_SIGN_IDENTITY (from the environment or .env),
 # else the first Developer ID Application in the keychain, else ad hoc.
-# A THIRD_PARTY_NOTICES.md that release.sh has written into the directory
-# goes into the app's Resources, under the signature.
+# Resources holds the icon, the licences and, when release.sh has written
+# it into the directory, THIRD_PARTY_NOTICES.md, all under the signature.
 set -eu
 root=$(cd "$(dirname "$0")/.." && pwd)
 out=$1
@@ -29,6 +29,10 @@ cp "$root/target/release/voice" "$app/Contents/MacOS/voice"
 cp "$root/macos/Info.plist" "$app/Contents/Info.plist"
 mkdir -p "$app/Contents/Resources"
 cp "$root/macos/AppIcon.icns" "$app/Contents/Resources/AppIcon.icns"
+# voice's licence and the others the notices point to. Not README.md, as
+# PSST's tarball had: nobody reads one inside an app bundle.
+cp "$root/LICENSE" "$app/Contents/Resources/LICENSE"
+cp -R "$root/licenses" "$app/Contents/Resources/licenses"
 if [ -f "$out/THIRD_PARTY_NOTICES.md" ]; then
 	mv "$out/THIRD_PARTY_NOTICES.md" "$app/Contents/Resources/THIRD_PARTY_NOTICES.md"
 fi

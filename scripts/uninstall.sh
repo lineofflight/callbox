@@ -6,6 +6,12 @@ set -eu
 app="$HOME/Applications/Voice.app"
 if [ -x "$app/Contents/MacOS/voice" ]; then
 	"$app/Contents/MacOS/voice" stop || true
+else
+	# No binary left to ask: undo what `voice start` did by hand.
+	for part in say listen; do
+		launchctl bootout "gui/$(id -u)/ht.lineofflig.voice.$part" 2>/dev/null || true
+		rm -f "$HOME/Library/LaunchAgents/ht.lineofflig.voice.$part.plist"
+	done
 fi
 rm -rf "$app"
 rm -f "$HOME/.local/bin/voice"

@@ -24,10 +24,11 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
 
-  # PSST built and passed its tests on Windows 11 for ARM, natively and
-  # for x64, in a VM. voice has not yet done so on these runners, whose
-  # images may differ from that VM: so this job reports without failing
-  # the run until it has once been green; then it joins the matrix above.
+  # say built and passed its tests on Windows 11 for ARM, natively and
+  # for x64, in a VM, before it joined voice. voice has not yet done so on
+  # these runners, whose images may differ from that VM: so this job
+  # reports without failing the run until it has once been green; then it
+  # joins the matrix above.
   windows:
     continue-on-error: true
     strategy:

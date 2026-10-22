@@ -5,7 +5,9 @@
 //!
 //! macOS registers a LaunchAgent a part (`macos`) and Windows a logon
 //! task a part with Task Scheduler (`windows`), each behind its own
-//! `cfg`; Linux has neither, and says where to start each part instead.
+//! `cfg`; Linux has neither, and says where to start each part instead,
+//! though `voice stop say` stops a running say there too, as `psst stop`
+//! did.
 //! What the two share, waiting for say, stopping it, the environment the
 //! daemon is handed and the one error for two parts, is here. launchd
 //! starts a daemon that crashed again; on Windows voice does, as the
@@ -17,14 +19,12 @@ mod macos;
 mod windows;
 
 use crate::part::Part;
-#[cfg(any(target_os = "macos", windows))]
 use say::mcp::{self, Probe};
 use std::ffi::OsString;
 #[cfg(any(target_os = "macos", windows))]
 use std::path::Path;
 #[cfg(any(target_os = "macos", windows))]
 use std::process::Command;
-#[cfg(any(target_os = "macos", windows))]
 use std::time::{Duration, Instant};
 
 /// Registers `part` with the OS if needed, then starts it.
@@ -68,10 +68,46 @@ pub async fn stop(part: Part) -> anyhow::Result<()> {
     windows::stop(part).await
 }
 
-/// What to stop instead: the `voice run` that was started.
+/// Stops a running say, as `psst stop` did everywhere; listen runs in the
+/// user's own session, so says what to stop instead.
 #[cfg(not(any(target_os = "macos", windows)))]
 pub async fn stop(part: Part) -> anyhow::Result<()> {
-    anyhow::bail!("stop the `voice run {}` you started", part.name())
+    let running =
+        part == Part::Say && matches!(mcp::probe(common::port()).await, Probe::Running(_));
+    match unmanaged_stop(part, running) {
+        Unmanaged::ShutDown => {
+            stop_say().await?;
+            println!("{}", said(part, true, false));
+        }
+        Unmanaged::NotRunning => println!("{}", said(part, false, false)),
+        Unmanaged::TheirOwn => {
+            anyhow::bail!("stop the `voice run {}` you started", part.name())
+        }
+    }
+    Ok(())
+}
+
+/// What `voice stop` does with a part no service manager runs.
+#[cfg(any(not(any(target_os = "macos", windows)), test))]
+#[derive(Debug, PartialEq, Eq)]
+enum Unmanaged {
+    /// Ask say to shut down.
+    ShutDown,
+    /// Report that nothing answers on say's port.
+    NotRunning,
+    /// Name the `voice run` the user started, to stop themselves.
+    TheirOwn,
+}
+
+/// What `voice stop` does with `part` where no service manager runs it,
+/// say `running` on its port or not.
+#[cfg(any(not(any(target_os = "macos", windows)), test))]
+fn unmanaged_stop(part: Part, running: bool) -> Unmanaged {
+    match (part, running) {
+        (Part::Say, true) => Unmanaged::ShutDown,
+        (Part::Say, false) => Unmanaged::NotRunning,
+        (Part::Listen, _) => Unmanaged::TheirOwn,
+    }
 }
 
 /// Starts `part` again if the service manager runs it, so a changed
@@ -228,7 +264,6 @@ async fn wait_for_health(logs: &Path) -> anyhow::Result<()> {
 
 /// Stops say as `psst stop` did: POSTs `/shutdown` and waits up to 12s
 /// for the port to free up.
-#[cfg(any(target_os = "macos", windows))]
 async fn stop_say() -> anyhow::Result<()> {
     let port = common::port();
     mcp::client(None)
@@ -248,7 +283,6 @@ async fn stop_say() -> anyhow::Result<()> {
 /// What `voice stop` says of `part`, having `stopped` its daemon and
 /// `unloaded` what started it at login. Each line names the part: `voice
 /// stop` prints one for each.
-#[cfg(any(target_os = "macos", windows))]
 fn said(part: Part, stopped: bool, unloaded: bool) -> String {
     let part = part.name();
     match (stopped, unloaded) {
@@ -306,6 +340,15 @@ mod tests {
     }
 
     #[test]
+    fn with_no_service_manager_stop_shuts_down_a_running_say_and_names_listen_s_run() {
+        assert_eq!(unmanaged_stop(Part::Say, true), Unmanaged::ShutDown);
+        assert_eq!(unmanaged_stop(Part::Say, false), Unmanaged::NotRunning);
+        for running in [true, false] {
+            assert_eq!(unmanaged_stop(Part::Listen, running), Unmanaged::TheirOwn);
+        }
+    }
+
+    #[test]
     fn one_part_failing_still_lets_the_other_start() {
         let both = all(vec![
             (Part::Say, Ok(())),
@@ -329,7 +372,6 @@ mod tests {
         );
     }
 
-    #[cfg(any(target_os = "macos", windows))]
     #[test]
     fn stop_says_what_it_did() {
         assert_eq!(said(Part::Say, true, false), "say stopped");

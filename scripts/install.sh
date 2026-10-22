@@ -34,3 +34,11 @@ if [ "$start" = 1 ]; then
 	"$dest/Contents/MacOS/voice" start
 	echo "macOS asks for Accessibility now and for the Microphone at your first dictation."
 fi
+
+cat <<EOF
+
+Connect your agents next: their MCP server is voice, at
+http://127.0.0.1:8642/mcp (see "Agent integrations" in the README).
+
+Logs: $HOME/Library/Logs/voice
+EOF
