@@ -18,6 +18,7 @@ hound = "3"
 libc = "0.2"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", features = ["NSWorkspace", "NSRunningApplication"] }
+ort = "=2.0.0-rc.15"
 ratatui = "0.30.2"
 rubato = "5.0"
 serde = { version = "1", features = ["derive"] }

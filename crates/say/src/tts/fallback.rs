@@ -208,7 +208,7 @@ fn lock(session: &Mutex<Session>) -> MutexGuard<'_, Session> {
 fn session(model: &[u8]) -> Result<Session> {
     // The builder's error embeds non-Send ONNX Runtime pointers, so it is
     // rendered to a message rather than crossing `?` (see kokoro.rs).
-    Session::builder()?
+    Session::builder(super::environment()?)?
         .with_intra_threads(1)
         .map_err(|e| anyhow!("configure threads: {e}"))?
         .commit_from_memory(model)

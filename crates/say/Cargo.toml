@@ -16,7 +16,7 @@ hex = "0.4"
 jpreprocess = "0.15"
 jpreprocess-core = "0.15"
 misaki-rs = { version = "0.6.0", default-features = false }
-ort = { version = "=2.0.0-rc.13" }
+ort.workspace = true
 regex = "1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "http2", "stream", "json"] }
 rmcp = { version = "3.4", features = ["server", "macros", "transport-streamable-http-server"] }
@@ -32,7 +32,7 @@ toml_edit.workspace = true
 tracing.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
-ort = { version = "=2.0.0-rc.13", features = ["coreml"] }
+ort = { workspace = true, features = ["coreml"] }
 libproc = "0.14"
 objc2.workspace = true
 objc2-app-kit.workspace = true
