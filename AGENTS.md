@@ -22,10 +22,12 @@ it.
   `scripts/check-linux.sh` builds and tests there, transcribes a
   fixture, and drives listen through its socket.
 - Tests that need the models or hardware are `#[ignore]`d. Run them one
-  target at a time, never as a bare `cargo test -- --ignored`:
-  `cargo test --release -p say --test <language> -- --ignored`,
+  target at a time, never as a bare `cargo test -- --ignored`: for
+  example `cargo test --release -p say --test <language> -- --ignored`,
   `cargo test --release -p listen --test coreml -- --ignored` and
-  `cargo test --release -p voice --test listen -- --ignored`. `voice
+  `cargo test --release -p voice --test listen -- --ignored`. say also
+  has ignored tests in `tests/mcp.rs`, `speech.rs` and `tagger.rs`, and
+  in its lib's `tts::g2p`, `tts::japanese` and `tts::kokoro`. `voice
   models --fetch` gets the models; `scripts/make-fixtures.sh` remakes
   listen's test recordings (macOS only). The ignored tests in
   `audio::playback` (say) and `audio::speakers` (listen) play sound or
@@ -41,15 +43,19 @@ it.
 ## Never
 
 - Contact port 7778 or 8642: 7778 is the user's live PSST, 8642 their
-  own say. Tests point `HOME` at a temporary directory and `VOICE_PORT`
-  at a free port: a server a test starts binds port 0, and a `voice`
-  binary a test runs gets `VOICE_PORT` set to a port nothing answers
-  on.
+  own say. Tests point `HOME` at a temporary directory, remove the
+  `XDG_*` variables, as `crates/voice/tests/cli.rs`'s `XDG` list does,
+  and point `VOICE_PORT` at a free port: a server a test starts binds
+  port 0, and a `voice` binary a test runs gets `VOICE_PORT` set to a
+  port nothing answers on.
 - Read or write the user's config, data, cache, models or logs in a
-  test. `HOME` at a temporary directory moves every one of them (on
-  Windows also `USERPROFILE` and `LOCALAPPDATA`); voice reads no
-  variable of its own for a path. The ignored model tests alone read
-  the models, and never write there.
+  test. `HOME` at a temporary directory (on Windows also `USERPROFILE`
+  and `LOCALAPPDATA`) moves every one of them once the `XDG_*`
+  variables are removed: `XDG_CONFIG_HOME` and `XDG_DATA_HOME` win over
+  it everywhere, and `XDG_CACHE_HOME` and `XDG_RUNTIME_DIR`, which
+  places listen's socket, on Linux. voice reads no variable of its own
+  for a path. The ignored model tests alone read the models, and never
+  write there.
 - Log or print what was said, typed or spoken: log that a dictation
   started or stopped and how long it took, or that an agent spoke,
   never the words.
@@ -129,8 +135,8 @@ PSST's speech, in `crates/say/`.
   `src/windows.rs` (the system directory, where every program say runs
   there is named by its full path).
 - `assets/`: the models embedded in the binary, each with its README and
-  license. `scripts/export-*.py` regenerate them from pinned upstream
-  revisions; Python is only needed for that.
+  license. `scripts/export-*.py`, at the repository's root, regenerate
+  them from pinned upstream revisions; Python is only needed for that.
 
 ### listen
 

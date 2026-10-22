@@ -1,6 +1,7 @@
 //! Where voice keeps its files. voice reads no variable of its own for a
 //! path: a test moves every file by pointing `HOME` (on Windows also
-//! `USERPROFILE` and `LOCALAPPDATA`) at a temporary directory.
+//! `USERPROFILE` and `LOCALAPPDATA`) at a temporary directory and
+//! removing the `XDG_*` variables, which win over it where they apply.
 
 use crate::Os;
 use std::ffi::OsString;

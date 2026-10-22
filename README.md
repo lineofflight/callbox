@@ -38,10 +38,11 @@ lineofflight/voice, which is private for now:
 
 The script builds voice and wraps it in an app signed with your
 Developer ID. It installs it as `~/Applications/Voice.app`, links the
-`voice` command from `~/.local/bin`, and runs `voice start`. That
-registers both parts with launchd, so they start at login, and starts
-them now. If `voice` isn't found afterwards, put `~/.local/bin` on your
-`PATH`.
+`voice` command from `~/.local/bin`, and runs `voice start`.
+
+That registers both parts with launchd, so they start at login, and
+starts them now. If `voice` isn't found afterwards, put `~/.local/bin`
+on your `PATH`.
 
 The first start downloads the models, about 1.5 GB in all: Kokoro for
 say, about 330 MB, and Parakeet for listen, about 1.2 GB. `voice start`
@@ -189,10 +190,11 @@ you name neither. `voice --help` lists every command, and `voice
 
 While say is starting, its line says how far it has got. When something
 else answers on say's port, it reads `say: port 8642 is held by another
-service`. `voice status --json` prints `{"say": ..., "listen": ...}`:
-say's raw `/health` response and listen's reply, each `null` for a part
-that isn't running. say is `null` too when another service holds its
-port.
+service`.
+
+`voice status --json` prints `{"say": ..., "listen": ...}`: say's raw
+`/health` response and listen's reply, each `null` for a part that isn't
+running. say is `null` too when another service holds its port.
 
 `voice stop` takes a part out of launchd, or Task Scheduler, and keeps
 the app and every file: `voice start` brings it back.
@@ -226,15 +228,16 @@ A part launchd or Task Scheduler runs logs to daily files, `say.log.<date>`
 and `listen.log.<date>`, the last 7 days kept. On a Mac,
 `say.launchd.log` and `listen.launchd.log` beside them only catch a
 panic or anything printed before logging starts, so they stay small.
-Nothing said, typed or spoken is written to any of them.
 
 Everything you set is in `config.toml`. voice reads one variable of its
 own, `VOICE_PORT`, which moves say off 8642, along with every command
 that talks to it: a test or a development build uses it to stay clear of
-the say you run. For a part you run yourself, `RUST_LOG=debug` logs more
-of every part, and `RUST_LOG=say=debug` more of say alone, leaving the
-rest at info. `NO_COLOR` keeps the wordmark in `voice --help` and
-`voice config` plain and still.
+the say you run.
+
+For a part you run yourself, `RUST_LOG=debug` logs more of every part,
+and `RUST_LOG=say=debug` more of say alone, leaving the rest at info.
+`NO_COLOR` keeps the wordmark in `voice --help` and `voice config` plain
+and still.
 
 ## say
 
@@ -289,10 +292,11 @@ tool to it, so one command is the setup there too:
 Without `--exposure direct` the model only sees a line pointing at the
 server's `guide` tool, which returns the instructions: the larger models
 follow it, the smaller ones mostly don't. Keep the name `voice`: that
-line calls the tool by it. Pi doesn't ask before a tool call. If you
-installed `pi-mcp-adapter`, remove it with `pi remove
-npm:pi-mcp-adapter`: it replaces the built-in support, and Pi then
-ignores this entry.
+line calls the tool by it.
+
+Pi doesn't ask before a tool call. If you installed `pi-mcp-adapter`,
+remove it with `pi remove npm:pi-mcp-adapter`: it replaces the built-in
+support, and Pi then ignores this entry.
 
 For any other client that drops the instructions, `voice prompt` prints
 them.
@@ -340,18 +344,18 @@ list it as `ssh`, and a project's voice follows the directory you ran
     voice unmute         let agents speak again
 
 `voice say` takes `--voice ID`, `--speed N` and `--language CODE` over
-your settings. `voice hush` is the one to bind to a key: it cuts an agent off
-mid-sentence, and the next thing an agent says plays as usual. listen
-does the same each time you start a dictation.
+your settings. `voice hush` is the one to bind to a key: it cuts an
+agent off mid-sentence, and the next thing an agent says plays as usual.
 
 ### Configuration
 
 `voice config` opens a settings screen. Enter opens a picker for the
 setting under the cursor, Enter again saves the choice, and Esc goes
-back without saving. Voices are listed by name under their accents,
-each with its id beside it; ←→ move the speed and volume sliders, and
-`p` plays a preview. Tab moves between its tabs: Say, Project, Agents,
-Listen, Status and Stats.
+back without saving.
+
+Voices are listed by name under their accents, each with its id beside
+it; ←→ move the speed and volume sliders, and `p` plays a preview. Tab
+moves between its tabs: Say, Project, Agents, Listen, Status and Stats.
 
 It saves to `~/.config/voice/config.toml` (or under
 `$XDG_CONFIG_HOME`), which you can also edit by hand. say's settings sit
@@ -469,10 +473,12 @@ as set, and the persona still follows the agent's voice.
 Japanese is read with a dictionary instead, which is too big to embed.
 It downloads to the cache (29 MB, 76 MB unpacked) in the background the
 first time Japanese is spoken, and `voice models say --fetch` fetches it
-too. No reply waits for it: until it is there, or if the download fails,
-kana are read as written and kanji left out, and say tries again 10
-minutes later. A word in Latin script is spoken in English, unless the
-dictionary knows it: GB is read ギガバイト.
+too.
+
+No reply waits for the dictionary: until it is there, or if the
+download fails, kana are read as written and kanji left out, and say
+tries again 10 minutes later. A word in Latin script is spoken in
+English, unless the dictionary knows it: GB is read ギガバイト.
 
 ### Behavior
 
@@ -549,8 +555,10 @@ on the Listen tab of `voice config`. These are the defaults:
 As you press the key, the Mac's sound fades down to `volume` percent of
 yours, so an agent speaking aloud, or music, neither talks over you nor
 reaches the microphone. It fades back up as you stop, before the stop
-sound, unless you changed it meanwhile. 0 mutes it, 100 leaves it
-alone. Linux and Windows leave it alone for now.
+sound, unless you changed it meanwhile.
+
+A `volume` of 0 mutes it, and 100 leaves it alone. Linux and Windows
+leave it alone for now.
 
 `on_start` runs without waiting, as each dictation starts.
 
@@ -621,10 +629,13 @@ it is said, split by commas:
     nginx: /ˌɛnʤɪnˈɛks/
     Ghostty, Kokoro
 
+With several terms before a colon, as in `Ghostty, Herdr: herder`, the
+ways after it are the last term's. Lines starting with `#` are comments,
+and only the first 200 terms count.
+
 say speaks a term as the first way after its colon. listen types the
 term wherever it hears the term itself, or any of its ways, as whole
-words, whatever their case. Lines starting with `#` are comments, and
-only the first 200 terms count. A term with nothing after it changes
+words, whatever their case. A term with nothing after it changes
 nothing for say, and helps listen only by its spelling.
 
 For say, a respelling such as `meez` is ordinary words: the term is
@@ -653,19 +664,22 @@ a pronunciation say can use, as `vocabulary_pronunciations`.
 ## Privacy
 
 Everything runs on your machine. Kokoro speaks and Parakeet hears there,
-and nothing said, typed or spoken leaves it. The only network traffic
-is fetching the models, each once: Kokoro and Parakeet from Hugging
-Face on first start, a voice from there the first time it speaks, and
-the Japanese dictionary from GitHub the first time Japanese is spoken.
-Nothing said, typed or spoken is written to the logs.
+and nothing said, typed or spoken leaves it or is written to the logs.
+
+The only network traffic is fetching the models, each once: Kokoro and
+Parakeet from Hugging Face on first start, a voice from there the first
+time it speaks, and the Japanese dictionary from GitHub the first time
+Japanese is spoken.
 
 say has no microphone access and never asks for it. The fact that an
 agent replied is kept for 7 days and then deleted outright: when, how
 long it played, in what voice and language, and how many characters.
-An agent's own words are never kept as text at all. Daily totals, never
-text, are kept indefinitely, for the Stats tab in `voice config`. Both
-live in one SQLite database, `voice.db`, under `$XDG_DATA_HOME/voice`
-(`~/.local/share/voice` by default; mode 0600, its directory 0700).
+An agent's own words are never kept as text at all.
+
+Daily totals, never text, are kept indefinitely, for the Stats tab in
+`voice config`. The replies and the totals live in one SQLite database,
+`voice.db`, under `$XDG_DATA_HOME/voice` (`~/.local/share/voice` by
+default; mode 0600, its directory 0700).
 
 listen keeps your last 10 dictations, unless you turn that off (see
 [History](#history)). Its control socket answers only you.
