@@ -26,6 +26,10 @@ tracing.workspace = true
 tracing-appender.workspace = true
 tracing-subscriber.workspace = true
 
+# This user's uid, for launchd's `gui/<uid>` domain.
+[target.'cfg(target_os = "macos")'.dependencies]
+libc.workspace = true
+
 [dev-dependencies]
 # The screen's `/health` polls are tested against a server of their own.
 axum = "0.8"

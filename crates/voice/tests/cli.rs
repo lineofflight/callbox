@@ -154,8 +154,17 @@ async fn voice_at(port: u16, args: &'static [&'static str]) -> (String, String, 
     voice_in(Vec::new(), port, args).await
 }
 
-// Task 7 adds `voice_behind`, as `voice stop` arrives, for
-// `commands_reach_the_daemon_past_a_proxy_in_the_environment`.
+/// As `voice_at`, in a shell that exports a proxy for plain HTTP, with no
+/// exception for this machine. Nothing listens at `proxy`.
+async fn voice_behind(
+    proxy: u16,
+    port: u16,
+    args: &'static [&'static str],
+) -> (String, String, bool) {
+    let proxy = format!("http://127.0.0.1:{proxy}");
+    let env = ["http_proxy", "HTTP_PROXY", "all_proxy", "ALL_PROXY"];
+    voice_in(env.map(|name| (name, proxy.clone())).to_vec(), port, args).await
+}
 
 /// As `voice_at`, with `env` in its environment too.
 async fn voice_in(
@@ -199,8 +208,17 @@ async fn status_says_psst_is_starting_and_how_far_the_download_has_got() {
     shutdown.cancel();
 }
 
-// Task 7 adds `stop_stops_a_daemon_still_starting`, as `voice stop`
-// arrives with it.
+/// `voice stop say` against a daemon no agent runs: nothing to boot out,
+/// no plist under its empty home; it asks the daemon to shut down and
+/// waits for the port.
+#[tokio::test]
+async fn stop_stops_a_daemon_still_starting() {
+    let (port, _startup, shutdown) = starting_daemon().await;
+    let (stdout, stderr, ok) = voice_at(port, &["stop", "say"]).await;
+    assert!(ok, "{stderr}");
+    assert_eq!(stdout, "stopped\n");
+    assert!(shutdown.is_cancelled());
+}
 
 #[tokio::test]
 async fn a_command_for_the_daemon_says_it_is_still_starting() {
@@ -322,8 +340,25 @@ async fn psst_starts_with_a_setting_it_no_longer_has_in_its_file() {
     assert!(log.contains("sounds: unknown key, ignored"), "{log}");
 }
 
-// Task 7 adds `commands_reach_the_daemon_past_a_proxy_in_the_environment`,
-// which ends with `voice stop`.
+/// A proxy the shell exports is for other machines. A command still
+/// reaches the daemon on this one: to ask after it, to tell it something,
+/// and to stop it.
+#[tokio::test]
+async fn commands_reach_the_daemon_past_a_proxy_in_the_environment() {
+    let home = tempfile::tempdir().unwrap();
+    let daemon = serve_only(home.path()).await;
+    let proxy = free_port();
+
+    let (stdout, stderr, ok) = voice_behind(proxy, daemon.port, &["status"]).await;
+    assert!(ok, "{stderr}");
+    assert!(stdout.starts_with("say: running, v"), "{stdout:?}");
+    let (stdout, stderr, ok) = voice_behind(proxy, daemon.port, &["mute"]).await;
+    assert!(ok, "{stderr}");
+    assert!(stdout.starts_with("Agents are muted"), "{stdout:?}");
+    let (stdout, stderr, ok) = voice_behind(proxy, daemon.port, &["stop", "say"]).await;
+    assert!(ok, "{stderr}");
+    assert_eq!(stdout, "stopped\n");
+}
 
 #[test]
 fn prompt_personas_lists_one_json_line_per_accent() {

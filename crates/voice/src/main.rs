@@ -10,7 +10,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::info;
 use voice::logging::{self, noted};
 use voice::part::{self, Part};
-use voice::status;
+use voice::{service, status};
 
 #[derive(Parser)]
 #[command(name = "voice", version)]
@@ -32,6 +32,18 @@ fn cli() -> Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Start a part in the background, now and at every login; both when
+    /// none is named.
+    Start {
+        #[arg(value_enum)]
+        part: Option<Part>,
+    },
+    /// Stop a part, and no longer start it at login; both when none is
+    /// named.
+    Stop {
+        #[arg(value_enum)]
+        part: Option<Part>,
+    },
     /// Show each part: say's agents and listen's key.
     Status {
         /// Print say's raw `/health` response and listen's reply as JSON
@@ -112,6 +124,15 @@ enum Command {
     Run {
         #[command(subcommand)]
         part: RunPart,
+    },
+    /// Run a part's daemon, and again whenever it ends any way but
+    /// cleanly: what the task that starts the part at logon runs, since
+    /// Task Scheduler will not do it. The Mac has launchd for this.
+    #[cfg(windows)]
+    #[command(hide = true)]
+    Supervise {
+        #[arg(value_enum)]
+        part: Part,
     },
     /// Print the prompt say gives agents, for clients that drop it.
     #[command(hide = true)]
@@ -689,10 +710,30 @@ fn is_daemon(command: &Command) -> bool {
 }
 
 /// The part whose daily log files `command` writes, if it is that
-/// part's daemon and stdout is no terminal, or it was told to.
+/// part's daemon and stdout is no terminal, or it was told to; on
+/// Windows also the part's supervisor, which says what became of the
+/// daemon in the daemon's log.
 fn log_files(command: &Command) -> Option<Part> {
+    #[cfg(windows)]
+    if let Command::Supervise { part } = command {
+        return Some(*part);
+    }
     let (part, forced) = daemon(command)?;
     logging::to_files(true, forced, std::io::stdout().is_terminal()).then_some(part)
+}
+
+/// `verb` for each of `part::chosen(part)`, say first, listen's turn
+/// coming whatever became of say's: one error naming each part that
+/// failed.
+async fn each<F>(part: Option<Part>, verb: impl Fn(Part) -> F) -> anyhow::Result<()>
+where
+    F: Future<Output = anyhow::Result<()>>,
+{
+    let mut results = Vec::new();
+    for part in part::chosen(part) {
+        results.push((part, verb(part).await));
+    }
+    service::all(results)
 }
 
 fn main() {
@@ -749,6 +790,10 @@ fn dispatch(command: Command) -> anyhow::Result<()> {
                     log_files,
                 },
         } => noted(run_listen(input, output, no_keys), log_files),
+        Command::Start { part } => runtime.block_on(each(part, service::start)),
+        Command::Stop { part } => runtime.block_on(each(part, service::stop)),
+        #[cfg(windows)]
+        Command::Supervise { part } => noted(service::supervise(part), true),
         Command::Status { json } => runtime.block_on(status(&Config::load(), json)),
         Command::Hush => runtime.block_on(hush(&Config::load())),
         Command::Mute { span } => runtime.block_on(mute(&Config::load(), span)),
@@ -977,8 +1022,57 @@ mod tests {
         assert!(!run_help("say").contains("speak-log"), "hidden");
     }
 
-    // Task 7 adds `only_windows_has_the_hidden_command_that_supervises_the_daemon`
-    // with `voice supervise`.
+    #[test]
+    fn start_and_stop_take_a_part_or_none() {
+        assert!(matches!(
+            Cli::try_parse_from(["voice", "start"]).unwrap().command,
+            Command::Start { part: None }
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["voice", "stop", "listen"])
+                .unwrap()
+                .command,
+            Command::Stop {
+                part: Some(Part::Listen)
+            }
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["voice", "start", "say"])
+                .unwrap()
+                .command,
+            Command::Start {
+                part: Some(Part::Say)
+            }
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["voice", "stop"]).unwrap().command,
+            Command::Stop { part: None }
+        ));
+        assert!(Cli::try_parse_from(["voice", "start", "both"]).is_err());
+        assert!(Cli::try_parse_from(["voice", "uninstall"]).is_err());
+    }
+
+    #[test]
+    fn only_windows_has_the_hidden_command_that_supervises_the_daemon() {
+        let parsed = Cli::try_parse_from(["voice", "supervise", "say"]);
+        assert_eq!(parsed.is_ok(), cfg!(windows), "what its task runs there");
+        #[cfg(windows)]
+        {
+            assert!(matches!(
+                parsed.unwrap().command,
+                Command::Supervise { part: Part::Say }
+            ));
+            assert!(
+                Cli::try_parse_from(["voice", "supervise"]).is_err(),
+                "one part's supervisor"
+            );
+        }
+
+        let mut help = Vec::new();
+        Cli::command().write_long_help(&mut help).unwrap();
+        let help = String::from_utf8(help).unwrap();
+        assert!(!help.contains("supervise"), "hidden: {help}");
+    }
 
     #[test]
     fn hush_takes_no_arguments() {
