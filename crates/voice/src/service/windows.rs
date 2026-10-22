@@ -393,14 +393,18 @@ pub enum Stop {
 
 /// `running`: the part's daemon answers, however it was started.
 /// `installed`: Task Scheduler has the task. `task_present`: its file
-/// exists.
+/// exists under this `%LOCALAPPDATA%`. A task is only this profile's
+/// when its file is: one installed with no file here is another's, and
+/// left alone, so a test under a temporary profile never ends or
+/// deletes the user's own task.
 pub fn decide_stop(running: bool, installed: bool, task_present: bool) -> Stop {
-    if !running && !installed && !task_present {
+    let delete = installed && task_present;
+    if !running && !delete && !task_present {
         return Stop::Nothing;
     }
     Stop::Remove {
         shutdown: running,
-        delete: installed,
+        delete,
         remove_task: task_present,
     }
 }
@@ -1147,7 +1151,7 @@ mod tests {
     }
 
     #[test]
-    fn any_one_of_running_installed_or_present_means_something_to_stop() {
+    fn running_or_a_task_file_under_this_profile_means_something_to_stop() {
         assert_eq!(
             decide_stop(true, false, false),
             Stop::Remove {
@@ -1157,11 +1161,11 @@ mod tests {
             }
         );
         assert_eq!(
-            decide_stop(false, true, false),
+            decide_stop(false, true, true),
             Stop::Remove {
                 shutdown: false,
                 delete: true,
-                remove_task: false,
+                remove_task: true,
             }
         );
         assert_eq!(
@@ -1180,6 +1184,23 @@ mod tests {
                 remove_task: true,
             }
         );
+    }
+
+    /// What keeps a test under a temporary profile from ending or
+    /// deleting the user's own task: one installed from a file that is
+    /// not under this `%LOCALAPPDATA%` is not this profile's.
+    #[test]
+    fn a_task_installed_from_another_profiles_file_is_left_alone() {
+        assert_eq!(
+            decide_stop(true, true, false),
+            Stop::Remove {
+                shutdown: true,
+                delete: false,
+                remove_task: false,
+            },
+            "the daemon is asked to stop; the task is not touched"
+        );
+        assert_eq!(decide_stop(false, true, false), Stop::Nothing);
     }
 
     /// A task file on disk, whatever is in it.

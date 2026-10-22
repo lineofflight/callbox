@@ -246,13 +246,13 @@ async fn stop_say() -> anyhow::Result<()> {
 }
 
 /// What `voice stop` says of `part`, having `stopped` its daemon and
-/// `unloaded` what started it at login: "stopped" alone for a daemon
-/// nothing else ran, as `psst stop` said it.
+/// `unloaded` what started it at login. Each line names the part: `voice
+/// stop` prints one for each.
 #[cfg(any(target_os = "macos", windows))]
 fn said(part: Part, stopped: bool, unloaded: bool) -> String {
     let part = part.name();
     match (stopped, unloaded) {
-        (true, false) => "stopped".to_string(),
+        (true, false) => format!("{part} stopped"),
         (true, true) => format!("{part} stopped; it no longer starts at login"),
         (false, true) => format!("{part} no longer starts at login"),
         (false, false) => format!("{part} is not running"),
@@ -332,7 +332,8 @@ mod tests {
     #[cfg(any(target_os = "macos", windows))]
     #[test]
     fn stop_says_what_it_did() {
-        assert_eq!(said(Part::Say, true, false), "stopped");
+        assert_eq!(said(Part::Say, true, false), "say stopped");
+        assert_eq!(said(Part::Listen, true, false), "listen stopped");
         assert_eq!(
             said(Part::Say, true, true),
             "say stopped; it no longer starts at login"

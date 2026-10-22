@@ -216,7 +216,7 @@ async fn stop_stops_a_daemon_still_starting() {
     let (port, _startup, shutdown) = starting_daemon().await;
     let (stdout, stderr, ok) = voice_at(port, &["stop", "say"]).await;
     assert!(ok, "{stderr}");
-    assert_eq!(stdout, "stopped\n");
+    assert_eq!(stdout, "say stopped\n");
     assert!(shutdown.is_cancelled());
 }
 
@@ -357,7 +357,7 @@ async fn commands_reach_the_daemon_past_a_proxy_in_the_environment() {
     assert!(stdout.starts_with("Agents are muted"), "{stdout:?}");
     let (stdout, stderr, ok) = voice_behind(proxy, daemon.port, &["stop", "say"]).await;
     assert!(ok, "{stderr}");
-    assert_eq!(stdout, "stopped\n");
+    assert_eq!(stdout, "say stopped\n");
 }
 
 #[test]

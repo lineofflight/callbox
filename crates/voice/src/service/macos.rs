@@ -139,7 +139,10 @@ pub enum Plan {
 /// The file is written unless it is another binary's or already as
 /// wanted, so this binary's own agent follows a change to what `plist`
 /// renders, or to what this shell passes on; and the job is bootstrapped
-/// again whenever the file is.
+/// again whenever the file is. A job is only this home's when its plist
+/// is under this home: `loaded` without `plist` is another home's job,
+/// never booted out, and bootstrapping over it fails with launchd's own
+/// word, as it should for a plist deleted by hand too.
 pub fn decide(
     running: bool,
     plist: Option<&str>,
@@ -157,7 +160,9 @@ pub fn decide(
     Plan::Start {
         foreign,
         write_plist,
-        bootout: write_plist && loaded,
+        // A loaded job is only this home's to boot out when its plist is
+        // under this home: with none here, the job is another home's.
+        bootout: write_plist && loaded && plist.is_some(),
         bootstrap: write_plist || !loaded,
     }
 }
@@ -261,14 +266,18 @@ pub enum Stop {
 }
 
 /// `running`: the part's daemon answers, however it was started.
-/// `loaded`: launchd has the job. `plist_present`: its plist exists.
+/// `loaded`: launchd has the job. `plist_present`: its plist exists
+/// under this home. A job is only this home's when its plist is: one
+/// loaded with no plist here is another home's, and left alone, so a
+/// test under a temporary home never unloads the user's own agent.
 pub fn decide_stop(running: bool, loaded: bool, plist_present: bool) -> Stop {
-    if !running && !loaded && !plist_present {
+    let bootout = loaded && plist_present;
+    if !running && !bootout && !plist_present {
         return Stop::Nothing;
     }
     Stop::Remove {
         shutdown: running,
-        bootout: loaded,
+        bootout,
         remove_plist: plist_present,
     }
 }
@@ -607,7 +616,9 @@ mod tests {
 
     #[test]
     fn no_plist_means_write_one_and_bootstrap() {
-        // Even over a job launchd has: nothing says whose it is.
+        // Even with a job loaded: with no plist under this home it is
+        // another home's, never booted out; bootstrapping over it fails
+        // with launchd's own word.
         for loaded in [false, true] {
             assert_eq!(
                 decide(
@@ -620,7 +631,7 @@ mod tests {
                 Plan::Start {
                     foreign: None,
                     write_plist: true,
-                    bootout: loaded,
+                    bootout: false,
                     bootstrap: true,
                 }
             );
@@ -911,7 +922,7 @@ mod tests {
     }
 
     #[test]
-    fn any_one_of_running_loaded_or_present_means_something_to_stop() {
+    fn running_or_a_plist_under_this_home_means_something_to_stop() {
         assert_eq!(
             decide_stop(true, false, false),
             Stop::Remove {
@@ -921,11 +932,11 @@ mod tests {
             }
         );
         assert_eq!(
-            decide_stop(false, true, false),
+            decide_stop(false, true, true),
             Stop::Remove {
                 shutdown: false,
                 bootout: true,
-                remove_plist: false,
+                remove_plist: true,
             }
         );
         assert_eq!(
@@ -944,6 +955,23 @@ mod tests {
                 remove_plist: true,
             }
         );
+    }
+
+    /// What keeps a test under a temporary home, or a shell whose `HOME`
+    /// is elsewhere, from unloading the user's own agent: a job loaded
+    /// from a plist that is not under this home is not this home's.
+    #[test]
+    fn a_job_loaded_from_another_homes_plist_is_left_alone() {
+        assert_eq!(
+            decide_stop(true, true, false),
+            Stop::Remove {
+                shutdown: true,
+                bootout: false,
+                remove_plist: false,
+            },
+            "the daemon is asked to stop; the job is not touched"
+        );
+        assert_eq!(decide_stop(false, true, false), Stop::Nothing);
     }
 
     /// A plist on disk, whatever is in it.
