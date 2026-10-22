@@ -1,0 +1,59 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+license = "MIT"
+publish = false
+
+[workspace.dependencies]
+anyhow = "1"
+audioadapter-buffers = "5.1"
+clap = { version = "4.6", features = ["derive"] }
+cpal = "0.18"
+hound = "3"
+libc = "0.2"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", features = ["NSWorkspace", "NSRunningApplication"] }
+ratatui = "0.30.2"
+rubato = "5.0"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = "3"
+toml = { version = "1.1", default-features = false, features = ["parse", "serde", "std"] }
+toml_edit = "0.25.15"
+tracing = "0.1"
+tracing-appender = "0.2"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+windows-sys = { version = "0.61", features = [
+    "Wdk_System_Threading",
+    "Win32_Foundation",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_Networking_WinSock",
+    "Win32_Security",
+    "Win32_Security_Cryptography",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_Diagnostics_ToolHelp",
+    "Win32_System_Kernel",
+    "Win32_System_LibraryLoader",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_System_Time",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+debug = 1
+
+# misaki-rs from lineofflight's fork: a pluggable part-of-speech tagger,
+# the all-caps spelling fix, whole hyphenated words, and a dictionary that
+# is misaki's own where it has the word and eSpeak-ng's elsewhere, not yet
+# upstream. To work on it, point this at a local checkout.
+[patch.crates-io]
+misaki-rs = { git = "https://github.com/lineofflight/misaki-rs", rev = "8e7780e501036d226a4b6e7f0dcf2798f73e2788" }
