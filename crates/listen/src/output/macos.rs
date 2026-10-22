@@ -1,0 +1,173 @@
+//! macOS: unicode strings on Core Graphics keyboard events, so the layout
+//! does not matter and no modifier held down changes the words.
+
+use anyhow::{Result, anyhow};
+use core_foundation::base::{Boolean, CFType, CFTypeRef, TCFType};
+use core_foundation::string::{CFString, CFStringRef};
+use core_graphics::event::{CGEvent, CGEventFlags, CGEventTapLocation, EventField};
+use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
+use std::ffi::c_void;
+use std::time::Duration;
+
+#[link(name = "Carbon", kind = "framework")]
+unsafe extern "C" {
+    fn IsSecureEventInputEnabled() -> Boolean;
+}
+
+#[link(name = "CoreFoundation", kind = "framework")]
+unsafe extern "C" {
+    fn CFHash(cf: CFTypeRef) -> usize;
+}
+
+type AXUIElementRef = *const c_void;
+
+#[link(name = "ApplicationServices", kind = "framework")]
+unsafe extern "C" {
+    fn AXUIElementCreateSystemWide() -> AXUIElementRef;
+    fn AXUIElementCopyAttributeValue(
+        element: AXUIElementRef,
+        attribute: CFStringRef,
+        value: *mut CFTypeRef,
+    ) -> i32;
+    fn AXUIElementGetPid(element: AXUIElementRef, pid: *mut i32) -> i32;
+}
+
+/// UTF-16 units to a keystroke. A few dozen is safe; 20 is what the
+/// system takes reliably.
+const CHUNK: usize = 20;
+
+pub struct Keyboard;
+
+impl Keyboard {
+    pub fn new() -> Result<Keyboard> {
+        Ok(Keyboard)
+    }
+}
+
+/// An attribute of an Accessibility element, owned by the caller.
+///
+/// # Safety
+/// `element` must be a valid AXUIElement.
+unsafe fn attribute(element: CFTypeRef, name: &'static str) -> Option<CFType> {
+    let name = CFString::from_static_string(name);
+    let mut value: CFTypeRef = std::ptr::null();
+    // SAFETY: per the caller; `value` is ours and wrapped under the create rule.
+    unsafe {
+        let err = AXUIElementCopyAttributeValue(element, name.as_concrete_TypeRef(), &mut value);
+        (err == 0 && !value.is_null()).then(|| CFType::wrap_under_create_rule(value))
+    }
+}
+
+/// The window Accessibility says has focus, as an id: the app's pid and
+/// the window element's hash. It follows a change with no main run loop to
+/// deliver it, and tells two windows of one app apart. Two windows can in
+/// principle share a hash, which only lets typing continue where it would
+/// have halted; `None` when Accessibility cannot say.
+fn focused_window() -> Option<i64> {
+    // SAFETY: the elements are ours and released by wrapping them under the
+    // create rule; each outlives the calls on it.
+    unsafe {
+        let system = AXUIElementCreateSystemWide();
+        if system.is_null() {
+            return None;
+        }
+        let system = CFType::wrap_under_create_rule(system as CFTypeRef);
+        let app = attribute(system.as_CFTypeRef(), "AXFocusedApplication")?;
+        let mut pid = 0;
+        if AXUIElementGetPid(app.as_CFTypeRef(), &mut pid) != 0 || pid <= 0 {
+            return None;
+        }
+        // An app with no window it will name still has an id, its own: so a
+        // switch to it differs from the window the dictation began in.
+        let hash = attribute(app.as_CFTypeRef(), "AXFocusedWindow")
+            .map_or(0, |window| CFHash(window.as_CFTypeRef()) as u32);
+        Some((i64::from(pid) << 32) | i64::from(hash))
+    }
+}
+
+/// `text` as UTF-16 chunks of at most `CHUNK` units, none splitting a
+/// surrogate pair. Line breaks become spaces: Return is never pressed.
+fn chunks(text: &str) -> Vec<Vec<u16>> {
+    let mut out = Vec::new();
+    let mut current: Vec<u16> = Vec::new();
+    let mut buf = [0u16; 2];
+    for c in text.chars() {
+        let c = if matches!(c, '\n' | '\r') { ' ' } else { c };
+        let units = c.encode_utf16(&mut buf);
+        if current.len() + units.len() > CHUNK {
+            out.push(std::mem::take(&mut current));
+        }
+        current.extend_from_slice(units);
+    }
+    if !current.is_empty() {
+        out.push(current);
+    }
+    out
+}
+
+impl super::Output for Keyboard {
+    fn front(&self) -> Option<i64> {
+        focused_window()
+    }
+
+    fn secure(&self) -> bool {
+        // SAFETY: takes nothing and only reads the input state.
+        unsafe { IsSecureEventInputEnabled() != 0 }
+    }
+
+    fn type_text(&mut self, text: &str) -> Result<()> {
+        let source = CGEventSource::new(CGEventSourceStateID::HIDSystemState)
+            .map_err(|()| anyhow!("cannot make a keyboard event source"))?;
+        for chunk in chunks(text) {
+            for down in [true, false] {
+                let event = CGEvent::new_keyboard_event(source.clone(), 0, down)
+                    .map_err(|()| anyhow!("cannot make a keyboard event"))?;
+                event.set_string_from_utf16_unchecked(&chunk);
+                // A modifier still held must not turn the words into shortcuts.
+                event.set_flags(CGEventFlags::CGEventFlagNull);
+                // So the key tap knows these keystrokes are ours.
+                event
+                    .set_integer_value_field(EventField::EVENT_SOURCE_USER_DATA, super::TYPED_MARK);
+                event.post(CGEventTapLocation::HID);
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        Ok(())
+    }
+
+    fn ignores_held_keys(&self) -> bool {
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::chunks;
+
+    #[test]
+    fn short_text_is_one_chunk() {
+        assert_eq!(chunks("hi").len(), 1);
+        assert!(chunks("").is_empty());
+    }
+
+    #[test]
+    fn long_text_is_split_within_the_limit() {
+        let parts = chunks(&"a".repeat(45));
+        assert_eq!(parts.iter().map(Vec::len).collect::<Vec<_>>(), [20, 20, 5]);
+    }
+
+    #[test]
+    fn surrogate_pairs_stay_whole() {
+        let text = format!("{}😀", "a".repeat(19));
+        let parts = chunks(&text);
+        assert_eq!(parts.len(), 2);
+        assert_eq!(parts[0].len(), 19);
+        assert_eq!(String::from_utf16(&parts[1]).unwrap(), "😀");
+    }
+
+    #[test]
+    fn line_breaks_never_reach_the_keyboard() {
+        let parts = chunks("a\nb\r\nc");
+        assert_eq!(String::from_utf16(&parts[0]).unwrap(), "a b  c");
+    }
+}

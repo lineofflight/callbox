@@ -1,0 +1,85 @@
+//! Typing the words into whatever has focus, as if from the keyboard. The
+//! app in front is noted at each step, so a dictation stops rather than
+//! type into another app you switched to.
+
+use anyhow::Result;
+use std::io::Write;
+use std::path::PathBuf;
+
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(windows)]
+mod windows;
+
+/// Marks the keystrokes listen types, so its own key watcher can tell
+/// them from the user's.
+pub const TYPED_MARK: i64 = 0x4449_4354; // "DICT"
+
+pub trait Output: Send {
+    /// The app in front, by an id that is stable while it runs; `None`
+    /// where the system will not say.
+    fn front(&self) -> Option<i64>;
+
+    /// A password field has the keyboard: type nothing.
+    fn secure(&self) -> bool;
+
+    fn type_text(&mut self, text: &str) -> Result<()>;
+
+    /// Its keystrokes carry no modifiers, whatever is held, so it may type
+    /// while the dictation key is down. Elsewhere a held modifier could
+    /// turn the words into shortcuts.
+    fn ignores_held_keys(&self) -> bool {
+        false
+    }
+}
+
+/// The system's own keyboard.
+pub fn system() -> Result<Box<dyn Output>> {
+    #[cfg(target_os = "macos")]
+    return Ok(Box::new(macos::Keyboard::new()?));
+    #[cfg(target_os = "linux")]
+    return Ok(Box::new(linux::Keyboard::new()?));
+    #[cfg(windows)]
+    return Ok(Box::new(windows::Keyboard::new()?));
+    #[allow(unreachable_code)]
+    {
+        anyhow::bail!("no keyboard to type with on this system")
+    }
+}
+
+/// Appends what would be typed to a file: for tests, and for trying
+/// dictation without letting it type.
+pub struct Capture {
+    path: PathBuf,
+}
+
+impl Capture {
+    pub fn new(path: PathBuf) -> Capture {
+        Capture { path }
+    }
+}
+
+impl Output for Capture {
+    fn front(&self) -> Option<i64> {
+        Some(0)
+    }
+
+    fn secure(&self) -> bool {
+        false
+    }
+
+    fn type_text(&mut self, text: &str) -> Result<()> {
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&self.path)?;
+        file.write_all(text.as_bytes())?;
+        Ok(())
+    }
+
+    fn ignores_held_keys(&self) -> bool {
+        true
+    }
+}

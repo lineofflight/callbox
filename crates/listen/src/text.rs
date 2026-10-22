@@ -1,0 +1,291 @@
+//! What is typed, from what is heard: the vocabulary's replacements, filler
+//! words dropped, and words joined by single spaces.
+//!
+//! Text arrives a few words at a time while you speak. A word is typed once
+//! the recogniser has moved past it, and the last few complete words wait
+//! as long as a replacement could still span them ("cloud" waits to see
+//! whether "code" follows).
+
+use crate::vocabulary::{Rule, Vocabulary, normalise};
+
+const FILLERS: [&str; 6] = ["um", "uh", "uhm", "erm", "hmm", "mm"];
+
+pub struct TextFilter {
+    rules: Vec<Rule>,
+    /// Complete words held back for a replacement still to come.
+    hold: usize,
+    /// Heard and not yet typed.
+    pending: String,
+    /// Whether this dictation has typed anything yet.
+    typed: bool,
+    /// A dropped filler began a sentence: the next word takes its capital.
+    capitalise: bool,
+    /// The last character typed, so a mark moved off a dropped filler does
+    /// not land after a comma already typed.
+    last: Option<char>,
+}
+
+impl TextFilter {
+    pub fn new(vocabulary: &Vocabulary) -> TextFilter {
+        TextFilter {
+            rules: vocabulary.rules().to_vec(),
+            hold: vocabulary.longest().saturating_sub(1),
+            pending: String::new(),
+            typed: false,
+            capitalise: false,
+            last: None,
+        }
+    }
+
+    /// Add text the recogniser has committed to; return what can be typed now.
+    pub fn push(&mut self, heard: &str) -> String {
+        self.pending.push_str(heard);
+        self.take(false)
+    }
+
+    /// The dictation is over: everything left, ending in a space so the next
+    /// dictation or your own typing follows on. Then ready for the next.
+    pub fn finish(&mut self) -> String {
+        let mut out = self.take(true);
+        if self.typed {
+            out.push(' ');
+        }
+        self.pending.clear();
+        self.typed = false;
+        self.capitalise = false;
+        self.last = None;
+        out
+    }
+
+    fn take(&mut self, all: bool) -> String {
+        let ends_open = !self.pending.ends_with(char::is_whitespace);
+        let words: Vec<String> = self.pending.split_whitespace().map(String::from).collect();
+        let complete = if all || !ends_open {
+            words.len()
+        } else {
+            words.len().saturating_sub(1)
+        };
+        let upto = if all {
+            complete
+        } else {
+            complete.saturating_sub(self.hold)
+        };
+
+        // A word ending in a comma waits for the word after it, which may be
+        // a filler whose full stop or question mark should replace it.
+        let mut upto = upto;
+        while !all && upto > 0 && words[upto - 1].ends_with([',', ';', ':']) {
+            upto -= 1;
+        }
+
+        let mut out: Vec<String> = Vec::new();
+        // A sentence's end moved off a dropped filler onto text already
+        // typed: it goes on with no space.
+        let mut mark = String::new();
+        let mut i = 0;
+        while i < upto {
+            if let Some((len, term)) = self.matching(&words[i..complete]) {
+                let first = &words[i];
+                let last = &words[i + len - 1];
+                out.push(format!("{}{}{}", leading(first), term, trailing(last)));
+                self.capitalise = false;
+                i += len;
+                continue;
+            }
+            let word = &words[i];
+            if FILLERS.contains(&normalise(word).as_str()) {
+                // "ready, um? Yes" keeps its question: the filler's own
+                // end of sentence moves onto the word before it.
+                if let Some(end) = trailing(word)
+                    .chars()
+                    .find(|c| matches!(c, '.' | '?' | '!'))
+                {
+                    if let Some(before) = out.last_mut() {
+                        let base = before.trim_end_matches([',', ';', ':']);
+                        if !base.ends_with(['.', '?', '!']) {
+                            *before = format!("{base}{end}");
+                        }
+                    } else if self.typed
+                        && mark.is_empty()
+                        && !self
+                            .last
+                            .is_some_and(|c| matches!(c, ',' | ';' | ':' | '.' | '?' | '!'))
+                    {
+                        mark.push(end);
+                    }
+                    self.capitalise = true;
+                } else if word.starts_with(char::is_uppercase) {
+                    self.capitalise = true;
+                }
+                i += 1;
+                continue;
+            }
+            if self.capitalise {
+                out.push(capitalised(word));
+                self.capitalise = false;
+            } else {
+                out.push(word.clone());
+            }
+            i += 1;
+        }
+
+        let rest = &words[i.min(words.len())..];
+        self.pending = rest.join(" ");
+        if !ends_open && !rest.is_empty() {
+            self.pending.push(' ');
+        }
+
+        let mut text = mark;
+        if !out.is_empty() {
+            if self.typed {
+                text.push(' ');
+            }
+            text.push_str(&out.join(" "));
+        }
+        if let Some(c) = text.chars().last() {
+            self.last = Some(c);
+            self.typed = true;
+        }
+        text
+    }
+
+    /// The longest rule whose words begin `words`.
+    fn matching(&self, words: &[String]) -> Option<(usize, String)> {
+        self.rules.iter().find_map(|rule| {
+            let n = rule.heard.len();
+            (n <= words.len()
+                && rule
+                    .heard
+                    .iter()
+                    .zip(&words[..n])
+                    .all(|(h, w)| *h == normalise(w)))
+            .then(|| (n, rule.term.clone()))
+        })
+    }
+}
+
+fn leading(word: &str) -> &str {
+    let end = word.find(char::is_alphanumeric).unwrap_or(word.len());
+    &word[..end]
+}
+
+fn trailing(word: &str) -> &str {
+    let start = word.rfind(char::is_alphanumeric).map_or(word.len(), |i| {
+        i + word[i..].chars().next().map_or(1, char::len_utf8)
+    });
+    &word[start..]
+}
+
+fn capitalised(word: &str) -> String {
+    let mut chars = word.chars();
+    match chars.next() {
+        Some(first) => first.to_uppercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn filter(vocabulary: &str) -> TextFilter {
+        TextFilter::new(&Vocabulary::parse(vocabulary))
+    }
+
+    fn run(f: &mut TextFilter, pieces: &[&str]) -> Vec<String> {
+        let mut out: Vec<String> = pieces.iter().map(|p| f.push(p)).collect();
+        out.push(f.finish());
+        out
+    }
+
+    #[test]
+    fn a_word_waits_until_the_next_begins() {
+        let mut f = filter("");
+        assert_eq!(
+            run(&mut f, &["Hello wor", "ld and"]),
+            ["Hello", " world", " and "]
+        );
+    }
+
+    #[test]
+    fn a_replacement_can_span_two_pieces() {
+        let mut f = filter("Claude Code: cloud code\n");
+        assert_eq!(
+            run(&mut f, &["open cloud ", "code now "]),
+            ["open", " Claude Code", " now "]
+        );
+    }
+
+    #[test]
+    fn punctuation_and_case_survive_a_replacement() {
+        let mut f = filter("Herdr: herder\n");
+        assert_eq!(
+            run(&mut f, &["Ask Herder, then"]).concat(),
+            "Ask Herdr, then "
+        );
+    }
+
+    #[test]
+    fn the_longest_rule_wins() {
+        let mut f = filter("Claude: clawed\nClaude Code: clawed code\n");
+        assert_eq!(f.push("the clawed code works "), "the Claude Code");
+        assert_eq!(f.finish(), " works ");
+    }
+
+    #[test]
+    fn a_term_fixes_its_own_case() {
+        let mut f = filter("VoiceInk: voice ink\n");
+        assert_eq!(
+            run(&mut f, &["try voiceink or Voice Ink"]).concat(),
+            "try VoiceInk or VoiceInk "
+        );
+    }
+
+    #[test]
+    fn fillers_are_dropped_and_a_capital_moves_on() {
+        let mut f = filter("");
+        assert_eq!(
+            run(&mut f, &["Um, so we start, uh, now."]).concat(),
+            "So we start, now. "
+        );
+    }
+
+    #[test]
+    fn a_dropped_filler_keeps_the_sentence_end() {
+        let mut f = filter("");
+        assert_eq!(
+            run(&mut f, &["Is it ready, um? Yes, that's it, hmm."]).concat(),
+            "Is it ready? Yes, that's it. "
+        );
+    }
+
+    #[test]
+    fn a_sentence_end_on_a_filler_after_a_break_goes_on_unspaced() {
+        let mut f = filter("");
+        assert_eq!(
+            run(&mut f, &["Is it ready ", "um? yes "]).concat(),
+            "Is it ready? Yes "
+        );
+    }
+
+    #[test]
+    fn nothing_heard_types_nothing() {
+        let mut f = filter("");
+        assert_eq!(f.finish(), "");
+        assert_eq!(f.push("Um"), "");
+        assert_eq!(f.finish(), "");
+    }
+
+    #[test]
+    fn each_dictation_starts_fresh() {
+        let mut f = filter("");
+        assert_eq!(run(&mut f, &["one "]).concat(), "one ");
+        assert_eq!(run(&mut f, &["two "]).concat(), "two ");
+    }
+
+    #[test]
+    fn a_word_is_not_replaced_inside_another() {
+        let mut f = filter("Herdr: herder\n");
+        assert_eq!(run(&mut f, &["herders herd"]).concat(), "herders herd ");
+    }
+}

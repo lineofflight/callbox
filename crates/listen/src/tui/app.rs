@@ -1,0 +1,364 @@
+//! listen's settings' state and what each key does to it. No terminal and
+//! no I/O: `update` returns effects for `voice config` to carry out.
+
+use crate::config::{Config, Key as Hotkey, LATENCIES};
+
+/// The volumes offered, as a percentage of yours.
+pub const VOLUMES: [u32; 5] = [0, 10, 20, 50, 100];
+
+/// A key, as the screen understands it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Key {
+    Up,
+    Down,
+    Left,
+    Right,
+    Enter,
+    Esc,
+    Backspace,
+    Char(char),
+    /// Ctrl-C.
+    Quit,
+}
+
+/// The editable rows, top to bottom.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Row {
+    Key,
+    Latency,
+    Sounds,
+    Volume,
+    OnStart,
+    History,
+}
+
+pub const ROWS: [Row; 6] = [
+    Row::Key,
+    Row::Latency,
+    Row::Sounds,
+    Row::Volume,
+    Row::OnStart,
+    Row::History,
+];
+
+impl Row {
+    pub fn label(self) -> &'static str {
+        match self {
+            Row::Key => "Key",
+            Row::Latency => "Latency",
+            Row::Sounds => "Sounds",
+            Row::Volume => "Volume",
+            Row::OnStart => "On start",
+            Row::History => "History",
+        }
+    }
+}
+
+/// One setting and its new value, to write to the file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Setting {
+    Key(Hotkey),
+    Latency(u32),
+    Sounds(bool),
+    Volume(u32),
+    /// Empty removes the setting.
+    OnStart(String),
+    History(bool),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Effect {
+    Save(Setting),
+    Quit,
+    /// Up from the first row: the keys are the screen's again.
+    Leave,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Mode {
+    List,
+    /// Choosing a key; the index is into `Hotkey::ALL`.
+    Picker(usize),
+    /// Typing the On start command.
+    Edit(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct App {
+    pub key: Hotkey,
+    pub latency: u32,
+    pub sounds: bool,
+    pub volume: u32,
+    pub on_start: String,
+    pub history: bool,
+    pub cursor: usize,
+    pub mode: Mode,
+    /// Whether anything was saved, so quitting restarts the daemon.
+    pub changed: bool,
+}
+
+fn cycle<T: Copy + PartialEq>(all: &[T], current: T, forward: bool) -> T {
+    let at = all.iter().position(|v| *v == current).unwrap_or(0);
+    let next = if forward {
+        (at + 1) % all.len()
+    } else {
+        (at + all.len() - 1) % all.len()
+    };
+    all[next]
+}
+
+impl App {
+    pub fn new(config: &Config) -> App {
+        App {
+            key: config.key,
+            latency: config.latency,
+            sounds: config.sounds,
+            volume: config.volume,
+            on_start: config.on_start.clone().unwrap_or_default(),
+            history: config.history,
+            cursor: 0,
+            mode: Mode::List,
+            changed: false,
+        }
+    }
+
+    pub fn row(&self) -> Row {
+        ROWS[self.cursor]
+    }
+
+    pub fn update(&mut self, key: Key) -> Vec<Effect> {
+        if key == Key::Quit {
+            return vec![Effect::Quit];
+        }
+        match self.mode.clone() {
+            Mode::List => self.list(key),
+            Mode::Picker(at) => self.picker(at, key),
+            Mode::Edit(text) => self.edit(text, key),
+        }
+    }
+
+    fn save(&mut self, setting: Setting) -> Vec<Effect> {
+        self.changed = true;
+        vec![Effect::Save(setting)]
+    }
+
+    fn list(&mut self, key: Key) -> Vec<Effect> {
+        match key {
+            Key::Up if self.cursor == 0 => return vec![Effect::Leave],
+            Key::Up => self.cursor -= 1,
+            Key::Down => self.cursor = (self.cursor + 1).min(ROWS.len() - 1),
+            Key::Esc | Key::Char('q') => return vec![Effect::Quit],
+            Key::Enter => match self.row() {
+                Row::Key => {
+                    let at = Hotkey::ALL.iter().position(|k| *k == self.key).unwrap_or(0);
+                    self.mode = Mode::Picker(at);
+                }
+                Row::OnStart => self.mode = Mode::Edit(self.on_start.clone()),
+                Row::Latency | Row::Sounds | Row::Volume | Row::History => return self.cycle(true),
+            },
+            Key::Right => return self.cycle(true),
+            Key::Left => return self.cycle(false),
+            _ => {}
+        }
+        vec![]
+    }
+
+    /// Step the current row's choice in place.
+    fn cycle(&mut self, forward: bool) -> Vec<Effect> {
+        match self.row() {
+            Row::Key => {
+                self.key = cycle(&Hotkey::ALL, self.key, forward);
+                self.save(Setting::Key(self.key))
+            }
+            Row::Latency => {
+                self.latency = cycle(&LATENCIES, self.latency, forward);
+                self.save(Setting::Latency(self.latency))
+            }
+            Row::Sounds => {
+                self.sounds = !self.sounds;
+                self.save(Setting::Sounds(self.sounds))
+            }
+            Row::Volume => {
+                self.volume = cycle(&VOLUMES, self.volume, forward);
+                self.save(Setting::Volume(self.volume))
+            }
+            Row::History => {
+                self.history = !self.history;
+                self.save(Setting::History(self.history))
+            }
+            Row::OnStart => vec![],
+        }
+    }
+
+    fn picker(&mut self, at: usize, key: Key) -> Vec<Effect> {
+        match key {
+            Key::Up => self.mode = Mode::Picker(at.saturating_sub(1)),
+            Key::Down => self.mode = Mode::Picker((at + 1).min(Hotkey::ALL.len() - 1)),
+            Key::Esc | Key::Char('q') => self.mode = Mode::List,
+            Key::Enter => {
+                self.mode = Mode::List;
+                self.key = Hotkey::ALL[at];
+                return self.save(Setting::Key(self.key));
+            }
+            _ => {}
+        }
+        vec![]
+    }
+
+    fn edit(&mut self, mut text: String, key: Key) -> Vec<Effect> {
+        match key {
+            Key::Char(c) => {
+                text.push(c);
+                self.mode = Mode::Edit(text);
+            }
+            Key::Backspace => {
+                text.pop();
+                self.mode = Mode::Edit(text);
+            }
+            Key::Esc => self.mode = Mode::List,
+            Key::Enter => {
+                self.mode = Mode::List;
+                self.on_start = text.trim().to_string();
+                return self.save(Setting::OnStart(self.on_start.clone()));
+            }
+            _ => {}
+        }
+        vec![]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn app() -> App {
+        App::new(&Config::default())
+    }
+
+    #[test]
+    fn arrows_move_and_stop_at_the_ends() {
+        let mut a = app();
+        a.update(Key::Up);
+        assert_eq!(a.cursor, 0);
+        for _ in 0..9 {
+            a.update(Key::Down);
+        }
+        assert_eq!(a.row(), Row::History);
+    }
+
+    #[test]
+    fn right_cycles_the_key_and_saves() {
+        let mut a = app();
+        let effects = a.update(Key::Right);
+        assert_eq!(a.key, Hotkey::RightOption);
+        assert_eq!(
+            effects,
+            vec![Effect::Save(Setting::Key(Hotkey::RightOption))]
+        );
+        assert!(a.changed);
+    }
+
+    #[test]
+    fn left_wraps_round() {
+        let mut a = app();
+        a.update(Key::Left);
+        assert_eq!(a.key, Hotkey::F19);
+    }
+
+    #[test]
+    fn enter_toggles_sounds_and_flips_latency() {
+        let mut a = app();
+        a.update(Key::Down);
+        assert_eq!(
+            a.update(Key::Enter),
+            vec![Effect::Save(Setting::Latency(320))]
+        );
+        a.update(Key::Down);
+        assert_eq!(
+            a.update(Key::Enter),
+            vec![Effect::Save(Setting::Sounds(false))]
+        );
+    }
+
+    #[test]
+    fn the_volume_steps_through_its_levels() {
+        let mut a = app();
+        for _ in 0..3 {
+            a.update(Key::Down);
+        }
+        assert_eq!(a.row(), Row::Volume);
+        assert_eq!(
+            a.update(Key::Right),
+            vec![Effect::Save(Setting::Volume(50))]
+        );
+        a.update(Key::Left);
+        assert_eq!(a.update(Key::Left), vec![Effect::Save(Setting::Volume(10))]);
+    }
+
+    #[test]
+    fn the_picker_saves_on_enter_and_cancels_on_esc() {
+        let mut a = app();
+        a.update(Key::Enter);
+        assert_eq!(a.mode, Mode::Picker(0));
+        a.update(Key::Down);
+        a.update(Key::Down);
+        assert!(a.update(Key::Esc).is_empty());
+        assert_eq!(a.mode, Mode::List);
+        assert_eq!(a.key, Hotkey::RightCommand);
+        a.update(Key::Enter);
+        a.update(Key::Down);
+        a.update(Key::Down);
+        let effects = a.update(Key::Enter);
+        assert_eq!(
+            effects,
+            vec![Effect::Save(Setting::Key(Hotkey::RightControl))]
+        );
+        assert_eq!(a.mode, Mode::List);
+    }
+
+    #[test]
+    fn on_start_is_typed_then_saved() {
+        let mut a = app();
+        for _ in 0..4 {
+            a.update(Key::Down);
+        }
+        a.update(Key::Enter);
+        for c in "voice hush".chars() {
+            a.update(Key::Char(c));
+        }
+        a.update(Key::Char('x'));
+        a.update(Key::Backspace);
+        assert_eq!(
+            a.update(Key::Enter),
+            vec![Effect::Save(Setting::OnStart("voice hush".into()))]
+        );
+    }
+
+    #[test]
+    fn esc_cancels_an_edit_and_q_types_in_it() {
+        let mut a = app();
+        for _ in 0..4 {
+            a.update(Key::Down);
+        }
+        a.update(Key::Enter);
+        assert!(a.update(Key::Char('q')).is_empty());
+        assert!(a.update(Key::Esc).is_empty());
+        assert_eq!(a.mode, Mode::List);
+        assert_eq!(a.on_start, "");
+        assert!(!a.changed);
+    }
+
+    #[test]
+    fn q_and_esc_quit_from_the_list() {
+        assert_eq!(app().update(Key::Char('q')), vec![Effect::Quit]);
+        assert_eq!(app().update(Key::Esc), vec![Effect::Quit]);
+    }
+
+    #[test]
+    fn up_from_the_first_row_leaves_the_list() {
+        let mut a = App::new(&Config::default());
+        assert_eq!(a.update(Key::Up), vec![Effect::Leave]);
+        a.update(Key::Down);
+        assert!(a.update(Key::Up).is_empty());
+    }
+}

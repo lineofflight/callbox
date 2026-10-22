@@ -1,0 +1,194 @@
+//! Drawing listen's settings and status into a part of `voice config`'s
+//! screen.
+
+use super::app::{App, Mode, ROWS, Row};
+use super::status::Status;
+use crate::config::Key;
+use ratatui::Frame;
+use ratatui::layout::{Constraint, Layout, Rect};
+use ratatui::style::{Modifier, Style};
+use ratatui::text::{Line, Span};
+use ratatui::widgets::{Block, Clear, List, ListItem, ListState, Paragraph};
+
+fn value(app: &App, row: Row) -> String {
+    match row {
+        Row::Key => app.key.label().to_string(),
+        Row::Latency => format!("{} ms", app.latency),
+        Row::Sounds => (if app.sounds { "on" } else { "off" }).to_string(),
+        Row::Volume => format!("{}%", app.volume),
+        Row::History => (if app.history { "on" } else { "off" }).to_string(),
+        Row::OnStart => match &app.mode {
+            Mode::Edit(text) => format!("{text}▏"),
+            _ if app.on_start.is_empty() => "none".to_string(),
+            _ => app.on_start.clone(),
+        },
+    }
+}
+
+fn hint(app: &App, row: Row) -> &'static str {
+    match row {
+        Row::Key => "tap or hold to dictate",
+        Row::Latency => {
+            if app.latency == 320 {
+                "snappier, three times the work"
+            } else {
+                "light on the battery"
+            }
+        }
+        Row::Sounds => "a sound as dictation starts and stops",
+        Row::Volume => match app.volume {
+            0 => "the Mac is muted while you dictate",
+            100 => "the Mac's volume is left alone",
+            _ => "of your volume, while you dictate",
+        },
+        Row::OnStart => "command run as a dictation starts",
+        Row::History => "keeps the last 10 for voice history; off forgets them",
+    }
+}
+
+/// Draw the settings, then the status below them, inside `area`.
+pub fn draw_in(frame: &mut Frame, area: Rect, app: &App, status: &Status) {
+    let [settings, _, status_area] = Layout::vertical([
+        Constraint::Length(ROWS.len() as u16),
+        Constraint::Length(1),
+        Constraint::Min(0),
+    ])
+    .areas(area);
+
+    let dim = Style::new().add_modifier(Modifier::DIM);
+    let items: Vec<ListItem> = ROWS
+        .iter()
+        .map(|&row| {
+            ListItem::new(Line::from(vec![
+                Span::raw(format!("{:10}", row.label())),
+                Span::styled(
+                    format!("{:22}", value(app, row)),
+                    Style::new().add_modifier(Modifier::BOLD),
+                ),
+                Span::styled(hint(app, row), dim),
+            ]))
+        })
+        .collect();
+    let mut state = ListState::default().with_selected(Some(app.cursor));
+    frame.render_stateful_widget(
+        List::new(items)
+            .highlight_symbol("> ")
+            .highlight_style(Style::new().add_modifier(Modifier::REVERSED)),
+        settings,
+        &mut state,
+    );
+
+    let mut lines = vec![Line::from(Span::styled("Status", dim))];
+    match &status.daemon {
+        Some(reply) => {
+            lines.push(Line::from("Daemon      running"));
+            lines.extend(reply.iter().map(|l| Line::from(format!("            {l}"))));
+        }
+        None => lines.push(Line::from("Daemon      not running")),
+    }
+    lines.push(Line::from(format!("Config      {}", status.config_file)));
+    lines.push(Line::from(format!(
+        "Vocabulary  {} ({} terms)",
+        status.vocabulary_file, status.terms
+    )));
+    for (name, present) in &status.models {
+        lines.push(Line::from(format!(
+            "Models      {name}: {}",
+            if *present { "present" } else { "missing" }
+        )));
+    }
+    frame.render_widget(Paragraph::new(lines), status_area);
+
+    if let Mode::Picker(at) = app.mode {
+        picker(frame, area, at);
+    }
+}
+
+fn picker(frame: &mut Frame, area: Rect, at: usize) {
+    let height = Key::ALL.len() as u16 + 2;
+    // Just below the Key row.
+    let rect = Rect {
+        x: area.x + 12,
+        y: area.y + 1,
+        width: 22.min(area.width.saturating_sub(12)),
+        height: height.min(area.height.saturating_sub(1)),
+    };
+    let items: Vec<ListItem> = Key::ALL.iter().map(|k| ListItem::new(k.label())).collect();
+    let mut state = ListState::default().with_selected(Some(at));
+    frame.render_widget(Clear, rect);
+    frame.render_stateful_widget(
+        List::new(items)
+            .block(Block::bordered().title("Key"))
+            .highlight_symbol("> ")
+            .highlight_style(Style::new().add_modifier(Modifier::REVERSED)),
+        rect,
+        &mut state,
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Config;
+    use ratatui::Terminal;
+    use ratatui::backend::TestBackend;
+
+    fn status() -> Status {
+        Status {
+            daemon: Some(vec!["recogniser  Core ML".into(), "dictations  3".into()]),
+            config_file: "/c/config.toml".into(),
+            vocabulary_file: "/c/vocabulary.txt".into(),
+            terms: 2,
+            models: vec![("Core ML (Mac)", true), ("ONNX", false)],
+        }
+    }
+
+    fn render(app: &App) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(90, 28)).unwrap();
+        terminal
+            .draw(|f| draw_in(f, f.area(), app, &status()))
+            .unwrap();
+        terminal
+            .backend()
+            .buffer()
+            .content()
+            .chunks(90)
+            .map(|row| row.iter().map(|c| c.symbol()).collect::<String>())
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn the_screen_shows_settings_and_status() {
+        let text = render(&App::new(&Config::default()));
+        for want in [
+            "Right Command",
+            "640 ms",
+            "light on the battery",
+            "Sounds",
+            "on",
+            "Volume",
+            "20%",
+            "On start",
+            "none",
+            "running",
+            "Core ML",
+            "/c/config.toml",
+            "2 terms",
+            "present",
+            "missing",
+        ] {
+            assert!(text.contains(want), "no {want:?} in\n{text}");
+        }
+    }
+
+    #[test]
+    fn the_picker_lists_the_keys() {
+        let mut app = App::new(&Config::default());
+        app.mode = Mode::Picker(0);
+        let text = render(&app);
+        for want in ["Right Option", "Right Shift", "F19"] {
+            assert!(text.contains(want), "no {want:?} in\n{text}");
+        }
+    }
+}

@@ -1,0 +1,1 @@
+Why does the server return a four hundred error when the token has expired?

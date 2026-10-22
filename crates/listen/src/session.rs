@@ -1,0 +1,957 @@
+//! One thread that runs dictations: key events in, audio pulled from the
+//! recording, heard by the recogniser, filtered, and typed.
+//!
+//! Text is typed as it comes, held or tapped, once the press is known to
+//! be no shortcut. Where a held modifier would reach the typed keys and
+//! make shortcuts of them (all but macOS, which types without modifiers),
+//! text waits for the key to come up. Typing stops for good if another
+//! app comes to the front or a password field takes the keyboard.
+
+use crate::audio::{Capturer, Lowered, Recorded};
+use crate::config::Config;
+use crate::engine::Recognizer;
+use crate::history;
+use crate::keys::KeyEvent;
+use crate::output::Output;
+use crate::text::TextFilter;
+use crate::trigger::{Action, Input, Trigger};
+use crate::vocabulary::Vocabulary;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// How often the recording is read while dictating.
+const POLL: Duration = Duration::from_millis(80);
+/// A tapped dictation stops after this long without speech.
+const QUIET: Duration = Duration::from_secs(15);
+/// Any dictation stops after this long.
+const LONGEST: Duration = Duration::from_secs(600);
+/// A press is a dictation, not the start of a shortcut, once it has lasted
+/// this long with no other key: then `on_start` runs. Recording and the
+/// start sound begin with the press, so no word is lost and none waits.
+const ANNOUNCE: Duration = Duration::from_millis(250);
+
+/// What `voice status` reports.
+#[derive(Debug, Clone, Default)]
+pub struct Status {
+    pub engine: String,
+    pub key: String,
+    pub recording: bool,
+    pub dictations: u64,
+    pub last_error: Option<String>,
+}
+
+/// The files a session reads and writes.
+pub struct Files {
+    /// Read at each dictation.
+    pub vocabulary: PathBuf,
+    /// Where finished dictations are kept, if `config.history`.
+    pub history: PathBuf,
+}
+
+pub struct Session {
+    config: Config,
+    files: Files,
+    engine: Box<dyn Recognizer>,
+    capturer: Box<dyn Capturer>,
+    output: Box<dyn Output>,
+    trigger: Trigger,
+    recording: Arc<AtomicBool>,
+    status: Arc<Mutex<Status>>,
+    current: Option<Dictation>,
+    /// Text of a finished dictation, waiting for the key to come up.
+    waiting: Option<(String, Option<i64>)>,
+    /// The dictation has typed as it went, into this app: one cancelled
+    /// by Esc then still owes the space a finished one ends with.
+    live: Option<Option<i64>>,
+}
+
+struct Dictation {
+    recording: Box<dyn Recorded>,
+    filter: TextFilter,
+    /// The app in front when it started.
+    front: Option<i64>,
+    /// Filtered, not yet typed.
+    held: String,
+    /// Everything filtered, typed or not.
+    said: String,
+    started: Instant,
+    /// When words last came: a tapped dictation stops once none have for
+    /// a while.
+    last_speech: Instant,
+    /// Typing stopped: the app in front changed, or a password field.
+    halted: bool,
+    /// `on_start` has run: the press is no shortcut.
+    announced: bool,
+    /// The speakers, turned down as the key went down, and up again at
+    /// once if it was a shortcut.
+    lowered: Option<Lowered>,
+}
+
+impl Session {
+    pub fn new(
+        config: Config,
+        files: Files,
+        engine: Box<dyn Recognizer>,
+        capturer: Box<dyn Capturer>,
+        output: Box<dyn Output>,
+        recording: Arc<AtomicBool>,
+        status: Arc<Mutex<Status>>,
+    ) -> Session {
+        // Loaded now, so the first start sound isn't late.
+        #[cfg(target_os = "macos")]
+        if config.sounds {
+            system_sound::loaded();
+        }
+        Session {
+            config,
+            files,
+            engine,
+            capturer,
+            output,
+            trigger: Trigger::new(),
+            recording,
+            status,
+            current: None,
+            waiting: None,
+            live: None,
+        }
+    }
+
+    /// Run until every sender of `events` is gone.
+    pub fn run(mut self, events: Receiver<(KeyEvent, Instant)>) {
+        loop {
+            match events.recv_timeout(POLL) {
+                Ok((event, at)) => self.key(event, at),
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
+            self.tick();
+        }
+    }
+
+    fn key(&mut self, event: KeyEvent, at: Instant) {
+        let input = match event {
+            KeyEvent::Down => Input::Down(at),
+            KeyEvent::Up => Input::Up(at),
+            KeyEvent::Other => Input::Other,
+            KeyEvent::Escape => Input::Escape,
+        };
+        let action = self.trigger.on(input);
+        self.act_on(action, event == KeyEvent::Escape);
+    }
+
+    /// Act on what the trigger decided; a cancel here is for a failure or
+    /// a timeout, and ends like one by Esc.
+    fn act(&mut self, action: Action) {
+        self.act_on(action, true);
+    }
+
+    fn act_on(&mut self, action: Action, escape: bool) {
+        // Before the slow part, so the key watcher knows at once whether
+        // Esc is dictation's: while recording, and while a stopped
+        // dictation's text waits for the key to come up.
+        let stopping = action == Action::Stop && !self.may_type();
+        self.publish(self.trigger.recording() || self.waiting.is_some() || stopping);
+        match action {
+            Action::None => {}
+            Action::Start => self.start(),
+            Action::Latch => {
+                self.announce();
+                self.type_held();
+            }
+            Action::Stop => self.stop(),
+            Action::Cancel => self.cancel(escape),
+        }
+        if self.may_type()
+            && let Some((text, front)) = self.waiting.take()
+        {
+            self.type_final(&text, front);
+            self.live = None;
+        }
+        self.publish(self.trigger.recording() || self.waiting.is_some());
+    }
+
+    /// Text may be typed now: the key is up, or doesn't reach the typing.
+    fn may_type(&self) -> bool {
+        !self.trigger.key_down() || self.output.ignores_held_keys()
+    }
+
+    fn publish(&self, recording: bool) {
+        self.recording.store(recording, Ordering::SeqCst);
+        self.status.lock().unwrap().recording = recording;
+    }
+
+    /// The press is a dictation: run `on_start`.
+    fn announce(&mut self) {
+        let Some(d) = self.current.as_mut() else {
+            return;
+        };
+        if d.announced {
+            return;
+        }
+        d.announced = true;
+        if let Some(command) = &self.config.on_start {
+            spawn(command);
+        }
+    }
+
+    fn start(&mut self) {
+        self.waiting = None;
+        self.live = None;
+        if self.config.sounds {
+            sound(Cue::Start);
+        }
+        let recording = match self.capturer.start() {
+            Ok(r) => r,
+            Err(e) => {
+                self.fail(format!("cannot record: {e:#}"));
+                self.trigger.on(Input::Escape);
+                return;
+            }
+        };
+        self.engine.reset();
+        let volume = self.config.volume;
+        let lowered = (volume < 100).then(|| self.capturer.lower(volume as f32 / 100.0));
+        let now = Instant::now();
+        self.current = Some(Dictation {
+            recording,
+            filter: TextFilter::new(&Vocabulary::load(&self.files.vocabulary)),
+            front: self.output.front(),
+            held: String::new(),
+            said: String::new(),
+            started: now,
+            last_speech: now,
+            halted: false,
+            announced: false,
+            lowered,
+        });
+        tracing::info!("dictation started");
+    }
+
+    fn tick(&mut self) {
+        let Some(d) = self.current.as_mut() else {
+            return;
+        };
+        let samples = match d.recording.take_new() {
+            Ok(s) => s,
+            Err(e) => {
+                self.fail(format!("recording failed: {e:#}"));
+                let action = self.trigger.on(Input::Escape);
+                self.act(action);
+                return;
+            }
+        };
+        let now = Instant::now();
+        let heard = match self.engine.push(&samples) {
+            Ok(h) => h,
+            Err(e) => {
+                self.fail(format!("recogniser failed: {e:#}"));
+                let action = self.trigger.on(Input::Escape);
+                self.act(action);
+                return;
+            }
+        };
+        // Words, not sound: music or a fan keeps no dictation going.
+        if !heard.trim().is_empty() {
+            d.last_speech = now;
+        }
+        let text = d.filter.push(&heard);
+        d.held.push_str(&text);
+        d.said.push_str(&text);
+        let due = !d.announced && now.duration_since(d.started) >= ANNOUNCE;
+        if due {
+            self.announce();
+        }
+        if self.may_type() {
+            self.type_held();
+        }
+        let Some(d) = self.current.as_ref() else {
+            return;
+        };
+        let quiet = !self.trigger.key_down() && now.duration_since(d.last_speech) > QUIET;
+        if quiet || now.duration_since(d.started) > LONGEST {
+            tracing::info!("dictation timed out");
+            let action = self.trigger.on(Input::Timeout);
+            self.act(action);
+        }
+    }
+
+    fn stop(&mut self) {
+        let Some(mut d) = self.current.take() else {
+            return;
+        };
+        let elapsed = d.started.elapsed();
+        // Before the recogniser finishes, so the sound comes with the key.
+        turn_up(d.lowered.take(), self.config.sounds);
+        let rest = d.recording.stop().unwrap_or_else(|e| {
+            tracing::warn!("recording ended badly: {e:#}");
+            Vec::new()
+        });
+        let heard = self
+            .engine
+            .push(&rest)
+            .and_then(|mut h| {
+                h.push_str(&self.engine.finish()?);
+                Ok(h)
+            })
+            .unwrap_or_else(|e| {
+                tracing::warn!("recogniser failed at the end: {e:#}");
+                String::new()
+            });
+        let rest = d.filter.push(&heard) + &d.filter.finish();
+        d.said.push_str(&rest);
+        let mut text = std::mem::take(&mut d.held);
+        text.push_str(&rest);
+        {
+            let mut status = self.status.lock().unwrap();
+            status.dictations += 1;
+        }
+        self.remember(&d.said);
+        tracing::info!(
+            "dictation stopped after {:.1} s, {} characters to type",
+            elapsed.as_secs_f32(),
+            text.len()
+        );
+        if d.halted {
+            return;
+        }
+        if self.may_type() {
+            self.type_final(&text, d.front);
+            self.live = None;
+        } else {
+            self.waiting = Some((text, d.front));
+        }
+    }
+
+    /// Drop what has not been typed. Cancelled by Esc after typing as it
+    /// went, the dictation still types its closing space, so the next one
+    /// does not run on; cancelled by another key, the user's own typing
+    /// already follows.
+    fn cancel(&mut self, escape: bool) {
+        if let Some(mut d) = self.current.take() {
+            d.recording.cancel();
+            self.engine.reset();
+            turn_up(d.lowered.take(), self.config.sounds && d.announced);
+            tracing::info!("dictation cancelled");
+        }
+        self.waiting = None;
+        if let Some(front) = self.live.take()
+            && escape
+        {
+            self.type_final(" ", front);
+        }
+    }
+
+    /// Type what the current dictation holds, unless it must not: a press
+    /// not yet known to be no shortcut types nothing.
+    fn type_held(&mut self) {
+        let Some(d) = self.current.as_mut() else {
+            return;
+        };
+        if d.held.is_empty() || d.halted || !d.announced {
+            return;
+        }
+        match guard(self.output.as_ref(), d.front) {
+            Ok(()) => {
+                let text = std::mem::take(&mut d.held);
+                self.live = Some(d.front);
+                if let Err(e) = self.output.type_text(&text) {
+                    tracing::warn!("typing failed: {e:#}");
+                }
+            }
+            Err(why) => {
+                tracing::info!("typing stopped: {why}");
+                d.halted = true;
+                d.held.clear();
+            }
+        }
+    }
+
+    fn type_final(&mut self, text: &str, front: Option<i64>) {
+        if text.is_empty() {
+            return;
+        }
+        match guard(self.output.as_ref(), front) {
+            Ok(()) => {
+                if let Err(e) = self.output.type_text(text) {
+                    tracing::warn!("typing failed: {e:#}");
+                }
+            }
+            Err(why) => tracing::info!("not typing: {why}"),
+        }
+    }
+
+    /// Keep a finished dictation's words, typed or not.
+    fn remember(&self, said: &str) {
+        if !self.config.history || said.trim().is_empty() {
+            return;
+        }
+        if let Err(e) = history::add(&self.files.history, said.trim()) {
+            tracing::warn!("could not keep the dictation: {e:#}");
+        }
+    }
+
+    fn fail(&mut self, error: String) {
+        tracing::warn!("{error}");
+        self.status.lock().unwrap().last_error = Some(error);
+    }
+}
+
+/// Why nothing may be typed now, if anything.
+fn guard(output: &dyn Output, front: Option<i64>) -> Result<(), &'static str> {
+    if output.secure() {
+        return Err("a password field has the keyboard");
+    }
+    // Where the system never says what is in front (Wayland), there is
+    // nothing to compare; where it did at the start and cannot now, stop.
+    match (front, output.front()) {
+        (Some(then), Some(now)) if then != now => Err("another window came to the front"),
+        (Some(_), None) => Err("the window in front cannot be told"),
+        _ => Ok(()),
+    }
+}
+
+enum Cue {
+    Start,
+    Stop,
+}
+
+/// Turn the speakers back up, if they were turned down, and then play the
+/// stop sound if `cue`, so it is heard whole.
+fn turn_up(lowered: Option<Lowered>, cue: bool) {
+    let then = move || {
+        if cue {
+            sound(Cue::Stop);
+        }
+    };
+    match lowered {
+        Some(lowered) => lowered.raise(then),
+        None => then(),
+    }
+}
+
+/// A short system sound, without waiting for it.
+fn sound(cue: Cue) {
+    #[cfg(target_os = "macos")]
+    system_sound::play(cue);
+    #[cfg(target_os = "linux")]
+    {
+        let file = match cue {
+            Cue::Start => "/usr/share/sounds/freedesktop/stereo/message.oga",
+            Cue::Stop => "/usr/share/sounds/freedesktop/stereo/complete.oga",
+        };
+        if std::path::Path::new(file).exists() {
+            spawn_args("pw-play", &[file]);
+        }
+    }
+    #[cfg(windows)]
+    let _ = cue;
+}
+
+/// macOS plays the cues through its sound server, loaded once, so they
+/// sound at once, where `afplay` took a moment to start.
+#[cfg(target_os = "macos")]
+mod system_sound {
+    use super::Cue;
+    use core_foundation::base::TCFType;
+    use core_foundation::url::{CFURL, CFURLRef};
+    use std::sync::OnceLock;
+
+    #[link(name = "AudioToolbox", kind = "framework")]
+    unsafe extern "C" {
+        fn AudioServicesCreateSystemSoundID(url: CFURLRef, id: *mut u32) -> i32;
+        fn AudioServicesPlaySystemSound(id: u32);
+    }
+
+    /// Where macOS keeps its own recording sounds; not a published place,
+    /// so each has an alert sound to fall back on.
+    const RECORD: &str =
+        "/System/Library/Components/CoreAudio.component/Contents/SharedSupport/SystemSounds/system";
+
+    /// Start's and Stop's sounds, by `Cue` order.
+    pub fn loaded() -> &'static [Option<u32>; 2] {
+        static IDS: OnceLock<[Option<u32>; 2]> = OnceLock::new();
+        IDS.get_or_init(|| {
+            [
+                ("begin_record.caf", "/System/Library/Sounds/Tink.aiff"),
+                ("end_record.caf", "/System/Library/Sounds/Pop.aiff"),
+            ]
+            .map(|(own, fallback)| load(&format!("{RECORD}/{own}")).or_else(|| load(fallback)))
+        })
+    }
+
+    fn load(path: &str) -> Option<u32> {
+        if !std::path::Path::new(path).exists() {
+            return None;
+        }
+        let url = CFURL::from_path(path, false)?;
+        let mut id = 0;
+        // SAFETY: `url` is a live CFURL and `id` a valid place to write.
+        let status =
+            unsafe { AudioServicesCreateSystemSoundID(url.as_concrete_TypeRef(), &mut id) };
+        if status != 0 {
+            tracing::debug!("could not load {path}: {status}");
+        }
+        (status == 0).then_some(id)
+    }
+
+    pub fn play(cue: Cue) {
+        if let Some(id) = loaded()[cue as usize] {
+            // SAFETY: `id` came from AudioServicesCreateSystemSoundID.
+            unsafe { AudioServicesPlaySystemSound(id) }
+        }
+    }
+}
+
+/// Run `command` through the shell without waiting for it.
+fn spawn(command: &str) {
+    #[cfg(windows)]
+    spawn_args("cmd", &["/C", command]);
+    #[cfg(not(windows))]
+    spawn_args("sh", &["-c", command]);
+}
+
+fn spawn_args(program: &str, args: &[&str]) {
+    match std::process::Command::new(program)
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+    {
+        // Reaped on its own thread, so it leaves no zombie behind.
+        Ok(mut child) => {
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+        }
+        Err(e) => tracing::debug!("could not run {program}: {e}"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use anyhow::Result;
+    use std::sync::mpsc::channel;
+
+    /// Hears a fixed script: each push returns the next piece.
+    struct Script(Vec<&'static str>);
+
+    impl Recognizer for Script {
+        fn name(&self) -> &'static str {
+            "script"
+        }
+        fn reset(&mut self) {}
+        fn push(&mut self, _samples: &[f32]) -> Result<String> {
+            Ok(if self.0.is_empty() {
+                String::new()
+            } else {
+                self.0.remove(0).to_string()
+            })
+        }
+        fn finish(&mut self) -> Result<String> {
+            Ok(std::mem::take(&mut self.0).concat())
+        }
+    }
+
+    struct Silence;
+    impl Capturer for Silence {
+        fn start(&self) -> Result<Box<dyn Recorded>> {
+            Ok(Box::new(Quiet))
+        }
+    }
+    struct Quiet;
+    impl Recorded for Quiet {
+        fn take_new(&mut self) -> Result<Vec<f32>> {
+            Ok(vec![0.0; 160])
+        }
+        fn stop(self: Box<Self>) -> Result<Vec<f32>> {
+            Ok(Vec::new())
+        }
+        fn cancel(self: Box<Self>) {}
+    }
+
+    #[derive(Clone, Default)]
+    struct Typed {
+        text: Arc<Mutex<String>>,
+        front: Arc<Mutex<Option<i64>>>,
+        /// Types past a held key, as macOS does.
+        past_held: bool,
+    }
+    impl Output for Typed {
+        fn front(&self) -> Option<i64> {
+            *self.front.lock().unwrap()
+        }
+        fn secure(&self) -> bool {
+            false
+        }
+        fn type_text(&mut self, text: &str) -> Result<()> {
+            self.text.lock().unwrap().push_str(text);
+            Ok(())
+        }
+        fn ignores_held_keys(&self) -> bool {
+            self.past_held
+        }
+    }
+
+    fn past_held() -> Typed {
+        Typed {
+            past_held: true,
+            ..Typed::default()
+        }
+    }
+
+    fn session(script: Vec<&'static str>, typed: &Typed) -> Session {
+        with_config(
+            script,
+            typed,
+            Config {
+                sounds: false,
+                history: false,
+                ..Config::default()
+            },
+        )
+    }
+
+    fn with_config(script: Vec<&'static str>, typed: &Typed, config: Config) -> Session {
+        with_capturer(script, typed, config, Box::new(Silence))
+    }
+
+    fn with_capturer(
+        script: Vec<&'static str>,
+        typed: &Typed,
+        config: Config,
+        capturer: Box<dyn Capturer>,
+    ) -> Session {
+        Session::new(
+            config,
+            Files {
+                vocabulary: PathBuf::from("/nonexistent/vocabulary.txt"),
+                history: PathBuf::from("/nonexistent/history.txt"),
+            },
+            Box::new(Script(script)),
+            capturer,
+            Box::new(typed.clone()),
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(Mutex::new(Status::default())),
+        )
+    }
+
+    /// Records in silence, and keeps how far the speakers are turned down.
+    #[derive(Clone, Default)]
+    struct Speakers(Arc<Mutex<Option<f32>>>);
+    impl Speakers {
+        /// How far down they are turned, if they are.
+        fn lowered(&self) -> Option<f32> {
+            *self.0.lock().unwrap()
+        }
+    }
+    impl Capturer for Speakers {
+        fn start(&self) -> Result<Box<dyn Recorded>> {
+            Ok(Box::new(Quiet))
+        }
+        fn lower(&self, to: f32) -> Lowered {
+            *self.0.lock().unwrap() = Some(to);
+            let level = self.0.clone();
+            Lowered::new(move |then| {
+                *level.lock().unwrap() = None;
+                if let Some(then) = then {
+                    then();
+                }
+            })
+        }
+    }
+
+    fn lowering(speakers: &Speakers, volume: u32) -> Session {
+        let config = Config {
+            sounds: false,
+            history: false,
+            volume,
+            ..Config::default()
+        };
+        with_capturer(
+            vec![],
+            &Typed::default(),
+            config,
+            Box::new(speakers.clone()),
+        )
+    }
+
+    fn press(s: &mut Session, held: Duration) {
+        let t = Instant::now();
+        s.key(KeyEvent::Down, t);
+        s.key(KeyEvent::Up, t + held);
+    }
+
+    #[test]
+    fn held_text_is_typed_as_it_comes() {
+        let typed = past_held();
+        let mut s = session(vec!["Hello ", "world "], &typed);
+        let t = Instant::now();
+        s.key(KeyEvent::Down, t);
+        s.tick();
+        assert_eq!(*typed.text.lock().unwrap(), "", "maybe a shortcut yet");
+        std::thread::sleep(ANNOUNCE);
+        s.tick();
+        assert_eq!(*typed.text.lock().unwrap(), "Hello world");
+        s.key(KeyEvent::Up, t + Duration::from_secs(2));
+        assert_eq!(*typed.text.lock().unwrap(), "Hello world ");
+    }
+
+    #[test]
+    fn tapped_text_is_typed_as_it_comes() {
+        let typed = Typed::default();
+        let mut s = session(vec!["Hello ", "world "], &typed);
+        press(&mut s, Duration::from_millis(100));
+        s.tick();
+        assert_eq!(*typed.text.lock().unwrap(), "Hello");
+        s.tick();
+        assert_eq!(*typed.text.lock().unwrap(), "Hello world");
+        // The press that stops it: the rest waits for the key to come up.
+        let t = Instant::now();
+        s.key(KeyEvent::Down, t);
+        assert_eq!(*typed.text.lock().unwrap(), "Hello world");
+        s.key(KeyEvent::Up, t + Duration::from_millis(80));
+        assert_eq!(*typed.text.lock().unwrap(), "Hello world ");
+    }
+
+    #[test]
+    fn held_text_waits_for_the_release_where_the_key_would_reach_it() {
+        let typed = Typed::default();
+        let mut s = session(vec!["Hello ", "world "], &typed);
+        let t = Instant::now();
+        s.key(KeyEvent::Down, t);
+        std::thread::sleep(ANNOUNCE);
+        s.tick();
+        s.tick();
+        assert_eq!(*typed.text.lock().unwrap(), "", "nothing typed while held");
+        s.key(KeyEvent::Up, t + Duration::from_secs(2));
+        assert_eq!(*typed.text.lock().unwrap(), "Hello world ");
+    }
+
+    #[test]
+    fn escape_before_the_stopping_press_is_up_drops_the_rest() {
+        let typed = Typed::default();
+        let mut s = session(vec!["Hello ", "world ", "and more "], &typed);
+        press(&mut s, Duration::from_millis(100));
+        s.tick();
+        s.tick();
+        let t = Instant::now();
+        s.key(KeyEvent::Down, t);
+        assert!(
+            s.recording.load(Ordering::SeqCst),
+            "Esc is still dictation's"
+        );
+        s.key(KeyEvent::Escape, t);
+        s.key(KeyEvent::Up, t + Duration::from_millis(50));
+        assert_eq!(*typed.text.lock().unwrap(), "Hello world ");
+        assert!(!s.recording.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn another_app_in_front_stops_typing() {
+        let typed = Typed::default();
+        *typed.front.lock().unwrap() = Some(1);
+        let mut s = session(vec!["one ", "two ", "three "], &typed);
+        press(&mut s, Duration::from_millis(100));
+        s.tick();
+        assert_eq!(*typed.text.lock().unwrap(), "one");
+        *typed.front.lock().unwrap() = Some(2);
+        s.tick();
+        s.tick();
+        press(&mut s, Duration::from_millis(50));
+        assert_eq!(*typed.text.lock().unwrap(), "one");
+    }
+
+    #[test]
+    fn not_knowing_the_window_in_front_stops_typing() {
+        let typed = Typed::default();
+        *typed.front.lock().unwrap() = Some(1);
+        let mut s = session(vec!["one ", "two "], &typed);
+        press(&mut s, Duration::from_millis(100));
+        s.tick();
+        *typed.front.lock().unwrap() = None;
+        s.tick();
+        assert_eq!(*typed.text.lock().unwrap(), "one");
+    }
+
+    #[test]
+    fn escape_drops_the_rest() {
+        let typed = Typed::default();
+        let mut s = session(vec!["kept ", "dropped "], &typed);
+        let t = Instant::now();
+        s.key(KeyEvent::Down, t);
+        s.tick();
+        s.key(KeyEvent::Escape, t);
+        s.key(KeyEvent::Up, t + Duration::from_secs(1));
+        assert_eq!(*typed.text.lock().unwrap(), "");
+        assert!(!s.trigger.recording());
+    }
+
+    #[test]
+    fn a_shortcut_types_nothing() {
+        let typed = Typed::default();
+        let mut s = session(vec!["oops "], &typed);
+        let t = Instant::now();
+        s.key(KeyEvent::Down, t);
+        s.key(KeyEvent::Other, t);
+        s.key(KeyEvent::Up, t + Duration::from_millis(100));
+        s.tick();
+        assert_eq!(*typed.text.lock().unwrap(), "");
+    }
+
+    #[test]
+    fn a_shortcut_does_not_run_on_start_but_a_tap_does() {
+        let dir = tempfile::tempdir().unwrap();
+        let marker = dir.path().join("started");
+        let config = Config {
+            sounds: false,
+            history: false,
+            on_start: Some(format!("touch '{}'", marker.display())),
+            ..Config::default()
+        };
+        let typed = Typed::default();
+        let mut s = with_config(vec![], &typed, config);
+        let t = Instant::now();
+        s.key(KeyEvent::Down, t);
+        s.tick();
+        s.key(KeyEvent::Other, t);
+        s.key(KeyEvent::Up, t + Duration::from_millis(90));
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!marker.exists(), "a shortcut ran on_start");
+        press(&mut s, Duration::from_millis(100));
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !marker.exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(marker.exists(), "a tap did not run on_start");
+    }
+
+    #[test]
+    fn escape_after_typing_live_still_ends_with_a_space() {
+        let typed = Typed::default();
+        let mut s = session(vec!["Hello ", "world "], &typed);
+        press(&mut s, Duration::from_millis(100));
+        s.tick();
+        s.tick();
+        s.key(KeyEvent::Escape, Instant::now());
+        assert_eq!(*typed.text.lock().unwrap(), "Hello world ");
+    }
+
+    #[test]
+    fn past_a_held_key_the_stopping_press_types_the_rest_and_esc_is_the_apps() {
+        let typed = past_held();
+        let mut s = session(vec!["Hello ", "world ", "and more "], &typed);
+        press(&mut s, Duration::from_millis(100));
+        s.tick();
+        s.tick();
+        let t = Instant::now();
+        s.key(KeyEvent::Down, t);
+        assert_eq!(*typed.text.lock().unwrap(), "Hello world and more ");
+        assert!(
+            !s.recording.load(Ordering::SeqCst),
+            "Esc is no longer dictation's"
+        );
+        s.key(KeyEvent::Escape, t);
+        s.key(KeyEvent::Up, t + Duration::from_millis(50));
+        assert_eq!(*typed.text.lock().unwrap(), "Hello world and more ");
+    }
+
+    #[test]
+    fn a_finished_dictation_is_kept_even_if_not_typed_and_a_cancelled_one_is_not() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("history.txt");
+        let typed = Typed::default();
+        *typed.front.lock().unwrap() = Some(1);
+        let config = Config {
+            sounds: false,
+            ..Config::default()
+        };
+        let mut s = Session::new(
+            config,
+            Files {
+                vocabulary: PathBuf::from("/nonexistent/vocabulary.txt"),
+                history: path.clone(),
+            },
+            Box::new(Script(vec!["kept ", "though ", "not typed "])),
+            Box::new(Silence),
+            Box::new(typed.clone()),
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(Mutex::new(Status::default())),
+        );
+        press(&mut s, Duration::from_millis(100));
+        s.tick();
+        *typed.front.lock().unwrap() = Some(2);
+        s.tick();
+        press(&mut s, Duration::from_millis(50));
+        assert_eq!(*typed.text.lock().unwrap(), "kept");
+        let kept = history::load(&path);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].text, "kept though not typed");
+
+        press(&mut s, Duration::from_millis(100));
+        s.key(KeyEvent::Escape, Instant::now());
+        assert_eq!(history::load(&path).len(), 1);
+    }
+
+    #[test]
+    fn the_speakers_go_down_with_the_key_until_the_stop() {
+        let speakers = Speakers::default();
+        let mut s = lowering(&speakers, 10);
+        s.key(KeyEvent::Down, Instant::now());
+        assert_eq!(speakers.lowered(), Some(0.1));
+        s.key(KeyEvent::Up, Instant::now());
+        s.tick();
+        assert_eq!(speakers.lowered(), Some(0.1), "a tap keeps dictating");
+        press(&mut s, Duration::from_millis(50));
+        assert_eq!(speakers.lowered(), None);
+    }
+
+    #[test]
+    fn esc_turns_the_speakers_back_up() {
+        let speakers = Speakers::default();
+        let mut s = lowering(&speakers, 0);
+        press(&mut s, Duration::from_millis(100));
+        s.tick();
+        assert_eq!(speakers.lowered(), Some(0.0));
+        s.key(KeyEvent::Escape, Instant::now());
+        assert_eq!(speakers.lowered(), None);
+    }
+
+    #[test]
+    fn a_shortcut_turns_the_speakers_back_up_at_once() {
+        let speakers = Speakers::default();
+        let mut s = lowering(&speakers, 10);
+        let t = Instant::now();
+        s.key(KeyEvent::Down, t);
+        s.key(KeyEvent::Other, t);
+        assert_eq!(speakers.lowered(), None);
+    }
+
+    #[test]
+    fn a_volume_of_100_leaves_the_speakers_alone() {
+        let speakers = Speakers::default();
+        let mut s = lowering(&speakers, 100);
+        s.key(KeyEvent::Down, Instant::now());
+        assert_eq!(speakers.lowered(), None);
+    }
+
+    #[test]
+    fn the_session_ends_with_its_senders() {
+        let typed = Typed::default();
+        let s = session(vec![], &typed);
+        let (tx, rx) = channel();
+        drop(tx);
+        s.run(rx);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn both_sounds_load() {
+        assert!(system_sound::loaded().iter().all(Option::is_some));
+    }
+}
