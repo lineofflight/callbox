@@ -1,0 +1,65 @@
+name: ci
+on: [push, pull_request]
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      # The action installs a bare toolchain: without these, fmt and clippy
+      # are there only while the runner's own stable is still the latest.
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      # All a bare Ubuntu 24.04 needs. libssl-dev is for ort's build script,
+      # which fetches ONNX Runtime, and cmake and libclang for whisper.cpp,
+      # which only say's tests build; cpal takes ALSA, and listen's typing
+      # on Wayland takes xkbcommon.
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y build-essential cmake pkg-config libclang-dev libasound2-dev libssl-dev libxkbcommon-dev
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+
+  # PSST built and passed its tests on Windows 11 for ARM, natively and
+  # for x64, in a VM. voice has not yet done so on these runners, whose
+  # images may differ from that VM: so this job reports without failing
+  # the run until it has once been green; then it joins the matrix above.
+  windows:
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    steps:
+      # As committed: tests read their files byte for byte.
+      - run: git config --global core.autocrlf false
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      # What scripts/install.ps1 builds in, which is all a Windows build
+      # needs beyond .cargo/config.toml: Visual Studio's own CMake, Ninja
+      # and clang ahead of any others on PATH, where it has them, and on
+      # ARM64 Ninja as CMake's generator. whisper.cpp, which the tests
+      # build, refuses MSVC there
+      # and asks for clang, which .cargo/config.toml names; Visual
+      # Studio's generator cannot be given it, since the cmake crate's own
+      # toolset argument collides with ClangCL.
+      - run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+          $cmake = "$vs\Common7\IDE\CommonExtensions\Microsoft\CMake"
+          $llvm = if ($env:RUNNER_ARCH -eq 'ARM64') { 'arm64' } else { 'x64' }
+          "$vs\VC\Tools\Llvm\$llvm\bin", "$cmake\Ninja", "$cmake\CMake\bin" | Where-Object { Test-Path $_ } | Add-Content $env:GITHUB_PATH
+          if ($env:RUNNER_ARCH -eq 'ARM64') { "CMAKE_GENERATOR=Ninja" | Add-Content $env:GITHUB_ENV }
+      - run: cargo fmt --all --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace
+      # The way a user installs: the script, under the Windows PowerShell
+      # every Windows has, short of starting voice.
+      - run: powershell -ExecutionPolicy Bypass -File scripts\install.ps1 --no-start
+      - run: '& "$env:USERPROFILE\.local\bin\voice.exe" --version'

@@ -210,7 +210,9 @@ async fn status_says_psst_is_starting_and_how_far_the_download_has_got() {
 
 /// `voice stop say` against a daemon no agent runs: nothing to boot out,
 /// no plist under its empty home; it asks the daemon to shut down and
-/// waits for the port.
+/// waits for the port. Linux has no service manager to stop a part
+/// through, and `voice stop` there names the `voice run` to stop instead.
+#[cfg(any(target_os = "macos", windows))]
 #[tokio::test]
 async fn stop_stops_a_daemon_still_starting() {
     let (port, _startup, shutdown) = starting_daemon().await;
@@ -355,9 +357,12 @@ async fn commands_reach_the_daemon_past_a_proxy_in_the_environment() {
     let (stdout, stderr, ok) = voice_behind(proxy, daemon.port, &["mute"]).await;
     assert!(ok, "{stderr}");
     assert!(stdout.starts_with("Agents are muted"), "{stdout:?}");
-    let (stdout, stderr, ok) = voice_behind(proxy, daemon.port, &["stop", "say"]).await;
-    assert!(ok, "{stderr}");
-    assert_eq!(stdout, "say stopped\n");
+    // On Linux `voice stop` names the `voice run` to stop instead.
+    if cfg!(any(target_os = "macos", windows)) {
+        let (stdout, stderr, ok) = voice_behind(proxy, daemon.port, &["stop", "say"]).await;
+        assert!(ok, "{stderr}");
+        assert_eq!(stdout, "say stopped\n");
+    }
 }
 
 #[test]

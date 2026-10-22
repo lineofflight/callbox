@@ -1,0 +1,46 @@
+#!/bin/sh
+# On a Mac: builds and tests voice on Linux, in the Lima VM named `voice`
+# (Ubuntu 24.04, arm64). Run it from the repository's root. Creates and
+# starts the VM and installs the build tools and Rust, each only the first
+# time. listen's model is the Mac's, from the home Lima mounts, where the
+# Mac has it; else it is fetched, once.
+#   scripts/check-linux.sh
+#
+# Runs clippy and the tests, transcribes a fixture, and drives listen
+# through its socket with `--no-keys`: press, release, and the sentence
+# must land in the output file. VOICE_PORT points listen's hush at a port
+# nothing listens on.
+set -eu
+vm=voice
+root=$(pwd)
+fixture=crates/listen/tests/fixtures/short.wav
+if ! limactl list --quiet 2>/dev/null | grep -qx "$vm"; then
+  limactl create --name=$vm --cpus=4 --memory=8 --disk=40 --tty=false template://ubuntu-24.04
+fi
+limactl list --format '{{.Status}}' "$vm" | grep -qx Running || limactl start "$vm"
+sh_vm() { limactl shell "$vm" -- bash -lc "$1"; }
+sh_vm 'command -v cmake >/dev/null && command -v cargo >/dev/null || {
+  sudo apt-get update -qq &&
+  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq build-essential cmake pkg-config libclang-dev \
+    libasound2-dev libssl-dev libxkbcommon-dev libxdo-dev libx11-dev libxtst-dev rsync curl git &&
+  curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal -c clippy,rustfmt
+}'
+rsync -a --delete --exclude target/ --exclude dist/ --exclude .worktrees/ --exclude .git/ --exclude .superpowers/ \
+  -e "ssh -F $HOME/.lima/$vm/ssh.config" "$root/" "lima-$vm:voice/"
+models="$HOME/Library/Caches/voice/parakeet-unified-en-0.6b-onnx"
+if [ -d "$models" ]; then
+  sh_vm "mkdir -p ~/.cache/voice && ln -sfn '$models' ~/.cache/voice/parakeet-unified-en-0.6b-onnx"
+fi
+sh_vm ". ~/.cargo/env; cd ~/voice &&
+  sh scripts/fetch-models.sh >/dev/null &&
+  cargo clippy --workspace --all-targets -- -D warnings &&
+  cargo test --workspace &&
+  cargo run -q --bin voice -- transcribe $fixture &&
+  rm -f /tmp/out.txt &&
+  export VOICE_PORT=18642 &&
+  { ./target/debug/voice run listen --no-keys --input $fixture --output /tmp/out.txt >/tmp/listen.log 2>&1 & } &&
+  listen=\$! && sleep 8 &&
+  ./target/debug/voice key press && sleep 6 && ./target/debug/voice key release && sleep 3 &&
+  cat /tmp/out.txt && echo &&
+  grep -qi 'tests again' /tmp/out.txt && echo 'socket flow ok'
+  r=\$?; [ -z \"\${listen:-}\" ] || kill \$listen; exit \$r"

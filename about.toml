@@ -1,0 +1,46 @@
+# Config for `cargo about`, run by scripts/notices.sh to list the Rust
+# crates in a release archive's THIRD_PARTY_NOTICES.md.
+#
+# `targets` narrows the dependency graph to the platform voice ships:
+# macOS on Apple Silicon (see the README's Install).
+# That drops crates that only apply to Windows or Linux builds CI also
+# exercises but voice does not ship.
+targets = ["aarch64-apple-darwin"]
+
+# Dev-dependencies (tests only) and build-dependencies (compiled and run
+# while building, never linked into the binary: e.g. bindgen, cmake, the
+# tools that fetch and unpack ONNX Runtime) never reach the release binary.
+ignore-dev-dependencies = true
+ignore-build-dependencies = true
+
+# Every licence found in the tree for this target, plus the permissive
+# alternatives a few crates offer as one arm of an SPDX OR expression (so a
+# routine dependency bump doesn't suddenly fail here). All are permissive
+# or weak-copyleft-at-the-file-level (MPL-2.0); none is GPL, LGPL or AGPL,
+# which voice forbids. cargo-about picks whichever accepted arm of an
+# OR expression is satisfied, so a crate offering, say, "MIT OR
+# Apache-2.0 OR LGPL-2.1-or-later" (r-efi, not in this target's graph
+# today) is taken under MIT, never under the LGPL arm.
+accepted = [
+    "0BSD",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "BSL-1.0",
+    "CC0-1.0",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MIT",
+    "MIT-0",
+    "MPL-2.0",
+    "Unicode-3.0",
+    "Unicode-DFS-2016",
+    "Unlicense",
+    "WTFPL",
+    "Zlib",
+]
+
+# `cargo about generate` warns that language-tokenizer (a misaki-rs
+# dependency) "doesn't have a license field": true, but it does declare
+# license-file, which cargo-about reads instead (WTFPL, in
+# LICENSE.md). The warning is expected and the crate still resolves.
