@@ -6,7 +6,7 @@ use crate::config::Config;
 use crate::engine::{self, SAMPLE_RATE};
 use crate::output::{self, Capture, Output};
 use crate::session::{Files, Session, Status};
-use crate::{history, ipc, keys};
+use crate::{history, hush, ipc, keys};
 use anyhow::{Context, Result};
 use common::paths;
 use std::path::PathBuf;
@@ -86,6 +86,7 @@ pub fn run(options: Options) -> Result<()> {
     {
         tracing::warn!("could not forget the dictations kept: {e:#}");
     }
+    let port = common::port();
     Session::new(
         config,
         Files {
@@ -98,6 +99,7 @@ pub fn run(options: Options) -> Result<()> {
         recording,
         status,
     )
+    .hushing(move || hush::say(port))
     .run(rx);
     Ok(())
 }

@@ -8,6 +8,7 @@ pub mod config;
 pub mod daemon;
 pub mod engine;
 pub mod history;
+pub mod hush;
 pub mod ipc;
 pub mod keys;
 pub mod models;

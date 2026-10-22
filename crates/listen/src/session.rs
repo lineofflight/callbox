@@ -29,8 +29,9 @@ const QUIET: Duration = Duration::from_secs(15);
 /// Any dictation stops after this long.
 const LONGEST: Duration = Duration::from_secs(600);
 /// A press is a dictation, not the start of a shortcut, once it has lasted
-/// this long with no other key: then `on_start` runs. Recording and the
-/// start sound begin with the press, so no word is lost and none waits.
+/// this long with no other key: then say is hushed and `on_start` runs.
+/// Recording and the start sound begin with the press, so no word is lost
+/// and none waits.
 const ANNOUNCE: Duration = Duration::from_millis(250);
 
 /// What `voice status` reports.
@@ -66,6 +67,8 @@ pub struct Session {
     /// The dictation has typed as it went, into this app: one cancelled
     /// by Esc then still owes the space a finished one ends with.
     live: Option<Option<i64>>,
+    /// Stops what say is saying, once a press is a dictation.
+    hush: Option<Box<dyn Fn() + Send>>,
 }
 
 struct Dictation {
@@ -117,7 +120,14 @@ impl Session {
             current: None,
             waiting: None,
             live: None,
+            hush: None,
         }
+    }
+
+    /// Run `hush` as each dictation starts, so the user is not talked over.
+    pub fn hushing(mut self, hush: impl Fn() + Send + 'static) -> Session {
+        self.hush = Some(Box::new(hush));
+        self
     }
 
     /// Run until every sender of `events` is gone.
@@ -184,7 +194,7 @@ impl Session {
         self.status.lock().unwrap().recording = recording;
     }
 
-    /// The press is a dictation: run `on_start`.
+    /// The press is a dictation: hush say and run `on_start`.
     fn announce(&mut self) {
         let Some(d) = self.current.as_mut() else {
             return;
@@ -193,6 +203,9 @@ impl Session {
             return;
         }
         d.announced = true;
+        if let Some(hush) = &self.hush {
+            hush();
+        }
         if let Some(command) = &self.config.on_start {
             spawn(command);
         }
@@ -536,6 +549,7 @@ fn spawn_args(program: &str, args: &[&str]) {
 mod tests {
     use super::*;
     use anyhow::Result;
+    use std::sync::atomic::AtomicUsize;
     use std::sync::mpsc::channel;
 
     /// Hears a fixed script: each push returns the next piece.
@@ -829,6 +843,27 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         }
         assert!(marker.exists(), "a tap did not run on_start");
+    }
+
+    #[test]
+    fn a_tap_hushes_say_once_and_a_shortcut_not_at_all() {
+        let hushes = Arc::new(AtomicUsize::new(0));
+        let counted = hushes.clone();
+        let typed = Typed::default();
+        let mut s = session(vec![], &typed).hushing(move || {
+            counted.fetch_add(1, Ordering::SeqCst);
+        });
+        let t = Instant::now();
+        s.key(KeyEvent::Down, t);
+        s.tick();
+        s.key(KeyEvent::Other, t);
+        s.key(KeyEvent::Up, t + Duration::from_millis(90));
+        assert_eq!(hushes.load(Ordering::SeqCst), 0, "a shortcut hushed say");
+        press(&mut s, Duration::from_millis(100));
+        std::thread::sleep(ANNOUNCE);
+        s.tick();
+        s.tick();
+        assert_eq!(hushes.load(Ordering::SeqCst), 1, "a tap hushes say once");
     }
 
     #[test]
