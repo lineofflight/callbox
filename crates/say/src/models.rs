@@ -800,6 +800,20 @@ mod tests {
     }
 
     #[test]
+    fn cache_dir_ends_with_psst() {
+        let dir = cache_dir().unwrap();
+        // `%LOCALAPPDATA%\voice\cache` on Windows.
+        let end = if cfg!(windows) {
+            "voice/cache"
+        } else {
+            "voice"
+        };
+        assert!(dir.ends_with(end), "{dir:?}");
+        assert!(path("kokoro").unwrap().starts_with(&dir));
+        assert!(path("whisper").is_err(), "say only speaks");
+    }
+
+    #[test]
     fn every_model_has_a_hash_and_https_url() {
         for voice in &crate::voices::VOICES {
             for m in required(voice) {
