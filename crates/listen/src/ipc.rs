@@ -231,7 +231,7 @@ mod unix {
     pub fn send(path: &Path, command: Command) -> Result<String> {
         let mut stream = UnixStream::connect(path).with_context(|| {
             format!(
-                "listen is not running (nothing answers on {})",
+                "listen is not running; `voice start listen` starts it (nothing answers on {})",
                 path.display()
             )
         })?;
@@ -328,7 +328,7 @@ mod tcp {
     pub fn send(path: &Path, command: Command) -> Result<String> {
         let not_running = || {
             format!(
-                "listen is not running (nothing answers via {})",
+                "listen is not running; `voice start listen` starts it (nothing answers via {})",
                 path.display()
             )
         };

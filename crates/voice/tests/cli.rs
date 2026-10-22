@@ -1,0 +1,350 @@
+use rmcp::ServiceExt;
+use rmcp::model::{ClientCapabilities, Implementation, InitializeRequestParams};
+use rmcp::transport::StreamableHttpClientTransport;
+use say::mcp::Probe;
+use say::voices::Accent;
+use std::path::Path;
+use std::process::{Command, Stdio};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use tokio_util::sync::CancellationToken;
+
+/// The variables that would move voice's files out from under its home.
+const XDG: [&str; 4] = [
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+    "XDG_CACHE_HOME",
+    "XDG_RUNTIME_DIR",
+];
+
+/// A port nothing listens on: bound and released at once.
+fn free_port() -> u16 {
+    std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port()
+}
+
+/// `voice`, with `home` as its home directory, so every file it reads or
+/// writes is under there and never the user's own, and `port` as say's.
+fn voice(home: &Path, port: u16) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_voice"));
+    command
+        .env("HOME", home)
+        .env("VOICE_PORT", port.to_string());
+    // What would move voice's files out from under home.
+    for xdg in XDG {
+        command.env_remove(xdg);
+    }
+    #[cfg(windows)]
+    command
+        .env("USERPROFILE", home)
+        .env("LOCALAPPDATA", home.join("AppData").join("Local"));
+    command
+}
+
+#[test]
+fn prompt_prints_the_mcp_instructions_for_the_configured_voice() {
+    // An empty home: the default voice, never the user's own.
+    let home = tempfile::tempdir().unwrap();
+    let output = voice(home.path(), free_port())
+        .arg("prompt")
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        format!(
+            "{}\n",
+            say::mcp::instructions(say::voices::default_voice().accent())
+        )
+    );
+}
+
+/// Piped, so stdout (or, without a command, stderr) is not a terminal:
+/// "voice" and the tagline print plain, with no ANSI, above the usual clap
+/// help, whether asked for with `--help` or by running `voice` bare.
+#[test]
+fn help_shows_psst_and_the_tagline_plain_above_the_usage() {
+    let home = tempfile::tempdir().unwrap();
+    for (args, on_stdout) in [(["--help"].as_slice(), true), ([].as_slice(), false)] {
+        let output = voice(home.path(), free_port()).args(args).output().unwrap();
+        let bytes = if on_stdout {
+            output.stdout
+        } else {
+            output.stderr
+        };
+        let text = String::from_utf8(bytes).unwrap();
+        assert!(
+            text.starts_with("voice\nTalk with your agents.\n\nUsage: voice"),
+            "{args:?}: {text:?}"
+        );
+        assert!(!text.contains('\x1b'), "{args:?}: no ANSI when piped");
+    }
+}
+
+#[test]
+fn config_needs_a_terminal() {
+    // An empty home: never the user's own config.
+    let home = tempfile::tempdir().unwrap();
+    let output = voice(home.path(), free_port())
+        .arg("config")
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8(output.stderr)
+            .unwrap()
+            .contains("voice config needs a terminal"),
+        "stdout is a pipe here"
+    );
+}
+
+/// Refused before the daemon is asked, so nothing is spoken.
+#[test]
+fn say_refuses_an_unknown_voice() {
+    // An empty home, so the user's own file can't add warnings.
+    let home = tempfile::tempdir().unwrap();
+    let output = voice(home.path(), free_port())
+        .args(["say", "--voice", "xx_nobody", "hello"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert_eq!(
+        String::from_utf8(output.stderr).unwrap(),
+        "voice: voice: \"xx_nobody\" is not a Kokoro voice (see `voice config`)\n"
+    );
+}
+
+/// A daemon still downloading its models, on a free port, as `voice run
+/// say` serves one: over fakes, its speech waiting for an engine that
+/// never comes.
+async fn starting_daemon() -> (u16, say::mcp::Startup, CancellationToken) {
+    let listener = say::mcp::bind(0).await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let config = say::config::Config {
+        port,
+        ..Default::default()
+    };
+    let speech = Arc::new(say::speech::Speech::new(
+        Arc::new(say::engine::Pending::default()),
+        Arc::new(say::engine::NullOutput::new()),
+        600,
+        config.voice,
+    ));
+    let projects = Arc::new(say::project::Projects::new(&config, None, |_| None));
+    let startup = say::mcp::Startup::default();
+    let shutdown = CancellationToken::new();
+    let router = say::mcp::router(
+        speech,
+        say::agents::AgentHosts::default(),
+        projects,
+        &config,
+        startup.clone(),
+        shutdown.clone(),
+    );
+    tokio::spawn(say::mcp::serve(listener, router, shutdown.clone()));
+    (port, startup, shutdown)
+}
+
+/// Runs `voice <args>` against the daemon on `port`, with an empty home:
+/// its stdout, its stderr, and whether it succeeded.
+async fn voice_at(port: u16, args: &'static [&'static str]) -> (String, String, bool) {
+    voice_in(Vec::new(), port, args).await
+}
+
+// Task 7 adds `voice_behind`, as `voice stop` arrives, for
+// `commands_reach_the_daemon_past_a_proxy_in_the_environment`.
+
+/// As `voice_at`, with `env` in its environment too.
+async fn voice_in(
+    env: Vec<(&'static str, String)>,
+    port: u16,
+    args: &'static [&'static str],
+) -> (String, String, bool) {
+    tokio::task::spawn_blocking(move || {
+        let home = tempfile::tempdir().unwrap();
+        let output = voice(home.path(), port)
+            .args(args)
+            .env_remove("NO_PROXY")
+            .env_remove("no_proxy")
+            .envs(env)
+            .output()
+            .unwrap();
+        (
+            String::from_utf8(output.stdout).unwrap(),
+            String::from_utf8(output.stderr).unwrap(),
+            output.status.success(),
+        )
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn status_says_psst_is_starting_and_how_far_the_download_has_got() {
+    let (port, startup, shutdown) = starting_daemon().await;
+    startup.downloading("kokoro", 100 << 20, Some(310 << 20));
+    let (stdout, stderr, ok) = voice_at(port, &["status"]).await;
+    assert!(ok, "{stderr}");
+    assert_eq!(
+        stdout,
+        format!(
+            "say: starting (pid {}): downloading the kokoro model, 100 of 310 MB\n\
+             listen: not running\n",
+            std::process::id()
+        )
+    );
+    shutdown.cancel();
+}
+
+// Task 7 adds `stop_stops_a_daemon_still_starting`, as `voice stop`
+// arrives with it.
+
+#[tokio::test]
+async fn a_command_for_the_daemon_says_it_is_still_starting() {
+    let (port, _startup, shutdown) = starting_daemon().await;
+    let (_, stderr, ok) = voice_at(port, &["mute"]).await;
+    assert!(!ok);
+    assert_eq!(stderr, "voice: say is still starting: loading the models\n");
+    shutdown.cancel();
+}
+
+/// `voice run say --serve-only` on a free port, killed when dropped.
+struct ServeOnly {
+    child: std::process::Child,
+    port: u16,
+}
+
+impl Drop for ServeOnly {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// Starts `voice run say --serve-only` with `home` as its home, logging
+/// each `say` to `home/speak.jsonl`, and waits until it answers.
+async fn serve_only(home: &Path) -> ServeOnly {
+    serve_only_logging(home, Stdio::null()).await
+}
+
+/// As `serve_only`, logging to `log`.
+async fn serve_only_logging(home: &Path, log: Stdio) -> ServeOnly {
+    let port = free_port();
+    let child = voice(home, port)
+        .args(["run", "say", "--serve-only", "--speak-log"])
+        .arg(home.join("speak.jsonl"))
+        .stdout(Stdio::null())
+        .stderr(log)
+        .spawn()
+        .unwrap();
+    let daemon = ServeOnly { child, port };
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Probe::Running(health) = say::mcp::probe(port).await {
+            assert_eq!(health["state"], "idle", "never starting: {health}");
+            return daemon;
+        }
+        assert!(Instant::now() < deadline, "say did not answer");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// What an eval talks to: the instructions for the configured voice and
+/// `say`'s usual reply, with no models downloaded or loaded, no reply
+/// recorded and no log files written, since nothing else appears under
+/// home.
+#[tokio::test]
+async fn serve_only_serves_the_instructions_and_speak_and_nothing_else() {
+    let home = tempfile::tempdir().unwrap();
+    let config = home.path().join(".config/voice");
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(config.join("config.toml"), "voice = \"am_fenrir\"\n").unwrap();
+    let daemon = serve_only(home.path()).await;
+
+    let uri = format!("http://127.0.0.1:{}/mcp", daemon.port);
+    let client = InitializeRequestParams::new(
+        ClientCapabilities::default(),
+        Implementation::new("eval", "1.0"),
+    )
+    .serve(StreamableHttpClientTransport::from_uri(uri))
+    .await
+    .unwrap();
+    assert_eq!(
+        client.peer_info().unwrap().instructions.as_deref(),
+        Some(say::mcp::instructions(Accent::American).as_str())
+    );
+    let speak = serde_json::from_value(serde_json::json!({
+        "name": "say",
+        "arguments": { "text": "Hola, ya está.", "language": "es" },
+    }))
+    .unwrap();
+    let result = client.call_tool(speak).await.unwrap();
+    assert_eq!(result.content[0].as_text().unwrap().text, "Queued.");
+    client.cancel().await.unwrap();
+
+    let log = std::fs::read_to_string(home.path().join("speak.jsonl")).unwrap();
+    let lines: Vec<serde_json::Value> = log
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(
+        lines,
+        [serde_json::json!({ "agent": "eval", "text": "Hola, ya está.", "language": "es" })]
+    );
+    let mut left: Vec<_> = std::fs::read_dir(home.path())
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    left.sort();
+    assert_eq!(left, [".config", "speak.jsonl"], "nothing else under home");
+}
+
+/// A file may still name a setting say once had. It is an unknown key
+/// like any other: say says so, starts, and uses the rest of the file.
+#[tokio::test]
+async fn psst_starts_with_a_setting_it_no_longer_has_in_its_file() {
+    let home = tempfile::tempdir().unwrap();
+    let config = home.path().join(".config/voice");
+    std::fs::create_dir_all(&config).unwrap();
+    let text = "sounds = false\nvoice = \"am_fenrir\"\n";
+    std::fs::write(config.join("config.toml"), text).unwrap();
+    let log = home.path().join("log");
+    let daemon = serve_only_logging(home.path(), std::fs::File::create(&log).unwrap().into()).await;
+
+    let Probe::Running(health) = say::mcp::probe(daemon.port).await else {
+        panic!("say is not running");
+    };
+    assert_eq!(health["voice"], "am_fenrir", "the rest of the file counts");
+    let log = std::fs::read_to_string(log).unwrap();
+    assert!(log.contains("sounds: unknown key, ignored"), "{log}");
+}
+
+// Task 7 adds `commands_reach_the_daemon_past_a_proxy_in_the_environment`,
+// which ends with `voice stop`.
+
+#[test]
+fn prompt_personas_lists_one_json_line_per_accent() {
+    let home = tempfile::tempdir().unwrap();
+    let output = voice(home.path(), free_port())
+        .args(["prompt", "--personas"])
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    let text = String::from_utf8(output.stdout).unwrap();
+    let lines: Vec<serde_json::Value> = text
+        .lines()
+        .map(|l| serde_json::from_str(l).unwrap())
+        .collect();
+    assert_eq!(lines.len(), 8);
+    let british = lines.iter().find(|l| l["accent"] == "British").unwrap();
+    assert_eq!(british["voice"].as_str().unwrap().chars().next(), Some('b'));
+    assert!(
+        british["text"]
+            .as_str()
+            .unwrap()
+            .starts_with("You sound British:")
+    );
+}

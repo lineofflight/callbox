@@ -474,7 +474,7 @@ impl Config {
 /// The text of the user file at `path`, without the byte order mark an
 /// editor on Windows may start one with. A file in UTF-16, as PowerShell
 /// 5's `>` writes one, is an error saying so and how to fix it.
-pub(crate) fn read_text(path: &Path) -> std::io::Result<String> {
+pub fn read_text(path: &Path) -> std::io::Result<String> {
     decode(std::fs::read(path)?)
         .map_err(|why| std::io::Error::new(std::io::ErrorKind::InvalidData, why))
 }

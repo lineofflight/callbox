@@ -1,0 +1,257 @@
+//! Where voice logs and what gets through. A daemon the service manager
+//! runs writes daily rotating files, `say.log` or `listen.log` in
+//! `common::paths::log_dir()`, seven kept; everything else writes to
+//! stderr. On Windows either goes through a queue, since a console holds
+//! whoever writes to it for as long as text is selected in it.
+
+use crate::part::Part;
+use anyhow::Context;
+use std::path::Path;
+use tracing_appender::non_blocking::WorkerGuard;
+use tracing_appender::rolling::{RollingFileAppender, Rotation};
+use tracing_subscriber::EnvFilter;
+use tracing_subscriber::fmt::writer::BoxMakeWriter;
+
+/// The crates whose logging is voice's own.
+const OWN: [&str; 4] = ["say", "listen", "voice", "common"];
+
+/// Where tracing writes, and what flushes it when dropped, if anything
+/// must.
+pub type Log = (BoxMakeWriter, Option<WorkerGuard>);
+
+/// What the log lets through, with `RUST_LOG` as `asked`: voice's own at
+/// info, unless that names a level for any of its crates or one for
+/// everything, which is then the user's word on it. Adding info after
+/// reading it, as PSST once did, left `RUST_LOG=say=debug` and
+/// `RUST_LOG=debug` saying nothing more of voice.
+pub fn filter(asked: Option<&str>) -> EnvFilter {
+    let asked = asked.unwrap_or_default();
+    let level = |word: &str| word.parse::<tracing::Level>().is_ok() || word == "off";
+    let theirs = asked.split(',').map(str::trim).any(|directive| {
+        let target = directive.split(['=', '[']).next().unwrap_or(directive);
+        level(&directive.to_lowercase())
+            || OWN
+                .iter()
+                .any(|own| target == *own || target.starts_with(&format!("{own}::")))
+    });
+    let own = |filter: EnvFilter, directive: &str| match directive.parse() {
+        Ok(directive) => filter.add_directive(directive),
+        Err(_) => filter,
+    };
+    let mut filter = EnvFilter::builder().parse_lossy(asked);
+    if !theirs {
+        for crate_name in OWN {
+            filter = own(filter, &format!("{crate_name}=info"));
+        }
+    }
+    // misaki-rs logs every text it phonemises via the `log` crate's
+    // tracing bridge: off, whatever level is asked for.
+    own(filter, "misaki_rs=off")
+}
+
+/// A daily rotating appender in `common::paths::log_dir()`, named
+/// `<part>.log.<date>` (UTC), the last 7 days kept. Used only by the
+/// daemon launchd or Task Scheduler runs, and on Windows by its
+/// supervisor; `voice run` in a terminal keeps logging there directly.
+pub fn writer(part: Part) -> anyhow::Result<RollingFileAppender> {
+    writer_in(&common::paths::log_dir(), part)
+}
+
+/// As `writer`, in `dir`.
+fn writer_in(dir: &Path, part: Part) -> anyhow::Result<RollingFileAppender> {
+    RollingFileAppender::builder()
+        .rotation(Rotation::DAILY)
+        .filename_prefix(format!("{}.log", part.name()))
+        .max_log_files(7)
+        .build(dir)
+        .with_context(|| format!("opening the log directory {}", dir.display()))
+}
+
+/// Only the daemon the OS starts writes to the rotating log files: a
+/// `voice run` started by hand always has a terminal on stdout, launchd's
+/// job never does. `forced` is `--log-files`, for a daemon that cannot be
+/// told apart that way: Task Scheduler's, whose console is hidden.
+pub fn to_files(is_daemon: bool, forced: bool, stdout_is_terminal: bool) -> bool {
+    is_daemon && (forced || !stdout_is_terminal)
+}
+
+/// `writer` behind a queue, with a thread of its own to do the writing,
+/// so that nothing which logs ever waits on it.
+pub fn queued(writer: impl std::io::Write + Send + 'static) -> Log {
+    let (writer, flush) = tracing_appender::non_blocking(writer);
+    (BoxMakeWriter::new(writer), Some(flush))
+}
+
+/// Where tracing writes: `files`'s daily rotating files when this is the
+/// daemon the service manager runs, else stderr, as `voice run` in a
+/// terminal always has; on Windows either behind a queue.
+pub fn open(files: Option<Part>) -> anyhow::Result<Log> {
+    if let Some(part) = files {
+        let files = writer(part)?;
+        return Ok(if cfg!(windows) {
+            queued(files)
+        } else {
+            (BoxMakeWriter::new(files), None)
+        });
+    }
+    Ok(if cfg!(windows) {
+        queued(std::io::stderr())
+    } else {
+        (BoxMakeWriter::new(std::io::stderr), None)
+    })
+}
+
+/// `ended`, how the daemon or its supervisor ended, with an error logged
+/// first if the log is `to_files` because told to be: what `main` prints
+/// of an error then goes to a console no one sees.
+pub fn noted(ended: anyhow::Result<()>, to_files: bool) -> anyhow::Result<()> {
+    if let (true, Err(e)) = (to_files, &ended) {
+        tracing::error!("{e:#}");
+    }
+    ended
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A `tracing` writer into a shared buffer, so a test can inspect
+    /// what a log call actually wrote.
+    #[derive(Clone, Default)]
+    struct Captured(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Captured {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Captured {
+        type Writer = Self;
+
+        fn make_writer(&'a self) -> Self::Writer {
+            self.clone()
+        }
+    }
+
+    /// What gets through `filter(asked)` of say's and then listen's own
+    /// debug and info lines.
+    fn logged(asked: Option<&str>) -> [(bool, bool); 2] {
+        let captured = Captured::default();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(captured.clone())
+            .with_ansi(false)
+            .with_env_filter(filter(asked))
+            .finish();
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::debug!(target: "say::foo", "say's own debug");
+            tracing::info!(target: "say::foo", "say's own info");
+            tracing::debug!(target: "listen::foo", "listen's own debug");
+            tracing::info!(target: "listen::foo", "listen's own info");
+        });
+        let output = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+        ["say", "listen"].map(|part| {
+            let has = |level: &str| output.contains(&format!("{part}'s own {level}"));
+            (has("debug"), has("info"))
+        })
+    }
+
+    /// Each part logs at info until `RUST_LOG` says otherwise for voice,
+    /// by a level for one of its crates or one for everything, which is
+    /// then the user's word for all of them; what it says of another
+    /// crate leaves voice's alone.
+    #[test]
+    fn rust_log_sets_the_parts_own_level_and_info_is_only_the_default() {
+        const INFO: (bool, bool) = (false, true);
+        const DEBUG: (bool, bool) = (true, true);
+        const NOTHING: (bool, bool) = (false, false);
+        assert_eq!(logged(None), [INFO, INFO]);
+        assert_eq!(logged(Some("")), [INFO, INFO]);
+        assert_eq!(logged(Some("say=debug")), [DEBUG, NOTHING]);
+        assert_eq!(logged(Some("listen=debug")), [NOTHING, DEBUG]);
+        assert_eq!(logged(Some("voice=debug")), [NOTHING, NOTHING]);
+        assert_eq!(logged(Some("say::foo=debug")), [DEBUG, NOTHING]);
+        assert_eq!(logged(Some("say=debug,listen=info")), [DEBUG, INFO]);
+        assert_eq!(logged(Some("debug")), [DEBUG, DEBUG]);
+        assert_eq!(logged(Some("hyper=debug")), [INFO, INFO]);
+        assert_eq!(logged(Some("warn")), [NOTHING, NOTHING]);
+    }
+
+    /// Nothing that logs waits on the writer, and nothing logged is
+    /// lost: it is all written by the time the guard is gone.
+    #[test]
+    fn a_queued_log_is_written_once_its_guard_is_dropped() {
+        use tracing_subscriber::fmt::MakeWriter;
+        let captured = Captured::default();
+        let (log, flush) = queued(captured.clone());
+        std::io::Write::write_all(&mut log.make_writer(), b"a line\n").unwrap();
+        assert!(flush.is_some(), "what flushes it");
+        drop(flush);
+        assert_eq!(*captured.0.lock().unwrap(), b"a line\n");
+    }
+
+    #[test]
+    fn only_run_without_a_terminal_logs_to_files() {
+        assert!(to_files(true, false, false));
+        assert!(!to_files(true, false, true), "a terminal keeps stderr");
+        assert!(!to_files(false, false, false), "not `voice run`");
+        assert!(!to_files(false, false, true));
+    }
+
+    #[test]
+    fn run_told_to_logs_to_files_even_with_a_terminal() {
+        assert!(to_files(true, true, true));
+        assert!(to_files(true, true, false));
+        assert!(!to_files(false, true, true), "not `voice run`");
+        assert!(!to_files(false, true, false));
+    }
+
+    /// Each part's daemon has a log file of its own, named for it.
+    #[test]
+    fn each_part_logs_to_a_daily_file_of_its_own() {
+        let dir = tempfile::tempdir().unwrap();
+        for part in Part::BOTH {
+            let mut log = writer_in(dir.path(), part).unwrap();
+            std::io::Write::write_all(&mut log, b"a line\n").unwrap();
+        }
+        let mut names: Vec<String> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        assert_eq!(names.len(), 2, "{names:?}");
+        assert!(names[0].starts_with("listen.log."), "{names:?}");
+        assert!(names[1].starts_with("say.log."), "{names:?}");
+    }
+
+    /// What `noted(ended, to_files)` logs.
+    fn noted_in_the_log(ended: anyhow::Result<()>, to_files: bool) -> String {
+        let captured = Captured::default();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(captured.clone())
+            .with_ansi(false)
+            .finish();
+        let passed_on = tracing::subscriber::with_default(subscriber, || {
+            let failed = ended.is_err();
+            noted(ended, to_files).is_err() == failed
+        });
+        assert!(passed_on, "the end itself is main's to return, as it was");
+        String::from_utf8(captured.0.lock().unwrap().clone()).unwrap()
+    }
+
+    #[test]
+    fn a_daemon_logging_to_files_says_there_what_ended_it() {
+        let held = || Err(anyhow::anyhow!("the port is held by another service"));
+        let log = noted_in_the_log(held(), true);
+        assert!(log.contains("ERROR"), "{log}");
+        assert!(log.contains("the port is held by another service"), "{log}");
+        // In a terminal, or under launchd, main's own word of it is seen.
+        assert_eq!(noted_in_the_log(held(), false), "");
+        assert_eq!(noted_in_the_log(Ok(()), true), "", "stopped, not failed");
+    }
+}

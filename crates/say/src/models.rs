@@ -198,6 +198,12 @@ pub const DICTIONARY: ModelFile = ModelFile {
 /// Where `DICTIONARY` unpacks, named for the jpreprocess that reads it.
 const DICTIONARY_DIR: &str = "naist-jdic-0.15.0";
 
+/// The dictionary's directory in the cache, unpacked there or not yet:
+/// `voice models` reads it as present or missing.
+pub fn dictionary_dir() -> anyhow::Result<PathBuf> {
+    Ok(cache_dir()?.join(DICTIONARY_DIR))
+}
+
 /// The dictionary's licence notices, which the archive lacks, kept beside
 /// it as `NOTICE.txt`.
 const DICTIONARY_NOTICE: &str = include_str!("../assets/jpreprocess/NOTICE-naist-jdic.txt");
