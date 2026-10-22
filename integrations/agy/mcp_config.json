@@ -1,5 +1,5 @@
 {
   "mcpServers": {
-    "mcp": { "serverUrl": "http://127.0.0.1:7778/mcp" }
+    "voice": { "serverUrl": "http://127.0.0.1:8642/mcp" }
   }
 }

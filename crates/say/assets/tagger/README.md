@@ -2,7 +2,7 @@
 
 The part-of-speech tagger of spaCy's small English pipeline,
 [en_core_web_sm](https://github.com/explosion/spacy-models/releases/tag/en_core_web_sm-3.8.0)
-3.8.0, for spaCy 3.8. PSST embeds it and tags English with it before
+3.8.0, for spaCy 3.8. say embeds it and tags English with it before
 misaki reads each word's sound.
 
 The model is licensed under the MIT License by ExplosionAI GmbH; the full
@@ -16,7 +16,7 @@ keeps only what tagging needs, tok2vec and the tagger's output layer:
 - `model.json`: the layer sizes, the tag labels, and the lookups spaCy
   computes a word's attributes with.
 
-It also checks that PSST's forward pass over these files tags as spaCy
+It also checks that say's forward pass over these files tags as spaCy
 does. To regenerate them:
 
     uv run scripts/export-spacy-tagger.py

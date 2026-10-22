@@ -1,6 +1,6 @@
 # G2P models
 
-ONNX exports of Peter Reid's grapheme-to-phoneme models. PSST embeds them
+ONNX exports of Peter Reid's grapheme-to-phoneme models. say embeds them
 to guess words misaki's lexicon lacks.
 
 - `en_us.*`:

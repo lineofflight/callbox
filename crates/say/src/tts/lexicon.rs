@@ -793,7 +793,7 @@ mod tests {
     }
 
     #[test]
-    fn a_users_word_wins_over_pssts_own_and_misakis() {
+    fn a_users_word_wins_over_says_own_and_misakis() {
         for language in BOTH {
             let plain = Phonemizer::new(language);
             // `WORDS` lists GitHub and mise, `BY_TAG` live, and misaki's

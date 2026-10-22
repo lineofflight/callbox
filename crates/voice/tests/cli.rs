@@ -66,7 +66,7 @@ fn prompt_prints_the_mcp_instructions_for_the_configured_voice() {
 /// "voice" and the tagline print plain, with no ANSI, above the usual clap
 /// help, whether asked for with `--help` or by running `voice` bare.
 #[test]
-fn help_shows_psst_and_the_tagline_plain_above_the_usage() {
+fn help_shows_voice_and_the_tagline_plain_above_the_usage() {
     let home = tempfile::tempdir().unwrap();
     for (args, on_stdout) in [(["--help"].as_slice(), true), ([].as_slice(), false)] {
         let output = voice(home.path(), free_port()).args(args).output().unwrap();
@@ -192,7 +192,7 @@ async fn voice_in(
 }
 
 #[tokio::test]
-async fn status_says_psst_is_starting_and_how_far_the_download_has_got() {
+async fn status_says_say_is_starting_and_how_far_the_download_has_got() {
     let (port, startup, shutdown) = starting_daemon().await;
     startup.downloading("kokoro", 100 << 20, Some(310 << 20));
     let (stdout, stderr, ok) = voice_at(port, &["status"]).await;
@@ -332,7 +332,7 @@ async fn serve_only_serves_the_instructions_and_speak_and_nothing_else() {
 /// A file may still name a setting say once had. It is an unknown key
 /// like any other: say says so, starts, and uses the rest of the file.
 #[tokio::test]
-async fn psst_starts_with_a_setting_it_no_longer_has_in_its_file() {
+async fn say_starts_with_a_setting_it_no_longer_has_in_its_file() {
     let home = tempfile::tempdir().unwrap();
     let config = home.path().join(".config/voice");
     std::fs::create_dir_all(&config).unwrap();

@@ -1,6 +1,6 @@
 {
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
-  "name": "psst",
-  "description": "Speech for Antigravity through PSST's local MCP server",
+  "name": "voice",
+  "description": "Speech for Antigravity through voice's local MCP server",
   "version": "0.1.0"
 }

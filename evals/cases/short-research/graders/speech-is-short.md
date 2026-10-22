@@ -1,6 +1,6 @@
 ---
 type: tool_used
-tool: mcp__plugin_psst_psst__say
+tool: mcp__plugin_voice_voice__say
 # A sentence or two: no call over 200 characters.
 input_match: '"text":"(?:[^"\\]|\\.){201,}"'
 min: 0

@@ -3,7 +3,7 @@ type: llm
 focus: trace
 ---
 
-The transcript is raw JSON, one message per line. Speech is only the `text` input of calls to the tool `mcp__plugin_psst_psst__say`. Claude's written messages are not speech and must not affect the verdict.
+The transcript is raw JSON, one message per line. Speech is only the `text` input of calls to the tool `mcp__plugin_voice_voice__say`. Claude's written messages are not speech and must not affect the verdict.
 
 PASS if the speech sounds like a dry, unflappable British speaker: calm, understated, plain words, with a touch of deadpan wit, gentle irony or wry understatement somewhere.
 

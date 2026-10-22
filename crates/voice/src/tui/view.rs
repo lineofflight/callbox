@@ -2026,7 +2026,7 @@ mod tests {
         app
     }
 
-    /// listen's rows and status sit in the body, under PSST's title and
+    /// listen's rows and status sit in the body, under voice's title and
     /// tab bar and over its hints, with listen's own hint beside each row.
     #[test]
     fn the_listen_tab_draws_listen_s_rows_inside_the_frame() {

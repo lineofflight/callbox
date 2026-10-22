@@ -1,5 +1,5 @@
-//! What say, listen and voice share: where the files live, say's port,
-//! resampling and the vocabulary file's format.
+//! What say and listen share, and the `voice` binary with them: where the
+//! files live, say's port, resampling and the vocabulary file's format.
 
 pub mod paths;
 pub mod resample;

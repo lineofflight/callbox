@@ -806,7 +806,7 @@ mod tests {
     }
 
     #[test]
-    fn cache_dir_ends_with_psst() {
+    fn cache_dir_ends_with_voice() {
         let dir = cache_dir().unwrap();
         // `%LOCALAPPDATA%\voice\cache` on Windows.
         let end = if cfg!(windows) {

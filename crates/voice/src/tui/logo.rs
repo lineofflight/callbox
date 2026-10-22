@@ -273,7 +273,7 @@ mod tests {
     }
 
     #[test]
-    fn the_plain_banner_is_psst_and_the_tagline() {
+    fn the_plain_banner_is_voice_and_the_tagline() {
         assert_eq!(banner(false), "voice\nTalk with your agents.");
     }
 

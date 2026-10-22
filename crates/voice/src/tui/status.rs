@@ -75,7 +75,7 @@ pub fn health(body: &str) -> Health {
         .unwrap_or(Health::Unreachable)
 }
 
-/// "Muted" or "Muted, <n> left" beside the title, and on the Status
+/// "Muted" or "Muted, `<n>` left" beside the title, and on the Status
 /// tab's own daemon row; `None` when not muted. Under a minute left
 /// shows in seconds, else rounded up to whole minutes; a mute with no
 /// timer at all shows with neither.

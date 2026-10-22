@@ -1,3 +1,3 @@
-# PSST
+# voice
 
-Before your first reply, read the psst_mcp MCP server's instructions and follow them.
+Before your first reply, read the voice_voice MCP server's instructions and follow them.

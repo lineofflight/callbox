@@ -1155,7 +1155,7 @@ mod tests {
 
     /// voice writes such a key in single quotes, or with each `\` doubled.
     #[test]
-    fn a_windows_path_psst_writes_reads_back_as_written() {
+    fn a_windows_path_voice_writes_reads_back_as_written() {
         let temp = tempfile::tempdir().unwrap();
         let file = temp.path().join("config.toml");
         let dirs = [r"C:\Users\me\code", r"C:\it's\here", r"~\code\website"];

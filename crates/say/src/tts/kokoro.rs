@@ -1,6 +1,6 @@
-//! Kokoro v1.0 through ONNX Runtime. Inputs: `input_ids` i64 [1, n+2] with a
-//! 0 pad at both ends, `style` f32 [1, 256] taken from row n of the voice
-//! file, `speed` f32 [1] (1.0 is the voice's natural pace). Output
+//! Kokoro v1.0 through ONNX Runtime. Inputs: `input_ids` i64 `[1, n+2]`
+//! with a 0 pad at both ends, `style` f32 `[1, 256]` taken from row n of
+//! the voice file, `speed` f32 `[1]` (1.0 is the voice's natural pace). Output
 //! `waveform` f32 at 24 kHz.
 //!
 //! The ONNX session knows nothing of voices, so one session speaks them

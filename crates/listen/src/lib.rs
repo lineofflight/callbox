@@ -1,7 +1,9 @@
-//! Speech to text for coding agents: hold or tap one key, speak, and the words
-//! are typed into whatever has focus. Parakeet hears you, on the Neural
-//! Engine on a Mac and through ONNX Runtime elsewhere, and nothing you say
-//! leaves the machine.
+//! listen, the part of voice that types what you say: hold or tap one
+//! key, speak, and the words are typed into whatever has focus, such as
+//! an agent's prompt. Parakeet hears you, on the Neural Engine on a Mac
+//! and through ONNX Runtime elsewhere, and nothing you say leaves the
+//! machine. It was dictation; the `voice` binary runs it as `voice run
+//! listen` and drives it over its socket.
 
 pub mod audio;
 pub mod config;

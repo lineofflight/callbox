@@ -2,7 +2,7 @@
 
 ONNX export of Charsiu's multilingual grapheme-to-phoneme model, a 12-layer
 tiny ByT5 trained on pronunciation dictionaries in about 100 languages.
-PSST embeds it to phonemise the languages Kokoro's non-English voices speak.
+say embeds it to phonemise the languages Kokoro's non-English voices speak.
 
 - [charsiu/g2p_multilingual_byT5_tiny_12_layers_100](https://huggingface.co/charsiu/g2p_multilingual_byT5_tiny_12_layers_100)
   at revision `aeafa532e442b95296fb35099ba880ef5e523df2`
