@@ -3,11 +3,14 @@
 //! --release -p listen --test coreml -- --ignored`.
 #![cfg(target_os = "macos")]
 
+mod wer;
+
 use common::paths;
 use listen::engine::coreml::CoreMl;
 use listen::engine::{self, Recognizer, SAMPLE_RATE};
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, OnceLock};
+use wer::wer;
 
 const FIXTURES: [&str; 6] = ["short", "refactor", "pause", "question", "review", "long"];
 /// 80 ms, as the microphone delivers it.
@@ -32,89 +35,6 @@ fn audio(name: &str) -> Vec<f32> {
 
 fn hear(engine: &mut CoreMl, name: &str, piece: usize) -> String {
     engine::transcribe(engine, &audio(name), piece).unwrap()
-}
-
-/// Spell out a number as it would be said: 400 is "four hundred".
-fn spell(n: u64) -> String {
-    const ONES: [&str; 20] = [
-        "zero",
-        "one",
-        "two",
-        "three",
-        "four",
-        "five",
-        "six",
-        "seven",
-        "eight",
-        "nine",
-        "ten",
-        "eleven",
-        "twelve",
-        "thirteen",
-        "fourteen",
-        "fifteen",
-        "sixteen",
-        "seventeen",
-        "eighteen",
-        "nineteen",
-    ];
-    const TENS: [&str; 10] = [
-        "", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety",
-    ];
-    match n {
-        0..20 => ONES[n as usize].to_string(),
-        20..100 if n.is_multiple_of(10) => TENS[n as usize / 10].to_string(),
-        20..100 => format!("{} {}", TENS[n as usize / 10], ONES[n as usize % 10]),
-        100..1000 if n.is_multiple_of(100) => format!("{} hundred", ONES[n as usize / 100]),
-        100..1000 => format!("{} hundred {}", ONES[n as usize / 100], spell(n % 100)),
-        _ if n.is_multiple_of(1000) => format!("{} thousand", spell(n / 1000)),
-        _ => format!("{} thousand {}", spell(n / 1000), spell(n % 1000)),
-    }
-}
-
-/// Lower case, without punctuation, numbers spelled out.
-fn words(text: &str) -> Vec<String> {
-    text.to_lowercase()
-        .chars()
-        .map(|c| {
-            if c.is_alphanumeric() || c == '\'' {
-                c
-            } else {
-                ' '
-            }
-        })
-        .collect::<String>()
-        .split_whitespace()
-        .flat_map(|w| match w.parse::<u64>() {
-            Ok(n) if n < 1_000_000 => spell(n).split(' ').map(str::to_string).collect(),
-            _ => vec![w.to_string()],
-        })
-        .collect()
-}
-
-/// Word error rate of `heard` against `said`.
-fn wer(said: &str, heard: &str) -> f64 {
-    let (said, heard) = (words(said), words(heard));
-    let mut row: Vec<usize> = (0..=heard.len()).collect();
-    for (i, s) in said.iter().enumerate() {
-        let mut diagonal = row[0];
-        row[0] = i + 1;
-        for (j, h) in heard.iter().enumerate() {
-            let substitution = diagonal + usize::from(s != h);
-            diagonal = row[j + 1];
-            row[j + 1] = substitution.min(row[j] + 1).min(row[j + 1] + 1);
-        }
-    }
-    row[heard.len()] as f64 / said.len().max(1) as f64
-}
-
-#[test]
-fn the_error_rate_counts_words_not_punctuation_or_digits() {
-    assert_eq!(spell(400), "four hundred");
-    assert_eq!(spell(1_042), "one thousand forty two");
-    assert_eq!(wer("Run the tests again.", "run the tests, again"), 0.0);
-    assert_eq!(wer("a four hundred error", "A 400 error."), 0.0);
-    assert_eq!(wer("one two three four", "one three four five"), 0.5);
 }
 
 #[test]

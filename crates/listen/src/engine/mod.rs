@@ -13,6 +13,10 @@ use std::path::Path;
 pub mod coreml;
 #[cfg(not(target_os = "macos"))]
 pub mod onnx;
+pub mod tdt;
+#[cfg(target_os = "macos")]
+pub mod v3;
+pub mod window;
 
 /// The directory, under the models directory, that holds the Core ML export.
 pub const COREML_DIR: &str = "parakeet-unified-en-0.6b-coreml";

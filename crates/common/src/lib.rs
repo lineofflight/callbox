@@ -1,7 +1,7 @@
 //! What say and listen share, and the `voice` binary with them: where the
 //! files live, say's port, the daemon's socket, the ONNX Runtime
-//! environment, resampling, the vocabulary file's format and, on a
-//! Mac, the little of Core ML both speak to.
+//! environment, resampling, checking a download, the vocabulary file's
+//! format and, on a Mac, the little of Core ML both speak to.
 
 #[cfg(target_os = "macos")]
 pub mod coreml;
@@ -10,6 +10,7 @@ pub mod ipc;
 pub mod onnx;
 pub mod paths;
 pub mod resample;
+pub mod verify;
 pub mod vocabulary;
 
 /// The systems voice runs on, as a value, so a test can ask for any of

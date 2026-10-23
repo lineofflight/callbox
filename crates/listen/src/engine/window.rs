@@ -12,7 +12,8 @@ use std::ops::Range;
 /// Samples per encoder frame: 80 ms at 16 kHz.
 pub const FRAME_SAMPLES: usize = 1280;
 
-/// The encoder's window in encoder frames, baked into each export.
+/// The encoder's window in encoder frames: baked into each of Unified's
+/// exports, chosen for v3's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Layout {
     pub left: usize,
@@ -20,7 +21,22 @@ pub struct Layout {
     pub right: usize,
 }
 
+/// The frames of v3's batch export that fit its 15 s input: 187 of 80 ms,
+/// 239,360 samples, the encoder's 240,000 less the part of a frame left over.
+const V3_FRAMES: usize = 187;
+
 impl Layout {
+    /// A window for Parakeet TDT v3, which takes 15 s whatever it is given:
+    /// `chunk` new frames a step and `right` held back, the rest of the 15 s
+    /// left context.
+    pub const fn v3(chunk: usize, right: usize) -> Layout {
+        Layout {
+            left: V3_FRAMES - chunk - right,
+            chunk,
+            right,
+        }
+    }
+
     pub fn window_samples(self) -> usize {
         (self.left + self.chunk + self.right) * FRAME_SAMPLES
     }
@@ -218,6 +234,13 @@ mod tests {
         let plan = plan.unwrap();
         assert_eq!(plan.end - plan.start, LAYOUT.window_samples());
         assert!(plan.start_frame > 0);
+    }
+
+    #[test]
+    fn a_v3_layout_fills_the_15_s_export() {
+        let layout = Layout::v3(12, 6);
+        assert_eq!(layout.left, 169);
+        assert_eq!(layout.window_samples(), 239_360);
     }
 
     #[test]

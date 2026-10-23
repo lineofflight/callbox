@@ -10,9 +10,9 @@
 
 mod mel;
 mod rnnt;
-mod window;
 
 use super::Recognizer;
+use super::window::{Layout, Plan, Windower};
 use anyhow::{Context, Result};
 use common::coreml as ml;
 pub use common::coreml::Placement;
@@ -21,10 +21,8 @@ use objc2::rc::{Retained, autoreleasepool};
 use objc2_core_ml::{MLComputeUnits, MLModel};
 use objc2_foundation::NSString;
 use rnnt::Rnnt;
-use std::collections::HashMap;
 use std::path::Path;
 use std::time::Instant;
-use window::{Layout, Plan, Windower};
 
 pub use super::COREML_DIR as DIR;
 
@@ -100,7 +98,7 @@ impl CoreMl {
             );
         }
         let started = Instant::now();
-        let pieces = vocabulary(&dir.join(VOCABULARY))?;
+        let pieces = super::v3::vocabulary(&dir.join(VOCABULARY))?;
         let (encoder, rnnt) = autoreleasepool(|_| -> Result<_> {
             let encoder = ml::load(&encoder_path, ENCODER_UNITS)?;
             let decoder = ml::load(&dir.join(DECODER), STEP_UNITS)?;
@@ -208,23 +206,6 @@ impl CoreMl {
         }
         Ok(())
     }
-}
-
-/// The SentencePiece vocabulary, by id, with `▁` as a space.
-fn vocabulary(path: &Path) -> Result<Vec<String>> {
-    let read = || -> Result<Vec<String>> {
-        let map: HashMap<String, String> = serde_json::from_str(&std::fs::read_to_string(path)?)?;
-        let mut pieces = vec![String::new(); map.len()];
-        for (id, piece) in map {
-            let id: usize = id.parse()?;
-            if id >= pieces.len() {
-                pieces.resize(id + 1, String::new());
-            }
-            pieces[id] = piece.replace('\u{2581}', " ");
-        }
-        Ok(pieces)
-    };
-    read().with_context(|| format!("reading {}", path.display()))
 }
 
 impl Recognizer for CoreMl {
