@@ -243,7 +243,15 @@ mod mac {
         let (cpu0, wall0) = (cpu(), Instant::now());
         let pocket = Pocket::with_loader(
             &say::models::cache_dir()?,
-            |_| anyhow::bail!("the bench fetches nothing: fetch the packs first"),
+            |files| {
+                // Nothing is fetched: each file is checked against its pin.
+                for file in files {
+                    let path = say::models::cache_dir()?.join(file.file.as_ref());
+                    common::verify::verify(&path, file.sha256, file.min_bytes)
+                        .context("the bench fetches nothing: fetch the packs first")?;
+                }
+                Ok(())
+            },
             "Core ML",
             move |dir| {
                 Ok(Box::new(Timed {

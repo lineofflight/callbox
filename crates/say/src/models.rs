@@ -485,8 +485,11 @@ pub async fn ensure(
     progress: &mut (dyn FnMut(&str, u64, Option<u64>) + Send),
 ) -> anyhow::Result<()> {
     let dir = cache_dir()?;
+    // No whole-transfer limit, as a pack is hundreds of MB, but a stall of
+    // a minute fails it, so it is tried again rather than waited on.
     let client = reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(10))
+        .read_timeout(Duration::from_secs(60))
         .build()?;
     for file in files {
         ensure_file(&client, &dir, file, progress).await?;

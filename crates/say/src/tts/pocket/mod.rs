@@ -47,8 +47,9 @@ pub const MAX_TOKENS: usize = 50;
 /// The transformer's logit above which it is done with a chunk.
 pub const EOS_THRESHOLD: f32 = -4.0;
 /// How far from the flow's mean a latent is drawn: its noise is scaled by
-/// the root of this.
-pub const TEMPERATURE: f32 = 0.7;
+/// the root of this. Kyutai's 0.3, not FluidAudio's 0.7: the two mishear
+/// alike, and 0.3's level is the closer to Kyutai's own engine.
+pub const TEMPERATURE: f32 = 0.3;
 /// Frames a second, for the budget of a chunk: a second a word, and 2.
 const FRAMES_PER_SECOND: f32 = 12.5;
 /// A pack that could not be fetched is not tried again for this long.
@@ -157,7 +158,9 @@ enum Slot<T> {
     Ready(T),
     /// Being fetched, on a thread of its own.
     Fetching,
-    /// Failed then; tried again after a while.
+    /// Being loaded from the cache, by the piece that first asked for it.
+    Loading,
+    /// Failed then, saying so; tried again after a while.
     Failed(Instant, String),
 }
 
@@ -219,9 +222,11 @@ impl Shared {
         let tokenizer = Tokenizer::from_model(&std::fs::read(constants.join("tokenizer.model"))?)?;
         let table = floats(&constants.join("text_embed_table.bin"), None)?;
         ensure!(
-            !table.is_empty() && table.len() % DIM == 0,
-            "the {} embedding table is not rows of {DIM}",
-            language.name()
+            table.len() % DIM == 0 && tokenizer.size() <= table.len() / DIM,
+            "the {} embedding table has {} values, not {DIM} for each of its tokenizer's {} pieces: too few rows",
+            language.name(),
+            table.len(),
+            tokenizer.size()
         );
         let bos = floats(&constants.join("bos_emb.bin"), Some(LATENT))?;
         let backend = (self.loader)(&dir)?;
@@ -334,7 +339,8 @@ impl Pocket {
 
     /// `language`'s pack: loaded, loaded now from the cache, or else
     /// fetched and loaded on a thread of its own, and this piece not
-    /// spoken. A fetch that failed is tried again after `RETRY_AFTER`.
+    /// spoken; while one piece loads it, another is not spoken either. A
+    /// fetch or a load that failed is tried again after `RETRY_AFTER`.
     fn pack(&self, language: Language, voice: &str) -> Result<Arc<Pack>> {
         ensure!(
             language.pack().is_some(),
@@ -342,35 +348,56 @@ impl Pocket {
             language.name()
         );
         let name = language.name();
-        {
-            let mut packs = lock(&self.shared.packs);
-            match packs.get(&language) {
-                Some(Slot::Ready(pack)) => return Ok(pack.clone()),
-                Some(Slot::Fetching) => bail!("the {name} pack is being fetched"),
-                Some(Slot::Failed(at, e)) if at.elapsed() < RETRY_AFTER => {
-                    bail!("the {name} pack could not be fetched: {e}")
-                }
-                _ => {}
-            }
-            if !packs::all_in(&self.shared.cache, &packs::pack(language)) {
-                let mut files = packs::pack(language);
-                files.push(packs::voice_file(language, voice)?);
-                packs.insert(language, Slot::Fetching);
-                self.fetch_in_background(language, files);
-                bail!("the {name} pack is being fetched");
-            }
+        let mut slots = lock(&self.shared.packs);
+        match slots.get(&language) {
+            Some(Slot::Ready(pack)) => return Ok(pack.clone()),
+            Some(Slot::Fetching) => bail!("the {name} pack is being fetched"),
+            Some(Slot::Loading) => bail!("the {name} pack is being loaded"),
+            Some(Slot::Failed(at, e)) if at.elapsed() < RETRY_AFTER => bail!("{e}"),
+            _ => {}
+        }
+        if !packs::all_in(&self.shared.cache, &packs::pack(language)) {
+            let mut files = packs::pack(language);
+            files.push(packs::voice_file(language, voice)?);
+            let slot = match self.fetch_in_background(language, files) {
+                Ok(()) => Slot::Fetching,
+                Err(e) => Slot::Failed(
+                    Instant::now(),
+                    format!("Pocket's {name} pack could not be fetched: {e}"),
+                ),
+            };
+            slots.insert(language, slot);
+            bail!("the {name} pack is being fetched");
         }
         // In the cache already: loaded here, unlocked, as it takes a while.
-        let pack = Arc::new(self.shared.load(language)?);
-        lock(&self.shared.packs).insert(language, Slot::Ready(pack.clone()));
-        Ok(pack)
+        slots.insert(language, Slot::Loading);
+        drop(slots);
+        let loaded = catch_unwind(AssertUnwindSafe(|| self.shared.load(language)))
+            .unwrap_or_else(|_| Err(anyhow!("panicked")));
+        let mut slots = lock(&self.shared.packs);
+        match loaded {
+            Ok(pack) => {
+                let pack = Arc::new(pack);
+                slots.insert(language, Slot::Ready(pack.clone()));
+                Ok(pack)
+            }
+            Err(e) => {
+                let e = format!("Pocket's {name} pack could not be loaded: {e:#}");
+                tracing::warn!("{e}");
+                slots.insert(language, Slot::Failed(Instant::now(), e.clone()));
+                bail!("{e}")
+            }
+        }
     }
 
-    fn fetch_in_background(&self, language: Language, files: Vec<ModelFile>) {
+    /// Fetches `files` and loads `language`'s pack from them on a thread of
+    /// its own, which leaves the pack's slot ready or failed. Fails only if
+    /// the thread cannot be started.
+    fn fetch_in_background(&self, language: Language, files: Vec<ModelFile>) -> Result<()> {
         let shared = self.shared.clone();
         let name = language.name();
         tracing::info!("fetching Pocket's {name} pack");
-        let spawned = std::thread::Builder::new()
+        std::thread::Builder::new()
             .name("say-pack".into())
             .spawn(move || {
                 let loaded = catch_unwind(AssertUnwindSafe(|| {
@@ -381,20 +408,19 @@ impl Pocket {
                 let slot = match loaded {
                     Ok(pack) => Slot::Ready(Arc::new(pack)),
                     Err(e) => {
-                        tracing::warn!("Pocket's {name} pack could not be fetched: {e:#}");
-                        Slot::Failed(Instant::now(), format!("{e:#}"))
+                        let e = format!("Pocket's {name} pack could not be fetched: {e:#}");
+                        tracing::warn!("{e}");
+                        Slot::Failed(Instant::now(), e)
                     }
                 };
                 lock(&shared.packs).insert(language, slot);
-            });
-        if let Err(e) = spawned {
-            lock(&self.shared.packs).insert(language, Slot::Failed(Instant::now(), e.to_string()));
-        }
+            })?;
+        Ok(())
     }
 
-    /// `voice`'s state for `pack`, read the first time it is asked for and
-    /// fetched first if it is not in the cache. A failure is remembered
-    /// for `VOICE_RETRY_AFTER`.
+    /// `voice`'s state for `pack`, read the first time it is asked for,
+    /// fetched first unless the cache holds it as pinned. A failure is
+    /// remembered for `VOICE_RETRY_AFTER`.
     fn voice(&self, pack: &Pack, language: Language, voice: &str) -> Result<Arc<Snapshot>> {
         match lock(&pack.voices).get(voice) {
             Some(Slot::Ready(snapshot)) => return Ok(snapshot.clone()),
@@ -404,9 +430,9 @@ impl Pocket {
         let read = (|| {
             let file = packs::voice_file(language, voice)?;
             let path = self.shared.cache.join(file.file.as_ref());
-            if !path.is_file() {
-                (self.shared.fetch)(std::slice::from_ref(&file))?;
-            }
+            // Fetching checks the file against its pin, and fetches it
+            // again only when it fails: missing, cut short or changed.
+            (self.shared.fetch)(std::slice::from_ref(&file))?;
             let bytes = std::fs::read(&path).with_context(|| format!("read {}", path.display()))?;
             let snapshot = safetensors::snapshot(&bytes)
                 .with_context(|| format!("the voice {voice} of the {} pack", language.name()))?;
@@ -495,11 +521,11 @@ impl Pocket {
         words: usize,
         after: usize,
     ) -> Result<Vec<f32>> {
-        let rows = pack.table.len() / DIM;
+        // Every id has its row: `Shared::load` holds the table to it.
         let embeddings: Vec<f32> = ids
             .iter()
             .flat_map(|&id| {
-                let row = (id as usize).min(rows - 1);
+                let row = id as usize;
                 pack.table[row * DIM..(row + 1) * DIM].iter().copied()
             })
             .collect();
@@ -647,18 +673,19 @@ mod tests {
 
     /// A Pocket over a cache of its own holding English, its voice of
     /// `positions`, through `Fake`, which ends at the steps of `eos`, and
-    /// fetching with `fetch`.
+    /// fetching with `missing` what the cache lacks.
     fn pocket(
         positions: usize,
         eos: Vec<usize>,
-        fetch: impl Fn(&[ModelFile]) -> Result<()> + Send + Sync + 'static,
+        missing: impl Fn(&[ModelFile]) -> Result<()> + Send + Sync + 'static,
     ) -> (tempfile::TempDir, Pocket, Arc<AtomicUsize>) {
         let cache = tempfile::tempdir().unwrap();
+        let fetch = ensuring(cache.path(), missing);
         let (pocket, frames) = pocket_in(cache.path(), positions, eos, fetch);
         (cache, pocket, frames)
     }
 
-    /// As `pocket`, over `cache`.
+    /// As `pocket`, over `cache`, fetching with `fetch`.
     fn pocket_in(
         cache: &Path,
         positions: usize,
@@ -676,6 +703,22 @@ mod tests {
         })
         .unwrap();
         (pocket, frames)
+    }
+
+    /// Fetches as `models::ensure` does what is in `cache` already:
+    /// nothing, and succeeds. Anything else goes to `missing`.
+    fn ensuring(
+        cache: &Path,
+        missing: impl Fn(&[ModelFile]) -> Result<()> + Send + Sync + 'static,
+    ) -> impl Fn(&[ModelFile]) -> Result<()> + Send + Sync + 'static {
+        let cache = cache.to_path_buf();
+        move |files| {
+            if packs::all_in(&cache, files) {
+                Ok(())
+            } else {
+                missing(files)
+            }
+        }
     }
 
     fn offline(_: &[ModelFile]) -> Result<()> {
@@ -720,11 +763,7 @@ mod tests {
         let pcm = pocket
             .synthesize_text("w1 w2 w3 w4 w5 w6 w7 w8 w9", Language::English, "charles")
             .unwrap();
-        assert!(
-            pcm.samples.len() <= 2 * FRAME,
-            "{} samples",
-            pcm.samples.len()
-        );
+        assert_eq!(pcm.samples.len(), 2 * FRAME);
         assert!(
             pocket
                 .synthesize_text(&"w1 ".repeat(30), Language::English, "charles")
@@ -795,10 +834,11 @@ mod tests {
     fn a_fetched_pack_speaks_once_it_is_there() {
         let cache = tempfile::tempdir().unwrap();
         let into = cache.path().to_path_buf();
-        let (pocket, _) = pocket_in(cache.path(), 126, vec![2], move |_| {
+        let fetch = ensuring(cache.path(), move |_| {
             write_pack(&into, Language::German, 127);
             Ok(())
         });
+        let (pocket, _) = pocket_in(cache.path(), 126, vec![2], fetch);
         assert!(
             pocket
                 .synthesize_text("Ich habe es.", Language::German, "charles")
@@ -815,39 +855,145 @@ mod tests {
         assert_eq!(pcm.samples.len(), (2 + 3 + 2) * FRAME);
     }
 
+    /// A Pocket over `cache`, English loaded through `Fake`, German through
+    /// `german`.
+    fn with_german(
+        cache: &Path,
+        german: impl Fn() -> Result<()> + Send + Sync + 'static,
+    ) -> Pocket {
+        write_pack(cache, Language::English, 126);
+        write_pack(cache, Language::German, 127);
+        let frames = Arc::new(AtomicUsize::new(0));
+        Pocket::with_loader(cache, ensuring(cache, offline), "a test's", move |dir| {
+            if dir.ends_with("german") {
+                german()?;
+            }
+            Ok(Box::new(Fake {
+                eos: vec![2],
+                frames: frames.clone(),
+            }) as Box<dyn Backend>)
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn a_pack_that_fails_to_load_is_not_loaded_again_for_a_while() {
+        let cache = tempfile::tempdir().unwrap();
+        let loads = Arc::new(AtomicUsize::new(0));
+        let counted = loads.clone();
+        let pocket = with_german(cache.path(), move || {
+            counted.fetch_add(1, Ordering::SeqCst);
+            bail!("a broken model")
+        });
+        for _ in 0..2 {
+            let e = pocket
+                .synthesize_text("Ich habe es.", Language::German, "charles")
+                .unwrap_err();
+            assert!(e.to_string().contains("could not be loaded"), "{e:#}");
+        }
+        assert_eq!(loads.load(Ordering::SeqCst), 1, "loaded once");
+        assert_eq!(pocket.loaded(), [Language::English]);
+    }
+
+    #[test]
+    fn a_pack_is_loaded_once_while_another_piece_asks_for_it() {
+        let cache = tempfile::tempdir().unwrap();
+        let (started, loading) = std::sync::mpsc::channel();
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let wait = Mutex::new(wait);
+        let pocket = Arc::new(with_german(cache.path(), move || {
+            started.send(()).unwrap();
+            wait.lock().unwrap().recv().unwrap();
+            Ok(())
+        }));
+        let first = {
+            let pocket = pocket.clone();
+            std::thread::spawn(move || {
+                pocket.synthesize_text("Ich habe es.", Language::German, "charles")
+            })
+        };
+        loading.recv().unwrap();
+        let e = pocket
+            .synthesize_text("Ich habe es.", Language::German, "charles")
+            .unwrap_err();
+        assert!(e.to_string().contains("being loaded"), "{e:#}");
+        go.send(()).unwrap();
+        assert!(first.join().unwrap().is_ok());
+        assert_eq!(pocket.loaded(), [Language::English, Language::German]);
+    }
+
+    #[test]
+    fn a_tokenizer_with_more_pieces_than_its_table_has_rows_is_refused() {
+        let cache = tempfile::tempdir().unwrap();
+        write_pack(cache.path(), Language::English, 126);
+        let table = packs::dir(cache.path(), Language::English)
+            .unwrap()
+            .join("constants_bin/text_embed_table.bin");
+        std::fs::write(&table, vec![0u8; 4 * DIM * 3]).unwrap();
+        let e = match Pocket::with_loader(cache.path(), offline, "a test's", |_| {
+            bail!("not reached")
+        }) {
+            Ok(_) => panic!("loaded"),
+            Err(e) => e,
+        };
+        assert!(e.to_string().contains("rows"), "{e:#}");
+    }
+
     #[test]
     fn prepare_reads_the_voice_for_every_pack_loaded() {
+        let cache = tempfile::tempdir().unwrap();
         let fetched = Arc::new(Mutex::new(Vec::new()));
         let noted = fetched.clone();
-        let (cache, pocket, _) = pocket(126, vec![2], move |files| {
+        let fetch = ensuring(cache.path(), offline);
+        // Every voice read is fetched first, so a file that fails its pin
+        // is fetched again; one that passes is left alone.
+        let (pocket, _) = pocket_in(cache.path(), 126, vec![2], move |files: &[ModelFile]| {
             noted
                 .lock()
                 .unwrap()
                 .extend(files.iter().map(|f| f.file.to_string()));
-            bail!("offline")
+            fetch(files)
         });
+        let file = |voice| packs::voice_file(Language::English, voice).unwrap().file;
         pocket.prepare_voice("charles").unwrap();
-        let alba = packs::voice_file(Language::English, "alba").unwrap();
+        assert_eq!(*fetched.lock().unwrap(), [file("charles").to_string()]);
         assert!(
             pocket.prepare_voice("alba").is_err(),
             "not in the cache, and offline"
         );
-        assert_eq!(*fetched.lock().unwrap(), [alba.file.to_string()]);
+        assert_eq!(fetched.lock().unwrap().len(), 2);
         std::fs::copy(
-            cache.path().join(
-                packs::voice_file(Language::English, "charles")
-                    .unwrap()
-                    .file
-                    .as_ref(),
-            ),
-            cache.path().join(alba.file.as_ref()),
+            cache.path().join(file("charles").as_ref()),
+            cache.path().join(file("alba").as_ref()),
         )
         .unwrap();
         assert!(
             pocket.prepare_voice("alba").is_err(),
             "a failure is remembered"
         );
-        assert_eq!(fetched.lock().unwrap().len(), 1);
+        assert_eq!(fetched.lock().unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_voice_s_file_that_fails_its_pin_is_fetched_again() {
+        let cache = tempfile::tempdir().unwrap();
+        let into = cache.path().to_path_buf();
+        let (pocket, _) = pocket_in(cache.path(), 126, vec![2], move |files| {
+            for file in files {
+                std::fs::write(
+                    into.join(file.file.as_ref()),
+                    safetensors::fake::voice(1, 126),
+                )?;
+            }
+            Ok(())
+        });
+        let charles = packs::voice_file(Language::English, "charles").unwrap();
+        std::fs::write(cache.path().join(charles.file.as_ref()), b"cut short").unwrap();
+        assert!(
+            pocket
+                .synthesize_text("done the tests", Language::English, "charles")
+                .is_ok()
+        );
     }
 
     #[test]

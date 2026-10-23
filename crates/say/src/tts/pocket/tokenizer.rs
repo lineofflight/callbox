@@ -142,6 +142,11 @@ impl Tokenizer {
             .unwrap_or_default()
     }
 
+    /// How many pieces it has: every id it gives is below this.
+    pub fn size(&self) -> usize {
+        self.pieces.len()
+    }
+
     /// The text `ids` stand for, the space in front taken off.
     pub fn decode(&self, ids: &[u32]) -> String {
         let mut bytes = Vec::new();

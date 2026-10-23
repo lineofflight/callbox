@@ -148,7 +148,7 @@ mod tests {
     }
 
     #[test]
-    fn every_language_but_english_and_japanese_has_a_charsiu_tag() {
+    fn each_language_charsiu_phonemises_has_its_tag() {
         let tags: Vec<_> = Language::ALL.iter().map(|l| l.charsiu()).collect();
         assert_eq!(
             tags,

@@ -124,6 +124,40 @@ fn mimi_pairs(inputs: &[Feature], outputs: &[Feature]) -> Result<(String, Vec<(F
     Ok((audio.name.clone(), pairs))
 }
 
+/// Mimi's starting state for each of `inputs`, from its file in `dir`, as
+/// FluidAudio reads it: zeros where there is none, but a file of another
+/// size than its input is an error, not taken for zeros.
+fn initial_state<'a>(
+    dir: &Path,
+    inputs: impl Iterator<Item = &'a Feature>,
+) -> Result<Vec<(Vec<usize>, Vec<f32>)>> {
+    inputs
+        .map(|input| {
+            let count: usize = input.shape.iter().product();
+            let file = dir.join(format!("{}.bin", input.name));
+            let bytes = match std::fs::read(&file) {
+                Ok(bytes) => bytes,
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => vec![0; 4 * count],
+                Err(e) => return Err(e).with_context(|| format!("read {}", file.display())),
+            };
+            ensure!(
+                bytes.len() == 4 * count,
+                "Mimi's {} is {} bytes, not the {count} floats of {:?}",
+                input.name,
+                bytes.len(),
+                input.shape
+            );
+            let values = bytes
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|b| f32::from_le_bytes(*b))
+                .collect();
+            Ok((input.shape.clone(), values))
+        })
+        .collect()
+}
+
 /// Fails unless `features` holds `name`, single precision, of `shape`.
 fn expect(features: &[Feature], name: &str, shape: &[usize], model: &str) -> Result<()> {
     let feature = features
@@ -245,27 +279,7 @@ impl CoreMl {
             .and_then(Path::parent)
             .context("a pack outside the packs' directory")?
             .join(MIMI_STATE);
-        let mimi_start = pairs
-            .iter()
-            .map(|(input, _)| {
-                let count: usize = input.shape.iter().product();
-                let file = state.join(format!("{}.bin", input.name));
-                // A state that is missing or of another size starts at zero.
-                let values = std::fs::read(&file)
-                    .ok()
-                    .filter(|bytes| bytes.len() == 4 * count)
-                    .map(|bytes| {
-                        bytes
-                            .as_chunks::<4>()
-                            .0
-                            .iter()
-                            .map(|b| f32::from_le_bytes(*b))
-                            .collect()
-                    })
-                    .unwrap_or_else(|| vec![0.0; count]);
-                (input.shape.clone(), values)
-            })
-            .collect();
+        let mimi_start = initial_state(&state, pairs.iter().map(|(input, _)| input))?;
         let s = NSString::from_str;
         let names = Names {
             conditioning: s("conditioning"),
@@ -648,14 +662,49 @@ mod tests {
         );
     }
 
+    #[test]
+    fn mimi_starts_from_its_state_files_and_zero_where_one_is_missing() {
+        let dir = tempfile::tempdir().unwrap();
+        let bytes: Vec<u8> = [1.5f32, -2.0]
+            .iter()
+            .flat_map(|x| x.to_le_bytes())
+            .collect();
+        std::fs::write(dir.path().join("conv0_prev.bin"), &bytes).unwrap();
+        let inputs = [
+            feature("conv0_prev", &[1, 2]),
+            feature("attn0_offset", &[1]),
+            feature("res0_conv1_prev", &[1, 128, 0]),
+        ];
+        let start = initial_state(dir.path(), inputs.iter()).unwrap();
+        assert_eq!(
+            start,
+            [
+                (vec![1, 2], vec![1.5, -2.0]),
+                (vec![1], vec![0.0]),
+                (vec![1, 128, 0], vec![]),
+            ]
+        );
+        std::fs::write(dir.path().join("attn0_offset.bin"), &bytes).unwrap();
+        let e = initial_state(dir.path(), inputs.iter()).unwrap_err();
+        assert!(e.to_string().contains("attn0_offset"), "{e:#}");
+    }
+
     fn cache() -> PathBuf {
         crate::models::cache_dir().unwrap()
     }
 
     /// Pocket over the real cache, never fetching: a test reads the models
-    /// and nothing else.
+    /// and nothing else, each checked against its pin as a fetch checks it.
     fn pocket() -> Pocket {
-        Pocket::load(&cache(), |_| anyhow::bail!("a test fetches nothing")).unwrap()
+        let dir = cache();
+        Pocket::load(&dir.clone(), move |files| {
+            for file in files {
+                common::verify::verify(&dir.join(file.file.as_ref()), file.sha256, file.min_bytes)
+                    .context("a test fetches nothing")?;
+            }
+            Ok(())
+        })
+        .unwrap()
     }
 
     fn out(dir: &str) -> PathBuf {
@@ -769,7 +818,8 @@ mod tests {
         20.0 * crate::engine::rms(samples).log10()
     }
 
-    /// Each clip of Kyutai's PyTorch (`scripts/pocket-reference.sh`) beside
+    /// Each clip of Kyutai's PyTorch (`scripts/pocket-reference.sh`), the 5
+    /// English sentences in charles and the German one in juergen, beside
     /// the middle of 3 of ours, as the model makes them, before say brings
     /// them to its peak: one draw of the noise can be a few dB off.
     #[test]
@@ -781,34 +831,40 @@ mod tests {
             v.sort_by(f32::total_cmp);
             v[v.len() / 2]
         };
-        for (i, sentence) in ENGLISH.iter().enumerate() {
+        let clips = ENGLISH
+            .iter()
+            .enumerate()
+            .map(|(i, &s)| {
+                (
+                    Language::English,
+                    "charles",
+                    s,
+                    format!("en-charles-{}", i + 1),
+                )
+            })
+            .chain([(Language::German, "juergen", GERMAN, "de-juergen-1".into())]);
+        for (language, voice, sentence, clip) in clips {
             let ours: Vec<Vec<f32>> = (0..3)
                 .map(|_| {
                     pocket
-                        .synthesize_raw(sentence, Language::English, "charles")
+                        .synthesize_raw(sentence, language, voice)
                         .unwrap()
                         .samples
                 })
                 .collect();
-            let theirs = read(&reference.join(format!("en-charles-{}.wav", i + 1)));
+            let theirs = read(&reference.join(format!("{clip}.wav")));
             let a = middle(ours.iter().map(|s| level(s)).collect());
             let m = middle(ours.iter().map(|s| s.len() as f32).collect());
             let (b, n) = (level(&theirs), theirs.len() as f32);
             println!(
-                "sentence {}: {:.2} s against {:.2} s, {a:.1} dB against {b:.1} dB",
-                i + 1,
+                "{clip}: {:.2} s against {:.2} s, {a:.1} dB against {b:.1} dB",
                 m / 24_000.0,
                 n / 24_000.0
             );
-            assert!(
-                (a - b).abs() <= 3.0,
-                "sentence {}: {a:.1} dB against {b:.1} dB",
-                i + 1
-            );
+            assert!((a - b).abs() <= 3.0, "{clip}: {a:.1} dB against {b:.1} dB");
             assert!(
                 (m / n - 1.0).abs() <= 0.25,
-                "sentence {}: {m} samples against {n}",
-                i + 1
+                "{clip}: {m} samples against {n}"
             );
         }
     }
