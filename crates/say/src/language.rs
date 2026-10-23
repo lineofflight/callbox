@@ -1,6 +1,6 @@
 //! The languages say speaks: those Pocket TTS has a pack for (see
-//! `tts::pocket::packs`). Hindi and Japanese are still variants, never
-//! offered, until Task 6 removes them.
+//! `tts::pocket::packs`). Hindi and Japanese, which it has none for, are
+//! never offered.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Language {
