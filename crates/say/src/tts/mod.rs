@@ -20,6 +20,6 @@ pub mod tagger;
 
 /// The ONNX Runtime environment every session is built in: the
 /// process's one, which listen's model shares off the Mac.
-fn environment() -> Result<Environment> {
+pub fn environment() -> Result<Environment> {
     common::onnx::environment()
 }
