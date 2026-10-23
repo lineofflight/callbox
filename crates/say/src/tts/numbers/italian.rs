@@ -1,7 +1,7 @@
 //! Italian numbers read as words: digits grouped by `.` or `,`, a
 //! decimal, a percent sign, and uno agreeing with the noun after it, as
-//! in ventuna case. Kept until the round trips through listen decide
-//! whether Pocket needs it.
+//! in ventuna case. For the round trips to score what the ear writes:
+//! Pocket reads Italian digits itself.
 
 use super::Numbers;
 

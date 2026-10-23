@@ -31,8 +31,9 @@ pub struct Chunk {
 
 /// `text` as Pocket reads it: quotes made plain (and French guillemets),
 /// whitespace collapsed, each of `respellings`' terms replaced whole and
-/// in any case by its respelling, then ended as a sentence (see
-/// `finish`).
+/// in any case by its respelling, digits read as words where the
+/// language's pack stumbles over them (see `numbers`), then ended as a
+/// sentence (see `finish`).
 pub fn prepare(text: &str, language: Language, respellings: &[(String, String)]) -> String {
     let mut plain: String = text
         .chars()
@@ -45,7 +46,19 @@ pub fn prepare(text: &str, language: Language, respellings: &[(String, String)])
         .collect();
     // No-break spaces, French's before `!?:;` among them, are whitespace.
     plain = plain.split_whitespace().collect::<Vec<_>>().join(" ");
-    finish(&respell(&plain, respellings))
+    finish(&numbers(&respell(&plain, respellings), language))
+}
+
+/// `text` with its digits read as words, for French and Dutch, whose
+/// packs, Kyutai's newer models, say 12 as other words, as its PyTorch
+/// does. The round trips hear English, Spanish and Italian read their own
+/// well enough; German has no reader.
+fn numbers(text: &str, language: Language) -> String {
+    match language {
+        Language::French => crate::tts::numbers::french::read_numbers(text),
+        Language::Dutch => crate::tts::numbers::dutch::read_numbers(text),
+        _ => text.to_string(),
+    }
 }
 
 /// `text` ended as a sentence: a trailing `,;:` cut, the first letter
@@ -366,6 +379,39 @@ mod tests {
                 &readme
             ),
             "Reed me first, then READMEs and the reed me."
+        );
+    }
+
+    /// French's and Dutch's packs read 12 as other words, Kyutai's PyTorch
+    /// too; the others read their own digits.
+    #[test]
+    fn french_and_dutch_digits_are_read_as_words_first() {
+        assert_eq!(
+            prepare("Le script tourne en 12 secondes.", French, &[]),
+            "Le script tourne en douze secondes."
+        );
+        assert_eq!(
+            prepare("Er zijn 3 tests mislukt.", Language::Dutch, &[]),
+            "Er zijn drie tests mislukt."
+        );
+        for language in [
+            English,
+            Language::German,
+            Language::Spanish,
+            Language::Portuguese,
+            Language::Italian,
+        ] {
+            assert_eq!(
+                prepare("3 tests", language, &[]),
+                "3 tests.",
+                "{language:?}"
+            );
+        }
+        let k8s = [("k8s".to_string(), "kates".to_string())];
+        assert_eq!(
+            prepare("Le k8s a 2 nœuds", French, &k8s),
+            "Le kates a deux nœuds.",
+            "a respelling first"
         );
     }
 

@@ -1,7 +1,7 @@
 //! French numbers read as words: digits grouped by `.`, `,` or a space,
 //! a decimal, a percent sign, and un agreeing with the noun after it, as
-//! in vingt et une pages. Kept until the round trips through listen decide
-//! whether Pocket needs it.
+//! in vingt et une pages. Pocket reads French through it (see
+//! `tts::pocket::text`), as its pack says 12 as other words.
 
 use super::Numbers;
 use regex::Regex;

@@ -1,5 +1,6 @@
-//! English numbers read as words, kept until the round trips through
-//! listen decide whether Pocket needs it. Order matters: a minus sign is
+//! English numbers read as words, for the round trips to score what the
+//! ear writes: Pocket reads English digits itself, dates and versions
+//! better than this does. Order matters: a minus sign is
 //! read first, and commas that list numbers are told from those that
 //! group one in thousands; then money owns the `$` and decimal, then
 //! percent, then bare decimals, then remaining integers and ordinals.

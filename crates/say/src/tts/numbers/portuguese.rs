@@ -1,7 +1,6 @@
 //! Brazilian Portuguese numbers read as words: digits grouped by `.` or
 //! `,`, a decimal, a percent sign, and um and dois agreeing with the noun
-//! after them. Kept until the round trips through listen decide whether
-//! Pocket needs it.
+//! after them. For the round trips to score what the ear writes.
 
 use super::Numbers;
 
