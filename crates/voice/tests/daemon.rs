@@ -195,6 +195,15 @@ fn names(dir: &Path) -> Vec<String> {
     names
 }
 
+/// What is in the cache under `paths`, but for the log directory, which
+/// sits in it on Linux.
+fn cached(paths: &Paths) -> Vec<String> {
+    let names = names(&paths.cache).into_iter();
+    names
+        .filter(|name| paths.cache.join(name) != paths.logs)
+        .collect()
+}
+
 #[test]
 fn the_daemon_runs_with_nothing_on_and_answers() {
     let home = tempfile::tempdir().unwrap();
@@ -230,7 +239,7 @@ fn the_daemon_runs_with_nothing_on_and_answers() {
     assert_eq!(daemon.send("on both"), "error: unknown command \"on both\"");
 
     let paths = paths(home.path());
-    assert_eq!(names(&paths.cache), ["voice.sock"]);
+    assert_eq!(cached(&paths), ["voice.sock"]);
     let logs = names(&paths.logs);
     assert_eq!(logs.len(), 1, "{logs:?}");
     assert!(logs[0].starts_with("voice.log."), "{logs:?}");
@@ -319,7 +328,7 @@ fn a_forced_run_leaves_the_saved_parts_alone_and_ends_when_its_part_fails() {
         std::fs::read_to_string(&parts).unwrap(),
         "say = false\nlisten = true\n"
     );
-    let cache = names(&paths.cache);
+    let cache = cached(&paths);
     assert!(
         cache.is_empty() || cache == ["voice.sock"],
         "listen was turned on: {cache:?}"
