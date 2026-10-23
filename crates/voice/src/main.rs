@@ -2,6 +2,7 @@ use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
 use listen::ipc;
 use say::config::Config;
 use say::mcp::{self, Probe};
+use say::part::{Say, State};
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -216,16 +217,37 @@ async fn cancel_on(signal: impl Future<Output = std::io::Result<()>>, shutdown: 
     }
 }
 
-/// say, until Ctrl+C.
+/// say, until Ctrl+C or until it ends of itself: cleanly when asked to
+/// by `/shutdown`, as `voice stop` does, and with the error when its
+/// models cannot be loaded.
 async fn run(config: Config) -> anyhow::Result<()> {
-    let say = say::part::Say::on(config).await?;
+    let say = Say::on(config).await?;
+    tokio::select! {
+        () = ctrl_c() => {}
+        () = ended(&say) => {}
+    }
+    let state = say.state();
+    say.off().await;
+    if let State::Failed(why) = state {
+        anyhow::bail!("{why}");
+    }
+    Ok(())
+}
+
+/// A Ctrl+C. None ever comes when it cannot be listened for, as for a
+/// daemon with no console: `voice stop` ends that one.
+async fn ctrl_c() {
     if let Err(e) = tokio::signal::ctrl_c().await {
-        // A daemon with no console: no Ctrl+C will come.
         tracing::warn!("Ctrl+C will not stop say: {e}");
         std::future::pending::<()>().await;
     }
-    say.off().await;
-    Ok(())
+}
+
+/// Once `say` is no longer starting or on.
+async fn ended(say: &Say) {
+    while matches!(say.state(), State::Starting(_) | State::On) {
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
 }
 
 /// The MCP server alone, as `run` serves it once started, for evals: the
@@ -763,6 +785,36 @@ mod tests {
         let shutdown = CancellationToken::new();
         cancel_on(async { Ok(()) }, shutdown.clone()).await;
         assert!(shutdown.is_cancelled());
+    }
+
+    /// `voice stop` posts `/shutdown`: `voice run say` ends with its say.
+    #[tokio::test]
+    async fn the_daemon_ends_once_say_is_shut_down() {
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let config = Config {
+            port,
+            ..Config::default()
+        };
+        let say = Say::on_with(
+            config,
+            Arc::new(say::engine::ToneTts),
+            Arc::new(say::engine::NullOutput::new()),
+            Arc::new(say::store::Silent),
+        )
+        .await
+        .unwrap();
+        mcp::client(None)
+            .post(format!("http://127.0.0.1:{port}/shutdown"))
+            .send()
+            .await
+            .unwrap();
+        let waited = tokio::time::timeout(Duration::from_secs(2), ended(&say)).await;
+        assert!(waited.is_ok(), "still waiting: {:?}", say.state());
+        say.off().await;
     }
 
     #[tokio::test]

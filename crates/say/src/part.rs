@@ -32,6 +32,9 @@ pub enum State {
     On,
     /// The models could not be loaded, so nothing is served: why.
     Failed(String),
+    /// Nothing is served any more, and not for want of the models: a
+    /// `/shutdown`, or the server ending.
+    Stopped,
 }
 
 /// say, serving agents on its port until `off`.
@@ -42,7 +45,10 @@ pub struct Say {
     shutdown: CancellationToken,
     server: JoinHandle<anyhow::Result<()>>,
     loader: Option<JoinHandle<()>>,
-    refresher: Refresher,
+    /// The engine the loader hands Kokoro to; `None` when one was given.
+    pending: Option<Arc<Pending>>,
+    /// Held: dropped, it stops refreshing the agents.
+    _refresher: Refresher,
     speech: Arc<Speech>,
 }
 
@@ -72,6 +78,7 @@ impl Say {
             config.base_url()
         );
         let (failed, shutdown) = (say.failed.clone(), say.shutdown.clone());
+        say.pending = Some(pending.clone());
         say.loader = Some(tokio::spawn(load(
             config, pending, startup, failed, shutdown,
         )));
@@ -131,15 +138,19 @@ impl Say {
             shutdown,
             server,
             loader: None,
-            refresher,
+            pending: None,
+            _refresher: refresher,
             speech,
         }
     }
 
-    /// Starting, on, or failed and down.
+    /// Starting, on, or down: failed, or stopped.
     pub fn state(&self) -> State {
         if let Some(why) = self.failed.get() {
             return State::Failed(why.clone());
+        }
+        if self.shutdown.is_cancelled() || self.server.is_finished() {
+            return State::Stopped;
         }
         match self.startup.doing() {
             Some(doing) => State::Starting(doing),
@@ -162,32 +173,35 @@ impl Say {
     /// models if it still is, and lets go of everything: Kokoro, the
     /// player and the recorder go once the speech threads, which nothing
     /// feeds any more, end.
-    pub async fn off(self) {
-        let Say {
-            shutdown,
-            mut server,
-            loader,
-            refresher,
-            speech,
-            ..
-        } = self;
-        shutdown.cancel();
-        match tokio::time::timeout(STOP, &mut server).await {
+    pub async fn off(mut self) {
+        self.shutdown.cancel();
+        match tokio::time::timeout(STOP, &mut self.server).await {
             Ok(Ok(Err(e))) => tracing::warn!("say's server: {e:#}"),
             Ok(_) => {}
             Err(_) => {
                 tracing::warn!("say did not stop within 12 s");
-                server.abort();
-                let _ = server.await;
+                self.server.abort();
+                let _ = (&mut self.server).await;
             }
         }
-        if let Some(loader) = loader {
+        if let Some(loader) = self.loader.take() {
             loader.abort();
             let _ = loader.await;
         }
-        drop(refresher);
-        drop(speech);
+        // What waits for Kokoro fails, so the speech worker can end.
+        if let Some(pending) = &self.pending {
+            pending.abandon();
+        }
+        drop(self);
         info!("say off");
+    }
+}
+
+/// A `Say` dropped without `off` stops serving all the same, so it
+/// cannot keep the port.
+impl Drop for Say {
+    fn drop(&mut self) {
+        self.shutdown.cancel();
     }
 }
 
@@ -299,6 +313,26 @@ mod tests {
         let say = on(port, Arc::new(NullOutput::new())).await.unwrap();
         assert_eq!(say.state(), State::On);
         assert!(matches!(mcp::probe(port).await, Probe::Running(_)));
+        say.off().await;
+        assert_eq!(mcp::probe(port).await, Probe::Free);
+    }
+
+    #[tokio::test]
+    async fn a_shutdown_request_leaves_say_stopped() {
+        let port = free_port();
+        let say = on(port, Arc::new(NullOutput::new())).await.unwrap();
+        mcp::client(None)
+            .post(format!("http://127.0.0.1:{port}/shutdown"))
+            .send()
+            .await
+            .unwrap()
+            .error_for_status()
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while say.state() != State::Stopped && Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(say.state(), State::Stopped);
         say.off().await;
         assert_eq!(mcp::probe(port).await, Probe::Free);
     }

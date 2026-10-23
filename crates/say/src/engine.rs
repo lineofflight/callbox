@@ -57,40 +57,65 @@ pub trait Tts: Send + Sync {
 
 /// An engine not there yet: Kokoro, while the daemon already serving
 /// agents loads it. Every call waits for `set`, so speech queued before
-/// the models are loaded plays once they are.
+/// the models are loaded plays once they are, or fails once `abandon`
+/// gives up on them.
 #[derive(Default)]
 pub struct Pending {
-    tts: Mutex<Option<Arc<dyn Tts>>>,
+    slot: Mutex<Slot>,
     arrived: Condvar,
 }
 
+#[derive(Default)]
+enum Slot {
+    #[default]
+    Waiting,
+    Set(Arc<dyn Tts>),
+    Abandoned,
+}
+
 impl Pending {
-    /// Hands over the engine. Only the first call counts.
+    /// Hands over the engine. Only the first call counts, and none after
+    /// `abandon`.
     pub fn set(&self, tts: Arc<dyn Tts>) {
-        let mut slot = self.tts.lock().unwrap_or_else(|e| e.into_inner());
-        slot.get_or_insert(tts);
+        let mut slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+        if let Slot::Waiting = *slot {
+            *slot = Slot::Set(tts);
+        }
+        self.arrived.notify_all();
+    }
+
+    /// Gives up on an engine not set yet, as say turning off while its
+    /// models load does: what waits for it fails, and so does every call
+    /// after, so the speech worker drops what is queued and ends. An
+    /// engine already set is kept.
+    pub fn abandon(&self) {
+        let mut slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+        if let Slot::Waiting = *slot {
+            *slot = Slot::Abandoned;
+        }
         self.arrived.notify_all();
     }
 
     /// The engine, once set.
-    fn engine(&self) -> Arc<dyn Tts> {
-        let mut slot = self.tts.lock().unwrap_or_else(|e| e.into_inner());
+    fn engine(&self) -> anyhow::Result<Arc<dyn Tts>> {
+        let mut slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
         loop {
-            if let Some(tts) = &*slot {
-                return tts.clone();
+            match &*slot {
+                Slot::Set(tts) => return Ok(tts.clone()),
+                Slot::Abandoned => anyhow::bail!("say turned off before its models loaded"),
+                Slot::Waiting => slot = self.arrived.wait(slot).unwrap_or_else(|e| e.into_inner()),
             }
-            slot = self.arrived.wait(slot).unwrap_or_else(|e| e.into_inner());
         }
     }
 }
 
 impl Tts for Pending {
     fn prepare(&self, voice: &Voice) -> anyhow::Result<()> {
-        self.engine().prepare(voice)
+        self.engine()?.prepare(voice)
     }
 
     fn synthesize(&self, text: &str, voice: &Voice, speed: f64) -> anyhow::Result<Pcm> {
-        self.engine().synthesize(text, voice, speed)
+        self.engine()?.synthesize(text, voice, speed)
     }
 
     fn synthesize_in(
@@ -100,7 +125,7 @@ impl Tts for Pending {
         voice: &Voice,
         speed: f64,
     ) -> anyhow::Result<Pcm> {
-        self.engine().synthesize_in(text, language, voice, speed)
+        self.engine()?.synthesize_in(text, language, voice, speed)
     }
 }
 
@@ -304,5 +329,25 @@ mod tests {
         let pcm = waiting.join().unwrap().unwrap();
         assert_eq!(pcm, ToneTts.synthesize("abcde", emma, 1.0).unwrap());
         assert!(pending.prepare(emma).is_ok(), "delegated, at once");
+    }
+
+    /// say turned off while its models load: what waits for the engine
+    /// fails, so the speech worker drops it and ends.
+    #[test]
+    fn an_abandoned_pending_fails_what_waits_on_it() {
+        let pending = Arc::new(Pending::default());
+        let emma = crate::voices::default_voice();
+        let waiting = {
+            let pending = pending.clone();
+            std::thread::spawn(move || pending.synthesize("abcde", emma, 1.0))
+        };
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert!(!waiting.is_finished(), "nothing to speak with yet");
+        pending.abandon();
+        let e = waiting.join().unwrap().unwrap_err();
+        assert!(e.to_string().contains("turned off"), "{e}");
+        pending.set(Arc::new(ToneTts));
+        assert!(pending.synthesize("abcde", emma, 1.0).is_err(), "too late");
+        assert!(pending.prepare(emma).is_err());
     }
 }
