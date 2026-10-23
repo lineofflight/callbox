@@ -5,7 +5,7 @@
 //! on.
 
 use crate::keys::KeyEvent;
-use crate::session::Status;
+use crate::session::{Event, Status};
 use anyhow::Result;
 use std::io::Write;
 use std::path::Path;
@@ -70,18 +70,17 @@ pub fn describe(status: &Status) -> String {
 }
 
 /// The reply to one line a client sent.
-fn reply(line: &str, events: &Sender<(KeyEvent, Instant)>, status: &Arc<Mutex<Status>>) -> String {
+fn reply(line: &str, events: &Sender<Event>, status: &Arc<Mutex<Status>>) -> String {
     match Command::parse(line) {
         Some(Command::Status) => describe(&status.lock().unwrap()),
         Some(command) => {
             let now = Instant::now();
+            let key = |event| events.send(Event::Key(event, now));
             let sent = match command {
-                Command::Press => events.send((KeyEvent::Down, now)),
-                Command::Release => events.send((KeyEvent::Up, now)),
-                Command::Toggle => events
-                    .send((KeyEvent::Down, now))
-                    .and_then(|_| events.send((KeyEvent::Up, now))),
-                Command::Cancel => events.send((KeyEvent::Escape, now)),
+                Command::Press => key(KeyEvent::Down),
+                Command::Release => key(KeyEvent::Up),
+                Command::Toggle => key(KeyEvent::Down).and_then(|_| key(KeyEvent::Up)),
+                Command::Cancel => key(KeyEvent::Escape),
                 Command::Status => unreachable!(),
             };
             sent.map(|_| "ok".to_string())
@@ -93,11 +92,7 @@ fn reply(line: &str, events: &Sender<(KeyEvent, Instant)>, status: &Arc<Mutex<St
 
 /// Answer clients on `path` until the process ends. Fails if another
 /// daemon already answers there.
-pub fn serve(
-    path: &Path,
-    events: Sender<(KeyEvent, Instant)>,
-    status: Arc<Mutex<Status>>,
-) -> Result<()> {
+pub fn serve(path: &Path, events: Sender<Event>, status: Arc<Mutex<Status>>) -> Result<()> {
     common::ipc::serve(path, move |line, mut conn| {
         let _ = writeln!(conn, "{}", reply(&line, &events, &status));
     })
@@ -111,7 +106,15 @@ pub fn send(path: &Path, command: Command) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::mpsc::channel;
+    use std::sync::mpsc::{Receiver, channel};
+
+    /// The key the next event moved.
+    fn key(rx: &Receiver<Event>) -> KeyEvent {
+        let Ok(Event::Key(event, _)) = rx.recv() else {
+            panic!("no key came");
+        };
+        event
+    }
 
     #[test]
     fn commands_reach_the_session() {
@@ -125,10 +128,10 @@ mod tests {
         }));
         serve(&path, tx, status).unwrap();
         assert_eq!(send(&path, Command::Press).unwrap(), "ok");
-        assert_eq!(rx.recv().unwrap().0, KeyEvent::Down);
+        assert_eq!(key(&rx), KeyEvent::Down);
         assert_eq!(send(&path, Command::Toggle).unwrap(), "ok");
-        assert_eq!(rx.recv().unwrap().0, KeyEvent::Down);
-        assert_eq!(rx.recv().unwrap().0, KeyEvent::Up);
+        assert_eq!(key(&rx), KeyEvent::Down);
+        assert_eq!(key(&rx), KeyEvent::Up);
         assert!(
             send(&path, Command::Status)
                 .unwrap()

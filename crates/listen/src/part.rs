@@ -1,0 +1,376 @@
+//! listen as a part that turns on and off inside a process: on, it
+//! loads the recogniser, watches the key and runs dictations on a thread
+//! of its own; off, it cancels any dictation as Esc does and lets go of
+//! the recogniser, the key and the microphone.
+
+use crate::audio::{Capturer, File, Mic};
+use crate::config::{Config, Key};
+use crate::engine::{self, Recognizer, SAMPLE_RATE};
+use crate::history;
+use crate::keys::{self, KeyEvent, Listener};
+use crate::output::{self, Capture, Output};
+use crate::session::{Event, Files, Session, Status};
+use anyhow::{Context, Result, anyhow, bail};
+use std::any::Any;
+use std::panic::{self, AssertUnwindSafe};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{RecvTimeoutError, Sender, channel};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+/// How long `hear` waits for the session to answer.
+const ANSWER: Duration = Duration::from_secs(2);
+/// How long `off` waits for the session to end.
+const STOP: Duration = Duration::from_secs(5);
+
+#[derive(Debug, Default)]
+pub struct Options {
+    /// Hear this WAV file instead of the microphone.
+    pub input: Option<PathBuf>,
+    /// Append what would be typed to this file instead of typing it.
+    pub output: Option<PathBuf>,
+    /// Do not watch the key; only the socket starts dictations.
+    pub no_keys: bool,
+}
+
+/// listen, running dictations until `off`.
+pub struct Listen {
+    events: Sender<Event>,
+    status: Arc<Mutex<Status>>,
+    /// Held: dropped, it stops watching the key.
+    tap: Option<Listener>,
+    session: JoinHandle<()>,
+    /// Why the session ended, once it has.
+    ended: Arc<OnceLock<String>>,
+    /// The last id `hear` gave.
+    heard: AtomicU64,
+}
+
+impl Listen {
+    /// Loads and warms up the recogniser, which takes seconds, so the
+    /// caller runs it off its async threads; then opens the microphone or
+    /// `options.input`, the keyboard or `options.output`, and is on. With
+    /// `config.history` off, the dictations kept are forgotten.
+    pub fn on(
+        config: Config,
+        options: &Options,
+        models: &Path,
+        files: Files,
+        hush: impl Fn() + Send + 'static,
+    ) -> Result<Listen> {
+        let started = Instant::now();
+        let mut engine = engine::load(config.latency, models)?;
+        // The first pass through a model compiles it; do that now, not on
+        // the first word.
+        engine::transcribe(engine.as_mut(), &vec![0.0; SAMPLE_RATE as usize], 1600)
+            .context("warming up the recogniser")?;
+        tracing::info!(
+            "{} ready in {:.1} s",
+            engine.name(),
+            started.elapsed().as_secs_f32()
+        );
+
+        let capturer: Box<dyn Capturer> = match &options.input {
+            Some(path) => Box::new(File::open(path.clone())?),
+            None => Box::new(Mic),
+        };
+        let output: Box<dyn Output> = match &options.output {
+            Some(path) => Box::new(Capture::new(path.clone())),
+            None => output::system()?,
+        };
+        if !config.history
+            && let Err(e) = history::clear(&files.history)
+        {
+            tracing::warn!("could not forget the dictations kept: {e:#}");
+        }
+        let watch_key = !options.no_keys;
+        Listen::on_with(config, engine, capturer, output, files, watch_key, hush)
+    }
+
+    /// As `on`, with what it would load and open given, and the key
+    /// watched only with `watch_key`.
+    pub fn on_with(
+        config: Config,
+        engine: Box<dyn Recognizer>,
+        capturer: Box<dyn Capturer>,
+        output: Box<dyn Output>,
+        files: Files,
+        watch_key: bool,
+        hush: impl Fn() + Send + 'static,
+    ) -> Result<Listen> {
+        let status = Arc::new(Mutex::new(Status {
+            engine: engine.name().to_string(),
+            key: config.key.name().to_string(),
+            ..Status::default()
+        }));
+        let recording = Arc::new(AtomicBool::new(false));
+        let (events, received) = channel();
+        let tap = if watch_key {
+            watch(config.key, recording.clone(), events.clone(), &status)?
+        } else {
+            None
+        };
+        let session = Session::new(
+            config,
+            files,
+            engine,
+            capturer,
+            output,
+            recording.clone(),
+            status.clone(),
+        )
+        .hushing(hush);
+        let ended = Arc::new(OnceLock::new());
+        let end = ended.clone();
+        let shared = status.clone();
+        let session = thread::Builder::new()
+            .name("listen-session".into())
+            .spawn(move || {
+                let ran = panic::catch_unwind(AssertUnwindSafe(|| session.run(received)));
+                let why = match ran {
+                    Ok(()) => "listen stopped".to_string(),
+                    Err(panic) => {
+                        // Esc is the apps' again.
+                        recording.store(false, Ordering::SeqCst);
+                        let mut status = shared.lock().unwrap_or_else(PoisonError::into_inner);
+                        status.recording = false;
+                        format!("listen panicked: {}", message(&*panic))
+                    }
+                };
+                let _ = end.set(why);
+            })?;
+        tracing::info!("listen on");
+        Ok(Listen {
+            events,
+            status,
+            tap,
+            session,
+            ended,
+            heard: AtomicU64::new(0),
+        })
+    }
+
+    /// The key went down or up, or another key or Esc was pressed.
+    pub fn key(&self, event: KeyEvent) -> Result<()> {
+        self.send(Event::Key(event, Instant::now()))
+    }
+
+    /// Starts a dictation whose words go to `client` instead of the
+    /// keyboard, as a tap would; its id, for `client_done`. Fails while
+    /// another dictation runs.
+    pub fn hear(&self, client: Box<dyn Output>) -> Result<u64> {
+        let id = self.heard.fetch_add(1, Ordering::SeqCst) + 1;
+        let (started, answer) = channel();
+        self.send(Event::Hear {
+            client,
+            id,
+            started,
+        })?;
+        match answer.recv_timeout(ANSWER) {
+            Ok(true) => Ok(id),
+            Ok(false) => bail!("listen is busy: a dictation is running"),
+            Err(RecvTimeoutError::Timeout) => bail!("listen did not answer within 2 s"),
+            Err(RecvTimeoutError::Disconnected) => bail!("listen is stopping"),
+        }
+    }
+
+    /// The client of dictation `id` is done: it stops, as the quiet stops
+    /// a tapped one.
+    pub fn client_done(&self, id: u64) {
+        let _ = self.send(Event::ClientDone(id));
+    }
+
+    /// What `voice status` shows.
+    pub fn status(&self) -> Status {
+        self.status.lock().unwrap().clone()
+    }
+
+    /// Why listen ended on its own, once it has.
+    pub fn ended(&self) -> Option<String> {
+        self.ended.get().cloned()
+    }
+
+    /// What the socket sends the session. Goes with `listen::ipc`.
+    pub fn events(&self) -> Sender<Event> {
+        self.events.clone()
+    }
+
+    /// What the socket reports. Goes with `listen::ipc`.
+    pub fn shared_status(&self) -> Arc<Mutex<Status>> {
+        self.status.clone()
+    }
+
+    /// Cancels any dictation, as Esc does, stops watching the key, and
+    /// waits up to 5 s for the session to end, letting go of the
+    /// recogniser and the microphone with it.
+    pub fn off(self) {
+        let _ = self.events.send(Event::Off);
+        drop(self.tap);
+        let deadline = Instant::now() + STOP;
+        while !self.session.is_finished() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        if self.session.is_finished() {
+            let _ = self.session.join();
+        } else {
+            tracing::warn!("listen did not stop within 5 s");
+        }
+        tracing::info!("listen off");
+    }
+
+    fn send(&self, event: Event) -> Result<()> {
+        self.events
+            .send(event)
+            .map_err(|_| anyhow!("listen is stopping"))
+    }
+}
+
+/// Watches `key`, forwarding what it does to the session until the tap is
+/// dropped. A key that cannot be watched is logged and kept as the last
+/// error, and listen runs on without it.
+fn watch(
+    key: Key,
+    recording: Arc<AtomicBool>,
+    events: Sender<Event>,
+    status: &Mutex<Status>,
+) -> Result<Option<Listener>> {
+    let (tx, pressed) = channel();
+    // Ends with the key's own thread, which ends with the tap.
+    thread::Builder::new()
+        .name("listen-key-events".into())
+        .spawn(move || {
+            for (event, at) in pressed {
+                if events.send(Event::Key(event, at)).is_err() {
+                    return;
+                }
+            }
+        })?;
+    match keys::listen(key, recording, tx) {
+        Ok(tap) => {
+            tracing::info!("listen ready: {}", key.name());
+            Ok(Some(tap))
+        }
+        Err(e) => {
+            let error = format!("the key is not watched: {e:#}");
+            tracing::warn!("{error}");
+            status.lock().unwrap().last_error = Some(error);
+            Ok(None)
+        }
+    }
+}
+
+/// What a panic said.
+fn message(panic: &(dyn Any + Send)) -> &str {
+    if let Some(message) = panic.downcast_ref::<&str>() {
+        message
+    } else if let Some(message) = panic.downcast_ref::<String>() {
+        message
+    } else {
+        "no message"
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::session::tests::{Script, Silence, Typed, within_2s};
+    use crate::trigger::HOLD;
+
+    /// listen on `engine`, typing into `typed`, its files in `dir`, with
+    /// no key, sound or history.
+    fn on(engine: Box<dyn Recognizer>, typed: &Typed, dir: &Path) -> Listen {
+        let config = Config {
+            sounds: false,
+            history: false,
+            ..Config::default()
+        };
+        let files = Files {
+            vocabulary: dir.join("vocabulary.txt"),
+            history: dir.join("history.txt"),
+        };
+        let output = Box::new(typed.clone());
+        Listen::on_with(
+            config,
+            engine,
+            Box::new(Silence),
+            output,
+            files,
+            false,
+            || {},
+        )
+        .unwrap()
+    }
+
+    /// Panics as it hears.
+    struct Boom;
+    impl Recognizer for Boom {
+        fn name(&self) -> &'static str {
+            "boom"
+        }
+        fn reset(&mut self) {}
+        fn push(&mut self, _samples: &[f32]) -> Result<String> {
+            panic!("boom")
+        }
+        fn finish(&mut self) -> Result<String> {
+            Ok(String::new())
+        }
+    }
+
+    #[test]
+    fn listen_on_runs_dictations_and_off_ends_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let typed = Typed::default();
+        let listen = on(Box::new(Script(vec!["Hello "])), &typed, dir.path());
+        assert_eq!(listen.status().engine, "script");
+        listen.key(KeyEvent::Down).unwrap();
+        std::thread::sleep(HOLD);
+        listen.key(KeyEvent::Up).unwrap();
+        assert!(within_2s(|| *typed.text.lock().unwrap() == "Hello "));
+        assert_eq!(listen.status().dictations, 1);
+        let started = Instant::now();
+        listen.off();
+        assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn a_panic_in_the_session_ends_listen_and_is_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let listen = on(Box::new(Boom), &Typed::default(), dir.path());
+        assert_eq!(listen.ended(), None);
+        listen.key(KeyEvent::Down).unwrap();
+        assert!(within_2s(|| listen.ended().is_some()));
+        assert_eq!(listen.ended().as_deref(), Some("listen panicked: boom"));
+        assert!(!listen.status().recording, "Esc would still be listen's");
+        let e = listen.key(KeyEvent::Up).unwrap_err();
+        assert_eq!(e.to_string(), "listen is stopping");
+        listen.off();
+    }
+
+    #[test]
+    fn hear_is_refused_while_busy() {
+        let dir = tempfile::tempdir().unwrap();
+        let listen = on(Box::new(Script(vec![])), &Typed::default(), dir.path());
+        listen.key(KeyEvent::Down).unwrap();
+        let e = listen.hear(Box::new(Typed::default())).unwrap_err();
+        assert!(e.to_string().contains("listen is busy"), "{e}");
+        listen.key(KeyEvent::Up).unwrap();
+        listen.off();
+    }
+
+    #[test]
+    fn a_client_dictation_ends_when_its_client_is_done() {
+        let dir = tempfile::tempdir().unwrap();
+        let keyboard = Typed::default();
+        let listen = on(Box::new(Script(vec!["Hello "])), &keyboard, dir.path());
+        let client = Typed::default();
+        let id = listen.hear(Box::new(client.clone())).unwrap();
+        listen.client_done(id);
+        assert!(within_2s(|| Arc::strong_count(&client.text) == 1));
+        assert_eq!(*client.text.lock().unwrap(), "Hello ");
+        assert_eq!(*keyboard.text.lock().unwrap(), "");
+        assert_eq!(listen.status().dictations, 1);
+        listen.off();
+    }
+}

@@ -1,5 +1,6 @@
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
 use listen::ipc;
+use listen::part::Listen;
 use say::config::Config;
 use say::mcp::{self, Probe};
 use say::part::{Say, State};
@@ -232,7 +233,7 @@ async fn run(config: Config) -> anyhow::Result<()> {
     }
     let say = Say::on(config).await?;
     tokio::select! {
-        () = ctrl_c() => {}
+        () = ctrl_c("say") => {}
         () = ended(&say) => {}
     }
     let state = say.state();
@@ -243,11 +244,11 @@ async fn run(config: Config) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// A Ctrl+C. None ever comes when it cannot be listened for, as for a
-/// daemon with no console: `voice stop` ends that one.
-async fn ctrl_c() {
+/// A Ctrl+C, to stop `part`. None ever comes when it cannot be listened
+/// for, as for a daemon with no console: `voice stop` ends that one.
+async fn ctrl_c(part: &str) {
     if let Err(e) = tokio::signal::ctrl_c().await {
-        tracing::warn!("Ctrl+C will not stop say: {e}");
+        tracing::warn!("Ctrl+C will not stop {part}: {e}");
         std::future::pending::<()>().await;
     }
 }
@@ -307,18 +308,34 @@ fn progress_printer() -> impl FnMut(&str, u64, Option<u64>) {
     }
 }
 
-/// listen's models first, then the daemon, until it is stopped.
+/// listen's models first, then listen and its socket, until Ctrl+C.
 fn run_listen(
-    input: Option<PathBuf>,
-    output: Option<PathBuf>,
-    no_keys: bool,
+    runtime: &tokio::runtime::Runtime,
+    options: listen::part::Options,
 ) -> anyhow::Result<()> {
-    listen::models::ensure(&common::paths::cache_dir())?;
-    listen::daemon::run(listen::daemon::Options {
-        input,
-        output,
-        no_keys,
-    })
+    use common::paths;
+
+    let models = paths::cache_dir();
+    listen::models::ensure(&models)?;
+    let (config, warnings) = listen::config::Config::load(&paths::config_file());
+    for warning in &warnings {
+        tracing::warn!("{warning}");
+    }
+    let files = listen::session::Files {
+        vocabulary: paths::vocabulary_file(),
+        history: paths::history_file(),
+    };
+    let port = common::port();
+    let listen = Listen::on(config, &options, &models, files, move || {
+        listen::hush::say(port)
+    })?;
+    if let Err(e) = ipc::serve(&paths::socket(), listen.events(), listen.shared_status()) {
+        listen.off();
+        return Err(e);
+    }
+    runtime.block_on(ctrl_c("listen"));
+    listen.off();
+    Ok(())
 }
 
 /// Each part, as `status::summary` reads them; with `json`, say's raw
@@ -696,7 +713,8 @@ fn fail(error: &anyhow::Error) -> ! {
 
 fn dispatch(command: Command) -> anyhow::Result<()> {
     // say's commands talk to its daemon over HTTP; listen's over its
-    // socket, with no runtime needed, and its daemon runs on this thread.
+    // socket, with no runtime needed, and its daemon runs on threads of
+    // its own while this one waits for Ctrl+C.
     let runtime = tokio::runtime::Runtime::new()?;
     match command {
         Command::Run {
@@ -723,7 +741,14 @@ fn dispatch(command: Command) -> anyhow::Result<()> {
                     no_keys,
                     log_files,
                 },
-        } => noted(run_listen(input, output, no_keys), log_files),
+        } => {
+            let options = listen::part::Options {
+                input,
+                output,
+                no_keys,
+            };
+            noted(run_listen(&runtime, options), log_files)
+        }
         Command::Start { part } => runtime.block_on(each(part, service::start)),
         Command::Stop { part } => runtime.block_on(each(part, service::stop)),
         #[cfg(windows)]

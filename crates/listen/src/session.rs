@@ -1,5 +1,7 @@
 //! One thread that runs dictations: key events in, audio pulled from the
-//! recording, heard by the recogniser, filtered, and typed.
+//! recording, heard by the recogniser, filtered, and typed. A dictation
+//! can also be started for a client, which takes its words instead of
+//! the keyboard.
 //!
 //! Text is typed as it comes, held or tapped, once the press is known to
 //! be no shortcut. Where a held modifier would reach the typed keys and
@@ -18,7 +20,7 @@ use crate::trigger::{Action, Input, Trigger};
 use crate::vocabulary::Vocabulary;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -42,6 +44,24 @@ pub struct Status {
     pub recording: bool,
     pub dictations: u64,
     pub last_error: Option<String>,
+}
+
+/// What a session is told.
+pub enum Event {
+    /// The key, and when.
+    Key(KeyEvent, Instant),
+    /// Start a dictation, as a tap would, whose words go to `client` and
+    /// never the keyboard. `started` says whether it did: not while
+    /// another runs, or its text waits for the key.
+    Hear {
+        client: Box<dyn Output>,
+        id: u64,
+        started: Sender<bool>,
+    },
+    /// The client of dictation `id` is done: stop it as the quiet does.
+    ClientDone(u64),
+    /// Cancel any dictation, as Esc does, and end.
+    Off,
 }
 
 /// The files a session reads and writes.
@@ -91,6 +111,9 @@ struct Dictation {
     /// The speakers, turned down as the key went down, and up again at
     /// once if it was a shortcut.
     lowered: Option<Lowered>,
+    /// What takes the words instead of the keyboard, and its dictation's
+    /// id; dropped as the dictation ends.
+    client: Option<(u64, Box<dyn Output>)>,
 }
 
 impl Session {
@@ -130,15 +153,59 @@ impl Session {
         self
     }
 
-    /// Run until every sender of `events` is gone.
-    pub fn run(mut self, events: Receiver<(KeyEvent, Instant)>) {
+    /// Run until `Event::Off`, or until every sender of `events` is gone.
+    pub fn run(mut self, events: Receiver<Event>) {
         loop {
             match events.recv_timeout(POLL) {
-                Ok((event, at)) => self.key(event, at),
+                Ok(Event::Key(event, at)) => self.key(event, at),
+                Ok(Event::Hear {
+                    client,
+                    id,
+                    started,
+                }) => {
+                    let heard = self.hear(client, id);
+                    // Nobody waits for it any more: no one would hear it.
+                    if started.send(heard).is_err() && heard {
+                        let action = self.trigger.on(Input::Escape);
+                        self.act(action);
+                    }
+                }
+                Ok(Event::ClientDone(id)) => self.client_done(id),
+                Ok(Event::Off) => {
+                    let action = self.trigger.on(Input::Escape);
+                    self.act(action);
+                    return;
+                }
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return,
             }
             self.tick();
+        }
+    }
+
+    /// Start a dictation for `client`, as a tap would, unless one runs or
+    /// its text waits for the key; whether it started.
+    fn hear(&mut self, client: Box<dyn Output>, id: u64) -> bool {
+        if self.current.is_some() || self.waiting.is_some() || self.trigger.recording() {
+            return false;
+        }
+        let now = Instant::now();
+        let action = self.trigger.on(Input::Down(now));
+        self.act(action);
+        if let Some(d) = self.current.as_mut() {
+            d.client = Some((id, client));
+        }
+        let action = self.trigger.on(Input::Up(now));
+        self.act(action);
+        self.current.as_ref().is_some_and(|d| d.client.is_some())
+    }
+
+    /// Stop the dictation for client `id`, if it is the one running.
+    fn client_done(&mut self, id: u64) {
+        let ours = self.current.as_ref().and_then(|d| d.client.as_ref());
+        if ours.is_some_and(|(running, _)| *running == id) {
+            let action = self.trigger.on(Input::Timeout);
+            self.act(action);
         }
     }
 
@@ -184,9 +251,12 @@ impl Session {
         self.publish(self.trigger.recording() || self.waiting.is_some());
     }
 
-    /// Text may be typed now: the key is up, or doesn't reach the typing.
+    /// Text may be typed now: the key is up, or doesn't reach the typing,
+    /// as it never reaches a client's.
     fn may_type(&self) -> bool {
-        !self.trigger.key_down() || self.output.ignores_held_keys()
+        !self.trigger.key_down()
+            || self.output.ignores_held_keys()
+            || self.current.as_ref().is_some_and(|d| d.client.is_some())
     }
 
     fn publish(&self, recording: bool) {
@@ -240,6 +310,7 @@ impl Session {
             halted: false,
             announced: false,
             lowered,
+            client: None,
         });
         tracing::info!("dictation started");
     }
@@ -331,7 +402,13 @@ impl Session {
         if d.halted {
             return;
         }
-        if self.may_type() {
+        if let Some((_, client)) = d.client.as_mut() {
+            if !text.is_empty()
+                && let Err(e) = client.type_text(&text)
+            {
+                tracing::info!("the client took no more: {e:#}");
+            }
+        } else if self.may_type() {
             self.type_final(&text, d.front);
             self.live = None;
         } else {
@@ -359,12 +436,22 @@ impl Session {
     }
 
     /// Type what the current dictation holds, unless it must not: a press
-    /// not yet known to be no shortcut types nothing.
+    /// not yet known to be no shortcut types nothing. A client that takes
+    /// no more ends the dictation, as Esc does.
     fn type_held(&mut self) {
         let Some(d) = self.current.as_mut() else {
             return;
         };
         if d.held.is_empty() || d.halted || !d.announced {
+            return;
+        }
+        if let Some((_, client)) = d.client.as_mut() {
+            let text = std::mem::take(&mut d.held);
+            if let Err(e) = client.type_text(&text) {
+                tracing::info!("the client took no more: {e:#}");
+                let action = self.trigger.on(Input::Escape);
+                self.act(action);
+            }
             return;
         }
         match guard(self.output.as_ref(), d.front) {
@@ -546,14 +633,15 @@ fn spawn_args(program: &str, args: &[&str]) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+    use crate::trigger::HOLD;
     use anyhow::Result;
     use std::sync::atomic::AtomicUsize;
-    use std::sync::mpsc::channel;
+    use std::sync::mpsc::{Sender, channel};
 
     /// Hears a fixed script: each push returns the next piece.
-    struct Script(Vec<&'static str>);
+    pub(crate) struct Script(pub(crate) Vec<&'static str>);
 
     impl Recognizer for Script {
         fn name(&self) -> &'static str {
@@ -572,7 +660,7 @@ mod tests {
         }
     }
 
-    struct Silence;
+    pub(crate) struct Silence;
     impl Capturer for Silence {
         fn start(&self) -> Result<Box<dyn Recorded>> {
             Ok(Box::new(Quiet))
@@ -590,8 +678,8 @@ mod tests {
     }
 
     #[derive(Clone, Default)]
-    struct Typed {
-        text: Arc<Mutex<String>>,
+    pub(crate) struct Typed {
+        pub(crate) text: Arc<Mutex<String>>,
         front: Arc<Mutex<Option<i64>>>,
         /// Types past a held key, as macOS does.
         past_held: bool,
@@ -982,6 +1070,145 @@ mod tests {
         let (tx, rx) = channel();
         drop(tx);
         s.run(rx);
+    }
+
+    /// `s` running on a thread of its own, and what reaches it.
+    fn running(s: Session) -> (Sender<Event>, std::thread::JoinHandle<()>) {
+        let (tx, rx) = channel();
+        (tx, std::thread::spawn(move || s.run(rx)))
+    }
+
+    /// Whether `done` comes true within 2 s.
+    pub(crate) fn within_2s(done: impl Fn() -> bool) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !done() {
+            if Instant::now() > deadline {
+                return false;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        true
+    }
+
+    /// Asks the session on `tx` to hear `client` as dictation `id`.
+    fn hear(tx: &Sender<Event>, client: &Typed, id: u64) -> bool {
+        let (started, answer) = channel();
+        let client = Box::new(client.clone());
+        tx.send(Event::Hear {
+            client,
+            id,
+            started,
+        })
+        .unwrap();
+        answer.recv().unwrap()
+    }
+
+    #[test]
+    fn off_cancels_the_dictation_and_ends_the_session() {
+        let typed = Typed::default();
+        let s = session(vec!["kept ", "dropped "], &typed);
+        let status = s.status.clone();
+        let (tx, thread) = running(s);
+        tx.send(Event::Key(KeyEvent::Down, Instant::now())).unwrap();
+        std::thread::sleep(ANNOUNCE + Duration::from_millis(100));
+        tx.send(Event::Off).unwrap();
+        assert!(within_2s(|| thread.is_finished()), "the session ran on");
+        assert_eq!(*typed.text.lock().unwrap(), "");
+        let status = status.lock().unwrap();
+        assert_eq!(status.dictations, 0, "stopped, not cancelled");
+        assert!(!status.recording);
+    }
+
+    #[test]
+    fn a_hear_dictation_types_into_its_client_and_not_the_keyboard() {
+        let keyboard = Typed::default();
+        let client = Typed::default();
+        let (tx, _thread) = running(session(vec!["Hello ", "world "], &keyboard));
+        assert!(hear(&tx, &client, 1));
+        assert!(within_2s(|| *client.text.lock().unwrap() == "Hello world"));
+        assert_eq!(*keyboard.text.lock().unwrap(), "");
+        tx.send(Event::ClientDone(1)).unwrap();
+        assert!(within_2s(|| client.text.lock().unwrap().ends_with(' ')));
+        assert_eq!(*client.text.lock().unwrap(), "Hello world ");
+        assert_eq!(*keyboard.text.lock().unwrap(), "");
+        assert!(
+            within_2s(|| Arc::strong_count(&client.text) == 1),
+            "the client is still held"
+        );
+    }
+
+    /// A client gone away: it takes nothing.
+    struct Gone;
+    impl Output for Gone {
+        fn front(&self) -> Option<i64> {
+            Some(0)
+        }
+        fn secure(&self) -> bool {
+            false
+        }
+        fn type_text(&mut self, _text: &str) -> Result<()> {
+            anyhow::bail!("gone")
+        }
+    }
+
+    #[test]
+    fn a_client_that_takes_no_more_ends_its_dictation_as_esc_does() {
+        let keyboard = Typed::default();
+        let s = session(vec!["Hello "], &keyboard);
+        let status = s.status.clone();
+        let (tx, _thread) = running(s);
+        let (started, answer) = channel();
+        let client = Box::new(Gone);
+        tx.send(Event::Hear {
+            client,
+            id: 1,
+            started,
+        })
+        .unwrap();
+        assert!(answer.recv().unwrap());
+        assert!(within_2s(|| !status.lock().unwrap().recording));
+        assert_eq!(
+            status.lock().unwrap().dictations,
+            0,
+            "stopped, not cancelled"
+        );
+        assert_eq!(*keyboard.text.lock().unwrap(), "");
+    }
+
+    #[test]
+    fn a_hear_nobody_waits_for_is_cancelled() {
+        let (tx, _thread) = running(session(vec![], &Typed::default()));
+        let (started, answer) = channel();
+        drop(answer);
+        let client = Box::new(Typed::default());
+        tx.send(Event::Hear {
+            client,
+            id: 1,
+            started,
+        })
+        .unwrap();
+        assert!(hear(&tx, &Typed::default(), 2), "the first still runs");
+    }
+
+    #[test]
+    fn hear_is_refused_while_a_dictation_runs_and_a_stale_client_done_does_nothing() {
+        let keyboard = Typed::default();
+        let s = session(vec!["one ", "two "], &keyboard);
+        let status = s.status.clone();
+        let (tx, _thread) = running(s);
+        let t = Instant::now();
+        tx.send(Event::Key(KeyEvent::Down, t)).unwrap();
+        assert!(!hear(&tx, &Typed::default(), 7), "heard over the key");
+        tx.send(Event::ClientDone(7)).unwrap();
+        // Answered after the `ClientDone`, so that was handled first.
+        assert!(!hear(&tx, &Typed::default(), 8));
+        assert_eq!(status.lock().unwrap().dictations, 0, "the key's stopped");
+        tx.send(Event::Key(KeyEvent::Up, t + HOLD)).unwrap();
+        assert!(within_2s(|| keyboard.text.lock().unwrap().ends_with(' ')));
+        assert_eq!(*keyboard.text.lock().unwrap(), "one two ");
+        tx.send(Event::ClientDone(7)).unwrap();
+        tx.send(Event::Key(KeyEvent::Down, Instant::now())).unwrap();
+        assert!(within_2s(|| status.lock().unwrap().recording));
     }
 
     #[cfg(target_os = "macos")]
