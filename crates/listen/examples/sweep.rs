@@ -1,14 +1,15 @@
 //! The chunk sweep: listen's recognisers on directories of recordings,
 //! each `<name>.wav` beside the `<name>.txt` said in it, heard as the
 //! microphone delivers them, 80 ms at a time. It prints a Markdown table
-//! per directory, a row per engine and window: the mean word error rate,
-//! the worst recording, the mean wall time of a step (encoding a window
+//! per directory, a row per engine and window: the mean of the
+//! recordings' word error rates and the rate over all their words, the
+//! worst recording, the mean wall time of a step (encoding a window
 //! and decoding it), the longest a word waits for its text, and the CPU
 //! the process spent. It needs the models in the cache, and a Mac.
 //!
 //! `cargo run --release -p listen --example sweep -- <dir>... [--only
-//! <text>] [--heard]`: `--only` keeps the rows whose label holds the text,
-//! `--heard` prints what each recording was heard as to stderr.
+//! <text>,...] [--heard]`: `--only` keeps the rows whose label holds one of
+//! the texts, `--heard` prints what each recording was heard as to stderr.
 
 #[cfg(target_os = "macos")]
 #[path = "../tests/wer/mod.rs"]
@@ -26,7 +27,7 @@ fn main() -> anyhow::Result<()> {
 
 #[cfg(target_os = "macos")]
 mod sweep {
-    use super::wer::wer;
+    use super::wer::{wer, words};
     use anyhow::{Context, Result};
     use listen::engine::window::{Layout, Windower};
     use listen::engine::{self, Recognizer, coreml, v3};
@@ -97,6 +98,8 @@ mod sweep {
         label: String,
         layout: Layout,
         mean: f64,
+        /// Words misheard over words said, across the corpus.
+        pooled: f64,
         worst: (String, f64),
         step: Duration,
         cpu: f64,
@@ -124,7 +127,7 @@ mod sweep {
             let label = engine.label();
             if only
                 .as_ref()
-                .is_some_and(|only| !label.contains(only.as_str()))
+                .is_some_and(|only: &String| !only.split(',').any(|text| label.contains(text)))
             {
                 continue;
             }
@@ -134,12 +137,16 @@ mod sweep {
             for ((_, recordings), rows) in corpora.iter().zip(&mut rows) {
                 let cpu = cpu_seconds()?;
                 let (mut rates, mut steps, mut stepping) = (Vec::new(), 0, Duration::ZERO);
+                let (mut wrong, mut said) = (0.0, 0);
                 for recording in recordings {
                     let (text, n, time) = hear(recognizer.as_mut(), engine.layout(), recording)?;
                     if heard {
                         eprintln!("  {}: {text:?}", recording.name);
                     }
-                    rates.push((recording.name.clone(), wer(&recording.said, &text)));
+                    let rate = wer(&recording.said, &text);
+                    let count = words(&recording.said).len();
+                    (wrong, said) = (wrong + rate * count as f64, said + count);
+                    rates.push((recording.name.clone(), rate));
                     (steps, stepping) = (steps + n, stepping + time);
                 }
                 let worst = rates
@@ -151,6 +158,7 @@ mod sweep {
                     label: label.clone(),
                     layout: engine.layout(),
                     mean: rates.iter().map(|r| r.1).sum::<f64>() / rates.len().max(1) as f64,
+                    pooled: wrong / said.max(1) as f64,
                     worst,
                     step: stepping / steps.max(1) as u32,
                     cpu: cpu_seconds()? - cpu,
@@ -169,17 +177,20 @@ mod sweep {
                 if recordings.len() == 1 { "" } else { "s" },
                 seconds
             );
-            println!("| engine | chunk | holdback | mean WER | worst | step | delay | CPU |");
-            println!("| --- | --: | --: | --: | --- | --: | --: | --: |");
+            println!(
+                "| engine | chunk | holdback | mean WER | all words | worst | step | delay | CPU |"
+            );
+            println!("| --- | --: | --: | --: | --: | --- | --: | --: | --: |");
             for row in rows {
                 let step = row.step.as_secs_f64() * 1000.0;
                 let wait = (row.layout.chunk + row.layout.right) * FRAME_MS;
                 println!(
-                    "| {} | {} | {} | {:.2}% | {} {:.1}% | {:.0} ms | {:.0} ms | {:.1} s |",
+                    "| {} | {} | {} | {:.2}% | {:.2}% | {} {:.1}% | {:.0} ms | {:.0} ms | {:.1} s |",
                     row.label,
                     row.layout.chunk,
                     row.layout.right,
                     100.0 * row.mean,
+                    100.0 * row.pooled,
                     row.worst.0,
                     100.0 * row.worst.1,
                     step,
