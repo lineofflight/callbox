@@ -63,7 +63,8 @@ enum Start {
     /// Nothing answers: register voice, start it, and wait for say.
     Register,
     /// say failed in the voice that runs, which never tries it again by
-    /// itself, with why: voice is stopped and started again.
+    /// itself, with why: voice is stopped, and the service manager starts
+    /// it again.
     Restart(String),
     /// say is starting in the voice that runs, or never will, in a run of
     /// listen alone: wait for it, as long as `wait_for_health` does.
@@ -71,10 +72,12 @@ enum Start {
 }
 
 /// What `voice start` does, from the `daemon`'s status, if it answers,
-/// and what answers on say's port. Another service there, or a say no
-/// voice of this home's runs, is refused: starting voice again would not
-/// get past it.
-fn start_plan(daemon: Option<&DaemonStatus>, probe: &Probe) -> Start {
+/// what answers on say's port, and whether a service manager runs voice,
+/// `managed`. Another service there, or a say no voice of this home's
+/// runs, is refused: starting voice again would not get past it. Nor is
+/// a failed say started again without a service manager, as on Linux,
+/// where voice is the session's to run.
+fn start_plan(daemon: Option<&DaemonStatus>, probe: &Probe, managed: bool) -> Start {
     let port = common::port();
     let ours = daemon
         .is_some_and(|daemon| matches!(daemon.say.state, PartState::On | PartState::Starting));
@@ -98,8 +101,14 @@ fn start_plan(daemon: Option<&DaemonStatus>, probe: &Probe) -> Start {
     match daemon.say.state {
         PartState::On => Start::Running(daemon.pid),
         PartState::Failed => {
-            let why = daemon.say.detail.clone();
-            Start::Restart(why.unwrap_or_else(|| "failed".to_string()))
+            let why = daemon.say.detail.as_deref().unwrap_or("failed");
+            if managed {
+                Start::Restart(why.to_string())
+            } else {
+                Start::Refused(format!(
+                    "say failed: {why}; start `voice run` again from your session"
+                ))
+            }
         }
         PartState::Starting | PartState::Waiting | PartState::Off => Start::Wait,
     }
@@ -110,7 +119,16 @@ fn start_plan(daemon: Option<&DaemonStatus>, probe: &Probe) -> Start {
 async fn start_voice() -> anyhow::Result<()> {
     let socket = common::paths::socket();
     let probe = mcp::probe(common::port()).await;
-    match start_plan(protocol::status(&socket).as_ref(), &probe) {
+    let mut daemon = protocol::status(&socket);
+    if daemon.is_none() && matches!(probe, Probe::Running(_)) {
+        // The say on the port may be this home's voice, its socket busy
+        // for a moment, on an `off listen`: only a second miss says no
+        // voice of this home's runs it.
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        daemon = protocol::status(&socket);
+    }
+    let managed = cfg!(any(target_os = "macos", windows));
+    match start_plan(daemon.as_ref(), &probe, managed) {
         Start::Refused(why) => anyhow::bail!("{why}"),
         Start::Running(pid) => {
             println!("voice running (pid {pid}).");
@@ -605,7 +623,7 @@ mod tests {
 
     #[test]
     fn start_registers_voice_when_nothing_answers() {
-        assert_eq!(start_plan(None, &Probe::Free), Start::Register);
+        assert_eq!(start_plan(None, &Probe::Free, true), Start::Register);
     }
 
     #[test]
@@ -613,7 +631,7 @@ mod tests {
         let on = answering(say(PartState::On, None));
         let health = serde_json::json!({ "name": "voice", "pid": 4242, "state": "idle" });
         assert_eq!(
-            start_plan(Some(&on), &Probe::Running(health)),
+            start_plan(Some(&on), &Probe::Running(health), true),
             Start::Running(4242)
         );
     }
@@ -624,8 +642,28 @@ mod tests {
     fn start_starts_voice_again_when_its_say_failed() {
         let failed = answering(say(PartState::Failed, Some("the model would not load")));
         assert_eq!(
-            start_plan(Some(&failed), &Probe::Free),
+            start_plan(Some(&failed), &Probe::Free, true),
             Start::Restart("the model would not load".into())
+        );
+    }
+
+    /// On Linux the session runs voice, not a service manager: `voice
+    /// start` could stop it, but never run it again.
+    #[test]
+    fn start_without_a_service_manager_says_to_run_voice_again() {
+        let failed = answering(say(PartState::Failed, Some("the model would not load")));
+        assert_eq!(
+            start_plan(Some(&failed), &Probe::Free, false),
+            Start::Refused(
+                "say failed: the model would not load; start `voice run` again from your session"
+                    .into()
+            )
+        );
+        let on = answering(say(PartState::On, None));
+        let health = serde_json::json!({ "name": "voice", "pid": 4242, "state": "idle" });
+        assert_eq!(
+            start_plan(Some(&on), &Probe::Running(health), false),
+            Start::Running(4242)
         );
     }
 
@@ -634,7 +672,7 @@ mod tests {
         let starting = answering(say(PartState::Starting, Some("loading the models")));
         let health = serde_json::json!({ "name": "voice", "pid": 4242, "state": "starting" });
         assert_eq!(
-            start_plan(Some(&starting), &Probe::Running(health)),
+            start_plan(Some(&starting), &Probe::Running(health), true),
             Start::Wait
         );
     }
@@ -648,7 +686,7 @@ mod tests {
         let failed = answering(say(PartState::Failed, Some(&held)));
         for daemon in [None, Some(&failed)] {
             assert_eq!(
-                start_plan(daemon, &Probe::Foreign),
+                start_plan(daemon, &Probe::Foreign, true),
                 Start::Refused(held.clone())
             );
         }
@@ -657,7 +695,7 @@ mod tests {
             let health = serde_json::json!({ "name": "voice", "pid": 7, "state": state });
             for daemon in [None, Some(&failed)] {
                 assert_eq!(
-                    start_plan(daemon, &Probe::Running(health.clone())),
+                    start_plan(daemon, &Probe::Running(health.clone()), true),
                     Start::Refused(outside.clone()),
                     "{state}"
                 );
