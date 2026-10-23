@@ -17,6 +17,7 @@ pub mod language;
 pub mod mcp;
 pub mod models;
 pub mod mute;
+pub mod part;
 pub mod project;
 pub mod settings;
 pub mod speech;

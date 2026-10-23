@@ -216,77 +216,16 @@ async fn cancel_on(signal: impl Future<Output = std::io::Result<()>>, shutdown: 
     }
 }
 
+/// say, until Ctrl+C.
 async fn run(config: Config) -> anyhow::Result<()> {
-    use say::engine::Output;
-
-    match mcp::probe(config.port).await {
-        Probe::Running(v) => {
-            match mcp::starting(&v) {
-                Some(doing) => println!("say is already starting (pid {}): {doing}", v["pid"]),
-                None => println!("say is already running (pid {})", v["pid"]),
-            }
-            return Ok(());
-        }
-        Probe::Foreign => anyhow::bail!(
-            "port {} is held by another service; stop it first",
-            config.port
-        ),
-        Probe::Free => {}
+    let say = say::part::Say::on(config).await?;
+    if let Err(e) = tokio::signal::ctrl_c().await {
+        // A daemon with no console: no Ctrl+C will come.
+        tracing::warn!("Ctrl+C will not stop say: {e}");
+        std::future::pending::<()>().await;
     }
-    let listener = mcp::bind(config.port).await?;
-    let shutdown = CancellationToken::new();
-    tokio::spawn(cancel_on(tokio::signal::ctrl_c(), shutdown.clone()));
-    // Served before the models download and load, which takes seconds,
-    // or minutes the first time: an agent that connects meanwhile keeps
-    // say for its session, and what it says while they load plays once
-    // they have. `voice status` and `voice stop` see a daemon starting.
-    let startup = mcp::Startup::default();
-    let pending = Arc::new(say::engine::Pending::default());
-    let player: Arc<dyn Output> = Arc::new(say::audio::playback::Player::new()?);
-    let agents = say::agents::AgentHosts::open(say::models::cache_dir()?.join("agents.json"));
-    agents.spawn_refresher();
-    let projects = Arc::new(say::project::Projects::live(&config));
-    let recorder = say::store::spawn(say::db::path());
-    let speech = Arc::new(say::speech::Speech::recording(
-        pending.clone(),
-        player,
-        config.speak_max_chars,
-        config.voice,
-        recorder,
-    ));
-    let router = mcp::router(
-        speech,
-        agents,
-        projects,
-        &config,
-        startup.clone(),
-        shutdown.clone(),
-    );
-    let server = tokio::spawn(mcp::serve(listener, router, shutdown.clone()));
-    info!(
-        "say serving at {}/mcp while the models load",
-        config.base_url()
-    );
-    let loaded = tokio::select! {
-        loaded = load(&config, &startup) => loaded,
-        () = shutdown.cancelled() => {
-            info!("stopped while starting");
-            return server.await?;
-        }
-    };
-    let kokoro = match loaded {
-        Ok(kokoro) => kokoro,
-        // Nothing to speak with: down, as when nothing was served yet.
-        Err(e) => {
-            shutdown.cancel();
-            let _ = server.await;
-            return Err(e);
-        }
-    };
-    pending.set(Arc::new(kokoro));
-    startup.ready();
-    info!("say ready at {}/mcp", config.base_url());
-    server.await?
+    say.off().await;
+    Ok(())
 }
 
 /// The MCP server alone, as `run` serves it once started, for evals: the
@@ -321,42 +260,6 @@ async fn serve_only(config: Config, speak_log: Option<PathBuf>) -> anyhow::Resul
     );
     info!("say serving only at {}/mcp", config.base_url());
     mcp::serve(listener, router, shutdown).await
-}
-
-/// Downloads the models `config` needs that are missing, noting how far
-/// it has got in `startup`, then loads Kokoro.
-async fn load(config: &Config, startup: &mcp::Startup) -> anyhow::Result<say::tts::kokoro::Kokoro> {
-    let mut print = progress_printer();
-    say::models::ensure_all(config.voice, &mut |model, done, total| {
-        startup.downloading(model, done, total);
-        print(model, done, total);
-    })
-    .await?;
-    startup.loading();
-
-    let started = Instant::now();
-    let voice = config.voice;
-    let runtime = tokio::runtime::Handle::current();
-    let vocabulary = config.vocabulary.clone();
-    let kokoro = tokio::task::spawn_blocking(move || {
-        use say::engine::Tts;
-        // Other voices, such as a project's, are fetched by the speech
-        // worker the first time they speak.
-        let kokoro = say::tts::kokoro::Kokoro::load(&say::models::path("kokoro")?, move |voice| {
-            runtime.block_on(say::models::ensure_voice(voice))
-        })?
-        .saying(vocabulary);
-        kokoro.prepare(voice)?;
-        anyhow::Ok(kokoro)
-    })
-    .await??;
-    info!(
-        "models loaded in {:?}; voice {} at speed {}",
-        started.elapsed(),
-        voice.id,
-        config.speed
-    );
-    Ok(kokoro)
 }
 
 fn progress_printer() -> impl FnMut(&str, u64, Option<u64>) {

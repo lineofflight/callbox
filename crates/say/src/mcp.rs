@@ -466,6 +466,18 @@ impl Startup {
         self.0.ready.store(true, Ordering::SeqCst);
     }
 
+    /// What say is doing while it starts, in the words `starting` finds
+    /// in `/health`; `None` once it has started.
+    pub fn doing(&self) -> Option<String> {
+        if self.is_ready() {
+            return None;
+        }
+        Some(match self.download() {
+            Some(Download { model, done, total }) => words(Some(&model), done, total),
+            None => words(None, 0, None),
+        })
+    }
+
     fn is_ready(&self) -> bool {
         self.0.ready.load(Ordering::SeqCst)
     }
@@ -1118,6 +1130,16 @@ mod tests {
             starting(&downloading(json!(null))).as_deref(),
             Some("downloading the kokoro model, 300 MB so far")
         );
+
+        let startup = Startup::default();
+        assert_eq!(startup.doing(), Some("loading the models".into()));
+        startup.downloading("kokoro", 100 << 20, Some(310 << 20));
+        assert_eq!(
+            startup.doing(),
+            Some("downloading the kokoro model, 100 of 310 MB".into())
+        );
+        startup.ready();
+        assert_eq!(startup.doing(), None);
     }
 
     #[test]

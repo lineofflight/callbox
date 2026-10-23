@@ -11,6 +11,7 @@ pub mod os;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 use std::time::Duration;
 
@@ -159,6 +160,23 @@ impl Agent {
 }
 
 const REFRESH: Duration = Duration::from_secs(2);
+
+/// The thread `spawn_refresher` starts. Dropping it ends the thread
+/// within a moment and waits for it, letting go of the agents.
+#[must_use = "the refresher stops when dropped"]
+pub struct Refresher {
+    stop: mpsc::Sender<()>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Drop for Refresher {
+    fn drop(&mut self) {
+        let _ = self.stop.send(());
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
 
 /// Live registry of connected agents and the apps that host them.
 #[derive(Clone)]
@@ -325,18 +343,22 @@ impl AgentHosts {
         }
     }
 
-    /// Refresh every 2 s for the life of the process.
-    pub fn spawn_refresher(&self) {
+    /// Refresh every 2 s until the `Refresher` is dropped.
+    pub fn spawn_refresher(&self) -> Refresher {
         let agents = self.clone();
-        std::thread::Builder::new()
+        let (stop, stopped) = mpsc::channel();
+        let thread = std::thread::Builder::new()
             .name("say-agents".into())
             .spawn(move || {
-                loop {
-                    std::thread::sleep(REFRESH);
+                while let Err(RecvTimeoutError::Timeout) = stopped.recv_timeout(REFRESH) {
                     agents.refresh();
                 }
             })
             .expect("spawn agent refresher");
+        Refresher {
+            stop,
+            thread: Some(thread),
+        }
     }
 
     fn resolved(&self, procs: &Procs, agent: Agent) -> Agent {
@@ -690,6 +712,19 @@ mod tests {
         agents.add(13, Some("claude".into()));
         assert_eq!(agents.name(13), Some("claude".into()));
         assert_eq!(agents.name(999), None);
+    }
+
+    #[test]
+    fn the_refresher_stops_when_dropped() {
+        let agents = AgentHosts::default();
+        let started = std::time::Instant::now();
+        drop(agents.spawn_refresher());
+        assert!(started.elapsed() < Duration::from_secs(1));
+        assert_eq!(
+            Arc::strong_count(&agents.inner),
+            1,
+            "its thread let go of the agents"
+        );
     }
 
     #[test]

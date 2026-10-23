@@ -143,7 +143,7 @@ pub fn verify(path: &Path, expected_sha256: &str, min_bytes: u64) -> anyhow::Res
 /// `voice models` or before the runtime starts.
 pub async fn ensure_all(
     voice: &Voice,
-    progress: &mut dyn FnMut(&str, u64, Option<u64>),
+    progress: &mut (dyn FnMut(&str, u64, Option<u64>) + Send),
 ) -> anyhow::Result<()> {
     let dir = cache_dir()?;
     std::fs::create_dir_all(&dir)?;
@@ -212,7 +212,7 @@ const DICTIONARY_NOTICE: &str = include_str!("../assets/jpreprocess/NOTICE-naist
 /// first when it is missing, as `voice models` fetches it. The download
 /// gives up after 5 minutes.
 pub async fn ensure_dictionary(
-    progress: &mut dyn FnMut(&str, u64, Option<u64>),
+    progress: &mut (dyn FnMut(&str, u64, Option<u64>) + Send),
 ) -> anyhow::Result<PathBuf> {
     fetch_dictionary(&cache_dir()?, &DICTIONARY, progress).await
 }
@@ -225,7 +225,7 @@ pub async fn ensure_dictionary(
 async fn fetch_dictionary(
     dir: &Path,
     model: &ModelFile,
-    progress: &mut dyn FnMut(&str, u64, Option<u64>),
+    progress: &mut (dyn FnMut(&str, u64, Option<u64>) + Send),
 ) -> anyhow::Result<PathBuf> {
     let target = dir.join(DICTIONARY_DIR);
     if target.is_dir() {
@@ -348,7 +348,7 @@ async fn ensure(
     client: &reqwest::Client,
     dir: &Path,
     model: &ModelFile,
-    progress: &mut dyn FnMut(&str, u64, Option<u64>),
+    progress: &mut (dyn FnMut(&str, u64, Option<u64>) + Send),
 ) -> anyhow::Result<()> {
     ensure_on(cfg!(windows), client, dir, model, progress).await
 }
@@ -359,7 +359,7 @@ async fn ensure_on(
     client: &reqwest::Client,
     dir: &Path,
     model: &ModelFile,
-    progress: &mut dyn FnMut(&str, u64, Option<u64>),
+    progress: &mut (dyn FnMut(&str, u64, Option<u64>) + Send),
 ) -> anyhow::Result<()> {
     let target = dir.join(model.file.as_ref());
     if verify(&target, model.sha256, model.min_bytes).is_ok() {
@@ -463,7 +463,7 @@ async fn download(
     model: &ModelFile,
     to: &Path,
     from: u64,
-    progress: &mut dyn FnMut(&str, u64, Option<u64>),
+    progress: &mut (dyn FnMut(&str, u64, Option<u64>) + Send),
 ) -> anyhow::Result<()> {
     let mut request = client.get(model.url.as_ref());
     if from > 0 {
