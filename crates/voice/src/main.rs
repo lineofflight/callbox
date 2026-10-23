@@ -607,7 +607,11 @@ fn dispatch(command: Command) -> anyhow::Result<()> {
                 }),
             });
             let granter = listen::grants::system();
-            let ended = runtime.block_on(daemon::run(daemon::Options { forced, granter }));
+            let ended = runtime.block_on(daemon::run(daemon::Options {
+                forced,
+                granter,
+                managed: log_files,
+            }));
             // Not waiting on a model still loading or downloading: it is
             // for nothing now.
             runtime.shutdown_background();

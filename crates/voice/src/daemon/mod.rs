@@ -11,7 +11,9 @@
 //! tap sees keys only in a process started after the grant. macOS answers
 //! voice as it did when voice started, so while listen waits for
 //! Accessibility a fresh process, voice run as `voice trusted`, checks it
-//! once a second.
+//! once a second. Under launchd voice then exits, for a new process;
+//! in a terminal it runs itself again in place, once: still unable to
+//! see the grant, it waits and says so.
 //!
 //! A client can have listen hear it once, `voice listen`: the words go
 //! back over its connection as they come, never typed, and the daemon
@@ -65,7 +67,15 @@ pub struct Options {
     pub forced: Option<Forced>,
     /// Checks listen's grants, and asks for one when told to.
     pub granter: Box<dyn Granter>,
+    /// Started by a service manager, launchd or Windows' supervisor,
+    /// which starts it again after an exit that is not clean: as
+    /// `--log-files` says.
+    pub managed: bool,
 }
+
+/// Set on voice run again in place for Accessibility, which, still
+/// unable to see it, waits rather than run again a second time.
+const RESTARTED: &str = "VOICE_RESTARTED_FOR_ACCESSIBILITY";
 
 /// What a dictation hushes: say's speech, in this process, once say is
 /// on; none in a run of listen alone.
@@ -118,7 +128,8 @@ enum ListenPart {
 /// listen too when it is saved on; a part that fails is kept as failed,
 /// and the daemon runs on. With a part forced, that part alone runs, and
 /// the run lasts as long as it does (`forced_outcome`). Accessibility
-/// granted since it started ends it the same way, then runs it again.
+/// granted since it started ends it the same way, then starts it again
+/// (`restart`), once.
 pub async fn run(options: Options) -> anyhow::Result<()> {
     let (messages, mut received) = mpsc::channel(16);
     let handler = messages.clone();
@@ -126,7 +137,10 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
         let _ = handler.blocking_send(Message::Client { line, connection });
     })?;
     info!("voice running, pid {}", std::process::id());
-    let mut daemon = Daemon::new(options, messages);
+    #[cfg(unix)]
+    let managed = options.managed;
+    let restarted = std::env::var_os(RESTARTED).is_some();
+    let mut daemon = Daemon::new(options, messages, restarted);
     let ended = daemon.serve(&mut received).await;
     // A client that asks while voice ends is let go at once, not kept.
     drop(received);
@@ -134,7 +148,7 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
     daemon.say_off().await;
     #[cfg(unix)]
     if daemon.restarting {
-        restart();
+        restart(restart_for(managed));
     }
     ended
 }
@@ -154,19 +168,54 @@ pub(crate) enum ListenPlan {
     /// Accessibility came after voice started, whose key tap would see
     /// no keys: voice starts again.
     Restart,
+    /// Accessibility came, but voice, started again for it already,
+    /// still cannot see it: listen waits, as starting again would repeat.
+    Unseen,
     Start,
 }
 
 /// What turning listen on comes to, from the `grants` as they are, what
-/// this run `needs`, and whether voice had Accessibility when it started.
-pub(crate) fn plan_listen(grants: Grants, needs: Needs, trusted_at_start: bool) -> ListenPlan {
+/// this run `needs`, whether voice had Accessibility when it started, and
+/// whether it is voice `restarted` for Accessibility already.
+pub(crate) fn plan_listen(
+    grants: Grants,
+    needs: Needs,
+    trusted_at_start: bool,
+    restarted: bool,
+) -> ListenPlan {
     if let Some(missing) = grants.missing_for(needs) {
         return ListenPlan::Wait(missing);
     }
     if needs.accessibility && grants.accessibility && !trusted_at_start {
-        return ListenPlan::Restart;
+        return if restarted {
+            ListenPlan::Unseen
+        } else {
+            ListenPlan::Restart
+        };
     }
     ListenPlan::Start
+}
+
+/// How voice starts again for Accessibility.
+#[cfg(any(unix, test))]
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum Restart {
+    /// Exits, not cleanly, for the service manager to start a new
+    /// process.
+    Exit,
+    /// Runs itself again in this process.
+    Exec,
+}
+
+/// How voice starts again: by exiting, when a service manager will start
+/// a new process, the one sure to see the grant; by itself otherwise.
+#[cfg(any(unix, test))]
+pub(crate) fn restart_for(managed: bool) -> Restart {
+    if managed {
+        Restart::Exit
+    } else {
+        Restart::Exec
+    }
 }
 
 /// The reply to `grant`: macOS asked, on a Mac; nothing to grant
@@ -226,6 +275,11 @@ struct Daemon {
     granted_since: bool,
     /// A fresh check failed, which was logged: once is enough.
     recheck_failed: bool,
+    /// voice run again in place for Accessibility, as `RESTARTED` says.
+    restarted: bool,
+    /// Told, once, that Accessibility is granted but this process cannot
+    /// see it.
+    unseen: bool,
     /// `config.toml` as last read, and listen's settings in it.
     config_text: Option<String>,
     listen_config: listen::config::Config,
@@ -239,8 +293,10 @@ struct Daemon {
 }
 
 impl Daemon {
-    fn new(options: Options, messages: mpsc::Sender<Message>) -> Daemon {
-        let Options { forced, granter } = options;
+    fn new(options: Options, messages: mpsc::Sender<Message>, restarted: bool) -> Daemon {
+        let Options {
+            forced, granter, ..
+        } = options;
         let trusted_at_start = granter.check().accessibility;
         let (forced, options) = match forced {
             None => (None, listen::part::Options::default()),
@@ -258,6 +314,8 @@ impl Daemon {
             trusted_at_start,
             granted_since: false,
             recheck_failed: false,
+            restarted,
+            unseen: false,
             config_text: None,
             listen_config: listen::config::Config::default(),
             generation: 0,
@@ -415,6 +473,7 @@ impl Daemon {
             self.grants(),
             Needs::of(&self.options),
             self.trusted_at_start,
+            self.restarted,
         ) {
             ListenPlan::Wait(missing) => {
                 if !matches!(&self.listen, ListenPart::Waiting(was) if *was == missing) {
@@ -432,6 +491,15 @@ impl Daemon {
                     config: self.listen_config.clone(),
                     doing: Arc::new(Mutex::new(RESTARTING)),
                 };
+            }
+            ListenPlan::Unseen => {
+                if !self.unseen {
+                    warn!(
+                        "Accessibility is granted, but this process cannot see it; start voice again"
+                    );
+                    self.unseen = true;
+                }
+                self.listen = ListenPart::Waiting("Accessibility".into());
             }
             ListenPlan::Start => self.load_listen(),
         }
@@ -768,21 +836,33 @@ fn fetched(models: &Path) -> anyhow::Result<()> {
     listen::models::ensure(models)
 }
 
-/// Runs this program again in this process, as it was started: a key tap
-/// sees keys only in a process started after Accessibility was granted.
-/// If that fails, exits, and launchd starts it again. Nothing logged is
-/// lost to the exec: off Windows the log has no queue to flush.
+/// Starts voice again, `how` `restart_for` says, say and listen being
+/// off: a key tap sees keys only in a process started after Accessibility
+/// was granted. An exit, not clean, has launchd start a new process; else
+/// this program runs again in this process, as it was started, and if
+/// that fails, exits. Nothing logged is lost to either: off Windows the
+/// log has no queue to flush.
 #[cfg(unix)]
-fn restart() -> ! {
+fn restart(how: Restart) -> ! {
     use std::os::unix::process::CommandExt;
-    let err = match std::env::current_exe() {
-        Ok(exe) => std::process::Command::new(exe)
-            .args(std::env::args_os().skip(1))
-            .exec(),
-        Err(err) => err,
-    };
-    tracing::error!("cannot start again: {err}");
+    if how == Restart::Exec {
+        let err = match again() {
+            Ok(mut again) => again.exec(),
+            Err(err) => err,
+        };
+        tracing::error!("cannot start again: {err}");
+    }
     std::process::exit(1);
+}
+
+/// This program as it was started, marked `RESTARTED`.
+#[cfg(unix)]
+fn again() -> std::io::Result<std::process::Command> {
+    let mut command = std::process::Command::new(std::env::current_exe()?);
+    command
+        .args(std::env::args_os().skip(1))
+        .env(RESTARTED, "1");
+    Ok(command)
 }
 
 /// Waits, off the async threads, for listen to stop.
@@ -853,6 +933,8 @@ mod tests {
             trusted_at_start,
             granted_since: false,
             recheck_failed: false,
+            restarted: false,
+            unseen: false,
             config_text: None,
             listen_config: listen::config::Config::default(),
             generation: 0,
@@ -1143,6 +1225,69 @@ mod tests {
         assert!(d.restarting);
     }
 
+    /// voice started again for Accessibility in place, which macOS still
+    /// answers as untrusted while a fresh process finds it granted, waits
+    /// rather than start again a second time, and says so once: voice
+    /// starts again once, never in a loop.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn voice_started_again_that_still_cannot_see_accessibility_waits_and_says_so_once() {
+        let untrusted = Grants {
+            accessibility: false,
+            microphone: Microphone::Granted,
+        };
+        let (mut first, fake) = granted(untrusted, false);
+        fake.set_fresh(Some(true));
+        first.listen_on();
+        first.recheck();
+        assert!(first.restarting, "the first starts again");
+
+        let (mut again, fake) = granted(untrusted, false);
+        again.restarted = true;
+        fake.set_fresh(Some(true));
+        let log = logged(|| {
+            again.listen_on();
+            for _ in 0..3 {
+                again.recheck();
+            }
+        });
+        assert_eq!(
+            log,
+            [
+                "listen is waiting for Accessibility",
+                "Accessibility is granted, but this process cannot see it; start voice again",
+            ]
+        );
+        assert!(!again.restarting, "never a second time");
+        assert_eq!(fake.fresh_checks(), 1);
+        assert_eq!(
+            again.listen_status(),
+            part(PartState::Waiting, Some("waiting for Accessibility".into()))
+        );
+    }
+
+    /// launchd's job, or the one Windows' supervisor runs, both told
+    /// `--log-files`, exits for a new process, which tonight's grant
+    /// showed in; a run in a terminal, which nothing would start again,
+    /// runs itself again in place.
+    #[test]
+    fn a_managed_voice_exits_to_start_again_and_one_in_a_terminal_runs_itself_again() {
+        assert_eq!(restart_for(true), Restart::Exit);
+        assert_eq!(restart_for(false), Restart::Exec);
+    }
+
+    /// The run in place carries the mark that keeps it from a second.
+    #[cfg(unix)]
+    #[test]
+    fn voice_run_again_in_place_is_marked_as_restarted() {
+        let again = again().unwrap();
+        assert_eq!(again.get_program(), std::env::current_exe().unwrap());
+        let marked = again
+            .get_envs()
+            .any(|(key, value)| key == RESTARTED && value.is_some());
+        assert!(marked, "{:?}", again.get_envs().collect::<Vec<_>>());
+    }
+
     #[test]
     fn a_listen_setting_waits_for_the_dictation_in_progress() {
         assert!(reload_due(true, true, false));
@@ -1173,28 +1318,49 @@ mod tests {
                 (Microphone::Restricted, "the Microphone"),
             ] {
                 let missing = grants(true, microphone);
-                assert_eq!(plan_listen(missing, both, trusted), wait(why));
+                assert_eq!(plan_listen(missing, both, trusted, false), wait(why));
             }
             let missing = grants(false, Microphone::Granted);
-            assert_eq!(plan_listen(missing, both, trusted), wait("Accessibility"));
+            assert_eq!(
+                plan_listen(missing, both, trusted, false),
+                wait("Accessibility")
+            );
             let neither = grants(false, Microphone::NotAsked);
             assert_eq!(
-                plan_listen(neither, both, trusted),
+                plan_listen(neither, both, trusted, false),
                 wait("the Microphone and Accessibility")
             );
         }
         // A key tap sees keys only in a process started after the grant.
-        assert_eq!(plan_listen(Grants::BOTH, both, false), ListenPlan::Restart);
-        assert_eq!(plan_listen(Grants::BOTH, both, true), ListenPlan::Start);
+        assert_eq!(
+            plan_listen(Grants::BOTH, both, false, false),
+            ListenPlan::Restart
+        );
+        assert_eq!(
+            plan_listen(Grants::BOTH, both, true, false),
+            ListenPlan::Start
+        );
+        // Started again for it already, and still not seeing it: waits.
+        assert_eq!(
+            plan_listen(Grants::BOTH, both, false, true),
+            ListenPlan::Unseen
+        );
+        assert_eq!(
+            plan_listen(Grants::BOTH, both, true, true),
+            ListenPlan::Start
+        );
         // The Microphone alone needed: no key tap, so no start again.
         let microphone = needs(false, true);
         let heard = grants(false, Microphone::Granted);
-        assert_eq!(plan_listen(heard, microphone, false), ListenPlan::Start);
+        assert_eq!(
+            plan_listen(heard, microphone, false, false),
+            ListenPlan::Start
+        );
         // `--no-keys --input --output` needs nothing.
         for given in [Grants::BOTH, grants(false, Microphone::Restricted)] {
             for trusted in [false, true] {
                 assert_eq!(
-                    plan_listen(given, needs(false, false), trusted),
+                    plan_listen(given, needs(false, false), trusted, false),
                     ListenPlan::Start,
                     "{given:?}"
                 );
