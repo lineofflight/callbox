@@ -1,11 +1,11 @@
-//! `voice start` on Windows: the daemon's logon task's XML, Task
-//! Scheduler through a small trait so the sequencing can run against a
-//! fake, and the pure decisions of what to do given what's found, as
-//! `macos` has them for launchd. `schedule` and `supervise` at the bottom
-//! are the only impure entry points and, with `System` and what it asks
-//! of `whoami`, the only part compiled for Windows alone; everything
-//! above them takes what it needs as arguments, so it is unit-tested
-//! wherever the tests run.
+//! `voice start` and `voice stop` on Windows: the daemon's logon task's
+//! XML, Task Scheduler through a small trait so the sequencing can run
+//! against a fake, and the pure decisions of what to do given what's
+//! found, as `macos` has them for launchd. `schedule`, `unregister` and
+//! `supervise` at the bottom are the only impure entry points and, with
+//! `System` and what it asks of `whoami`, the only part compiled for
+//! Windows alone; everything above them takes what it needs as arguments,
+//! so it is unit-tested wherever the tests run.
 //!
 //! launchd starts a daemon that crashed again; Task Scheduler would too,
 //! but under `HOST` it never learns of a crash. So the task runs voice as
@@ -276,6 +276,10 @@ pub trait Scheduler {
     fn create(&self, xml: &Path) -> Result<(), String>;
     /// `schtasks /Run`.
     fn run(&self) -> Result<(), String>;
+    /// `schtasks /End`.
+    fn end(&self) -> Result<(), String>;
+    /// `schtasks /Delete`.
+    fn delete(&self) -> Result<(), String>;
 }
 
 /// Carries out `plan` against `scheduler` and `paths`: nothing for a
@@ -354,12 +358,69 @@ pub fn register(
     apply(&plan, scheduler, paths, current_exe, &wanted)
 }
 
-/// What to try when Task Scheduler will not replace the task. One made
-/// from a terminal run as administrator is only such a terminal's to
-/// change: from an ordinary one it says access is denied, in whatever
-/// language Windows speaks, so the advice goes with any refusal.
+/// What to try when Task Scheduler will not replace or delete the task.
+/// One made from a terminal run as administrator is only such a
+/// terminal's to change: from an ordinary one it says access is denied,
+/// in whatever language Windows speaks, so the advice goes with any
+/// refusal.
 const ELEVATED: &str =
     "If voice was started from a terminal run as administrator, run this from one too.";
+
+/// What `voice stop` should do once voice has stopped, decided up front
+/// from facts gathered by its caller, the same way `Plan` is for `start`.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Stop {
+    /// Nothing ran, and no task file of this profile's is on disk: stop
+    /// has nothing to do, and says so. A task installed with no file here
+    /// is another profile's, left alone.
+    Nothing,
+    Remove {
+        /// Task Scheduler has the task from this profile's file; delete it.
+        delete: bool,
+        /// The task file is on disk; remove it.
+        remove_task: bool,
+    },
+}
+
+/// `answering`: voice answered and was stopped, however it was started.
+/// `installed`: Task Scheduler has the task. `task_present`: its file
+/// exists under this `%LOCALAPPDATA%`. A task is only this profile's when
+/// its file is: one installed with no file here is another's, and left
+/// alone, so a test under a temporary profile never ends or deletes the
+/// user's own task.
+pub fn decide_stop(answering: bool, installed: bool, task_present: bool) -> Stop {
+    if !answering && !task_present {
+        return Stop::Nothing;
+    }
+    Stop::Remove {
+        delete: installed && task_present,
+        remove_task: task_present,
+    }
+}
+
+/// Carries out a `Stop::Remove`'s `delete` and `remove_task`: asking
+/// voice to stop is the caller's job, the same way `apply` leaves waiting
+/// for the daemon to come up to its caller.
+pub fn apply_stop(
+    delete: bool,
+    remove_task: bool,
+    scheduler: &impl Scheduler,
+    task: &Path,
+) -> anyhow::Result<()> {
+    if delete {
+        // Deleting a task leaves what it is running, a daemon too stuck
+        // to have stopped when asked. With nothing to end, `schtasks` may
+        // call that a failure.
+        let _ = scheduler.end();
+        scheduler
+            .delete()
+            .map_err(|e| anyhow::anyhow!("schtasks /Delete failed: {e}\n{ELEVATED}"))?;
+    }
+    if remove_task {
+        std::fs::remove_file(task)?;
+    }
+    Ok(())
+}
 
 /// The user's SID in what `whoami /user` prints, whatever the format:
 /// the last word that reads as one. A SID spells the same in every code
@@ -429,6 +490,14 @@ impl Scheduler for System {
     fn run(&self) -> Result<(), String> {
         run(&mut self.schtasks("/Run"))
     }
+
+    fn end(&self) -> Result<(), String> {
+        run(&mut self.schtasks("/End"))
+    }
+
+    fn delete(&self) -> Result<(), String> {
+        run(self.schtasks("/Delete").arg("/F"))
+    }
 }
 
 /// This user's SID, as the system's own `whoami` gives it.
@@ -483,6 +552,27 @@ pub fn schedule() -> anyhow::Result<()> {
         eprintln!("warning: {warning}");
     }
     Ok(())
+}
+
+/// Takes the daemon out of Task Scheduler once `voice stop` has `stopped`
+/// it, or found it not running: deletes this profile's task and removes
+/// its file. Whether there was anything of this profile's to take out.
+#[cfg(windows)]
+pub fn unregister(stopped: bool) -> anyhow::Result<bool> {
+    let paths = Paths::under(&local());
+    let system = say::windows::system_dir();
+    let scheduler = System::new(system.as_deref(), &user(system.as_deref())?)?;
+    let task_present = paths.task.exists();
+    match decide_stop(stopped, scheduler.is_installed(), task_present) {
+        Stop::Nothing => Ok(false),
+        Stop::Remove {
+            delete,
+            remove_task,
+        } => {
+            apply_stop(delete, remove_task, &scheduler, &paths.task)?;
+            Ok(delete || remove_task)
+        }
+    }
 }
 
 /// How often the supervisor looks at its daemon and at its console.
@@ -731,7 +821,7 @@ mod tests {
     #[derive(Default)]
     struct FakeScheduler {
         installed: bool,
-        /// What fails, of `create` and `run`.
+        /// What fails, of `create`, `run`, `end` and `delete`.
         fails: &'static [&'static str],
         /// What was asked, in order.
         calls: RefCell<Vec<&'static str>>,
@@ -764,6 +854,14 @@ mod tests {
 
         fn run(&self) -> Result<(), String> {
             self.call("run")
+        }
+
+        fn end(&self) -> Result<(), String> {
+            self.call("end")
+        }
+
+        fn delete(&self) -> Result<(), String> {
+            self.call("delete")
         }
     }
 
@@ -973,6 +1071,112 @@ mod tests {
             decide(false, Some(&old), &task_of(CURRENT), exe, true),
             start(None, true, true)
         );
+    }
+
+    /// A `Stop::Remove`.
+    fn remove(delete: bool, remove_task: bool) -> Stop {
+        Stop::Remove {
+            delete,
+            remove_task,
+        }
+    }
+
+    #[test]
+    fn nothing_running_or_registered_means_nothing_to_stop() {
+        assert_eq!(decide_stop(false, false, false), Stop::Nothing);
+    }
+
+    #[test]
+    fn this_profile_s_task_is_deleted_and_its_file_removed() {
+        for answering in [false, true] {
+            assert_eq!(decide_stop(answering, true, true), remove(true, true));
+            assert_eq!(
+                decide_stop(answering, false, true),
+                remove(false, true),
+                "written, never created"
+            );
+        }
+        assert_eq!(
+            decide_stop(true, false, false),
+            remove(false, false),
+            "stopped, and nothing registered"
+        );
+    }
+
+    /// What keeps a test under a temporary profile from ending or
+    /// deleting the user's own task: one installed from a file that is
+    /// not under this `%LOCALAPPDATA%` is not this profile's.
+    #[test]
+    fn a_task_installed_from_another_profiles_file_is_left_alone() {
+        assert_eq!(
+            decide_stop(true, true, false),
+            remove(false, false),
+            "voice stops; the task is not touched"
+        );
+        assert_eq!(decide_stop(false, true, false), Stop::Nothing);
+    }
+
+    /// A task file on disk, whatever is in it.
+    fn stub_task(local: &Path) -> PathBuf {
+        let paths = Paths::under(local);
+        std::fs::create_dir_all(paths.task.parent().unwrap()).unwrap();
+        std::fs::write(&paths.task, "stub").unwrap();
+        paths.task
+    }
+
+    #[test]
+    fn apply_stop_ends_and_deletes_the_task_and_removes_its_file_when_asked() {
+        let local = tempfile::tempdir().unwrap();
+        let task = stub_task(local.path());
+        let scheduler = FakeScheduler::default();
+
+        apply_stop(true, true, &scheduler, &task).unwrap();
+
+        assert_eq!(*scheduler.calls.borrow(), ["end", "delete"]);
+        assert!(!task.exists());
+    }
+
+    #[test]
+    fn a_task_with_nothing_to_end_is_deleted_all_the_same() {
+        let local = tempfile::tempdir().unwrap();
+        let task = stub_task(local.path());
+        let scheduler = FakeScheduler {
+            fails: &["end"],
+            ..Default::default()
+        };
+
+        apply_stop(true, true, &scheduler, &task).unwrap();
+
+        assert_eq!(*scheduler.calls.borrow(), ["end", "delete"]);
+        assert!(!task.exists());
+    }
+
+    #[test]
+    fn a_task_that_cannot_be_deleted_is_an_error_and_keeps_its_file() {
+        let local = tempfile::tempdir().unwrap();
+        let task = stub_task(local.path());
+        let scheduler = FakeScheduler {
+            fails: &["delete"],
+            ..Default::default()
+        };
+
+        let err = apply_stop(true, true, &scheduler, &task).unwrap_err();
+
+        let said = format!("schtasks /Delete failed: boom\n{ELEVATED}");
+        assert_eq!(err.to_string(), said);
+        assert!(task.exists(), "still the record of what is installed");
+    }
+
+    #[test]
+    fn apply_stop_skips_what_it_was_not_asked_to_do() {
+        let local = tempfile::tempdir().unwrap();
+        let task = stub_task(local.path());
+        let scheduler = FakeScheduler::default();
+
+        apply_stop(false, false, &scheduler, &task).unwrap();
+
+        assert!(scheduler.calls.borrow().is_empty());
+        assert!(task.exists(), "not asked to remove it");
     }
 
     #[test]

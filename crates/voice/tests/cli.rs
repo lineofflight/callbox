@@ -1,3 +1,5 @@
+use common::Os;
+use common::paths::Paths;
 use rmcp::ServiceExt;
 use rmcp::model::{ClientCapabilities, Implementation, InitializeRequestParams};
 use rmcp::transport::StreamableHttpClientTransport;
@@ -191,6 +193,8 @@ async fn voice_in(
     .unwrap()
 }
 
+/// With no daemon on the socket under its empty home, a say on the port
+/// is outside voice: named by its port and pid, and how far it has got.
 #[tokio::test]
 async fn status_says_say_is_starting_and_how_far_the_download_has_got() {
     let (port, startup, shutdown) = starting_daemon().await;
@@ -199,22 +203,24 @@ async fn status_says_say_is_starting_and_how_far_the_download_has_got() {
     assert!(ok, "{stderr}");
     assert_eq!(
         stdout,
-        "voice: not running; `voice start` starts it\n\
-         say: starting: downloading the kokoro model, 100 of 310 MB\n\
-         listen: off\n"
+        format!(
+            "voice: not running; `voice start` starts it\n\
+             say answers on port {port} (pid {}) outside voice: downloading the kokoro model, 100 of 310 MB\n\
+             listen: off\n",
+            std::process::id()
+        )
     );
     shutdown.cancel();
 }
 
-/// `voice stop say` with a say on its port but no daemon on the socket
-/// under its empty home: it asks say to shut down and waits for the
-/// port.
+/// `voice stop` with a say on its port but no daemon on the socket under
+/// its empty home: it asks say to shut down and waits for the port.
 #[tokio::test]
 async fn stop_stops_a_daemon_still_starting() {
     let (port, _startup, shutdown) = starting_daemon().await;
-    let (stdout, stderr, ok) = voice_at(port, &["stop", "say"]).await;
+    let (stdout, stderr, ok) = voice_at(port, &["stop"]).await;
     assert!(ok, "{stderr}");
-    assert_eq!(stdout, "say stopped\n");
+    assert_eq!(stdout, "voice stopped\n");
     assert!(shutdown.is_cancelled());
 }
 
@@ -232,13 +238,39 @@ async fn run_say_beside_a_running_say_ends_with_why() {
     shutdown.cancel();
 }
 
-/// `voice stop say` with nothing on say's port and no daemon on the
-/// socket under its empty home: nothing to stop, and no error.
+/// `voice stop` with nothing on say's port and no daemon on the socket
+/// under its empty home: nothing to stop, and no error.
 #[tokio::test]
-async fn stop_says_say_is_not_running_with_nothing_on_its_port() {
-    let (stdout, stderr, ok) = voice_at(free_port(), &["stop", "say"]).await;
+async fn stop_says_voice_is_not_running_with_nothing_on_its_port() {
+    let (stdout, stderr, ok) = voice_at(free_port(), &["stop"]).await;
     assert!(ok, "{stderr}");
-    assert_eq!(stdout, "say is not running\n");
+    assert_eq!(stdout, "voice is not running\n");
+}
+
+/// `voice stop listen` with no daemon on the socket: listen is not
+/// running, and is saved off, so the next start of voice leaves it off.
+#[test]
+fn stop_listen_without_voice_saves_listen_off() {
+    let home = tempfile::tempdir().unwrap();
+    let data = Paths::resolve(Os::HERE, |name| {
+        (name == "HOME").then(|| home.path().as_os_str().to_owned())
+    })
+    .data;
+    std::fs::create_dir_all(&data).unwrap();
+    std::fs::write(data.join("parts.toml"), "listen = true\n").unwrap();
+    let output = voice(home.path(), free_port())
+        .args(["stop", "listen"])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        "listen is not running\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(data.join("parts.toml")).unwrap(),
+        "listen = false\n"
+    );
 }
 
 #[tokio::test]
@@ -375,13 +407,13 @@ async fn commands_reach_the_daemon_past_a_proxy_in_the_environment() {
 
     let (stdout, stderr, ok) = voice_behind(proxy, daemon.port, &["status"]).await;
     assert!(ok, "{stderr}");
-    assert!(stdout.contains("\nsay: on\n"), "{stdout:?}");
+    assert!(stdout.contains("\nsay answers on port "), "{stdout:?}");
     let (stdout, stderr, ok) = voice_behind(proxy, daemon.port, &["mute"]).await;
     assert!(ok, "{stderr}");
     assert!(stdout.starts_with("Agents are muted"), "{stdout:?}");
-    let (stdout, stderr, ok) = voice_behind(proxy, daemon.port, &["stop", "say"]).await;
+    let (stdout, stderr, ok) = voice_behind(proxy, daemon.port, &["stop"]).await;
     assert!(ok, "{stderr}");
-    assert_eq!(stdout, "say stopped\n");
+    assert_eq!(stdout, "voice stopped\n");
 }
 
 #[test]

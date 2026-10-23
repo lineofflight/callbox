@@ -28,8 +28,9 @@ cask "voice" do
   ]
 
   caveats <<~EOS
-    Start say and listen; the first start downloads their models, say's
-    Kokoro and listen's Parakeet, about 1.5 GB in all:
+    Start voice; the first start downloads say's Kokoro, about 330 MB:
       voice start
+    For dictation, start listen too, which downloads Parakeet, about 1.2 GB:
+      voice start listen
   EOS
 end

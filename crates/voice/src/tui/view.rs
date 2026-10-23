@@ -8,7 +8,7 @@ use super::app::{App, Focus, Tab};
 use super::logo;
 use super::stats;
 use super::status;
-use crate::daemon::protocol::{PartState, PartStatus};
+use crate::daemon::protocol::PartState;
 use listen::tui::app as listen_app;
 use ratatui::Frame;
 use ratatui::layout::{Alignment, Constraint, Layout, Rect};
@@ -239,8 +239,10 @@ fn tabs_row(app: &App) -> Line<'static> {
 /// daemon is reachable and says it is muted.
 fn title_mute(app: &App) -> Option<String> {
     match &app.health {
-        status::Health::Reachable(info) => status::mute_label(info.muted, info.unmute_in_secs),
-        status::Health::Unreachable | status::Health::Held | status::Health::Starting(_) => None,
+        status::Health::Reachable(info) => {
+            crate::status::mute_label(info.muted, info.unmute_in_secs)
+        }
+        status::Health::Unreachable | status::Health::Held | status::Health::Starting => None,
     }
 }
 
@@ -624,76 +626,58 @@ fn status_row(width: usize, label: &str, value: impl Into<String>) -> Line<'stat
     Line::from(format!("  {label:<width$}{}", value.into()))
 }
 
-/// The daemon running with its pid and version, or not, with the hint to
-/// start it; then each part as the daemon has it, say's `/health` state
-/// and mute folded in while it is on. With no daemon answering, say's
-/// port speaks for say, as in `voice status`.
+/// voice running, with its pid and version, or starting, with what say
+/// is doing; or not, with the hint to start it, or what holds say's port
+/// instead. Then say's `/health` state, the mute folded in, when it
+/// answers; say's failure, once it has failed; and listen, as the daemon
+/// has it.
 fn daemon_lines(app: &App) -> Vec<Line<'static>> {
-    let rows = match &app.daemon {
-        Some(daemon) => [
-            (
-                "Running",
-                format!("pid {}, v{}", daemon.pid, daemon.version),
-            ),
-            ("say", say_word(&daemon.say, &app.health)),
-            ("listen", status::part_word(&daemon.listen)),
-        ],
-        None => [
-            ("Not running", "voice start".to_string()),
-            ("say", port_word(&app.health)),
-            ("listen", "off".to_string()),
-        ],
+    let first = match &app.daemon {
+        Some(daemon) if daemon.say.state == PartState::Starting => {
+            ("Starting", daemon.say.detail.clone().unwrap_or_default())
+        }
+        Some(daemon) => (
+            "Running",
+            format!("pid {}, v{}", daemon.pid, daemon.version),
+        ),
+        None if app.health == status::Health::Held => (
+            "Not running",
+            format!("port {} is held by another service", common::port()),
+        ),
+        None => ("Not running", "voice start".to_string()),
     };
-    let width = rows.iter().map(|(label, _)| label.len()).max().unwrap_or(0) + 3;
+    let mut rows = vec![first];
+    if let status::Health::Reachable(info) = &app.health {
+        rows.push(("State", state_word(info)));
+    }
+    let listen = match &app.daemon {
+        Some(daemon) => {
+            if daemon.say.state == PartState::Failed {
+                rows.push(("say", crate::status::part_word(&daemon.say)));
+            }
+            crate::status::part_word(&daemon.listen)
+        }
+        None => "off".to_string(),
+    };
+    rows.push(("listen", listen));
+    // The values line up 3 past the daemon's word, "Starting" with
+    // "Running".
+    let word = if app.daemon.is_some() {
+        "Running"
+    } else {
+        "Not running"
+    };
+    let width = word.len() + 3;
     rows.into_iter()
         .map(|(label, value)| status_row(width, label, value))
         .collect()
 }
 
-/// say as the daemon has it: once on, what `/health` says it is doing,
-/// when that answers.
-fn say_word(say: &PartStatus, health: &status::Health) -> String {
-    match (say.state, health) {
-        (PartState::On, status::Health::Reachable(info)) => on_word(info),
-        _ => status::part_word(say),
-    }
-}
-
-/// say as its port has it, with no daemon to ask: off, held by another
-/// service, starting with what it is doing, or on.
-fn port_word(health: &status::Health) -> String {
-    match health {
-        status::Health::Unreachable => "off".to_string(),
-        status::Health::Held => format!("port {} is held by another service", common::port()),
-        status::Health::Starting(downloading) => {
-            format!("starting: {}", starting_doing(downloading))
-        }
-        status::Health::Reachable(info) => on_word(info),
-    }
-}
-
-/// "on", then `/health`'s state, "muted" folded in when it is.
-fn on_word(info: &status::Info) -> String {
-    let word = format!("on, {}", info.state);
-    match status::mute_label(info.muted, info.unmute_in_secs) {
-        Some(mute) => format!("{word}, {}", mute.to_lowercase()),
-        None => word,
-    }
-}
-
-/// What a say starting is doing, for its row: "downloading <model>
-/// (NN%)" once the server knows the total, "downloading <model>" without
-/// one, or "loading the models" once nothing is downloading.
-fn starting_doing(downloading: &Option<status::Downloading>) -> String {
-    let Some(status::Downloading { model, done, total }) = downloading else {
-        return "loading the models".to_string();
-    };
-    match total {
-        Some(total) if *total > 0 => {
-            let percent = (*done as f64 / *total as f64 * 100.0).round() as u64;
-            format!("downloading {model} ({}%)", percent.min(100))
-        }
-        _ => format!("downloading {model}"),
+/// `/health`'s state, "muted" folded in when it is.
+fn state_word(info: &status::Info) -> String {
+    match crate::status::mute_label(info.muted, info.unmute_in_secs) {
+        Some(mute) => format!("{}, {}", info.state, mute.to_lowercase()),
+        None => info.state.clone(),
     }
 }
 
@@ -703,7 +687,7 @@ fn starting_doing(downloading: &Option<status::Downloading>) -> String {
 fn agent_lines(app: &App) -> Vec<Line<'static>> {
     let agents: &[status::AgentRow] = match &app.health {
         status::Health::Reachable(info) => &info.agents,
-        status::Health::Unreachable | status::Health::Held | status::Health::Starting(_) => &[],
+        status::Health::Unreachable | status::Health::Held | status::Health::Starting => &[],
     };
     if agents.is_empty() {
         return vec![Line::from("  none connected")];
@@ -2160,12 +2144,11 @@ mod tests {
     fn the_status_tab_reads_not_running_without_a_daemon() {
         let rows = trimmed(&status_tab(), 100, 30);
         assert_eq!(
-            rows[2..18],
+            rows[2..17],
             [
                 "",
                 "  Daemon",
                 "    Not running   voice start",
-                "    say           off",
                 "    listen        off",
                 "",
                 "  Agents",
@@ -2183,7 +2166,7 @@ mod tests {
     }
 
     /// Another service on the port, a PSST: not say, and named as what
-    /// holds say's port.
+    /// `voice start` would be refused over.
     #[test]
     fn the_status_tab_says_who_holds_the_port() {
         let mut app = status_tab();
@@ -2191,9 +2174,8 @@ mod tests {
         assert_eq!(
             daemon_rows(&app),
             [
-                "    Not running   voice start".to_string(),
                 format!(
-                    "    say           port {} is held by another service",
+                    "    Not running   port {} is held by another service",
                     common::port()
                 ),
                 "    listen        off".to_string(),
@@ -2202,19 +2184,37 @@ mod tests {
         row_with(&trimmed(&app, 100, 30), "none connected");
     }
 
-    /// With no daemon on the socket, say's port speaks for say, as in
-    /// `voice status`.
+    /// A say on the port with no daemon on the socket, such as a `voice
+    /// run say --serve-only`: its state, though voice is not running.
+    #[test]
+    fn the_status_tab_reads_say_s_state_outside_voice() {
+        let mut app = status_tab();
+        app.polled_health(reachable(false, None));
+        assert_eq!(
+            daemon_rows(&app),
+            [
+                "    Not running   voice start",
+                "    State         idle",
+                "    listen        off",
+            ]
+        );
+    }
+
     #[test]
     fn the_status_tab_reads_starting_with_a_download_in_progress() {
         let mut app = status_tab();
-        app.polled_health(status::Health::Starting(Some(status::Downloading {
-            model: "kokoro".into(),
-            done: 42,
-            total: Some(100),
-        })));
+        app.polled_health(status::Health::Starting);
+        let downloading = "downloading the kokoro model, 42 of 100 MB";
+        app.polled_daemon(answering(
+            part(PartState::Starting, Some(downloading)),
+            part(PartState::Off, None),
+        ));
         assert_eq!(
-            daemon_rows(&app)[1],
-            "    say           starting: downloading kokoro (42%)"
+            daemon_rows(&app),
+            [
+                "    Starting  downloading the kokoro model, 42 of 100 MB",
+                "    listen    off",
+            ]
         );
         row_with(&trimmed(&app, 100, 30), "none connected");
     }
@@ -2222,11 +2222,12 @@ mod tests {
     #[test]
     fn the_status_tab_reads_starting_with_nothing_downloading_yet() {
         let mut app = status_tab();
-        app.polled_health(status::Health::Starting(None));
-        assert_eq!(
-            daemon_rows(&app)[1],
-            "    say           starting: loading the models"
-        );
+        app.polled_health(status::Health::Starting);
+        app.polled_daemon(answering(
+            part(PartState::Starting, Some("loading the models")),
+            part(PartState::Off, None),
+        ));
+        assert_eq!(daemon_rows(&app)[0], "    Starting  loading the models");
     }
 
     #[test]
@@ -2241,14 +2242,14 @@ mod tests {
             daemon_rows(&app),
             [
                 "    Running   pid 4242, v0.1.0",
-                "    say       on, idle",
+                "    State     idle",
                 "    listen    off",
             ]
         );
     }
 
     #[test]
-    fn the_status_tab_s_daemon_row_reads_speaking_while_an_agent_speaks() {
+    fn the_status_tab_s_state_row_reads_speaking_while_an_agent_speaks() {
         let mut app = status_tab();
         app.polled_daemon(answering(
             part(PartState::On, None),
@@ -2259,44 +2260,49 @@ mod tests {
         };
         info.state = "speaking".into();
         app.polled_health(status::Health::Reachable(info));
-        assert_eq!(daemon_rows(&app)[1], "    say       on, speaking");
+        assert_eq!(daemon_rows(&app)[1], "    State     speaking");
     }
 
-    /// What the daemon says of each part is what the tab says, over what
-    /// say's port says.
+    /// What the daemon says of each part is what the tab says: say's row
+    /// only once it has failed, listen's always.
     #[test]
     fn the_status_tab_reads_each_part_as_the_daemon_has_it() {
         let mut app = status_tab();
-        app.polled_health(reachable(false, None));
+        app.polled_health(status::Health::Held);
+        let held = "port 8642 is held by another service; stop it first";
         app.polled_daemon(answering(
-            part(PartState::Starting, Some("loading the models")),
+            part(PartState::Failed, Some(held)),
             part(PartState::Failed, Some("listen panicked: boom")),
         ));
         assert_eq!(
             daemon_rows(&app),
             [
                 "    Running   pid 4242, v0.1.0",
-                "    say       starting: loading the models",
+                "    say       failed: port 8642 is held by another service; stop it first",
                 "    listen    failed: listen panicked: boom",
             ]
-        );
-
-        app.polled_daemon(answering(
-            part(PartState::Off, None),
-            part(PartState::On, None),
-        ));
-        assert_eq!(
-            daemon_rows(&app)[1..],
-            ["    say       off", "    listen    on"]
         );
 
         // On, with `/health` not answering yet.
         app.polled_health(status::Health::Unreachable);
         app.polled_daemon(answering(
             part(PartState::On, None),
-            part(PartState::Off, None),
+            part(PartState::On, None),
         ));
-        assert_eq!(daemon_rows(&app)[1], "    say       on");
+        assert_eq!(
+            daemon_rows(&app),
+            ["    Running   pid 4242, v0.1.0", "    listen    on"]
+        );
+
+        // A `voice run listen` developer run, with no say.
+        app.polled_daemon(answering(
+            part(PartState::Off, None),
+            part(PartState::On, None),
+        ));
+        assert_eq!(
+            daemon_rows(&app),
+            ["    Running   pid 4242, v0.1.0", "    listen    on"]
+        );
     }
 
     /// The Listen tab, the daemon answering with listen on.
@@ -2533,17 +2539,14 @@ mod tests {
     }
 
     #[test]
-    fn the_status_tab_s_daemon_row_folds_in_the_mute_and_its_time_left() {
+    fn the_status_tab_s_state_row_folds_in_the_mute_and_its_time_left() {
         let mut app = status_tab();
         app.polled_daemon(answering(
             part(PartState::On, None),
             part(PartState::Off, None),
         ));
         app.polled_health(reachable(true, Some(45)));
-        assert_eq!(
-            daemon_rows(&app)[1],
-            "    say       on, idle, muted, 45s left"
-        );
+        assert_eq!(daemon_rows(&app)[1], "    State     idle, muted, 45s left");
     }
 
     #[test]

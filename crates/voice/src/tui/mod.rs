@@ -103,11 +103,14 @@ fn event_loop(
     let client = say::mcp::client(Some(Duration::from_secs(2)));
     let say_url = format!("{base_url}/say");
     let health_url = format!("{base_url}/health");
-    // `None` polls right away, `/health` and the daemon's socket both;
-    // after that, every second on the Status tab and every two
-    // elsewhere, since the "Muted" note beside the title needs it on
-    // every tab too, and the Listen tab what the daemon says of listen.
+    // `None` polls `/health` right away; after that, every second on the
+    // Status tab and every two elsewhere, since the "Muted" note beside
+    // the title needs it on every tab too.
     let mut last_health_poll: Option<Instant> = None;
+    // `None` while neither the Status tab nor the Listen tab is showing,
+    // so entering either asks the daemon's socket right away; then every
+    // `poll_interval`.
+    let mut last_daemon_poll: Option<Instant> = None;
     // `None` while the Stats tab is not showing, so entering it always
     // fetches right away; `Some((at, range))` after, so a range change
     // (from `r`) also fetches at once rather than waiting out the rest
@@ -151,7 +154,12 @@ fn event_loop(
             runtime.spawn(async move {
                 let _ = health_sent.send(fetch_health(&client, &health_url).await);
             });
-            // The socket is asked off this thread too.
+        }
+        // The socket is asked off this thread too.
+        if !asks_the_daemon(app.tab) {
+            last_daemon_poll = None;
+        } else if last_daemon_poll.is_none_or(|at| now.duration_since(at) >= poll_every) {
+            last_daemon_poll = Some(now);
             let daemon_sent = daemon_sent.clone();
             runtime.spawn_blocking(move || {
                 let _ = daemon_sent.send(protocol::status(&common::paths::socket()));
@@ -225,6 +233,12 @@ fn poll_interval(tab: Tab) -> Duration {
     } else {
         Duration::from_secs(2)
     }
+}
+
+/// Whether `tab` shows what the daemon says on its socket: the Status
+/// tab's Daemon section, and the Listen tab's rows.
+fn asks_the_daemon(tab: Tab) -> bool {
+    matches!(tab, Tab::Status | Tab::Listen)
 }
 
 /// How often the Stats tab re-reads the database while it is showing.
@@ -747,6 +761,18 @@ mod tests {
         assert_eq!(poll_interval(Tab::Status), Duration::from_secs(1));
     }
 
+    /// The daemon's socket is asked only for the tabs that show what it
+    /// says: the Status tab's Daemon section and the Listen tab's rows.
+    #[test]
+    fn only_the_status_and_listen_tabs_ask_the_daemon() {
+        for tab in [Tab::Status, Tab::Listen] {
+            assert!(asks_the_daemon(tab), "{tab:?}");
+        }
+        for tab in [Tab::Say, Tab::Project, Tab::Agents, Tab::Stats] {
+            assert!(!asks_the_daemon(tab), "{tab:?}");
+        }
+    }
+
     /// The screen on the Listen tab, listen's rows focused.
     fn on_listen() -> App {
         let mut app = App::new(Settings::default(), None, None);
@@ -870,38 +896,7 @@ mod tests {
         tokio::spawn(axum::serve(listener, starting).into_future());
         let client = reqwest::Client::new();
         let url = format!("http://127.0.0.1:{port}/health");
-        assert_eq!(
-            fetch_health(&client, &url).await,
-            status::Health::Starting(Some(status::Downloading {
-                model: "kokoro".into(),
-                done: 123,
-                total: Some(456),
-            }))
-        );
-    }
-
-    #[tokio::test]
-    async fn fetch_health_says_starting_with_nothing_downloading_yet() {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let starting = axum::Router::new().route(
-            "/health",
-            axum::routing::get(|| async {
-                axum::Json(serde_json::json!({
-                    "name": "voice",
-                    "version": "9.9.9",
-                    "pid": 1,
-                    "state": "starting",
-                }))
-            }),
-        );
-        tokio::spawn(axum::serve(listener, starting).into_future());
-        let client = reqwest::Client::new();
-        let url = format!("http://127.0.0.1:{port}/health");
-        assert_eq!(
-            fetch_health(&client, &url).await,
-            status::Health::Starting(None)
-        );
+        assert_eq!(fetch_health(&client, &url).await, status::Health::Starting);
     }
 
     #[tokio::test]

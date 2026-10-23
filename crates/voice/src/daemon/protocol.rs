@@ -1,8 +1,7 @@
 //! What is asked and answered over the daemon's socket: one line a
-//! request, one line a reply (`ok`, `stopped`, `not running` or `error:
-//! …`), but for `status`, whose reply is one line of JSON.
+//! request, one line a reply (`ok`, `stopped`, `not running`, `stopping`
+//! or `error: …`), but for `status`, whose reply is one line of JSON.
 
-use crate::part::Part;
 use clap::ValueEnum;
 use listen::keys::KeyEvent;
 use serde::{Deserialize, Serialize};
@@ -47,8 +46,12 @@ impl Verb {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
     Status,
-    On(Part),
-    Off(Part),
+    /// Turn listen on, and remember it.
+    On,
+    /// Turn listen off, and remember it.
+    Off,
+    /// End voice: both parts off, then the daemon exits.
+    Stop,
     Key(Verb),
     /// A dictation whose words come back to the client.
     Hear,
@@ -59,8 +62,9 @@ impl Request {
     pub fn line(&self) -> String {
         match self {
             Request::Status => "status".into(),
-            Request::On(part) => format!("on {}", part.name()),
-            Request::Off(part) => format!("off {}", part.name()),
+            Request::On => "on listen".into(),
+            Request::Off => "off listen".into(),
+            Request::Stop => "stop".into(),
             Request::Key(verb) => verb.word().into(),
             Request::Hear => "hear".into(),
         }
@@ -68,20 +72,36 @@ impl Request {
 
     /// The request `line` asks, if it is one.
     pub fn parse(line: &str) -> Option<Request> {
-        let parts = Part::BOTH.into_iter();
         let verbs = Verb::value_variants().iter().copied();
-        [Request::Status, Request::Hear]
-            .into_iter()
-            .chain(parts.clone().map(Request::On))
-            .chain(parts.map(Request::Off))
-            .chain(verbs.map(Request::Key))
-            .find(|request| request.line() == line)
+        [
+            Request::Status,
+            Request::On,
+            Request::Off,
+            Request::Stop,
+            Request::Hear,
+        ]
+        .into_iter()
+        .chain(verbs.map(Request::Key))
+        .find(|request| request.line() == line)
     }
 }
+
+/// Why `on say` and `off say` are refused.
+pub const SAY_ALWAYS: &str =
+    "say is on whenever voice runs; `voice mute` silences it, `voice stop` stops voice";
 
 /// The reply refusing a request, and why.
 pub fn error(why: &str) -> String {
     format!("error: {why}")
+}
+
+/// The reply to `line`, which `parse` finds no request in: say's two lines
+/// say why say cannot be switched, and any other is unknown.
+pub fn refused(line: &str) -> String {
+    match line {
+        "on say" | "off say" => error(SAY_ALWAYS),
+        _ => error(&format!("unknown command \"{line}\"")),
+    }
 }
 
 /// `reply` as a command takes it: an error for a refusal, else the reply.
@@ -158,11 +178,12 @@ pub fn ask(socket: &Path, request: &Request) -> anyhow::Result<String> {
     common::ipc::send_within(socket, &request.line(), reply_within(request))
 }
 
-/// How long the daemon may take over `request`: an off waits for the
-/// part to stop, say up to 12 s and listen up to 5; the rest are at once.
+/// How long the daemon may take over `request`: an off waits for listen
+/// to stop, up to 5 s, and a stop may wait behind one; the rest are at
+/// once.
 fn reply_within(request: &Request) -> Duration {
     match request {
-        Request::Off(_) => Duration::from_secs(15),
+        Request::Off | Request::Stop => Duration::from_secs(15),
         _ => common::ipc::TIMEOUT,
     }
 }
@@ -175,10 +196,9 @@ mod tests {
     fn each_request_has_one_line_and_parses_back() {
         let all = [
             Request::Status,
-            Request::On(Part::Say),
-            Request::On(Part::Listen),
-            Request::Off(Part::Say),
-            Request::Off(Part::Listen),
+            Request::On,
+            Request::Off,
+            Request::Stop,
             Request::Key(Verb::Press),
             Request::Key(Verb::Release),
             Request::Key(Verb::Toggle),
@@ -190,10 +210,9 @@ mod tests {
             lines,
             [
                 "status",
-                "on say",
                 "on listen",
-                "off say",
                 "off listen",
+                "stop",
                 "press",
                 "release",
                 "toggle",
@@ -204,9 +223,23 @@ mod tests {
         for request in all {
             assert_eq!(Request::parse(&request.line()), Some(request.clone()));
         }
-        for line in ["on both", "", "status now"] {
+        for line in ["on both", "", "status now", "on say", "off say", "on"] {
             assert_eq!(Request::parse(line), None, "{line:?}");
         }
+    }
+
+    /// say is on whenever voice runs: its two lines are refused, saying
+    /// how to silence say or stop voice; any other line is unknown.
+    #[test]
+    fn say_s_lines_are_refused_and_any_other_is_unknown() {
+        assert_eq!(
+            SAY_ALWAYS,
+            "say is on whenever voice runs; `voice mute` silences it, `voice stop` stops voice"
+        );
+        for line in ["on say", "off say"] {
+            assert_eq!(refused(line), format!("error: {SAY_ALWAYS}"), "{line}");
+        }
+        assert_eq!(refused("on both"), "error: unknown command \"on both\"");
     }
 
     #[test]
@@ -217,19 +250,14 @@ mod tests {
         assert_eq!(Verb::Toggle.key_event(), KeyEvent::Down, "then a release");
     }
 
-    /// Turning a part off waits for it to stop: say up to 12 s, listen 5.
+    /// Turning listen off waits for it to stop, up to 5 s, and a stop may
+    /// wait behind one.
     #[test]
-    fn an_off_is_waited_for_longer_than_the_rest() {
-        assert_eq!(
-            reply_within(&Request::Off(Part::Say)),
-            Duration::from_secs(15)
-        );
-        assert_eq!(
-            reply_within(&Request::Off(Part::Listen)),
-            Duration::from_secs(15)
-        );
+    fn an_off_or_a_stop_is_waited_for_longer_than_the_rest() {
+        assert_eq!(reply_within(&Request::Off), Duration::from_secs(15));
+        assert_eq!(reply_within(&Request::Stop), Duration::from_secs(15));
         assert_eq!(reply_within(&Request::Status), Duration::from_secs(2));
-        assert_eq!(reply_within(&Request::On(Part::Say)), common::ipc::TIMEOUT);
+        assert_eq!(reply_within(&Request::On), common::ipc::TIMEOUT);
     }
 
     #[test]

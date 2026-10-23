@@ -1,5 +1,6 @@
-//! voice's two parts, say and listen, which the daemon turns on and off:
-//! named on the command line where a command takes one or both.
+//! voice's two parts, say and listen: named on the command line where a
+//! command takes one or both, and listen alone where it is the part that
+//! switches.
 
 use clap::ValueEnum;
 
@@ -24,6 +25,15 @@ impl Part {
             Part::Listen => "listen",
         }
     }
+}
+
+/// What `voice start` and `voice stop` switch beside voice itself: listen,
+/// since say is on whenever voice runs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+#[value(rename_all = "lower")]
+pub enum Switch {
+    /// The key that types what you say.
+    Listen,
 }
 
 /// The parts a command named: `part`, or both when it named none.

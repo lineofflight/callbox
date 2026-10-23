@@ -1,10 +1,10 @@
 //! `voice run`, the daemon, end to end: what it answers on its socket,
-//! which parts it turns on as it starts, and what it remembers of them.
-//! Each daemon's home is a temporary directory, and say's port one
-//! nothing answers on or a stand-in holds, so no test fetches a model:
-//! none turns listen on, and none turns say on where it could bind but
-//! those that need the models, `cargo test --release -p voice --test
-//! daemon -- --ignored`, whose homes link to the real cache's Kokoro.
+//! say on whenever it runs, listen as remembered, and how it stops. Each
+//! daemon's home is a temporary directory, and say's port one a stand-in
+//! holds, so no test fetches a model: none turns listen on, and say fails
+//! to bind at once but in those that need the models, `cargo test
+//! --release -p voice --test daemon -- --ignored`, whose ports are free
+//! and whose homes link to the real cache's Kokoro.
 
 use common::Os;
 use common::paths::Paths;
@@ -114,11 +114,17 @@ impl<'a> Daemon<'a> {
     fn start(home: &'a Path, port: u16, args: &[&str]) -> Daemon<'a> {
         let daemon = Daemon::spawn(home, port, args);
         let deadline = Instant::now() + Duration::from_secs(10);
-        while !daemon.cli(&["status"]).stdout.contains("voice: running") {
+        while !daemon.answers() {
             assert!(Instant::now() < deadline, "the daemon never answered");
             sleep(Duration::from_millis(100));
         }
         daemon
+    }
+
+    /// Whether `voice status` finds voice running, or starting.
+    fn answers(&self) -> bool {
+        let status = self.cli(&["status"]).stdout;
+        status.starts_with("voice: running") || status.starts_with("voice: starting")
     }
 
     fn spawn(home: &'a Path, port: u16, args: &[&str]) -> Daemon<'a> {
@@ -145,17 +151,22 @@ impl<'a> Daemon<'a> {
     }
 
     /// `line` over the socket, and the daemon's reply, waited for as long
-    /// as turning say off may take.
+    /// as stopping may take.
     fn send(&self, line: &str) -> String {
         let socket = paths(self.home).socket;
         common::ipc::send_within(&socket, line, Duration::from_secs(15)).unwrap()
     }
 
-    /// Waits up to 60 s for say to come on.
-    fn wait_for_say(&self) {
+    /// Waits up to 60 s for say to come on, its `/health` under voice's
+    /// line, and returns what `voice status` said then.
+    fn wait_for_say(&self) -> String {
         let deadline = Instant::now() + Duration::from_secs(60);
-        while !self.cli(&["status"]).stdout.contains("\nsay: on\n") {
-            assert!(Instant::now() < deadline, "say never came on");
+        loop {
+            let status = self.cli(&["status"]).stdout;
+            if status.starts_with("voice: running") && status.contains("\n  State: idle\n") {
+                return status;
+            }
+            assert!(Instant::now() < deadline, "say never came on: {status}");
             sleep(Duration::from_millis(250));
         }
     }
@@ -204,10 +215,13 @@ fn cached(paths: &Paths) -> Vec<String> {
         .collect()
 }
 
+/// say cannot bind, so it reads failed, with why, under voice's line:
+/// voice runs on, listen with it, and nothing is saved.
 #[test]
-fn the_daemon_runs_with_nothing_on_and_answers() {
+fn the_daemon_runs_with_say_failed_when_its_port_is_held() {
     let home = tempfile::tempdir().unwrap();
-    let daemon = Daemon::start(home.path(), free_port(), &[]);
+    let port = held_port();
+    let daemon = Daemon::start(home.path(), port, &[]);
     let pid = daemon.pid();
 
     let status = daemon.cli(&["status"]);
@@ -215,7 +229,7 @@ fn the_daemon_runs_with_nothing_on_and_answers() {
     assert_eq!(
         status.stdout,
         format!(
-            "voice: running, v{}, pid {pid}\nsay: off\nlisten: off\n",
+            "voice: running, v{}, pid {pid}\n  say: failed: port {port} is held by another service; stop it first\nlisten: off\n",
             env!("CARGO_PKG_VERSION")
         )
     );
@@ -223,10 +237,13 @@ fn the_daemon_runs_with_nothing_on_and_answers() {
     let json = daemon.cli(&["status", "--json"]);
     assert!(json.ok, "{}", json.stderr);
     let json: serde_json::Value = serde_json::from_str(&json.stdout).unwrap();
-    assert_eq!(json["daemon"]["say"]["state"], "off", "{json}");
+    assert_eq!(json["daemon"]["say"]["state"], "failed", "{json}");
     assert_eq!(json["daemon"]["listen"]["state"], "off", "{json}");
     assert_eq!(json["daemon"]["pid"], pid, "{json}");
-    assert!(json["say"].is_null(), "{json}");
+    assert!(
+        json["say"].is_null(),
+        "another service's, not say's: {json}"
+    );
 
     let key = daemon.cli(&["key", "press"]);
     assert!(!key.ok);
@@ -234,7 +251,6 @@ fn the_daemon_runs_with_nothing_on_and_answers() {
         key.stderr,
         "voice: listen is off; `voice start listen` turns it on\n"
     );
-    assert_eq!(daemon.send("off say"), "not running");
     assert_eq!(daemon.send("hear"), "error: not yet");
     assert_eq!(daemon.send("on both"), "error: unknown command \"on both\"");
 
@@ -245,14 +261,28 @@ fn the_daemon_runs_with_nothing_on_and_answers() {
     assert!(logs[0].starts_with("voice.log."), "{logs:?}");
     let log = std::fs::read_to_string(paths.logs.join(&logs[0])).unwrap();
     assert!(log.contains(&format!("voice running, pid {pid}")), "{log}");
+    assert_eq!(log.matches("say failed: ").count(), 1, "{log}");
     assert!(!paths.data.exists(), "no parts.toml, and no data");
     assert!(!paths.config.exists(), "no config");
+}
+
+/// say is on whenever voice runs: the daemon says how to silence it, or
+/// stop voice, and saves nothing.
+#[test]
+fn on_say_and_off_say_are_refused() {
+    let home = tempfile::tempdir().unwrap();
+    let daemon = Daemon::start(home.path(), held_port(), &[]);
+    let refused =
+        "error: say is on whenever voice runs; `voice mute` silences it, `voice stop` stops voice";
+    assert_eq!(daemon.send("on say"), refused);
+    assert_eq!(daemon.send("off say"), refused);
+    assert!(!paths(home.path()).data.join("parts.toml").exists());
 }
 
 #[test]
 fn a_second_daemon_is_refused() {
     let home = tempfile::tempdir().unwrap();
-    let port = free_port();
+    let port = held_port();
     let _first = Daemon::start(home.path(), port, &[]);
     let second = Daemon::spawn(home.path(), port, &[]).ended_within(Duration::from_secs(5));
     assert!(!second.ok);
@@ -263,50 +293,25 @@ fn a_second_daemon_is_refused() {
     );
 }
 
+/// `voice stop listen` switches listen alone, and `voice stop` ends voice
+/// cleanly. Never run `voice start` here: with no daemon answering it
+/// would register a job with the real launchd under this home, and `voice
+/// start listen` fetches listen's model.
 #[test]
-fn turning_say_on_against_a_held_port_is_refused_and_not_saved() {
+fn stop_ends_voice_and_stop_listen_switches_listen() {
     let home = tempfile::tempdir().unwrap();
-    let port = held_port();
-    let daemon = Daemon::start(home.path(), port, &[]);
-    assert_eq!(
-        daemon.send("on say"),
-        format!("error: port {port} is held by another service; stop it first")
-    );
-    let status = daemon.cli(&["status"]).stdout;
-    assert_eq!(status.lines().nth(1), Some("say: off"), "{status}");
-    assert!(!paths(home.path()).data.join("parts.toml").exists());
-}
+    let daemon = Daemon::start(home.path(), held_port(), &[]);
 
-#[test]
-fn a_part_saved_on_is_tried_at_start_and_its_failure_is_reported() {
-    let home = tempfile::tempdir().unwrap();
-    let port = held_port();
-    let parts = paths(home.path()).data.join("parts.toml");
-    std::fs::create_dir_all(parts.parent().unwrap()).unwrap();
-    std::fs::write(&parts, "say = true\nlisten = false\n").unwrap();
+    let listen = daemon.cli(&["stop", "listen"]);
+    assert!(listen.ok, "{}", listen.stderr);
+    assert_eq!(listen.stdout, "listen is not running\n");
+    assert!(daemon.answers(), "voice runs on");
 
-    let daemon = Daemon::start(home.path(), port, &[]);
-    let status = daemon.cli(&["status"]).stdout;
-    assert!(
-        status.contains(&format!(
-            "\nsay: failed: port {port} is held by another service; stop it first\n"
-        )),
-        "{status}"
-    );
-    assert!(status.ends_with("\nlisten: off\n"), "{status}");
-
-    assert_eq!(daemon.send("off say"), "stopped");
-    assert_eq!(
-        std::fs::read_to_string(&parts).unwrap(),
-        "say = false\nlisten = false\n"
-    );
-    let status = daemon.cli(&["status"]).stdout;
-    assert_eq!(status.lines().nth(1), Some("say: off"), "{status}");
-
-    drop(daemon);
-    let again = Daemon::start(home.path(), port, &[]);
-    let status = again.cli(&["status"]).stdout;
-    assert_eq!(status.lines().nth(1), Some("say: off"), "{status}");
+    let stop = daemon.cli(&["stop"]);
+    assert!(stop.ok, "{}", stop.stderr);
+    assert_eq!(stop.stdout, "voice stopped\n");
+    let run = daemon.ended_within(Duration::from_secs(15));
+    assert!(run.ok, "{}", run.stderr);
 }
 
 #[test]
@@ -316,7 +321,7 @@ fn a_forced_run_leaves_the_saved_parts_alone_and_ends_when_its_part_fails() {
     let paths = paths(home.path());
     let parts = paths.data.join("parts.toml");
     std::fs::create_dir_all(&paths.data).unwrap();
-    std::fs::write(&parts, "say = false\nlisten = true\n").unwrap();
+    std::fs::write(&parts, "listen = true\n").unwrap();
 
     let run = Daemon::spawn(home.path(), port, &["say"]).ended_within(Duration::from_secs(10));
     assert!(!run.ok);
@@ -324,51 +329,12 @@ fn a_forced_run_leaves_the_saved_parts_alone_and_ends_when_its_part_fails() {
         run.stderr,
         format!("voice: port {port} is held by another service; stop it first\n")
     );
-    assert_eq!(
-        std::fs::read_to_string(&parts).unwrap(),
-        "say = false\nlisten = true\n"
-    );
+    assert_eq!(std::fs::read_to_string(&parts).unwrap(), "listen = true\n");
     let cache = cached(&paths);
     assert!(
         cache.is_empty() || cache == ["voice.sock"],
         "listen was turned on: {cache:?}"
     );
-}
-
-/// `voice stop` and `voice start` ask the daemon that answers: never run
-/// `voice start` here without one, or it would register a job with the
-/// real launchd under this home, nor `voice start listen`, which fetches
-/// listen's model.
-#[test]
-fn stop_and_start_turn_a_part_off_and_on_in_the_running_daemon() {
-    let home = tempfile::tempdir().unwrap();
-    let port = held_port();
-    let parts = paths(home.path()).data.join("parts.toml");
-    std::fs::create_dir_all(parts.parent().unwrap()).unwrap();
-    std::fs::write(&parts, "say = true\nlisten = false\n").unwrap();
-    let daemon = Daemon::start(home.path(), port, &[]);
-
-    let stop = daemon.cli(&["stop", "say"]);
-    assert!(stop.ok, "{}", stop.stderr);
-    assert_eq!(stop.stdout, "say stopped\n");
-    let again = daemon.cli(&["stop", "say"]);
-    assert!(again.ok, "{}", again.stderr);
-    assert_eq!(again.stdout, "say is not running\n");
-    assert_eq!(
-        std::fs::read_to_string(&parts).unwrap(),
-        "say = false\nlisten = false\n"
-    );
-
-    // Refused before the daemon is asked.
-    let start = daemon.cli(&["start", "say"]);
-    assert!(!start.ok);
-    assert!(
-        start.stderr.contains("is held by another service"),
-        "{}",
-        start.stderr
-    );
-    let status = daemon.cli(&["status"]).stdout;
-    assert_eq!(status.lines().nth(1), Some("say: off"), "{status}");
 }
 
 /// `at` as a link to the real cache's `model`.
@@ -396,7 +362,7 @@ fn link_say_s_models(home: &Path) {
     }
 }
 
-/// `POST /shutdown` to say on `port`, as an old `voice stop` sends it.
+/// `POST /shutdown` to say on `port`, as `psst stop` sent it.
 fn shut_down(port: u16) {
     let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
     stream
@@ -414,7 +380,7 @@ fn shut_down(port: u16) {
 
 #[test]
 #[ignore = "needs the models"]
-fn say_turns_on_and_off_in_the_running_daemon() {
+fn voice_runs_with_say_on_and_stops_on_request() {
     use rmcp::ServiceExt;
     use rmcp::model::{ClientCapabilities, Implementation, InitializeRequestParams};
     use rmcp::transport::StreamableHttpClientTransport;
@@ -426,8 +392,14 @@ fn say_turns_on_and_off_in_the_running_daemon() {
     link_say_s_models(home.path());
 
     let daemon = Daemon::start(home.path(), port, &[]);
-    assert_eq!(daemon.send("on say"), "ok");
-    daemon.wait_for_say();
+    let status = daemon.wait_for_say();
+    assert!(
+        status.starts_with(&format!(
+            "voice: running, v{}, pid ",
+            env!("CARGO_PKG_VERSION")
+        )),
+        "{status}"
+    );
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let tools = runtime.block_on(async {
@@ -445,48 +417,25 @@ fn say_turns_on_and_off_in_the_running_daemon() {
     });
     let names: Vec<&str> = tools.iter().map(|tool| tool.name.as_ref()).collect();
     assert_eq!(names, ["say"]);
-    assert_eq!(
-        std::fs::read_to_string(paths.data.join("parts.toml")).unwrap(),
-        "say = true\nlisten = false\n"
-    );
+    assert!(!paths.data.join("parts.toml").exists(), "nothing to save");
 
-    assert_eq!(daemon.send("off say"), "stopped");
-    let deadline = Instant::now() + Duration::from_secs(15);
-    while runtime.block_on(mcp::probe(port)) != Probe::Free {
-        assert!(Instant::now() < deadline, "say's port is still answered");
-        sleep(Duration::from_millis(100));
-    }
-    let status = daemon.cli(&["status"]).stdout;
-    assert!(status.contains("\nsay: off\n"), "{status}");
-    assert!(
-        status.starts_with("voice: running"),
-        "still answers: {status}"
-    );
-
-    // A `/shutdown` is an off too, and saved as one.
-    assert_eq!(daemon.send("on say"), "ok");
-    daemon.wait_for_say();
-    shut_down(port);
-    let deadline = Instant::now() + Duration::from_secs(15);
-    while !daemon.cli(&["status"]).stdout.contains("\nsay: off\n") {
-        assert!(Instant::now() < deadline, "say still on after /shutdown");
-        sleep(Duration::from_millis(250));
-    }
-    assert_eq!(
-        std::fs::read_to_string(paths.data.join("parts.toml")).unwrap(),
-        "say = false\nlisten = false\n"
-    );
+    let stop = daemon.cli(&["stop"]);
+    assert!(stop.ok, "{}", stop.stderr);
+    assert_eq!(stop.stdout, "voice stopped\n");
+    let run = daemon.ended_within(Duration::from_secs(15));
+    assert!(run.ok, "{}", run.stderr);
+    assert_eq!(runtime.block_on(mcp::probe(port)), Probe::Free);
 }
 
-/// `voice run say` is a developer run of say alone: it ends, cleanly,
-/// once say does, as on a `/shutdown`.
+/// A `/shutdown` to say, as `psst stop` sent it, stops voice as `voice
+/// stop` does: cleanly, so launchd leaves it stopped.
 #[test]
 #[ignore = "needs the models"]
 fn the_daemon_ends_once_say_is_shut_down() {
     let home = tempfile::tempdir().unwrap();
     let port = free_port();
     link_say_s_models(home.path());
-    let daemon = Daemon::start(home.path(), port, &["say"]);
+    let daemon = Daemon::start(home.path(), port, &[]);
     daemon.wait_for_say();
     shut_down(port);
     let run = daemon.ended_within(Duration::from_secs(15));

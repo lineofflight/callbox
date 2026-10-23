@@ -1,12 +1,17 @@
 #!/bin/sh
-# On a Mac: take voice out of launchd, which ends it, and remove the app
+# On a Mac: stop voice and take it out of launchd, and remove the app
 # and its command. Config, history, models and logs stay; their paths and
 # sizes are printed.
 set -eu
 app="$HOME/Applications/Voice.app"
-# The one job `voice start` registers, and the two, one a part, the first
-# build did.
-for label in ht.lineofflig.voice ht.lineofflig.voice.say ht.lineofflig.voice.listen; do
+# `voice stop` stops voice and takes its one job out of launchd. With no
+# binary to run, or one that could not, that job is taken out by hand,
+# and the first build's two, one a part, either way.
+labels="ht.lineofflig.voice.say ht.lineofflig.voice.listen"
+if ! { [ -x "$app/Contents/MacOS/voice" ] && "$app/Contents/MacOS/voice" stop; }; then
+	labels="ht.lineofflig.voice $labels"
+fi
+for label in $labels; do
 	launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true
 	rm -f "$HOME/Library/LaunchAgents/$label.plist"
 done

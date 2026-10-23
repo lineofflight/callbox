@@ -10,7 +10,7 @@ use tracing::info;
 use voice::daemon::protocol::{self, DaemonStatus, Request, Verb};
 use voice::daemon::{self, Forced};
 use voice::logging::{self, noted};
-use voice::part::{self, Part};
+use voice::part::{self, Part, Switch};
 use voice::{service, status};
 
 #[derive(Parser)]
@@ -33,16 +33,17 @@ fn cli() -> Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Turn a part on, now and at every login, starting voice in the
-    /// background if it isn't running; both when none is named.
+    /// Run voice in the background, now and at every login; or turn
+    /// listen on, starting voice if it isn't running.
     Start {
         #[arg(value_enum)]
-        part: Option<Part>,
+        part: Option<Switch>,
     },
-    /// Turn a part off, now and at every login; both when none is named.
+    /// Stop voice, and no longer start it at login; or turn listen off,
+    /// now and at every login.
     Stop {
         #[arg(value_enum)]
-        part: Option<Part>,
+        part: Option<Switch>,
     },
     /// Show voice and each part: say's agents and listen's key.
     Status {
@@ -120,8 +121,8 @@ enum Command {
     },
     /// List audio devices.
     Devices,
-    /// Run voice in the foreground, with the parts that are on; or one
-    /// part alone, for a developer run.
+    /// Run voice in the foreground, with say, and listen if it is on; or
+    /// one part alone, for a developer run.
     Run {
         #[command(subcommand)]
         part: Option<RunPart>,
@@ -147,8 +148,8 @@ enum Command {
     },
 }
 
-/// The part `voice run` runs alone, with its own options. Which parts
-/// are on is left as it was.
+/// The part `voice run` runs alone, with its own options. Whether listen
+/// is on is left as it was.
 #[derive(Subcommand)]
 enum RunPart {
     /// say alone, the MCP server agents speak through.
@@ -364,7 +365,7 @@ async fn post(config: &Config, path: &str) -> anyhow::Result<reqwest::RequestBui
 /// daemon is; or what it is doing while it starts.
 async fn running(config: &Config) -> anyhow::Result<()> {
     let Probe::Running(health) = mcp::probe(config.port).await else {
-        anyhow::bail!("say is not running; `voice start say` starts it");
+        anyhow::bail!("say is not running; `voice start` starts it");
     };
     if let Some(doing) = mcp::starting(&health) {
         anyhow::bail!("say is still starting: {doing}");
@@ -557,20 +558,6 @@ fn log_files(command: &Command) -> bool {
         .is_some_and(|told| logging::to_files(true, told, std::io::stdout().is_terminal()))
 }
 
-/// `verb` for each of `part::chosen(part)`, say first, listen's turn
-/// coming whatever became of say's: one error naming each part that
-/// failed.
-async fn each<F>(part: Option<Part>, verb: impl Fn(Part) -> F) -> anyhow::Result<()>
-where
-    F: Future<Output = anyhow::Result<()>>,
-{
-    let mut results = Vec::new();
-    for part in part::chosen(part) {
-        results.push((part, verb(part).await));
-    }
-    service::all(results)
-}
-
 fn main() {
     let cli = cli();
     let files = log_files(&cli.command);
@@ -627,8 +614,8 @@ fn dispatch(command: Command) -> anyhow::Result<()> {
             runtime.shutdown_background();
             noted(ended, log_files)
         }
-        Command::Start { part } => runtime.block_on(each(part, service::start)),
-        Command::Stop { part } => runtime.block_on(each(part, service::stop)),
+        Command::Start { part } => runtime.block_on(service::start(part)),
+        Command::Stop { part } => runtime.block_on(service::stop(part)),
         #[cfg(windows)]
         Command::Supervise => noted(service::supervise(), true),
         Command::Status { json } => runtime.block_on(status(&Config::load(), json)),
@@ -865,7 +852,7 @@ mod tests {
     }
 
     #[test]
-    fn start_and_stop_take_a_part_or_none() {
+    fn start_and_stop_take_listen_or_nothing() {
         assert!(matches!(
             Cli::try_parse_from(["voice", "start"]).unwrap().command,
             Command::Start { part: None }
@@ -875,22 +862,31 @@ mod tests {
                 .unwrap()
                 .command,
             Command::Stop {
-                part: Some(Part::Listen)
+                part: Some(Switch::Listen)
             }
         ));
         assert!(matches!(
-            Cli::try_parse_from(["voice", "start", "say"])
+            Cli::try_parse_from(["voice", "start", "listen"])
                 .unwrap()
                 .command,
             Command::Start {
-                part: Some(Part::Say)
+                part: Some(Switch::Listen)
             }
         ));
         assert!(matches!(
             Cli::try_parse_from(["voice", "stop"]).unwrap().command,
             Command::Stop { part: None }
         ));
-        assert!(Cli::try_parse_from(["voice", "start", "both"]).is_err());
+        for verb in ["start", "stop"] {
+            for part in ["say", "both"] {
+                let refused = Cli::try_parse_from(["voice", verb, part]).err();
+                assert_eq!(
+                    refused.map(|e| e.kind()),
+                    Some(clap::error::ErrorKind::InvalidValue),
+                    "{verb} {part}"
+                );
+            }
+        }
         assert!(Cli::try_parse_from(["voice", "uninstall"]).is_err());
     }
 

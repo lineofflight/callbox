@@ -1,12 +1,12 @@
 //! What `/health` and the daemon's socket say, parsed down to what `voice
 //! config` shows: the "Muted" note beside the title on every tab, the
 //! Status tab's own Daemon and Agents sections, and the Listen tab's
-//! daemon rows. No I/O: `mod.rs` polls both off the UI thread and hands
-//! the body to `health`; `view.rs` renders what comes back. Model
-//! presence is checked straight from `say::models`, since that works
-//! without the daemon.
+//! daemon rows, in the words `voice status` uses (`crate::status`). No
+//! I/O: `mod.rs` polls both off the UI thread and hands the body to
+//! `health`; `view.rs` renders what comes back. Model presence is checked
+//! straight from `say::models`, since that works without the daemon.
 
-use crate::daemon::protocol::{DaemonStatus, PartState, PartStatus};
+use crate::daemon::protocol::{DaemonStatus, PartState};
 use say::models::{self, ModelFile};
 use say::voices::Voice;
 use serde::Deserialize;
@@ -39,16 +39,6 @@ pub struct Info {
     pub agents: Vec<AgentRow>,
 }
 
-/// A model downloading while the daemon starts, as `Startup::health` in
-/// `mcp.rs` reports it: its name, and how far it has got.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-pub struct Downloading {
-    pub model: String,
-    pub done: u64,
-    #[serde(default)]
-    pub total: Option<u64>,
-}
-
 /// What `/health` last said, or that the daemon could not be reached.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub enum Health {
@@ -58,9 +48,9 @@ pub enum Health {
     /// `/health` names another service. Shown as not running, with who
     /// holds the port, and previews are kept from playing through it.
     Held,
-    /// The models are still downloading or loading; `None` once nothing
-    /// is downloading, meaning they are loading into memory.
-    Starting(Option<Downloading>),
+    /// The models are still downloading or loading: how far, the daemon
+    /// says on its socket.
+    Starting,
     Reachable(Info),
 }
 
@@ -78,36 +68,11 @@ pub fn health(body: &str) -> Health {
         None => return Health::Unreachable,
     }
     if value["state"] == "starting" {
-        let downloading = serde_json::from_value(value["downloading"].clone()).ok();
-        return Health::Starting(downloading);
+        return Health::Starting;
     }
     serde_json::from_value(value)
         .map(Health::Reachable)
         .unwrap_or(Health::Unreachable)
-}
-
-/// "Muted" or "Muted, `<n>` left" beside the title, and on the Status
-/// tab's own daemon row; `None` when not muted. Under a minute left
-/// shows in seconds, else rounded up to whole minutes; a mute with no
-/// timer at all shows with neither.
-pub fn mute_label(muted: bool, unmute_in_secs: Option<u64>) -> Option<String> {
-    if !muted {
-        return None;
-    }
-    Some(match unmute_in_secs {
-        None => "Muted".to_string(),
-        Some(secs) if secs < 60 => format!("Muted, {secs}s left"),
-        Some(secs) => format!("Muted, {} min left", secs.div_ceil(60)),
-    })
-}
-
-/// A part's state as the daemon words it, then what it is doing or why it
-/// failed, if it says: `off`, `starting: loading the models`.
-pub fn part_word(part: &PartStatus) -> String {
-    match &part.detail {
-        Some(detail) => format!("{}: {detail}", part.state.word()),
-        None => part.state.word().to_string(),
-    }
 }
 
 /// The Listen tab's rows under its Daemon row: listen's, as `voice
@@ -159,6 +124,7 @@ fn model_label(model: &ModelFile, voice: &Voice) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::daemon::protocol::PartStatus;
     use say::voices;
 
     fn parse(body: &str) -> Option<Info> {
@@ -249,42 +215,16 @@ mod tests {
         assert_eq!(health(&health_json("")), Health::Reachable(info));
     }
 
+    /// While the models download, and while they load.
     #[test]
-    fn health_reads_startup_s_download_progress_as_starting() {
-        let body = r#"{
+    fn health_reads_startup_as_starting() {
+        let downloading = r#"{
             "name": "voice", "version": "0.1.0", "pid": 1, "state": "starting",
             "downloading": {"model": "kokoro", "done": 123, "total": 456}
         }"#;
-        assert_eq!(
-            health(body),
-            Health::Starting(Some(Downloading {
-                model: "kokoro".into(),
-                done: 123,
-                total: Some(456),
-            }))
-        );
-    }
-
-    #[test]
-    fn health_reads_startup_loading_with_nothing_downloading_as_starting() {
-        let body = r#"{"name": "voice", "version": "0.1.0", "pid": 1, "state": "starting"}"#;
-        assert_eq!(health(body), Health::Starting(None));
-    }
-
-    #[test]
-    fn health_reads_a_download_with_no_known_total_as_starting() {
-        let body = r#"{
-            "name": "voice", "version": "0.1.0", "pid": 1, "state": "starting",
-            "downloading": {"model": "kokoro", "done": 10}
-        }"#;
-        assert_eq!(
-            health(body),
-            Health::Starting(Some(Downloading {
-                model: "kokoro".into(),
-                done: 10,
-                total: None,
-            }))
-        );
+        assert_eq!(health(downloading), Health::Starting);
+        let loading = r#"{"name": "voice", "version": "0.1.0", "pid": 1, "state": "starting"}"#;
+        assert_eq!(health(loading), Health::Starting);
     }
 
     /// A PSST on say's port answers `/health` in say's shape, under its
@@ -307,56 +247,6 @@ mod tests {
     fn health_reads_garbage_as_unreachable() {
         assert_eq!(health("not json"), Health::Unreachable);
         assert_eq!(health("{}"), Health::Unreachable);
-    }
-
-    #[test]
-    fn mute_label_is_none_unless_muted() {
-        assert_eq!(mute_label(false, None), None);
-        assert_eq!(mute_label(false, Some(30)), None, "ignored while not muted");
-    }
-
-    #[test]
-    fn mute_label_with_no_timer_just_says_muted() {
-        assert_eq!(mute_label(true, None), Some("Muted".to_string()));
-    }
-
-    #[test]
-    fn mute_label_under_a_minute_is_in_seconds() {
-        assert_eq!(
-            mute_label(true, Some(1)),
-            Some("Muted, 1s left".to_string())
-        );
-        assert_eq!(
-            mute_label(true, Some(45)),
-            Some("Muted, 45s left".to_string())
-        );
-    }
-
-    #[test]
-    fn mute_label_a_minute_or_more_rounds_up_to_whole_minutes() {
-        assert_eq!(
-            mute_label(true, Some(60)),
-            Some("Muted, 1 min left".to_string())
-        );
-        assert_eq!(
-            mute_label(true, Some(61)),
-            Some("Muted, 2 min left".to_string())
-        );
-        assert_eq!(
-            mute_label(true, Some(1500)),
-            Some("Muted, 25 min left".to_string())
-        );
-    }
-
-    #[test]
-    fn a_part_reads_as_its_state_then_what_it_is_doing() {
-        assert_eq!(part_word(&PartStatus::default()), "off");
-        let starting = PartStatus {
-            state: PartState::Starting,
-            detail: Some("loading the models".into()),
-            ..PartStatus::default()
-        };
-        assert_eq!(part_word(&starting), "starting: loading the models");
     }
 
     /// The daemon answering with listen as given.

@@ -348,9 +348,9 @@ fn a_repository_s_working_directory_gets_a_project_tab() {
     assert!(text.contains("Speed"), "{text:?}");
 }
 
-/// With no daemon running, the Status tab reads not running, both parts
-/// off and no agents connected; reached with ↑←→↓ over the tab bar, not
-/// only with Tab.
+/// With no daemon running, the Status tab reads not running, with no say
+/// row, listen off and no agents connected; reached with ↑←→↓ over the
+/// tab bar, not only with Tab.
 #[test]
 fn the_status_tab_reads_not_running_and_is_reached_with_arrows() {
     let home = tempfile::tempdir().unwrap();
@@ -374,9 +374,8 @@ fn the_status_tab_reads_not_running_and_is_reached_with_arrows() {
         "Daemon",
         "Not running",
         "voice start",
-        "say",
-        "off",
         "listen",
+        "off",
         "Agents",
         "none connected",
         "Config",
@@ -385,6 +384,12 @@ fn the_status_tab_reads_not_running_and_is_reached_with_arrows() {
     ] {
         assert!(text.contains(expected), "{expected:?} in {text:?}");
     }
+    assert!(
+        !text
+            .lines()
+            .any(|line| line.trim_start().starts_with("say ")),
+        "no say row: {text:?}"
+    );
 
     // ← clamps at Say rather than wrapping past it.
     screen.send(UP); // from the Status tab back to the tab bar
@@ -398,9 +403,9 @@ fn the_status_tab_reads_not_running_and_is_reached_with_arrows() {
     assert!(!text.contains("Daemon"), "back on Say: {text:?}");
 }
 
-/// A daemon still starting, on a free port, served for as long as the
-/// runtime lives.
-fn starting_daemon() -> (tokio::runtime::Runtime, u16) {
+/// say on a free port, outside voice, served for as long as the runtime
+/// lives.
+fn say_outside_voice() -> (tokio::runtime::Runtime, u16) {
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let port = runtime.block_on(async {
         let listener = say::mcp::bind(0).await.unwrap();
@@ -422,7 +427,7 @@ fn starting_daemon() -> (tokio::runtime::Runtime, u16) {
             say::agents::AgentHosts::default(),
             projects,
             &config,
-            say::mcp::Startup::default(),
+            say::mcp::Startup::started(),
             shutdown.clone(),
         );
         tokio::spawn(say::mcp::serve(listener, router, shutdown));
@@ -432,11 +437,11 @@ fn starting_daemon() -> (tokio::runtime::Runtime, u16) {
 }
 
 /// A proxy the shell exports is for other machines: the screen still
-/// finds say on this one, though no daemon answers on the socket under
-/// its home. Nothing listens at the proxy.
+/// finds say's `/health` on this one, though no daemon answers on the
+/// socket under its home. Nothing listens at the proxy.
 #[test]
-fn the_status_tab_finds_the_daemon_past_a_proxy_in_the_environment() {
-    let (_runtime, port) = starting_daemon();
+fn the_status_tab_finds_say_past_a_proxy_in_the_environment() {
+    let (_runtime, port) = say_outside_voice();
     let proxy = format!("http://127.0.0.1:{}", free_port());
     let env = ["http_proxy", "HTTP_PROXY", "all_proxy", "ALL_PROXY"];
     let env = env.map(|name| (name, proxy.clone()));
@@ -448,8 +453,8 @@ fn the_status_tab_finds_the_daemon_past_a_proxy_in_the_environment() {
     screen.send(TAB); // Say -> Agents
     screen.send(TAB); // Agents -> Listen
     screen.send(TAB); // Listen -> Status
-    let text = screen.wait_for_text("starting: loading the models");
-    assert!(!text.contains("say           off"), "{text:?}");
+    let text = screen.wait_for_text("State         idle");
+    assert!(text.contains("Not running"), "{text:?}");
 }
 
 /// A setting PSST once had at the top of the file is listen's now, or an

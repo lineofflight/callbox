@@ -1,7 +1,7 @@
-//! `voice run`: the one daemon. It serves the socket whatever is on,
-//! turns say and listen on and off as asked, remembers which are on in
-//! `parts.toml`, starts listen again when its settings change, and keeps
-//! a part that ended on its own as failed, with why.
+//! `voice run`: the one daemon. It serves the socket, runs say for as
+//! long as it runs, turns listen on and off as asked and remembers which
+//! in `parts.toml`, starts listen again when its settings change, keeps a
+//! part that failed as failed, with why, and ends when asked to stop.
 
 pub mod parts;
 pub mod protocol;
@@ -11,7 +11,7 @@ use common::ipc::{self, Connection};
 use listen::keys::KeyEvent;
 use listen::part::Listen;
 use parts::Parts;
-use protocol::{DaemonStatus, PartState, PartStatus, Request, Verb, error};
+use protocol::{DaemonStatus, PartState, PartStatus, Request, Verb, error, refused};
 use say::part::{Say, State};
 use say::speech::Speech;
 use std::io::Write;
@@ -41,11 +41,12 @@ pub enum Forced {
 
 /// How the daemon runs.
 pub struct Options {
-    /// The one part to turn on, leaving the saved choice as it was.
+    /// The one part to run, leaving the saved choice as it was.
     pub forced: Option<Forced>,
 }
 
-/// What a dictation hushes: the say on in this process, if any.
+/// What a dictation hushes: say's speech, in this process, once say is
+/// on; none in a run of listen alone.
 type Hush = Arc<Mutex<Option<Arc<Speech>>>>;
 
 /// What the loop is handed.
@@ -63,8 +64,10 @@ enum Message {
 }
 
 enum SayPart {
+    /// No say: a run of listen alone, or voice ending.
     Off,
     On(Say),
+    /// It could not bind its port, or load its models: why.
     Failed(String),
 }
 
@@ -83,10 +86,11 @@ enum ListenPart {
     Failed(String),
 }
 
-/// The daemon, until Ctrl+C or, on unix, SIGTERM, which turn both parts
-/// off first. With a part forced, that part alone is turned on and the
-/// run lasts as long as it does (`forced_outcome`); otherwise the parts
-/// saved on are, say first, and a part that fails is kept as failed.
+/// The daemon, until a `stop`, a `/shutdown` to say, Ctrl+C or, on unix,
+/// SIGTERM, which turn listen off, then say. say runs from the start, and
+/// listen too when it is saved on; a part that fails is kept as failed,
+/// and the daemon runs on. With a part forced, that part alone runs, and
+/// the run lasts as long as it does (`forced_outcome`).
 pub async fn run(options: Options) -> anyhow::Result<()> {
     let (messages, mut received) = mpsc::channel(16);
     let handler = messages.clone();
@@ -96,8 +100,10 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
     info!("voice running, pid {}", std::process::id());
     let mut daemon = Daemon::new(options.forced, messages);
     let ended = daemon.serve(&mut received).await;
-    daemon.say_off().await;
+    // A client that asks while voice ends is let go at once, not kept.
+    drop(received);
     daemon.listen_off().await;
+    daemon.say_off().await;
     ended
 }
 
@@ -122,8 +128,8 @@ pub(crate) fn forced_outcome(part: &PartStatus) -> Option<anyhow::Result<()>> {
     }
 }
 
-/// listen's hush: whatever say is on in this process stops speaking;
-/// with say off, nothing.
+/// listen's hush: say, in this process, stops speaking; in a run of
+/// listen alone, nothing.
 fn hush_for(slot: Hush) -> impl Fn() + Send + 'static {
     move || {
         let speech = slot.lock().unwrap_or_else(PoisonError::into_inner).clone();
@@ -134,9 +140,9 @@ fn hush_for(slot: Hush) -> impl Fn() + Send + 'static {
 }
 
 struct Daemon {
-    /// The part a developer run turns on alone; nothing is saved then.
+    /// The part a developer run runs alone; nothing is saved then.
     forced: Option<Part>,
-    /// Which parts are on, as saved.
+    /// Whether listen is on, as saved.
     parts: Parts,
     say: SayPart,
     listen: ListenPart,
@@ -149,6 +155,8 @@ struct Daemon {
     /// Numbers each load of listen, so one no longer wanted is told apart.
     generation: u64,
     messages: mpsc::Sender<Message>,
+    /// Asked to end: by a `stop`, or a `/shutdown` to say.
+    stopping: bool,
 }
 
 impl Daemon {
@@ -169,6 +177,7 @@ impl Daemon {
             listen_config: listen::config::Config::default(),
             generation: 0,
             messages,
+            stopping: false,
         };
         daemon.read_config();
         daemon
@@ -182,6 +191,9 @@ impl Daemon {
         let stopped = stopped();
         tokio::pin!(stopped);
         loop {
+            if self.stopping {
+                return Ok(());
+            }
             let forced = self.forced.map(|part| self.part_status(part));
             if let Some(ended) = forced.as_ref().and_then(forced_outcome) {
                 return ended;
@@ -198,27 +210,20 @@ impl Daemon {
         }
     }
 
-    /// The forced part, or the parts saved on, say first.
+    /// say, but in a run of listen alone; then listen, when it is forced
+    /// or saved on.
     async fn start(&mut self) {
-        let parts = match self.forced {
-            Some(part) => {
-                let mut parts = Parts::default();
-                parts.set(part, true);
-                parts
-            }
+        if self.forced != Some(Part::Listen) {
+            self.say_on().await;
+        }
+        let listen = match self.forced {
+            Some(part) => part == Part::Listen,
             None => {
                 self.parts = Parts::load(&parts::file());
-                self.parts
+                self.parts.listen
             }
         };
-        if parts.say
-            && let Err(e) = self.say_on().await
-        {
-            let why = format!("{e:#}");
-            warn!("say failed: {why}");
-            self.say = SayPart::Failed(why);
-        }
-        if parts.listen {
+        if listen {
             self.listen_on();
         }
     }
@@ -227,7 +232,7 @@ impl Daemon {
         self.check_parts().await;
         let reply = match Request::parse(line) {
             Some(request) => self.reply(request).await,
-            None => error(&format!("unknown command \"{line}\"")),
+            None => refused(line),
         };
         if let Err(e) = writeln!(connection, "{reply}") {
             tracing::debug!("socket client: {e}");
@@ -238,81 +243,66 @@ impl Daemon {
         match request {
             Request::Status => serde_json::to_string(&self.status())
                 .unwrap_or_else(|e| error(&format!("status: {e}"))),
-            Request::On(part) => {
-                let turned = match part {
-                    Part::Say => self.say_on().await,
-                    Part::Listen => {
-                        self.listen_on();
-                        Ok(())
-                    }
-                };
-                match turned {
-                    Ok(()) => {
-                        self.choose(part, true);
-                        "ok".to_string()
-                    }
-                    Err(e) => error(&format!("{e:#}")),
-                }
+            Request::On => {
+                self.listen_on();
+                self.choose(true);
+                "ok".to_string()
             }
-            Request::Off(part) => {
-                let stopped = match part {
-                    Part::Say => self.say_off().await,
-                    Part::Listen => self.listen_off().await,
-                };
-                self.choose(part, false);
+            Request::Off => {
+                let stopped = self.listen_off().await;
+                self.choose(false);
                 if stopped { "stopped" } else { "not running" }.to_string()
+            }
+            Request::Stop => {
+                info!("stopping, as asked");
+                self.stopping = true;
+                "stopping".to_string()
             }
             Request::Key(verb) => self.key(verb),
             Request::Hear => error("not yet"),
         }
     }
 
-    /// Saves `part` as on or off when that changes the choice, but not in
+    /// Saves listen as on or off when that changes the choice, but not in
     /// a developer run, which leaves it alone.
-    fn choose(&mut self, part: Part, on: bool) {
-        if self.forced.is_some() || self.parts.is_on(part) == on {
+    fn choose(&mut self, listen: bool) {
+        if self.forced.is_some() || self.parts.listen == listen {
             return;
         }
-        self.parts.set(part, on);
+        self.parts.listen = listen;
         if let Err(e) = self.parts.save(&parts::file()) {
             warn!("{e:#}");
         }
     }
 
-    /// Turns say on, unless it is: it binds its port now and loads its
-    /// models behind the server. Fails when the port is taken, leaving
-    /// say off, or failed with this reason.
-    async fn say_on(&mut self) -> anyhow::Result<()> {
-        if matches!(self.say, SayPart::On(_)) {
-            return Ok(());
-        }
-        let say = match Say::on(say::config::Config::load()).await {
-            Ok(say) => say,
-            Err(e) => {
-                if let SayPart::Failed(why) = &mut self.say {
-                    *why = format!("{e:#}");
-                }
-                return Err(e);
+    /// Turns say on: it binds its port now and loads its models behind
+    /// the server. One that cannot start, its port held, is kept as
+    /// failed.
+    async fn say_on(&mut self) {
+        match Say::on(say::config::Config::load()).await {
+            Ok(say) => {
+                *self.hush.lock().unwrap_or_else(PoisonError::into_inner) = Some(say.speech());
+                self.say = SayPart::On(say);
             }
-        };
-        *self.hush.lock().unwrap_or_else(PoisonError::into_inner) = Some(say.speech());
-        self.say = SayPart::On(say);
-        Ok(())
+            Err(e) => self.say_failed(format!("{e:#}")),
+        }
     }
 
-    /// Turns say off; whether it was on, or failed, which off clears.
-    async fn say_off(&mut self) -> bool {
+    /// say kept as failed, with why, which is logged once: voice runs on
+    /// without it, and never tries it again.
+    fn say_failed(&mut self, why: String) {
+        warn!("say failed: {why}");
+        self.say = SayPart::Failed(why);
+    }
+
+    /// Turns say off, as voice ends, or once it has failed.
+    async fn say_off(&mut self) {
         self.hush
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .take();
-        match std::mem::replace(&mut self.say, SayPart::Off) {
-            SayPart::On(say) => {
-                say.off().await;
-                true
-            }
-            SayPart::Failed(_) => true,
-            SayPart::Off => false,
+        if let SayPart::On(say) = std::mem::replace(&mut self.say, SayPart::Off) {
+            say.off().await;
         }
     }
 
@@ -428,9 +418,9 @@ impl Daemon {
         }
     }
 
-    /// A part that ended on its own since it was last looked at is off;
-    /// one that failed is kept as failed, with why. A say a `/shutdown`
-    /// stopped is turned off, and saved so, as `off say` would.
+    /// A part that ended on its own since it was last looked at: one that
+    /// failed is kept as failed, with why, and a say a `/shutdown` stopped
+    /// stops voice, as `stop` does.
     async fn check_parts(&mut self) {
         let say = match &self.say {
             SayPart::On(say) => Some(say.state()),
@@ -438,14 +428,12 @@ impl Daemon {
         };
         match say {
             Some(State::Failed(why)) => {
-                warn!("say failed: {why}");
                 self.say_off().await;
-                self.say = SayPart::Failed(why);
+                self.say_failed(why);
             }
             Some(State::Stopped) => {
-                info!("say stopped");
-                self.say_off().await;
-                self.choose(Part::Say, false);
+                info!("say stopped; stopping voice");
+                self.stopping = true;
             }
             Some(State::Starting(_) | State::On) | None => {}
         }
@@ -586,7 +574,7 @@ async fn stopped() {
 }
 
 /// A Ctrl+C. None ever comes when it cannot be listened for, as for a
-/// daemon with no console: `voice stop` turns its parts off.
+/// daemon with no console: `voice stop` stops it.
 async fn ctrl_c() {
     if let Err(e) = tokio::signal::ctrl_c().await {
         warn!("Ctrl+C will not stop voice: {e}");
@@ -698,7 +686,7 @@ mod tests {
     }
 
     #[test]
-    fn a_dictation_hushes_the_say_in_this_process_and_nothing_when_say_is_off() {
+    fn a_dictation_hushes_the_say_in_this_process_and_nothing_without_one() {
         let slot: Hush = Arc::new(Mutex::new(None));
         let hush = hush_for(slot.clone());
         hush();

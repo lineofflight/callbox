@@ -1,9 +1,10 @@
-//! `voice start` on macOS: the daemon's LaunchAgent plist, launchd
-//! through a small trait so the sequencing can run against a fake, and
-//! the pure decisions of what to do given what's found. `register` at the
-//! bottom is the only impure entry point; everything above it takes what
-//! it needs as arguments instead of reading the real home directory or
-//! shelling out, so it is unit-tested directly.
+//! `voice start` and `voice stop` on macOS: the daemon's LaunchAgent
+//! plist, launchd through a small trait so the sequencing can run against
+//! a fake, and the pure decisions of what to do given what's found.
+//! `register` and `unregister` at the bottom are the only impure entry
+//! points; everything above them takes what it needs as arguments instead
+//! of reading the real home directory or shelling out, so it is
+//! unit-tested directly.
 
 use super::{LABEL, escape, passed_on, run, unescape};
 use std::path::{Path, PathBuf};
@@ -225,6 +226,59 @@ pub fn apply(
     Ok(warning)
 }
 
+/// What `voice stop` should do once voice has stopped, decided up front
+/// from facts gathered by its caller, the same way `Plan` is for `start`.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Stop {
+    /// Nothing ran, and no plist of this home's is on disk: stop has
+    /// nothing to do, and says so. A job loaded with no plist here is
+    /// another home's, left alone.
+    Nothing,
+    Remove {
+        /// The job is loaded from this home's plist; boot it out.
+        bootout: bool,
+        /// The plist is on disk; remove it.
+        remove_plist: bool,
+    },
+}
+
+/// `answering`: voice answered and was stopped, however it was started.
+/// `loaded`: launchd has the job. `plist_present`: its plist exists under
+/// this home. A job is only this home's when its plist is: one loaded with
+/// no plist here is another home's, and left alone, so a test under a
+/// temporary home never unloads the user's own agent.
+pub fn decide_stop(answering: bool, loaded: bool, plist_present: bool) -> Stop {
+    if !answering && !plist_present {
+        return Stop::Nothing;
+    }
+    Stop::Remove {
+        bootout: loaded && plist_present,
+        remove_plist: plist_present,
+    }
+}
+
+/// Carries out a `Stop::Remove`'s `bootout` and `remove_plist`: asking
+/// voice to stop is the caller's job, the same way `apply` leaves waiting
+/// for the daemon to come up to its caller. A daemon that stopped exited
+/// cleanly, so launchd has left it down; booting out a job still running
+/// ends it.
+pub fn apply_stop(
+    bootout: bool,
+    remove_plist: bool,
+    launchctl: &impl Launchctl,
+    plist: &Path,
+) -> anyhow::Result<()> {
+    if bootout {
+        launchctl
+            .bootout()
+            .map_err(|e| anyhow::anyhow!("launchctl bootout failed: {e}"))?;
+    }
+    if remove_plist {
+        std::fs::remove_file(plist)?;
+    }
+    Ok(())
+}
+
 fn uid() -> u32 {
     // SAFETY: getuid cannot fail.
     unsafe { libc::getuid() }
@@ -291,6 +345,24 @@ pub fn register() -> anyhow::Result<()> {
         eprintln!("warning: {warning}");
     }
     Ok(())
+}
+
+/// Takes the daemon out of launchd once `voice stop` has `stopped` it, or
+/// found it not running: boots this home's job out and removes its
+/// plist. Whether there was anything of this home's to take out.
+pub fn unregister(stopped: bool) -> anyhow::Result<bool> {
+    let paths = Paths::under(&common::paths::home());
+    let plist_present = paths.plist.exists();
+    match decide_stop(stopped, System.is_loaded(), plist_present) {
+        Stop::Nothing => Ok(false),
+        Stop::Remove {
+            bootout,
+            remove_plist,
+        } => {
+            apply_stop(bootout, remove_plist, &System, &paths.plist)?;
+            Ok(bootout || remove_plist)
+        }
+    }
 }
 
 #[cfg(test)]
@@ -717,5 +789,80 @@ mod tests {
 
         assert!(err.to_string().contains("boom"));
         assert_eq!(*launchctl.calls.borrow(), ["bootstrap", "bootstrap"]);
+    }
+
+    /// A `Stop::Remove`.
+    fn remove(bootout: bool, remove_plist: bool) -> Stop {
+        Stop::Remove {
+            bootout,
+            remove_plist,
+        }
+    }
+
+    #[test]
+    fn nothing_running_or_registered_means_nothing_to_stop() {
+        assert_eq!(decide_stop(false, false, false), Stop::Nothing);
+    }
+
+    #[test]
+    fn this_home_s_plist_is_removed_and_its_job_booted_out() {
+        for answering in [false, true] {
+            assert_eq!(decide_stop(answering, true, true), remove(true, true));
+            assert_eq!(
+                decide_stop(answering, false, true),
+                remove(false, true),
+                "written, never loaded"
+            );
+        }
+        assert_eq!(
+            decide_stop(true, false, false),
+            remove(false, false),
+            "stopped, and nothing registered"
+        );
+    }
+
+    /// What keeps a test under a temporary home, or a shell whose `HOME`
+    /// is elsewhere, from unloading the user's own agent: a job loaded
+    /// from a plist that is not under this home is not this home's.
+    #[test]
+    fn a_job_loaded_from_another_homes_plist_is_left_alone() {
+        assert_eq!(
+            decide_stop(true, true, false),
+            remove(false, false),
+            "voice stops; the job is not touched"
+        );
+        assert_eq!(decide_stop(false, true, false), Stop::Nothing);
+    }
+
+    /// A plist on disk, whatever is in it.
+    fn stub_plist(home: &Path) -> Paths {
+        let paths = Paths::under(home);
+        std::fs::create_dir_all(paths.plist.parent().unwrap()).unwrap();
+        std::fs::write(&paths.plist, "stub").unwrap();
+        paths
+    }
+
+    #[test]
+    fn apply_stop_boots_out_and_removes_the_plist_when_asked() {
+        let home = tempfile::tempdir().unwrap();
+        let paths = stub_plist(home.path());
+        let launchctl = FakeLaunchctl::default();
+
+        apply_stop(true, true, &launchctl, &paths.plist).unwrap();
+
+        assert_eq!(*launchctl.calls.borrow(), ["bootout"]);
+        assert!(!paths.plist.exists());
+    }
+
+    #[test]
+    fn apply_stop_skips_what_it_was_not_asked_to_do() {
+        let home = tempfile::tempdir().unwrap();
+        let paths = stub_plist(home.path());
+        let launchctl = FakeLaunchctl::default();
+
+        apply_stop(false, false, &launchctl, &paths.plist).unwrap();
+
+        assert!(launchctl.calls.borrow().is_empty());
+        assert!(paths.plist.exists(), "not asked to remove it");
     }
 }
