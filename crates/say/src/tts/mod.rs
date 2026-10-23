@@ -15,6 +15,7 @@ pub mod lexicon;
 pub mod multilingual;
 pub mod normalize;
 pub mod numbers;
+pub mod pocket;
 pub mod portuguese;
 pub mod sentences;
 pub mod spanish;

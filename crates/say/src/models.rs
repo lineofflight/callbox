@@ -274,7 +274,7 @@ pub async fn ensure_all(
     migrate_legacy_names(&dir);
     let client = reqwest::Client::new();
     for model in required(voice) {
-        ensure(&client, &dir, &model, progress).await?;
+        ensure_file(&client, &dir, &model, progress).await?;
     }
     let stale_vocab = dir.join("config.json");
     if stale_vocab.exists()
@@ -302,7 +302,7 @@ pub async fn ensure_voice(voice: &Voice) -> anyhow::Result<PathBuf> {
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(60))
         .build()?;
-    ensure(&client, &dir, &model, &mut |_, _, _| {}).await?;
+    ensure_file(&client, &dir, &model, &mut |_, _, _| {}).await?;
     tracing::info!("voice {} ready", voice.id);
     Ok(target)
 }
@@ -368,7 +368,7 @@ async fn fetch_dictionary(
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(300))
         .build()?;
-    ensure(&client, dir, model, progress).await?;
+    ensure_file(&client, dir, model, progress).await?;
     let archive = dir.join(model.file.as_ref());
     let target = unpack(&archive, dir)?;
     if let Err(e) = std::fs::remove_file(&archive) {
@@ -468,7 +468,7 @@ fn tar_on(windows: bool, own: Option<PathBuf>) -> anyhow::Result<PathBuf> {
 /// finish, then finds the finished, verified file instead of also
 /// downloading it. A download that was cut off is resumed from its
 /// `.part` file, and the whole file verified as ever.
-async fn ensure(
+async fn ensure_file(
     client: &reqwest::Client,
     dir: &Path,
     model: &ModelFile,
@@ -477,7 +477,24 @@ async fn ensure(
     ensure_on(cfg!(windows), client, dir, model, progress).await
 }
 
-/// As `ensure`, locking as Windows does when `windows`.
+/// Downloads each of `files` into the cache directory that is missing
+/// there or fails verification, resuming a download cut off, as
+/// `ensure_all` does for Kokoro: Pocket's packs and voices, say.
+pub async fn ensure(
+    files: &[ModelFile],
+    progress: &mut (dyn FnMut(&str, u64, Option<u64>) + Send),
+) -> anyhow::Result<()> {
+    let dir = cache_dir()?;
+    let client = reqwest::Client::builder()
+        .connect_timeout(Duration::from_secs(10))
+        .build()?;
+    for file in files {
+        ensure_file(&client, &dir, file, progress).await?;
+    }
+    Ok(())
+}
+
+/// As `ensure_file`, locking as Windows does when `windows`.
 async fn ensure_on(
     windows: bool,
     client: &reqwest::Client,
@@ -486,7 +503,7 @@ async fn ensure_on(
     progress: &mut (dyn FnMut(&str, u64, Option<u64>) + Send),
 ) -> anyhow::Result<()> {
     let target = dir.join(model.file.as_ref());
-    if verify(&target, model.sha256, model.min_bytes).is_ok() {
+    if common::verify::verify(&target, model.sha256, model.min_bytes).is_ok() {
         return Ok(());
     }
     // A file of a model of many lives in a directory of its own.
@@ -499,7 +516,7 @@ async fn ensure_on(
     let _lock = lock_part(&lock_file(&partial, windows))?;
     // The other downloader may have finished, and renamed the part
     // file away, while this one waited for the lock.
-    if verify(&target, model.sha256, model.min_bytes).is_ok() {
+    if common::verify::verify(&target, model.sha256, model.min_bytes).is_ok() {
         return Ok(());
     }
     // A download that was cut off left its bytes in the part file, and
@@ -508,14 +525,14 @@ async fn ensure_on(
     // from 0, once: over the part file, which the lock guards.
     let have = std::fs::metadata(&partial).map(|m| m.len()).unwrap_or(0);
     download(client, model, &partial, have, progress).await?;
-    let mut verified = verify(&partial, model.sha256, model.min_bytes);
+    let mut verified = common::verify::verify(&partial, model.sha256, model.min_bytes);
     if have > 0 && verified.is_err() {
         tracing::warn!(
             "the resumed download of {} failed verification; fetching it again from 0",
             model.name
         );
         download(client, model, &partial, 0, progress).await?;
-        verified = verify(&partial, model.sha256, model.min_bytes);
+        verified = common::verify::verify(&partial, model.sha256, model.min_bytes);
     }
     verified.with_context(|| {
         format!(

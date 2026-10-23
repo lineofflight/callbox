@@ -1037,7 +1037,7 @@ mod tests {
         );
         assert_eq!(
             rule(&Language::ALL),
-            "Speak in the user's language when it is English, Spanish, French, Italian, Portuguese, Hindi or Japanese, passing its code (en, es, fr, it, pt, hi or ja) as `language`; otherwise speak English. Write in the conversation's language."
+            "Speak in the user's language when it is English, Spanish, French, German, Italian, Portuguese, Hindi or Japanese, passing its code (en, es, fr, de, it, pt, hi or ja) as `language`; otherwise speak English. Write in the conversation's language."
         );
     }
 

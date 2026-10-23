@@ -200,7 +200,7 @@ fn in_script(language: Language, c: char) -> bool {
 /// `text` with its numbers written as words in `language`.
 fn read_numbers(language: Language, text: &str) -> Cow<'_, str> {
     match language {
-        Language::English | Language::Japanese => text.into(),
+        Language::English | Language::German | Language::Japanese => text.into(),
         Language::Spanish => spanish::read_numbers(text).into(),
         Language::French => french::read_numbers(text).into(),
         Language::Italian => italian::read_numbers(text).into(),
@@ -213,7 +213,7 @@ fn read_numbers(language: Language, text: &str) -> Cow<'_, str> {
 /// and Japanese, which have their own phonemisers, never get here.
 fn map(language: Language, word: &str, ipa: &str) -> String {
     match language {
-        Language::English | Language::Japanese => ipa.into(),
+        Language::English | Language::German | Language::Japanese => ipa.into(),
         Language::Spanish => spanish::map(word, ipa),
         Language::French => french::map(word, ipa),
         Language::Italian => italian::map(word, ipa),

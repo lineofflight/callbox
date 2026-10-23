@@ -7,6 +7,8 @@ pub enum Language {
     English,
     Spanish,
     French,
+    /// Pocket's only, so not ready until say speaks through it.
+    German,
     Italian,
     /// Brazilian Portuguese, as Kokoro's `p*` voices speak it.
     Portuguese,
@@ -16,10 +18,11 @@ pub enum Language {
 
 impl Language {
     /// Every language, in the order they are listed.
-    pub const ALL: [Language; 7] = [
+    pub const ALL: [Language; 8] = [
         Language::English,
         Language::Spanish,
         Language::French,
+        Language::German,
         Language::Italian,
         Language::Portuguese,
         Language::Hindi,
@@ -32,6 +35,7 @@ impl Language {
             Language::English => "en",
             Language::Spanish => "es",
             Language::French => "fr",
+            Language::German => "de",
             Language::Italian => "it",
             Language::Portuguese => "pt",
             Language::Hindi => "hi",
@@ -53,6 +57,7 @@ impl Language {
             Language::English => true,
             Language::Spanish => true,
             Language::French => true,
+            Language::German => false,
             Language::Italian => true,
             Language::Portuguese => true,
             Language::Hindi => true,
@@ -72,6 +77,7 @@ impl Language {
             Language::English => "English",
             Language::Spanish => "Spanish",
             Language::French => "French",
+            Language::German => "German",
             Language::Italian => "Italian",
             Language::Portuguese => "Portuguese",
             Language::Hindi => "Hindi",
@@ -80,15 +86,31 @@ impl Language {
     }
 
     /// The tag that tells Charsiu which language a word is in. None for
-    /// English, which misaki phonemises, and Japanese, which has its own.
+    /// English, which misaki phonemises, Japanese, which has its own, and
+    /// German, which Kokoro does not speak.
     pub fn charsiu(self) -> Option<&'static str> {
         match self {
-            Language::English | Language::Japanese => None,
+            Language::English | Language::German | Language::Japanese => None,
             Language::Spanish => Some("<spa>"),
             Language::French => Some("<fra>"),
             Language::Italian => Some("<ita>"),
             Language::Portuguese => Some("<por-bz>"),
             Language::Hindi => Some("<hin>"),
+        }
+    }
+
+    /// The Pocket TTS pack that speaks it, as FluidInference's repository
+    /// names its directory: French has only the 24-layer model. None for
+    /// the languages Pocket does not speak.
+    pub fn pack(self) -> Option<&'static str> {
+        match self {
+            Language::English => Some("english"),
+            Language::French => Some("french_24l"),
+            Language::German => Some("german"),
+            Language::Spanish => Some("spanish"),
+            Language::Portuguese => Some("portuguese"),
+            Language::Italian => Some("italian"),
+            Language::Hindi | Language::Japanese => None,
         }
     }
 }
@@ -106,6 +128,7 @@ mod tests {
                 ("en", "English"),
                 ("es", "Spanish"),
                 ("fr", "French"),
+                ("de", "German"),
                 ("it", "Italian"),
                 ("pt", "Portuguese"),
                 ("hi", "Hindi"),
@@ -133,6 +156,7 @@ mod tests {
                 None,
                 Some("<spa>"),
                 Some("<fra>"),
+                None,
                 Some("<ita>"),
                 Some("<por-bz>"),
                 Some("<hin>"),
@@ -144,7 +168,30 @@ mod tests {
     /// The one test to update when a language's tuning lands.
     #[test]
     fn every_language_is_ready() {
-        assert!(Language::ALL.into_iter().all(|l| l.ready()));
+        let waiting: Vec<_> = Language::ALL.into_iter().filter(|l| !l.ready()).collect();
+        assert_eq!(
+            waiting,
+            [Language::German],
+            "until say speaks through Pocket"
+        );
+    }
+
+    #[test]
+    fn every_language_pocket_speaks_has_its_pack() {
+        let packs: Vec<_> = Language::ALL.iter().map(|l| l.pack()).collect();
+        assert_eq!(
+            packs,
+            [
+                Some("english"),
+                Some("spanish"),
+                Some("french_24l"),
+                Some("german"),
+                Some("italian"),
+                Some("portuguese"),
+                None,
+                None,
+            ]
+        );
     }
 
     #[test]

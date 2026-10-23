@@ -213,7 +213,7 @@ impl Held {
 /// so the numbers compare with espeak's on the same voice.
 fn native(language: Language) -> &'static say::voices::Voice {
     let id = match language {
-        Language::English => "bf_emma",
+        Language::English | Language::German => "bf_emma",
         Language::Spanish => "ef_dora",
         Language::French => "ff_siwis",
         Language::Italian => "if_sara",

@@ -1,6 +1,7 @@
-//! The little of Core ML say's Kokoro and listen's Parakeet need: load a
-//! compiled model, make and read multi-arrays, run a prediction, and ask
-//! where a model would run. Every call into Core ML is here.
+//! The little of Core ML say's Kokoro and Pocket and listen's Parakeet
+//! need: load a compiled model, read what it takes and gives, make and
+//! read multi-arrays, run a prediction, and ask where a model would run.
+//! Every call into Core ML is here.
 
 use anyhow::{Context, Result, anyhow, bail};
 use block2::{RcBlock, StackBlock};
@@ -8,9 +9,10 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{AnyThread, ClassType};
 use objc2_core_ml::{
-    MLComputePlan, MLComputeUnits, MLDictionaryFeatureProvider, MLFeatureProvider, MLFeatureValue,
-    MLGPUComputeDevice, MLModel, MLModelConfiguration, MLModelStructureProgramBlock, MLMultiArray,
-    MLMultiArrayDataType, MLNeuralEngineComputeDevice,
+    MLComputePlan, MLComputeUnits, MLDictionaryFeatureProvider, MLFeatureDescription,
+    MLFeatureProvider, MLFeatureValue, MLGPUComputeDevice, MLModel, MLModelConfiguration,
+    MLModelStructureProgramBlock, MLMultiArray, MLMultiArrayDataType, MLNeuralEngineComputeDevice,
+    MLPredictionOptions,
 };
 use objc2_foundation::{
     NSArray, NSDictionary, NSError, NSNumber, NSObjectProtocol, NSString, NSURL,
@@ -50,6 +52,48 @@ pub fn load(path: &Path, units: MLComputeUnits) -> Result<Retained<MLModel>> {
     unsafe { MLModel::modelWithContentsOfURL_configuration_error(&url, &configuration) }
         .map_err(|e| describe(&e))
         .with_context(|| format!("loading {}", path.display()))
+}
+
+/// A multi-array a model takes or gives, as its description declares it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Feature {
+    pub name: String,
+    pub shape: Vec<usize>,
+    pub kind: MLMultiArrayDataType,
+}
+
+/// The multi-arrays `model` takes, and those it gives, each by name.
+pub fn features(model: &MLModel) -> (Vec<Feature>, Vec<Feature>) {
+    // SAFETY: reading the model's own description.
+    unsafe {
+        let description = model.modelDescription();
+        (
+            listed(&description.inputDescriptionsByName()),
+            listed(&description.outputDescriptionsByName()),
+        )
+    }
+}
+
+fn listed(features: &NSDictionary<NSString, MLFeatureDescription>) -> Vec<Feature> {
+    let (names, descriptions) = features.to_vecs();
+    let mut listed: Vec<Feature> = names
+        .iter()
+        .zip(&descriptions)
+        .filter_map(|(name, description)| {
+            // SAFETY: plain property reads of a description Core ML made.
+            let (shape, kind) = unsafe {
+                let constraint = description.multiArrayConstraint()?;
+                (constraint.shape(), constraint.dataType())
+            };
+            Some(Feature {
+                name: name.to_string(),
+                shape: numbers(&shape),
+                kind,
+            })
+        })
+        .collect();
+    listed.sort_by(|a, b| a.name.cmp(&b.name));
+    listed
 }
 
 fn shape(dims: &[usize]) -> Retained<NSArray<NSNumber>> {
@@ -324,6 +368,17 @@ pub fn read_i32(array: &MLMultiArray) -> Result<Vec<i32>> {
 
 /// Run `model` on the named inputs.
 pub fn predict(model: &MLModel, inputs: &[(&NSString, &MLMultiArray)]) -> Result<Output> {
+    predict_into(model, inputs, &[])
+}
+
+/// As `predict`, each output named in `into` written into its array there,
+/// as Core ML's output backings: an output that is the next prediction's
+/// input stays in a buffer of this crate's, `SLACK` behind it, uncopied.
+pub fn predict_into(
+    model: &MLModel,
+    inputs: &[(&NSString, &MLMultiArray)],
+    into: &[(&NSString, &MLMultiArray)],
+) -> Result<Output> {
     // SAFETY: wrapping valid arrays.
     let values: Vec<Retained<MLFeatureValue>> = inputs
         .iter()
@@ -332,16 +387,28 @@ pub fn predict(model: &MLModel, inputs: &[(&NSString, &MLMultiArray)]) -> Result
     let keys: Vec<&NSString> = inputs.iter().map(|(key, _)| *key).collect();
     let objects: Vec<&AnyObject> = values.iter().map(|v| v.as_ref()).collect();
     let dictionary = NSDictionary::<NSString, AnyObject>::from_slices(&keys, &objects);
-    // SAFETY: every value in the dictionary is a feature value, as required;
-    // the prediction takes valid features and returns its error.
+    let backing_keys: Vec<&NSString> = into.iter().map(|(key, _)| *key).collect();
+    let backings: Vec<&AnyObject> = into.iter().map(|(_, array)| array.as_ref()).collect();
+    let backings = NSDictionary::<NSString, AnyObject>::from_slices(&backing_keys, &backings);
+    // SAFETY: every value in the dictionary is a feature value, as required,
+    // and every backing a multi-array; the prediction takes valid features
+    // and returns its error.
     unsafe {
         let features = MLDictionaryFeatureProvider::initWithDictionary_error(
             MLDictionaryFeatureProvider::alloc(),
             &dictionary,
         )
         .map_err(|e| describe(&e))?;
+        let features = ProtocolObject::from_ref(&*features);
+        if into.is_empty() {
+            return model
+                .predictionFromFeatures_error(features)
+                .map_err(|e| describe(&e));
+        }
+        let options = MLPredictionOptions::new();
+        options.setOutputBackings(&backings);
         model
-            .predictionFromFeatures_error(ProtocolObject::from_ref(&*features))
+            .predictionFromFeatures_options_error(features, &options)
             .map_err(|e| describe(&e))
     }
 }
