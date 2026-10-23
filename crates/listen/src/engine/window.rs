@@ -1,11 +1,13 @@
-//! Which audio each encoder step hears, and which of its frames are decoded:
+//! Which audio each encoder step hears, and which of its frames are new:
 //! NeMo's chunked streaming loop, as FluidAudio's `UnifiedStreamingWindower`
 //! keeps it.
 //!
 //! The first step waits for a chunk and its right context, each later step
 //! for one more chunk. Every step encodes the window ending at the audio
-//! heard so far and decodes the frames not yet decoded, holding back the
-//! right context, which the next step hears again with more audio after it.
+//! heard so far, and its frames not yet decoded, short of the right context
+//! held back for the next step to hear again with more audio after it, are
+//! new. Unified decodes just those; v3 decodes the whole window again and
+//! types what lies before the right context (see `tdt`).
 
 use std::ops::Range;
 

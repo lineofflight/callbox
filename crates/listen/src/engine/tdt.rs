@@ -9,13 +9,16 @@
 //! and #897): carried into the next window, the network's state goes quiet
 //! after a sentence's last word and loses the rest. Of each decode, the
 //! words before the right context held back are typed, once whole, past
-//! the last word typed; nothing else carries from one step to the next.
+//! the last words typed; nothing else carries from one step to the next.
 //!
-//! What FluidAudio adds on top is not ported: vocabulary boosting, the
-//! language filter, the English blocklist and the top-k it needs, the
-//! recovery ladder for a window decoded to nothing (#909), the per-chunk
-//! token cap, a second token on one frame forced a frame on, and retiring
-//! a word already given, which listen has typed.
+//! The loop is NeMo's: a token whose duration jumps past the frames is
+//! still emitted, which FluidAudio's drops, and the last window needs; and
+//! a frame is left after 10 tokens, NeMo's `max_symbols`, where FluidAudio
+//! moves a second token of duration 0 on a frame. What FluidAudio adds on
+//! top is not ported: vocabulary boosting, the language filter, the English
+//! blocklist and the top-k it needs, the recovery ladder for a window
+//! decoded to nothing (#909), the per-chunk token cap, and retiring a word
+//! already given, which listen has typed.
 
 use super::Recognizer;
 use super::window::{FRAME_SAMPLES, Layout, Plan, Windower};
@@ -164,8 +167,9 @@ pub fn decode<B: Backend>(
     Ok(tokens)
 }
 
-/// The last word typed: what it says, lower case and without punctuation,
-/// and the frames, in the dictation, of its first and last tokens.
+/// A word, typed or read: what it says, lower case and without
+/// punctuation, and the frames, in the dictation, of its first and last
+/// tokens.
 #[derive(Clone, Debug, PartialEq)]
 struct Typed {
     core: String,
@@ -189,65 +193,99 @@ fn core(pieces: &[&str]) -> String {
 }
 
 /// Of a window's `tokens`, with their frames in the dictation, the ones to
-/// type now and the last word typed after them. Typed are the words
-/// before `boundary`, each once the next has begun (all of them with
-/// `last`), that come after `typed`: the same word read again within
-/// `TOLERANCE` frames of it, or failing that, past its last frame.
+/// type now and the last two words typed after them. Typed are the words
+/// before `boundary` (all of them with `last`), each once it is whole, and
+/// only those `already` typed does not account for. A word is whole once
+/// the next has begun, or once the boundary is `TOLERANCE` frames past its
+/// last token with nothing after it: a pause, which may outlast the window.
 fn seam(
     tokens: &[(i32, usize)],
     pieces: &[String],
-    typed: Option<&Typed>,
+    typed: &[Typed],
     boundary: usize,
     last: bool,
-) -> (Range<usize>, Option<Typed>) {
+) -> (Range<usize>, Vec<Typed>) {
     let piece = |i: usize| -> &str { pieces.get(tokens[i].0 as usize).map_or("", String::as_str) };
     let before = tokens.partition_point(|&(_, frame)| frame < boundary);
+    let paused = before == tokens.len()
+        && tokens
+            .last()
+            .is_some_and(|&(_, frame)| boundary >= frame + TOLERANCE);
     let end = if last {
         tokens.len()
+    } else if paused {
+        before
     } else {
+        // Up to the word in progress at the boundary.
         (0..=before)
             .rev()
             .find(|&i| i < tokens.len() && starts_word(piece(i)))
             .unwrap_or(0)
     };
     // The words of tokens[..end], a word beginning at each `▁`.
-    let mut words: Vec<Range<usize>> = Vec::new();
+    let mut spans: Vec<Range<usize>> = Vec::new();
     for i in 0..end {
-        match words.last_mut() {
-            Some(word) if !starts_word(piece(i)) => word.end = i + 1,
-            _ => words.push(i..i + 1),
+        match spans.last_mut() {
+            Some(span) if !starts_word(piece(i)) => span.end = i + 1,
+            _ => spans.push(i..i + 1),
         }
     }
-    let said = |word: &Range<usize>| core(&word.clone().map(piece).collect::<Vec<_>>());
-    let from = match typed {
-        None => 0,
-        Some(typed) => words
-            .iter()
-            .enumerate()
-            .filter(|(_, w)| tokens[w.start].1.abs_diff(typed.start) <= TOLERANCE)
-            .filter(|(_, w)| said(w) == typed.core)
-            .min_by_key(|(_, w)| tokens[w.start].1.abs_diff(typed.start))
-            .map(|(k, _)| k + 1)
-            .unwrap_or_else(|| {
-                words
-                    .iter()
-                    .position(|w| tokens[w.start].1 > typed.end)
-                    .unwrap_or(words.len())
-            }),
+    let words: Vec<Typed> = spans
+        .iter()
+        .map(|span| Typed {
+            core: core(&span.clone().map(piece).collect::<Vec<_>>()),
+            start: tokens[span.start].1,
+            end: tokens[span.end - 1].1,
+        })
+        .collect();
+    let from = already(&words, typed);
+    let mut kept: Vec<Typed> = typed.iter().chain(&words[from..]).cloned().collect();
+    let kept = kept.split_off(kept.len().saturating_sub(2));
+    let chosen = spans.get(from).map_or(end..end, |span| span.start..end);
+    (chosen, kept)
+}
+
+/// How many of a decode's `words` are typed already: up to the last word
+/// typed, read again within `TOLERANCE` frames of it. The nearest that
+/// says the same behind one that says the word typed before it, when two
+/// are typed; else the nearest that says the same; else the nearest whose
+/// text begins with the other's, the same word cut off or carried on. With
+/// none of those, the words up to the first that begins past the last
+/// word's last frame: one that begins on that frame is more likely the
+/// last word read differently than the next word.
+fn already(words: &[Typed], typed: &[Typed]) -> usize {
+    let Some(last) = typed.last() else {
+        return 0;
     };
-    let Some(newest) = words.get(from..).and_then(<[_]>::last) else {
-        return (end..end, typed.cloned());
+    let near = |k: usize, t: &Typed| words[k].start.abs_diff(t.start) <= TOLERANCE;
+    let same = |k: usize, t: &Typed| near(k, t) && words[k].core == t.core;
+    let extends = |k: usize| {
+        let (a, b) = (words[k].core.as_str(), last.core.as_str());
+        near(k, last) && !a.is_empty() && !b.is_empty() && (a.starts_with(b) || b.starts_with(a))
     };
-    let typed = Typed {
-        core: said(newest),
-        start: tokens[newest.start].1,
-        end: tokens[newest.end - 1].1,
+    let nearest = |found: &dyn Fn(usize) -> bool| {
+        (0..words.len())
+            .filter(|&k| found(k))
+            .min_by_key(|&k| words[k].start.abs_diff(last.start))
     };
-    (words[from].start..end, Some(typed))
+    let paired = match typed {
+        [.., before, _] => nearest(&|k| k > 0 && same(k, last) && same(k - 1, before)),
+        _ => None,
+    };
+    paired
+        .or_else(|| nearest(&|k| same(k, last)))
+        .or_else(|| nearest(&extends))
+        .map(|k| k + 1)
+        .unwrap_or_else(|| {
+            words
+                .iter()
+                .position(|w| w.start > last.end)
+                .unwrap_or(words.len())
+        })
 }
 
 /// A streaming recogniser over `B`: the windower, the audio still in reach
-/// of a window, and the last word typed.
+/// of a window, and the last two words typed.
 pub struct Tdt<B: Backend> {
     backend: B,
     pieces: Vec<String>,
@@ -258,7 +296,7 @@ pub struct Tdt<B: Backend> {
     samples: Vec<f32>,
     start: usize,
     window: Vec<f32>,
-    typed: Option<Typed>,
+    typed: Vec<Typed>,
 }
 
 impl<B: Backend> Tdt<B> {
@@ -272,7 +310,7 @@ impl<B: Backend> Tdt<B> {
             samples: Vec::new(),
             start: 0,
             window: vec![0.0; layout.window_samples()],
-            typed: None,
+            typed: Vec::new(),
         }
     }
 
@@ -326,7 +364,7 @@ impl<B: Backend> Tdt<B> {
             .into_iter()
             .map(|(token, frame)| (token, plan.start_frame + frame))
             .collect();
-        let (new, typed) = seam(&tokens, &self.pieces, self.typed.as_ref(), boundary, last);
+        let (new, typed) = seam(&tokens, &self.pieces, &self.typed, boundary, last);
         self.typed = typed;
         for &(token, _) in &tokens[new] {
             if let Some(piece) = self.pieces.get(token as usize) {
@@ -346,7 +384,7 @@ impl<B: Backend> Recognizer for Tdt<B> {
         self.samples.clear();
         self.start = 0;
         self.windower.reset();
-        self.typed = None;
+        self.typed.clear();
     }
 
     fn push(&mut self, samples: &[f32]) -> Result<String> {
@@ -370,7 +408,8 @@ mod tests {
     /// A backend that replays scripted decisions and records the frame,
     /// last token and state of each it is asked for. Once the script runs
     /// out it says each frame's own index as a word, once: a blank of one
-    /// frame for a frame no later than the last word said. With
+    /// frame for a frame no later than the last word said, or for a frame
+    /// below zero, which is silence. With
     /// `overcount` its encoder reports a frame more than the audio fills,
     /// as v3's does when the audio ends on a frame's edge.
     #[derive(Default)]
@@ -414,14 +453,12 @@ mod tests {
         fn joint(&mut self, frame: &[f32], last: i32, state: &State) -> Result<Decision> {
             self.asked.push((frame[0] as usize, last, state.h[0]));
             let said = frame[0] as i32;
-            let (token, duration) =
-                self.script
-                    .pop_front()
-                    .unwrap_or(if last == BLANK || said > last {
-                        (said, 1)
-                    } else {
-                        (BLANK, 1)
-                    });
+            let spoken = if frame[0] < 0.0 || (last != BLANK && said <= last) {
+                (BLANK, 1)
+            } else {
+                (said, 1)
+            };
+            let (token, duration) = self.script.pop_front().unwrap_or(spoken);
             Ok(Decision {
                 token,
                 duration,
@@ -519,16 +556,16 @@ mod tests {
         let pieces = vocabulary();
         // Nothing follows w2ing yet: it may go on, so it waits.
         let tokens = [(1, 10), (2, 14), (ING, 15)];
-        let (chosen, last) = seam(&tokens, &pieces, None, 16, false);
+        let (chosen, last) = seam(&tokens, &pieces, &[], 16, false);
         assert_eq!(typed(&tokens, chosen), " w1");
-        assert_eq!(last.unwrap().core, "w1");
+        assert_eq!(last.last().unwrap().core, "w1");
         // The last window types everything.
-        let (chosen, _) = seam(&tokens, &pieces, None, 16, true);
+        let (chosen, _) = seam(&tokens, &pieces, &[], 16, true);
         assert_eq!(typed(&tokens, chosen), " w1 w2ing");
         // A word begun past the boundary ends the one before it, but is
         // not typed itself.
         let tokens = [(1, 10), (2, 14), (ING, 15), (3, 20)];
-        let (chosen, _) = seam(&tokens, &pieces, None, 16, false);
+        let (chosen, _) = seam(&tokens, &pieces, &[], 16, false);
         assert_eq!(typed(&tokens, chosen), " w1 w2ing");
     }
 
@@ -536,14 +573,53 @@ mod tests {
     fn a_window_read_again_types_only_what_follows_the_last_word_typed() {
         let pieces = vocabulary();
         let first = [(1, 10), (2, 14), (DOT, 15), (3, 20)];
-        let (_, last) = seam(&first, &pieces, None, 21, false);
-        assert_eq!(last.as_ref().unwrap().core, "w2");
+        let (_, last) = seam(&first, &pieces, &[], 21, false);
+        assert_eq!(last.last().unwrap().core, "w2");
         // Read again two frames later, without the full stop, and with a
         // word the first reading missed.
         let again = [(1, 11), (2, 16), (5, 18), (3, 21), (4, 25), (6, 30)];
-        let (chosen, last) = seam(&again, &pieces, last.as_ref(), 28, false);
+        let (chosen, last) = seam(&again, &pieces, &last, 28, false);
         assert_eq!(typed(&again, chosen), " w5 w3 w4");
-        assert_eq!(last.unwrap().start, 25);
+        assert_eq!(last.last().unwrap().start, 25);
+    }
+
+    #[test]
+    fn a_word_is_whole_once_the_boundary_is_well_past_it() {
+        let pieces = vocabulary();
+        let tokens = [(1, 10), (2, 14), (ING, 15)];
+        let (chosen, _) = seam(&tokens, &pieces, &[], 24, false);
+        assert_eq!(typed(&tokens, chosen), " w1");
+        let (chosen, _) = seam(&tokens, &pieces, &[], 25, false);
+        assert_eq!(typed(&tokens, chosen), " w1 w2ing");
+    }
+
+    #[test]
+    fn a_word_said_twice_is_typed_twice_not_three_times() {
+        let pieces = vocabulary();
+        let first = [(0, 5), (1, 10), (1, 14), (2, 20)];
+        let (chosen, last) = seam(&first, &pieces, &[], 18, false);
+        assert_eq!(typed(&first, chosen), " w0 w1 w1");
+        // Read again with the two w1s jittered unevenly, the first nearer
+        // where the second was.
+        let again = [(0, 5), (1, 12), (1, 17), (2, 21), (3, 30)];
+        let (chosen, _) = seam(&again, &pieces, &last, 28, false);
+        assert_eq!(typed(&again, chosen), " w2");
+    }
+
+    #[test]
+    fn a_word_read_again_longer_or_shorter_is_not_typed_again() {
+        let pieces = vocabulary();
+        let first = [(1, 10), (2, 14), (3, 20)];
+        let (_, last) = seam(&first, &pieces, &[], 18, false);
+        let again = [(1, 10), (2, 15), (ING, 16), (3, 22), (4, 30)];
+        let (chosen, _) = seam(&again, &pieces, &last, 28, false);
+        assert_eq!(typed(&again, chosen), " w3");
+        // And w3ing, typed, read again as w3.
+        let first = [(1, 10), (3, 20), (ING, 21), (4, 30)];
+        let (_, last) = seam(&first, &pieces, &[], 28, false);
+        let again = [(1, 10), (3, 21), (4, 31), (5, 40)];
+        let (chosen, _) = seam(&again, &pieces, &last, 38, false);
+        assert_eq!(typed(&again, chosen), " w4");
     }
 
     #[test]
@@ -555,7 +631,7 @@ mod tests {
             end: 14,
         };
         let tokens = [(1, 10), (2, 14), (2, 40), (3, 45)];
-        let (chosen, _) = seam(&tokens, &pieces, Some(&typed_so_far), 50, false);
+        let (chosen, _) = seam(&tokens, &pieces, &[typed_so_far], 50, false);
         assert_eq!(typed(&tokens, chosen), " w2");
     }
 
@@ -570,7 +646,17 @@ mod tests {
         // w2 is read as w7 now: nothing to align on, so the words after its
         // last frame are typed and w7 is not.
         let tokens = [(1, 10), (7, 14), (3, 20), (4, 24)];
-        let (chosen, _) = seam(&tokens, &pieces, Some(&typed_so_far), 30, false);
+        let (chosen, _) = seam(
+            &tokens,
+            &pieces,
+            std::slice::from_ref(&typed_so_far),
+            30,
+            false,
+        );
+        assert_eq!(typed(&tokens, chosen), " w3");
+        // A reading that begins on its last frame is taken for it, too.
+        let tokens = [(1, 10), (7, 15), (3, 20), (4, 24)];
+        let (chosen, _) = seam(&tokens, &pieces, &[typed_so_far], 30, false);
         assert_eq!(typed(&tokens, chosen), " w3");
     }
 
@@ -598,6 +684,30 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A dictation whose frames in `said` say their index, the rest silent.
+    fn speech(frames: usize, said: impl Fn(usize) -> bool) -> Vec<f32> {
+        (0..frames * FRAME_SAMPLES)
+            .map(|i| i / FRAME_SAMPLES)
+            .map(|f| if said(f) { f as f32 } else { -1.0 })
+            .collect()
+    }
+
+    #[test]
+    fn the_last_word_before_a_pause_past_the_window_is_typed() {
+        let mut tdt = Tdt::new(Fake::default(), vocabulary(), Layout::v3(12, 12));
+        let audio = speech(206, |f| (1..=5).contains(&f));
+        let text = transcribe(&mut tdt, &audio, 1280).unwrap();
+        assert_eq!(text, " w1 w2 w3 w4 w5");
+    }
+
+    #[test]
+    fn speech_after_a_pause_past_the_window_follows_the_last_word() {
+        let mut tdt = Tdt::new(Fake::default(), vocabulary(), Layout::v3(12, 12));
+        let said = |f| (1..=5).contains(&f) || (220..225).contains(&f);
+        let text = transcribe(&mut tdt, &speech(230, said), 1280).unwrap();
+        assert_eq!(text, " w1 w2 w3 w4 w5 w220 w221 w222 w223 w224");
     }
 
     #[test]
