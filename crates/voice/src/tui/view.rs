@@ -2144,26 +2144,31 @@ mod tests {
     #[test]
     fn the_status_tab_reads_not_running_without_a_daemon() {
         let rows = trimmed(&status_tab(), 100, 30);
-        assert_eq!(
-            rows[2..17],
-            [
-                "",
-                "  Daemon",
-                "    Not running   voice start",
-                "    listen        off",
-                "",
-                "  Agents",
-                "    none connected",
-                "",
-                "  Config",
-                "    File        ~/.config/voice/config.toml",
-                "    Vocabulary  0 pronunciations",
-                "",
-                "  Models",
-                "    Kokoro        missing",
-                "    Voice (Emma)  missing",
-            ]
-        );
+        let mut expected = vec![
+            "",
+            "  Daemon",
+            "    Not running   voice start",
+            "    listen        off",
+            "",
+            "  Agents",
+            "    none connected",
+            "",
+            "  Config",
+            "    File        ~/.config/voice/config.toml",
+            "    Vocabulary  0 pronunciations",
+            "",
+            "  Models",
+        ];
+        if say::models::COREML_HERE {
+            expected.extend([
+                "    Kokoro            missing",
+                "    Kokoro (Core ML)  missing",
+                "    Voice (Emma)      missing",
+            ]);
+        } else {
+            expected.extend(["    Kokoro        missing", "    Voice (Emma)  missing"]);
+        }
+        assert_eq!(rows[2..2 + expected.len()], expected[..]);
     }
 
     /// Another service on the port, a PSST: not say, and named as what

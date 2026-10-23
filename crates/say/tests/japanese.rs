@@ -10,11 +10,10 @@ use say::audio::resample::resample;
 use say::config::Settings;
 use say::engine::{NullOutput, Pcm, ToneTts, Tts};
 use say::language::Language;
-use say::models::{path, voice_path};
 use say::speech::Speech;
 use say::tts::g2p::{self, Phonemizer};
 use say::tts::japanese::Japanese;
-use say::tts::kokoro::{Kokoro, SAMPLE_RATE};
+use say::tts::kokoro::SAMPLE_RATE;
 use say::voices::{Accent, Voice};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
@@ -115,7 +114,8 @@ fn wait_for_dictionary(japanese: &Japanese) {
 /// The mean character error rate over `sentences` spoken as `name`.
 fn round_trip(name: &str, sentences: &[&str]) -> f64 {
     let alpha = say::voices::find("jf_alpha").unwrap();
-    let kokoro = Kokoro::load(&path("kokoro").unwrap(), voice_path).unwrap();
+    let kokoro = common::kokoro();
+    eprintln!("speaking through {}", kokoro.engine());
     let ear = Ear::load();
     let japanese = kokoro.japanese();
     let english = Phonemizer::new(g2p::language(alpha.accent()));

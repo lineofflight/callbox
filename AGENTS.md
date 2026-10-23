@@ -30,7 +30,9 @@ describes what it does; this file is how to change it.
   test --release -p voice --test daemon -- --ignored` and `cargo test
   --release -p voice --test listen -- --ignored`. say also
   has ignored tests in `tests/mcp.rs`, `speech.rs` and `tagger.rs`, and
-  in its lib's `tts::g2p`, `tts::japanese` and `tts::kokoro`. `voice
+  in its lib's `tts::g2p`, `tts::japanese`, `tts::kokoro` and, on a Mac,
+  `tts::coreml`; `SAY_ENGINE=coreml` runs a language's round trip
+  through Core ML instead of ONNX Runtime. `voice
   models --fetch` gets the models; `scripts/make-fixtures.sh` remakes
   listen's test recordings (macOS only). The ignored tests in
   `audio::playback` (say) and `audio::speakers` (listen) play sound or
@@ -112,6 +114,9 @@ What say, listen and voice share, in `crates/common/src/`.
 - `vocabulary.rs`: the vocabulary file's format; what a way of saying a
   term means is each part's to decide.
 - `resample.rs`: resampling, for say's speaker and listen's microphone.
+- `coreml.rs`, on a Mac: the little of Core ML say's Kokoro and listen's
+  Parakeet both need: loading a compiled model, multi-arrays in single
+  and half precision, a prediction, and a model's compute plan.
 
 ### say
 
@@ -130,7 +135,13 @@ PSST's speech, in `crates/say/`.
   the one switch that offers a language everywhere.
 - `src/tts/`: Kokoro, misaki for English with a BART fallback for
   unknown words, Charsiu plus a per-language mapping for es, fr, it, pt
-  and hi, and jpreprocess for Japanese. English is tagged by spaCy's
+  and hi, and jpreprocess for Japanese. `kokoro.rs` turns phonemes into
+  token ids and speaks them through one of 2 engines: ONNX Runtime
+  everywhere, and on a Mac built with the `coreml` feature the Core ML
+  chain in `coreml.rs`, FluidInference's 7-stage conversion ported from
+  FluidAudio as listen's Parakeet was, its vocoder on the Neural Engine.
+  The chain's code and tests compile on every Mac; the feature only
+  makes it the engine and fetches its models. English is tagged by spaCy's
   small English tagger, ported to Rust in `src/tts/tagger.rs`. misaki-rs
   comes from lineofflight's fork, pinned in the workspace `Cargo.toml` to
   a commit of it, which adds the hooks and the dictionary say needs until
@@ -143,8 +154,9 @@ PSST's speech, in `crates/say/`.
   the Stats tab. `src/db.rs` keeps the schema a PSST that dictated
   shared the file with.
 - `src/agents/`: the agents connected and the apps hosting them.
-- `src/models.rs`: Kokoro, its voices and naist-jdic, downloaded and
-  verified.
+- `src/models.rs`: Kokoro, its voices, its Core ML chain on a Mac and
+  naist-jdic, downloaded and verified, each file pinned to a revision
+  and a hash.
 - Windows' answers, each beside what it stands in for:
   `src/agents/os/win.rs` (processes, and whose a connection is) and
   `src/windows.rs` (the system directory, where every program say runs

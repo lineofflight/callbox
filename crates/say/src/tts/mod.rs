@@ -1,6 +1,8 @@
 use anyhow::Result;
 use ort::environment::Environment;
 
+#[cfg(target_os = "macos")]
+pub mod coreml;
 pub mod fallback;
 pub mod french;
 pub mod g2p;

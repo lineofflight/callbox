@@ -295,6 +295,13 @@ say is an MCP server agents speak through. Kokoro speaks, in one of its
 voices, each with its own accent. say asks for no permissions: it plays
 audio and answers on a local port, and that is all it does.
 
+Kokoro runs through ONNX Runtime on the CPU. A Mac can run it through
+Core ML instead, its vocoder on the Neural Engine, for a tenth of the
+processor time and 3 times the speed; build with `VOICE_FEATURES=coreml
+scripts/install.sh` to try it. It is off by default because it mishears
+a few more words than ONNX Runtime does in Italian, Portuguese and Hindi
+(see [Other languages](#other-languages)), and fetches 80 MB more.
+
 ### Agent integrations
 
 say serves one MCP server, named `voice`, at `http://127.0.0.1:8642/mcp`
@@ -794,7 +801,12 @@ The idea of agents speaking comes from [PerIPan](https://github.com/PerIPan)'s
 tap-or-hold key follows VoiceInk's hybrid mode.
 
 [Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) is hexgrad's,
-under Apache-2.0, in the ONNX Community's conversion. English is read
+under Apache-2.0, in the ONNX Community's conversion, and on a Mac in
+FluidInference's Core ML conversion,
+[kokoro-82m-coreml](https://huggingface.co/FluidInference/kokoro-82m-coreml)
+(Apache-2.0), after Lai Yongkang's
+[split of the model into 7 stages](https://github.com/laishere/kokoro-coreml)
+(MIT), run as FluidAudio's Swift runs it. English is read
 by [misaki](https://github.com/hexgrad/misaki) (Apache-2.0), through
 Michele Yin's misaki-rs (MIT), in
 [lineofflight's fork](https://github.com/lineofflight/misaki-rs), and tagged

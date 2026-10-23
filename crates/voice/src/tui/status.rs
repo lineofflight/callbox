@@ -7,7 +7,7 @@
 //! straight from `say::models`, since that works without the daemon.
 
 use crate::daemon::protocol::DaemonStatus;
-use say::models::{self, ModelFile};
+use say::models;
 use say::voices::Voice;
 use serde::Deserialize;
 use std::path::Path;
@@ -97,23 +97,24 @@ pub struct ModelRow {
     pub present: bool,
 }
 
-/// Every model `voice` needs to speak, and whether each is cached in
-/// `dir`; every row reads missing without a cache directory.
+/// Every model `voice` needs to speak, and whether each is cached whole
+/// in `dir`; every row reads missing without a cache directory.
 pub fn model_rows(voice: &Voice, dir: Option<&Path>) -> Vec<ModelRow> {
-    models::required(voice)
+    models::listed(voice, dir.unwrap_or(Path::new("")))
         .into_iter()
-        .map(|model| ModelRow {
-            label: model_label(&model, voice),
-            present: dir.is_some_and(|dir| dir.join(model.file.as_ref()).is_file()),
+        .map(|(name, _, present)| ModelRow {
+            label: model_label(name, voice),
+            present: dir.is_some() && present,
         })
         .collect()
 }
 
-/// `kokoro` by its own name, capitalised; the voice file named for the
-/// voice it is.
-fn model_label(model: &ModelFile, voice: &Voice) -> String {
-    match model.name {
+/// `kokoro` by its own name, capitalised, and its Core ML chain beside
+/// it; the voice file named for the voice it is.
+fn model_label(name: &str, voice: &Voice) -> String {
+    match name {
         "voice" => format!("Voice ({})", voice.name()),
+        models::COREML => "Kokoro (Core ML)".to_string(),
         name => {
             let mut chars = name.chars();
             match chars.next() {
@@ -323,10 +324,16 @@ mod tests {
     #[test]
     fn without_a_cache_directory_every_model_reads_missing() {
         let rows = model_rows(heart(), None);
-        assert_eq!(rows.len(), 2, "kokoro, voice");
+        let mut labels = vec!["Kokoro"];
+        if models::COREML_HERE {
+            labels.push("Kokoro (Core ML)");
+        }
+        labels.push("Voice (Heart)");
         assert!(rows.iter().all(|r| !r.present), "{rows:?}");
-        assert_eq!(rows[0].label, "Kokoro");
-        assert_eq!(rows[1].label, "Voice (Heart)");
+        assert_eq!(
+            rows.iter().map(|r| r.label.as_str()).collect::<Vec<_>>(),
+            labels
+        );
     }
 
     #[test]
@@ -337,6 +344,6 @@ mod tests {
 
         let rows = model_rows(heart(), Some(dir.path()));
         assert!(rows[0].present, "kokoro is there");
-        assert!(!rows[1].present, "the voice is not");
+        assert!(rows[1..].iter().all(|r| !r.present), "the rest are not");
     }
 }

@@ -395,16 +395,15 @@ async fn say_models(config: &Config, fetch: bool) -> anyhow::Result<()> {
         say::models::ensure_dictionary(&mut progress_printer()).await?;
     }
     let dir = say::models::cache_dir()?;
-    let mut rows: Vec<(&str, PathBuf)> = say::models::required(config.voice)
-        .iter()
-        .map(|m| (m.name, dir.join(m.file.as_ref())))
-        .collect();
-    rows.push((say::models::DICTIONARY.name, say::models::dictionary_dir()?));
-    for (name, path) in rows {
-        if path.exists() {
-            println!("{name:<10} {}", path.display());
+    let mut rows = say::models::listed(config.voice, &dir);
+    let dictionary = say::models::dictionary_dir()?;
+    let unpacked = dictionary.exists();
+    rows.push((say::models::DICTIONARY.name, dictionary, unpacked));
+    for (name, path, present) in rows {
+        if present {
+            println!("{name:<13} {}", path.display());
         } else {
-            println!("{name:<10} missing: run `voice models say --fetch`");
+            println!("{name:<13} missing: run `voice models say --fetch`");
         }
     }
     Ok(())

@@ -3,8 +3,8 @@
 //! FluidAudio's `UnifiedRnntDecoder`. Only the LSTM state and the last
 //! token carry from one window to the next.
 
-use super::ml;
 use anyhow::Result;
+use common::coreml as ml;
 use objc2::rc::Retained;
 use objc2_core_ml::{MLModel, MLMultiArray};
 use objc2_foundation::NSString;

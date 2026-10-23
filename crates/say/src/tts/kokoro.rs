@@ -1,14 +1,18 @@
-//! Kokoro v1.0 through ONNX Runtime. Inputs: `input_ids` i64 `[1, n+2]`
-//! with a 0 pad at both ends, `style` f32 `[1, 256]` taken from row n of
-//! the voice file, `speed` f32 `[1]` (1.0 is the voice's natural pace). Output
-//! `waveform` f32 at 24 kHz.
+//! Kokoro v1.0, through ONNX Runtime everywhere and, on a Mac, through
+//! Core ML (see `coreml`). The ONNX model's inputs: `input_ids` i64
+//! `[1, n+2]` with a 0 pad at both ends, `style` f32 `[1, 256]` taken from
+//! row n of the voice file, `speed` f32 `[1]` (1.0 is the voice's natural
+//! pace). Output `waveform` f32 at 24 kHz. The Core ML chain takes the
+//! same ids, row and speed.
 //!
-//! The ONNX session knows nothing of voices, so one session speaks them
-//! all: each call picks its voice's style table, read on first use and
-//! kept, and the English phonemiser for its accent. Text in another
-//! language is phonemised by Charsiu instead (see `multilingual`), and
-//! Japanese by its own (see `japanese`).
+//! Neither engine knows of voices, so one speaks them all: each call picks
+//! its voice's style table, read on first use and kept, and the English
+//! phonemiser for its accent. Text in another language is phonemised by
+//! Charsiu instead (see `multilingual`), and Japanese by its own (see
+//! `japanese`).
 
+#[cfg(target_os = "macos")]
+use super::coreml::CoreMl;
 use super::g2p::Phonemizers;
 use super::japanese::Japanese;
 use super::multilingual::Multilingual;
@@ -21,6 +25,7 @@ use anyhow::{Context, Result, anyhow, ensure};
 use ort::session::Session;
 use ort::value::Tensor;
 use std::collections::HashMap;
+use std::fmt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -109,6 +114,38 @@ pub fn chunk_tokens(ids: &[i64], space: i64, max: usize) -> Vec<Vec<i64>> {
     chunks
 }
 
+/// Where a chunk of `ids` is split to be spoken in two: after the space
+/// nearest its middle, or at the middle when no space lies inside it.
+pub fn split_point(ids: &[i64], space: i64) -> usize {
+    let middle = (ids.len() / 2).max(1);
+    ids.iter()
+        .enumerate()
+        .filter(|&(i, &t)| t == space && i + 1 < ids.len())
+        .map(|(i, _)| i + 1)
+        .min_by_key(|&cut| cut.abs_diff(middle))
+        .unwrap_or(middle)
+}
+
+/// An engine's refusal of a chunk whose speech would run past the frames
+/// its model can hold; the chunk is then split and each half spoken.
+#[derive(Debug)]
+pub struct TooLong {
+    pub frames: usize,
+    pub limit: usize,
+}
+
+impl fmt::Display for TooLong {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{} frames of speech exceed the engine's {}",
+            self.frames, self.limit
+        )
+    }
+}
+
+impl std::error::Error for TooLong {}
+
 /// Scale `samples` so the loudest one reaches `target`, as OpenWhisperer's
 /// Kokoro does, so each utterance plays at the same level. Silence is left
 /// alone.
@@ -188,8 +225,65 @@ fn read_table(path: &Path) -> Result<Arc<[f32]>> {
         .collect())
 }
 
+/// A test's engine: the audio it gives for a chunk's ids.
+#[cfg(test)]
+type Fake = Box<dyn Fn(&[i64]) -> Result<Vec<f32>> + Send + Sync>;
+
+/// What turns a chunk of token ids and a voice's style row into audio.
+enum Backend {
+    /// ONNX Runtime, everywhere, one run at a time.
+    Onnx(Mutex<Session>),
+    /// Core ML on a Mac, the vocoder on the Neural Engine.
+    #[cfg(target_os = "macos")]
+    CoreMl(Mutex<CoreMl>),
+    #[cfg(test)]
+    Fake(Fake),
+}
+
+impl Backend {
+    fn name(&self) -> &'static str {
+        match self {
+            Backend::Onnx(_) => "ONNX Runtime",
+            #[cfg(target_os = "macos")]
+            Backend::CoreMl(_) => "Core ML",
+            #[cfg(test)]
+            Backend::Fake(_) => "a test's",
+        }
+    }
+
+    /// The audio for `ids`, unpadded, in `style`, a voice's row, at
+    /// `speed`.
+    fn run(&self, ids: &[i64], style: &[f32], speed: f32) -> Result<Vec<f32>> {
+        match self {
+            Backend::Onnx(session) => {
+                let n = ids.len();
+                let mut padded = Vec::with_capacity(n + 2);
+                padded.push(0);
+                padded.extend_from_slice(ids);
+                padded.push(0);
+                let input_ids = Tensor::from_array(([1usize, n + 2], padded))?;
+                let style = Tensor::from_array(([1usize, STYLE_DIM], style.to_vec()))?;
+                let speed = Tensor::from_array(([1usize], vec![speed]))?;
+                let mut session = session.lock().unwrap_or_else(PoisonError::into_inner);
+                let outputs = session.run(
+                    ort::inputs!["input_ids" => input_ids, "style" => style, "speed" => speed],
+                )?;
+                let (_shape, audio) = outputs["waveform"].try_extract_tensor::<f32>()?;
+                Ok(audio.to_vec())
+            }
+            #[cfg(target_os = "macos")]
+            Backend::CoreMl(chain) => chain
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .run(ids, style, speed),
+            #[cfg(test)]
+            Backend::Fake(speak) => speak(ids),
+        }
+    }
+}
+
 pub struct Kokoro {
-    session: Mutex<Session>,
+    backend: Backend,
     vocab: Vocab,
     tables: Tables,
     phonemizers: Phonemizers,
@@ -216,15 +310,13 @@ fn max_tokens(voice: &[f32]) -> usize {
 }
 
 impl Kokoro {
-    /// Loads the model at `model`. A voice is read the first time it
+    /// Loads the ONNX model at `model`. A voice is read the first time it
     /// speaks, from the file `fetch` gives for it; `prepare` reads it
     /// sooner.
     pub fn load(
         model: &Path,
         fetch: impl Fn(&Voice) -> Result<PathBuf> + Send + Sync + 'static,
     ) -> Result<Self> {
-        let vocab = Vocab::embedded()?;
-
         #[cfg(target_os = "macos")]
         let providers: Vec<ort::ep::ExecutionProviderDispatch> =
             vec![ort::ep::CoreML::default().build()];
@@ -239,14 +331,36 @@ impl Kokoro {
             .map_err(|e| anyhow::anyhow!("configure execution providers: {e}"))?
             .commit_from_file(model)
             .with_context(|| format!("load {}", model.display()))?;
+        Self::with_backend(Backend::Onnx(Mutex::new(session)), fetch)
+    }
+
+    /// Loads the Core ML chain in `dir`, the cache directory, as `load`
+    /// loads the ONNX model.
+    #[cfg(target_os = "macos")]
+    pub fn load_coreml(
+        dir: &Path,
+        fetch: impl Fn(&Voice) -> Result<PathBuf> + Send + Sync + 'static,
+    ) -> Result<Self> {
+        Self::with_backend(Backend::CoreMl(Mutex::new(CoreMl::load(dir)?)), fetch)
+    }
+
+    fn with_backend(
+        backend: Backend,
+        fetch: impl Fn(&Voice) -> Result<PathBuf> + Send + Sync + 'static,
+    ) -> Result<Self> {
         Ok(Self {
-            session: Mutex::new(session),
-            vocab,
+            backend,
+            vocab: Vocab::embedded()?,
             tables: Tables::new(fetch),
             phonemizers: Phonemizers::default(),
             multilingual: Multilingual::default(),
             japanese: Japanese::default(),
         })
+    }
+
+    /// What speaks: "ONNX Runtime" or "Core ML".
+    pub fn engine(&self) -> &'static str {
+        self.backend.name()
     }
 
     /// Says the words in `vocabulary` as it says, in every language, and
@@ -257,20 +371,8 @@ impl Kokoro {
     }
 
     fn run_chunk(&self, ids: &[i64], voice: &[f32], speed: f32) -> Result<Vec<f32>> {
-        let n = ids.len();
-        let style = style_row(voice, n)?.to_vec();
-        let mut padded = Vec::with_capacity(n + 2);
-        padded.push(0);
-        padded.extend_from_slice(ids);
-        padded.push(0);
-        let input_ids = Tensor::from_array(([1usize, n + 2], padded))?;
-        let style = Tensor::from_array(([1usize, STYLE_DIM], style))?;
-        let speed = Tensor::from_array(([1usize], vec![speed]))?;
-        let mut session = self.session.lock().unwrap();
-        let outputs = session
-            .run(ort::inputs!["input_ids" => input_ids, "style" => style, "speed" => speed])?;
-        let (_shape, audio) = outputs["waveform"].try_extract_tensor::<f32>()?;
-        let mut audio = audio.to_vec();
+        let style = style_row(voice, ids.len())?;
+        let mut audio = self.backend.run(ids, style, speed)?;
         let non_finite = audio.iter().filter(|s| !s.is_finite()).count();
         if non_finite > 0 {
             tracing::warn!(
@@ -291,13 +393,35 @@ impl Kokoro {
     fn speak(&self, ids: &[i64], table: &[f32], speed: f64) -> Result<Pcm> {
         let mut samples = Vec::new();
         for chunk in chunk_tokens(ids, self.vocab.space(), max_tokens(table)) {
-            samples.extend(self.run_chunk(&chunk, table, speed as f32)?);
+            self.speak_chunk(&chunk, table, speed as f32, &mut samples)?;
         }
         normalize_peak(&mut samples, SPEECH_PEAK);
         Ok(Pcm {
             samples,
             rate: SAMPLE_RATE,
         })
+    }
+
+    /// Speaks one chunk onto `samples`. A chunk the engine finds too long
+    /// for its frames is split at a space and each half spoken, down to a
+    /// single token, whose refusal stands.
+    fn speak_chunk(
+        &self,
+        ids: &[i64],
+        table: &[f32],
+        speed: f32,
+        samples: &mut Vec<f32>,
+    ) -> Result<()> {
+        match self.run_chunk(ids, table, speed) {
+            Ok(audio) => samples.extend(audio),
+            Err(e) if ids.len() > 1 && e.is::<TooLong>() => {
+                let at = split_point(ids, self.vocab.space());
+                self.speak_chunk(&ids[..at], table, speed, samples)?;
+                self.speak_chunk(&ids[at..], table, speed, samples)?;
+            }
+            Err(e) => return Err(e),
+        }
+        Ok(())
     }
 
     /// Speaks `phonemes`, already in Kokoro's alphabet, as `synthesize`
@@ -416,6 +540,101 @@ mod tests {
             chunks.iter().map(|c| c.len()).sum::<usize>(),
             ids.len(),
             "no tokens dropped"
+        );
+    }
+
+    #[test]
+    fn a_split_falls_after_the_space_nearest_the_middle_or_at_the_middle() {
+        let ids: Vec<i64> = vec![1, 2, 16, 3, 4, 5, 16, 6];
+        assert_eq!(split_point(&ids, 16), 3, "the space at 2, cut after it");
+        assert_eq!(
+            split_point(&[3, 4, 5, 16], 16),
+            2,
+            "a last space cuts nothing: the middle"
+        );
+        assert_eq!(
+            split_point(&[16, 3, 4, 5, 6], 16),
+            1,
+            "a first space leaves one token before it"
+        );
+        assert_eq!(split_point(&[7, 8, 9], 16), 1);
+        assert_eq!(split_point(&[7, 8], 16), 1);
+    }
+
+    /// An engine with a frame limit: 3 tokens or fewer speak, each token a
+    /// sample of its own id, and more are too long.
+    fn fake_kokoro(spoken: Arc<Mutex<Vec<Vec<i64>>>>) -> Kokoro {
+        let dir = tempfile::tempdir().unwrap();
+        let path = table_file(dir.path(), "bf_emma", 1.0);
+        std::mem::forget(dir);
+        Kokoro::with_backend(
+            Backend::Fake(Box::new(move |ids| {
+                spoken.lock().unwrap().push(ids.to_vec());
+                if ids.len() > 3 {
+                    return Err(TooLong {
+                        frames: ids.len() * 1000,
+                        limit: 3000,
+                    }
+                    .into());
+                }
+                Ok(ids.iter().map(|&t| t as f32 / 100.0).collect())
+            })),
+            move |_| Ok(path.clone()),
+        )
+        .unwrap()
+    }
+
+    #[test]
+    fn a_chunk_the_engine_finds_too_long_is_split_at_a_space_and_spoken_in_halves() {
+        let spoken = Arc::new(Mutex::new(Vec::new()));
+        let k = fake_kokoro(spoken.clone());
+        let emma = voice("bf_emma");
+        // "ab cde f", encoded.
+        let pcm = k.synthesize_phonemes("ab cde f", emma, 1.0).unwrap();
+        assert_eq!(pcm.samples.len(), 8, "every token spoken once");
+        let calls = spoken.lock().unwrap().clone();
+        assert_eq!(
+            calls,
+            vec![
+                vec![43, 44, 16, 45, 46, 47, 16, 48],
+                vec![43, 44, 16],
+                vec![45, 46, 47, 16, 48],
+                vec![45, 46, 47, 16],
+                vec![45, 46],
+                vec![47, 16],
+                vec![48],
+            ]
+        );
+        assert_eq!(k.engine(), "a test's");
+    }
+
+    #[test]
+    fn a_single_token_too_long_for_the_engine_fails_instead_of_looping() {
+        let spoken = Arc::new(Mutex::new(Vec::new()));
+        let k = Kokoro::with_backend(
+            Backend::Fake(Box::new(move |ids| {
+                spoken.lock().unwrap().push(ids.to_vec());
+                Err(TooLong {
+                    frames: 2001,
+                    limit: 2000,
+                }
+                .into())
+            })),
+            {
+                let dir = tempfile::tempdir().unwrap();
+                let path = table_file(dir.path(), "bf_emma", 1.0);
+                std::mem::forget(dir);
+                move |_| Ok(path.clone())
+            },
+        )
+        .unwrap();
+        let e = k
+            .synthesize_phonemes("a", voice("bf_emma"), 1.0)
+            .unwrap_err();
+        assert!(e.is::<TooLong>(), "{e}");
+        assert_eq!(
+            e.to_string(),
+            "2001 frames of speech exceed the engine's 2000"
         );
     }
 
@@ -610,6 +829,81 @@ mod tests {
         std::fs::remove_file(&file).unwrap();
         let said = k.synthesize("Adweek", emma, 1.0).unwrap();
         assert_eq!(said.samples, guess.samples, "the guess again");
+    }
+
+    /// Kokoro through Core ML, as `load` gives it through ONNX Runtime.
+    #[cfg(target_os = "macos")]
+    fn load_coreml() -> Kokoro {
+        Kokoro::load_coreml(
+            &crate::models::cache_dir().unwrap(),
+            crate::models::voice_path,
+        )
+        .unwrap()
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    #[ignore = "needs the Core ML models and a voice of every accent"]
+    fn core_ml_speaks_every_language_in_a_voice_of_every_accent() {
+        let k = load_coreml();
+        assert_eq!(k.engine(), "Core ML");
+        let onnx = load();
+        let sentences = [
+            (
+                Language::English,
+                "Right, the tests pass now and the build is green.",
+            ),
+            (
+                Language::Spanish,
+                "Bien, las pruebas pasan ahora y la compilación está en verde.",
+            ),
+            (
+                Language::French,
+                "Bon, les tests passent maintenant et la compilation est verte.",
+            ),
+            (
+                Language::Italian,
+                "Bene, i test passano ora e la build è verde.",
+            ),
+            (
+                Language::Portuguese,
+                "Certo, os testes passam agora e a compilação está verde.",
+            ),
+            (
+                Language::Hindi,
+                "ठीक है, अब परीक्षण पास हो रहे हैं और बिल्ड हरा है।",
+            ),
+        ];
+        let voices = [
+            "af_heart", "bf_emma", "ff_siwis", "if_sara", "ef_dora", "pf_dora", "hf_alpha",
+            "jf_alpha",
+        ];
+        for (i, (language, text)) in sentences.iter().enumerate() {
+            let voice = voice(voices[i % voices.len()]);
+            let coreml = k.synthesize_in(text, *language, voice, 1.0).unwrap();
+            assert_spoken(&coreml);
+            // The same speech, at much the same length, through ONNX Runtime.
+            let onnx = onnx.synthesize_in(text, *language, voice, 1.0).unwrap();
+            let ratio = coreml.duration_secs() / onnx.duration_secs();
+            assert!(
+                (0.85..1.15).contains(&ratio),
+                "{language:?} in {}: {:.2} s through Core ML against {:.2} s",
+                voice.id,
+                coreml.duration_secs(),
+                onnx.duration_secs()
+            );
+            let (a, b) = (coreml.rms(), onnx.rms());
+            assert!(
+                (a / b - 1.0).abs() < 0.5,
+                "{language:?}: RMS {a} against {b}"
+            );
+        }
+        for id in voices {
+            let pcm = k
+                .synthesize("Hello there. This is a test.", voice(id), 1.0)
+                .unwrap();
+            assert_spoken(&pcm);
+        }
     }
 
     #[test]

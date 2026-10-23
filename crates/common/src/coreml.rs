@@ -1,6 +1,6 @@
-//! The little of Core ML the recogniser needs: load a compiled model, make
-//! and read multi-arrays, run a prediction, and ask where a model would run.
-//! Every call into Core ML is here.
+//! The little of Core ML say's Kokoro and listen's Parakeet need: load a
+//! compiled model, make and read multi-arrays, run a prediction, and ask
+//! where a model would run. Every call into Core ML is here.
 
 use anyhow::{Context, Result, anyhow, bail};
 use block2::{RcBlock, StackBlock};
@@ -15,6 +15,7 @@ use objc2_core_ml::{
 use objc2_foundation::{
     NSArray, NSDictionary, NSError, NSNumber, NSObjectProtocol, NSString, NSURL,
 };
+use std::alloc::Layout;
 use std::cell::Cell;
 use std::ffi::c_void;
 use std::path::Path;
@@ -72,6 +73,75 @@ fn packed(shape: &[usize], strides: &[usize]) -> bool {
     true
 }
 
+/// An IEEE half-precision float, as the Neural Engine's models take and
+/// give them: the bits, converted to and from f32 by hand, since Rust has
+/// no stable f16 yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Half(pub u16);
+
+impl Half {
+    pub fn to_f32(self) -> f32 {
+        let h = u32::from(self.0);
+        let sign = (h & 0x8000) << 16;
+        let exponent = (h >> 10) & 0x1f;
+        let mantissa = h & 0x3ff;
+        let bits = match exponent {
+            0 if mantissa == 0 => sign,
+            // Subnormal: renormalise around the leading one.
+            0 => {
+                let shift = mantissa.leading_zeros() - 21;
+                let mantissa = (mantissa << shift) & 0x3ff;
+                sign | ((113 - shift) << 23) | (mantissa << 13)
+            }
+            0x1f => sign | 0x7f80_0000 | (mantissa << 13),
+            _ => sign | ((exponent + 112) << 23) | (mantissa << 13),
+        };
+        f32::from_bits(bits)
+    }
+}
+
+impl From<f32> for Half {
+    /// To the nearest half, ties to even; beyond its range, infinity.
+    fn from(x: f32) -> Self {
+        let bits = x.to_bits();
+        let sign = ((bits >> 16) & 0x8000) as u16;
+        let exponent = ((bits >> 23) & 0xff) as i32;
+        let mantissa = bits & 0x7f_ffff;
+        if exponent == 0xff {
+            let nan = if mantissa != 0 { 0x200 } else { 0 };
+            return Half(sign | 0x7c00 | nan);
+        }
+        let e = exponent - 112;
+        if e >= 0x1f {
+            return Half(sign | 0x7c00);
+        }
+        if e < -10 {
+            return Half(sign);
+        }
+        // Normal halves keep 10 of the 23 mantissa bits; subnormal ones
+        // fewer, the implicit one made explicit and shifted down with them.
+        // A carry out of the mantissa rounds up into the exponent, as it
+        // should, infinity included.
+        let (half, rest, midpoint) = if e > 0 {
+            (
+                ((e as u32) << 10) | (mantissa >> 13),
+                mantissa & 0x1fff,
+                0x1000,
+            )
+        } else {
+            let shift = (14 - e) as u32;
+            let value = mantissa | 0x80_0000;
+            (value >> shift, value & ((1 << shift) - 1), 1 << (shift - 1))
+        };
+        let rounded = if rest > midpoint || (rest == midpoint && half & 1 == 1) {
+            half + 1
+        } else {
+            half
+        };
+        Half(sign | rounded as u16)
+    }
+}
+
 trait Element: Copy {
     const KIND: MLMultiArrayDataType;
 }
@@ -84,35 +154,62 @@ impl Element for i32 {
     const KIND: MLMultiArrayDataType = MLMultiArrayDataType::Int32;
 }
 
+impl Element for Half {
+    const KIND: MLMultiArrayDataType = MLMultiArrayDataType::Float16;
+}
+
+/// Zeroed bytes kept past the end of every array's buffer. The BNNS kernels
+/// Core ML runs on the CPU read a little past an input's end, and a buffer
+/// that ends exactly at a page boundary then faults: FluidAudio met it in
+/// Kokoro's vocoder on macOS 27 and keeps this much slack, a whole page,
+/// behind every input.
+const SLACK: usize = 16_384;
+
+/// A packed array of `dims` holding `data`, in a buffer of this crate's
+/// own with `SLACK` behind it, freed when Core ML lets go of the array.
 fn filled<T: Element>(dims: &[usize], data: &[T]) -> Result<Retained<MLMultiArray>> {
     assert_eq!(dims.iter().product::<usize>(), data.len());
-    // SAFETY: a valid shape and a data type Core ML knows.
-    let array = unsafe {
-        MLMultiArray::initWithShape_dataType_error(MLMultiArray::alloc(), &shape(dims), T::KIND)
+    let layout = Layout::from_size_align(size_of_val(data) + SLACK, 64).expect("a modest size");
+    // SAFETY: the layout has a size, SLACK at least.
+    let buffer = unsafe { std::alloc::alloc_zeroed(layout) };
+    let Some(buffer) = NonNull::new(buffer) else {
+        std::alloc::handle_alloc_error(layout);
+    };
+    // SAFETY: the buffer is fresh, ours, and `data`'s size at least.
+    unsafe {
+        std::ptr::copy_nonoverlapping(
+            data.as_ptr().cast::<u8>(),
+            buffer.as_ptr(),
+            size_of_val(data),
+        )
+    };
+    let free = RcBlock::new(move |bytes: NonNull<c_void>| {
+        // SAFETY: Core ML gives back the buffer it was given, allocated
+        // with this layout, once nothing of its reads it any more.
+        unsafe { std::alloc::dealloc(bytes.as_ptr().cast(), layout) };
+    });
+    // SAFETY: a valid buffer of the shape's size, packed strides and a
+    // data type Core ML knows; the block frees the buffer and nothing else.
+    unsafe {
+        MLMultiArray::initWithDataPointer_shape_dataType_strides_deallocator_error(
+            MLMultiArray::alloc(),
+            buffer.cast(),
+            &shape(dims),
+            T::KIND,
+            &shape(&packed_strides(dims)),
+            Some(&free),
+        )
     }
-    .map_err(|e| describe(&e))?;
-    let written = Cell::new(false);
-    let fill = StackBlock::new(
-        |bytes: NonNull<c_void>, size: isize, strides: NonNull<NSArray<NSNumber>>| {
-            // SAFETY: Core ML passes the array's strides, alive for this call.
-            let strides = numbers(unsafe { strides.as_ref() });
-            if !packed(dims, &strides) || (size.max(0) as usize) < size_of_val(data) {
-                return;
-            }
-            // SAFETY: the buffer is the array's own, `size` bytes, ours to
-            // write for this call; it is packed and big enough, as checked.
-            unsafe {
-                std::ptr::copy_nonoverlapping(data.as_ptr(), bytes.as_ptr().cast(), data.len())
-            };
-            written.set(true);
-        },
-    );
-    // SAFETY: the handler runs before this returns, and borrows nothing past it.
-    unsafe { array.getMutableBytesWithHandler(&fill) };
-    if !written.get() {
-        bail!("Core ML made a multi-array that is not packed");
+    .map_err(|e| describe(&e))
+}
+
+/// The strides of a packed row-major array of `dims`.
+fn packed_strides(dims: &[usize]) -> Vec<usize> {
+    let mut strides = vec![1; dims.len()];
+    for i in (0..dims.len().saturating_sub(1)).rev() {
+        strides[i] = strides[i + 1] * dims[i + 1];
     }
-    Ok(array)
+    strides
 }
 
 pub fn array_f32(dims: &[usize], data: &[f32]) -> Result<Retained<MLMultiArray>> {
@@ -121,6 +218,25 @@ pub fn array_f32(dims: &[usize], data: &[f32]) -> Result<Retained<MLMultiArray>>
 
 pub fn array_i32(dims: &[usize], data: &[i32]) -> Result<Retained<MLMultiArray>> {
     filled(dims, data)
+}
+
+/// A half-precision array holding `data`, rounded to halves.
+pub fn array_half(dims: &[usize], data: &[f32]) -> Result<Retained<MLMultiArray>> {
+    let halves: Vec<Half> = data.iter().map(|&x| Half::from(x)).collect();
+    filled(dims, &halves)
+}
+
+/// A packed half-precision copy of a single- or half-precision array: an
+/// output made into the next model's input.
+pub fn rehalf(array: &MLMultiArray) -> Result<Retained<MLMultiArray>> {
+    let (data, dims) = read_half(array)?;
+    filled(&dims, &data)
+}
+
+/// A packed single-precision copy of a single- or half-precision array.
+pub fn refloat(array: &MLMultiArray) -> Result<Retained<MLMultiArray>> {
+    let (data, dims) = read_f32(array)?;
+    filled(&dims, &data)
 }
 
 /// The array's elements in row-major order, and its shape.
@@ -182,7 +298,23 @@ fn gather<T: Copy>(all: &[T], dims: &[usize], strides: &[usize]) -> Vec<T> {
     out
 }
 
+/// A single- or half-precision array's elements as f32, and its shape.
 pub fn read_f32(array: &MLMultiArray) -> Result<(Vec<f32>, Vec<usize>)> {
+    // SAFETY: a plain property read.
+    if unsafe { array.dataType() } == MLMultiArrayDataType::Float16 {
+        let (halves, dims) = read::<Half>(array)?;
+        return Ok((halves.into_iter().map(Half::to_f32).collect(), dims));
+    }
+    read(array)
+}
+
+/// A single- or half-precision array's elements as halves, and its shape.
+pub fn read_half(array: &MLMultiArray) -> Result<(Vec<Half>, Vec<usize>)> {
+    // SAFETY: a plain property read.
+    if unsafe { array.dataType() } == MLMultiArrayDataType::Float32 {
+        let (floats, dims) = read::<f32>(array)?;
+        return Ok((floats.into_iter().map(Half::from).collect(), dims));
+    }
     read(array)
 }
 
@@ -351,6 +483,70 @@ mod tests {
         assert_eq!(back, data);
         let ints = array_i32(&[1, 1], &[7]).unwrap();
         assert_eq!(read_i32(&ints).unwrap(), vec![7]);
+    }
+
+    #[test]
+    fn halves_round_trip() {
+        for x in [
+            0.0f32,
+            -0.0,
+            1.0,
+            -2.5,
+            65504.0,
+            1024.0,
+            -(1365.0 / 4096.0),
+            2f32.powi(-15),
+            2f32.powi(-24),
+        ] {
+            assert_eq!(Half::from(x).to_f32(), x, "{x}");
+        }
+        assert!((Half::from(0.1f32).to_f32() - 0.1).abs() < 1e-4);
+        assert!(Half::from(f32::NAN).to_f32().is_nan());
+        assert_eq!(Half::from(f32::INFINITY).to_f32(), f32::INFINITY);
+        assert_eq!(Half::from(f32::NEG_INFINITY).to_f32(), f32::NEG_INFINITY);
+        assert_eq!(Half::from(1e6f32).to_f32(), f32::INFINITY, "overflow");
+        assert_eq!(Half::from(1e-9f32).to_f32(), 0.0, "underflow");
+        // To nearest, ties to even: 1 + 2^-11 is halfway to the next half.
+        let ulp = 2f32.powi(-10);
+        assert_eq!(Half::from(1.0 + ulp / 2.0).to_f32(), 1.0);
+        assert_eq!(Half::from(1.0 + 1.5 * ulp).to_f32(), 1.0 + 2.0 * ulp);
+        assert_eq!(Half::from(1.0 + 0.6 * ulp).to_f32(), 1.0 + ulp);
+    }
+
+    #[test]
+    fn half_arrays_round_trip_and_copy_in_either_precision() {
+        let data: Vec<f32> = (0..6).map(|i| i as f32 * 0.5 - 1.0).collect();
+        let half = array_half(&[2, 3], &data).unwrap();
+        assert_eq!(read_f32(&half).unwrap(), (data.clone(), vec![2, 3]));
+        let single = array_f32(&[2, 3], &data).unwrap();
+        for (from, to, kind) in [
+            (&half, rehalf(&half).unwrap(), MLMultiArrayDataType::Float16),
+            (
+                &single,
+                rehalf(&single).unwrap(),
+                MLMultiArrayDataType::Float16,
+            ),
+            (
+                &half,
+                refloat(&half).unwrap(),
+                MLMultiArrayDataType::Float32,
+            ),
+            (
+                &single,
+                refloat(&single).unwrap(),
+                MLMultiArrayDataType::Float32,
+            ),
+        ] {
+            // SAFETY: a plain property read.
+            assert_eq!(unsafe { to.dataType() }, kind);
+            assert_eq!(read_f32(&to).unwrap(), (data.clone(), vec![2, 3]));
+            assert_ne!(
+                Retained::as_ptr(from),
+                Retained::as_ptr(&to),
+                "a copy, not the array itself"
+            );
+        }
+        assert!(read_i32(&half).is_err(), "not an integer array");
     }
 
     #[test]

@@ -16,6 +16,7 @@ one. The app icon alone is shared under its own license, CC BY-SA 3.0
 | What | License | Copyright | How voice gets it |
 | --- | --- | --- | --- |
 | [Kokoro-82M v1.0](https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX) (weights and per-voice style tensors) | Apache-2.0 | hexgrad (Kokoro-82M); ONNX Community (this conversion) | Downloaded to the cache: the shared model on say's first start, each voice the first time it speaks. |
+| The same Kokoro-82M v1.0 in FluidInference's Core ML conversion, [`kokoro-82m-coreml`](https://huggingface.co/FluidInference/kokoro-82m-coreml), its `ANE/` chain of 7 compiled models at revision `e61d9ee79a01ad4ebf6b3d8bcfe2a03f6b8da105`, after laishere's split of the model ([kokoro-coreml](https://github.com/laishere/kokoro-coreml), MIT) | Apache-2.0 (the repository); MIT (laishere's conversion); Apache-2.0 (the weights) | hexgrad (Kokoro-82M); Lai Yongkang (the 7-stage conversion); FluidInference (this build) | Downloaded to the cache on a Mac, on say's first start, beside the ONNX model. Not shipped. |
 | [`graphemes_to_phonemes_en_us`](https://huggingface.co/PeterReid/graphemes_to_phonemes_en_us) and [`_en_gb`](https://huggingface.co/PeterReid/graphemes_to_phonemes_en_gb) (the BART G2P fallback) | Apache-2.0 | Peter Reid | Embedded (`crates/say/assets/g2p/*.onnx`, `*.vocab.json`); license text at [`crates/say/assets/g2p/LICENSE`](crates/say/assets/g2p/LICENSE). |
 | [CharsiuG2P](https://github.com/lingjzhu/CharsiuG2P) `g2p_multilingual_byT5_tiny_12_layers_100`, int8 | MIT | (c) 2022 jzhu | Embedded (`crates/say/assets/charsiu/*.onnx`); license text at [`crates/say/assets/charsiu/LICENSE`](crates/say/assets/charsiu/LICENSE). |
 | [en_core_web_sm](https://github.com/explosion/spacy-models/releases/tag/en_core_web_sm-3.8.0) 3.8.0, spaCy's small English pipeline: its tok2vec and part-of-speech tagger weights, its `lexeme_norm` table, and spaCy's own norm exceptions and symbol names | MIT | (c) 2021 ExplosionAI GmbH | Embedded (`crates/say/assets/tagger/weights.bin`, `model.json`); license text at [`crates/say/assets/tagger/LICENSE`](crates/say/assets/tagger/LICENSE). See the note below. |
@@ -63,6 +64,9 @@ the Apache License 2.0, whose text is in
 [licenses/FluidAudio-Apache-2.0.txt](licenses/FluidAudio-Apache-2.0.txt).
 The port is changed from the original: rewritten in Rust, without
 vocabulary boosting, and adapted to listen's recognizer interface.
+`crates/say/src/tts/coreml.rs` likewise ports FluidAudio's
+`KokoroAneSynthesizer`, the chain of Kokoro's 7 Core ML stages, to Rust,
+fed by say's own text-to-phoneme front end instead of FluidAudio's.
 
 ## Native code built into the binary
 

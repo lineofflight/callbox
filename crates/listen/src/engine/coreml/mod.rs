@@ -9,14 +9,14 @@
 //! the export; only the decoder's state runs on from one step to the next.
 
 mod mel;
-mod ml;
 mod rnnt;
 mod window;
 
 use super::Recognizer;
 use anyhow::{Context, Result};
+use common::coreml as ml;
+pub use common::coreml::Placement;
 use mel::Mel;
-pub use ml::Placement;
 use objc2::rc::{Retained, autoreleasepool};
 use objc2_core_ml::{MLComputeUnits, MLModel};
 use objc2_foundation::NSString;

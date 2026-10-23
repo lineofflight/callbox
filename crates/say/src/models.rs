@@ -53,11 +53,130 @@ pub fn voice_model(voice: &Voice) -> ModelFile {
     }
 }
 
+/// Whether say speaks through Core ML here, on the Neural Engine, and so
+/// fetches its chain too: on a Mac built with the `coreml` feature. The
+/// ONNX model stays, for the chain failing to load.
+pub const COREML_HERE: bool = cfg!(all(target_os = "macos", feature = "coreml"));
+
+/// The Core ML chain's name in the list of models.
+pub const COREML: &str = "kokoro-coreml";
+
+/// The directory in the cache that holds the Core ML chain, named for the
+/// Hugging Face repository it comes from.
+pub const COREML_DIR: &str = "kokoro-82m-coreml";
+
+/// The revision of `FluidInference/kokoro-82m-coreml` the chain's hashes
+/// were taken from.
+const COREML_REVISION: &str = "e61d9ee79a01ad4ebf6b3d8bcfe2a03f6b8da105";
+
+/// The chain's compiled models in the order they run (see `tts::coreml`).
+/// Prosody, Noise and the Tail are the `_v2` exports FluidAudio loads:
+/// the prosody computed in fp32, whose fp16 export spoiled the first words
+/// of a long sentence; the noise's phase corrected; the inverse STFT
+/// normalised to the reference's level.
+pub const COREML_STAGES: [&str; 7] = [
+    "KokoroAlbert.mlmodelc",
+    "KokoroPostAlbert.mlmodelc",
+    "KokoroAlignment.mlmodelc",
+    "KokoroProsody_v2.mlmodelc",
+    "KokoroNoise_v2.mlmodelc",
+    "KokoroVocoder.mlmodelc",
+    "KokoroTail_v2.mlmodelc",
+];
+
+/// Every file of the chain under `COREML_DIR`, with its sha256 and size
+/// at `COREML_REVISION`.
+#[rustfmt::skip]
+const COREML_FILES: [(&str, &str, u64); 28] = [
+    ("KokoroAlbert.mlmodelc/analytics/coremldata.bin", "14a61873d8759a38b79c93f9021ae865f408f56301209a0168dbfc2283265ccd", 243),
+    ("KokoroAlbert.mlmodelc/coremldata.bin", "70b6d2f8429229f6800dda9480341669f7ac0eabf05a82934d8632ab2b4b63a6", 433),
+    ("KokoroAlbert.mlmodelc/model.mil", "2038154d06a20e399a8ae35ec5c9242702cb23db8dd24dde7679cd53708e4eae", 101_485),
+    ("KokoroAlbert.mlmodelc/weights/weight.bin", "36089a39359b800d3e2c60e5e8ac9217d8f2d1010a8b9273192290e621f1fabc", 5_718_848),
+    ("KokoroPostAlbert.mlmodelc/analytics/coremldata.bin", "6640044c875505382edbc361cdd56f3f1c30f082953e0f9473a31ae3f71e6c43", 243),
+    ("KokoroPostAlbert.mlmodelc/coremldata.bin", "86de3ab0c1e8c6f8842b57bc24695a5099590c49b864e3fa2737b1fb5b15ba3b", 556),
+    ("KokoroPostAlbert.mlmodelc/model.mil", "450b73a3b179e1702e7b2210bad008eac20d58b2d6076e3c2de76290a66e5fef", 60_047),
+    ("KokoroPostAlbert.mlmodelc/weights/weight.bin", "e4f300a23cc2e05d38680d9fc94681cc722d445076d1d248f83255122ba091c8", 13_806_464),
+    ("KokoroAlignment.mlmodelc/analytics/coremldata.bin", "f6074d1039a9151d0f97dc6ec9ee0cd9c7b865f1af646d718ab38b659fa84f3f", 243),
+    ("KokoroAlignment.mlmodelc/coremldata.bin", "9a0fb4a536f665a052914d7f17b0e6ac80a3614f702e4be87ac0302c1143a4ea", 484),
+    ("KokoroAlignment.mlmodelc/model.mil", "eb3a618bda0cdf95cdffab586ef5c76333d0d0a1dcb881190b3ef414f3421b3e", 8_194),
+    ("KokoroAlignment.mlmodelc/weights/weight.bin", "2e7d69128b59d615fc3d3cf85637a687235fc086b1eb136359adb11a61615f6b", 4_128),
+    ("KokoroProsody_v2.mlmodelc/analytics/coremldata.bin", "804d7d2e9a8fed345cedb57da61bd27fdd95db22a070cfa7d42ccd4f8e80a443", 243),
+    ("KokoroProsody_v2.mlmodelc/coremldata.bin", "db8776a4896f690fd254cdb68a4551c168411c9b3fb98219630215bc3c357986", 421),
+    ("KokoroProsody_v2.mlmodelc/model.mil", "e6acad9f44d70b1dba0aea6a5d25ee4edf68fe8f2933399ee81f70ace61cbc8b", 73_353),
+    ("KokoroProsody_v2.mlmodelc/weights/weight.bin", "70eea4cd2523992fa1fea840e31ab6f4fdd69c1598e220985a2ae6ea5da1e944", 8_513_664),
+    ("KokoroNoise_v2.mlmodelc/analytics/coremldata.bin", "53af6bf61482f6002bdb6e3a62f30774cde6e96411aebd888222a34b369f3d04", 243),
+    ("KokoroNoise_v2.mlmodelc/coremldata.bin", "9911047f924b41f8b92811c32c50b7c718bd7b0c14842b3bc1b66b9ffe341a19", 440),
+    ("KokoroNoise_v2.mlmodelc/model.mil", "60233949d896f15ef38aea19afda558935d7569fa77a3ca4babddd3ffe845a36", 93_152),
+    ("KokoroNoise_v2.mlmodelc/weights/weight.bin", "1102fc2d31dfcfe3de3978a4c78b65202ff8b0a4d55a9304213bd4e8bda66bc2", 4_580_160),
+    ("KokoroVocoder.mlmodelc/analytics/coremldata.bin", "1cc4f1e6436597c6d458a845570d9d0ace458813ff90f225d08e0e713496b463", 243),
+    ("KokoroVocoder.mlmodelc/coremldata.bin", "71bac80d2f2f077fefc0d66cdc39c0faaa96540b3a6149093ef29de01b1f8764", 626),
+    ("KokoroVocoder.mlmodelc/model.mil", "52f2febec45094e78a5948a3a47f023be8fc57cfd48cc99e8d4c358a13674ef2", 309_000),
+    ("KokoroVocoder.mlmodelc/weights/weight.bin", "6d1f96eb50218ab687b12d6d862d2ae854c12b7165c3cd9b6b5cef261ef02ff1", 48_889_920),
+    ("KokoroTail_v2.mlmodelc/analytics/coremldata.bin", "a06e4b91c2b8a8be3ff701558a5f1f6484921f948202663fe6df78f248d42222", 243),
+    ("KokoroTail_v2.mlmodelc/coremldata.bin", "527271f6df56cc308a5f89374c92108aef7b837ab15f0ba4900d555588dbd905", 392),
+    ("KokoroTail_v2.mlmodelc/model.mil", "b0b8fd573bac76ba7eb85730eeb25538fc7f1c666ecbf939fd4b3a4ad4495ad7", 7_014),
+    ("KokoroTail_v2.mlmodelc/weights/weight.bin", "8ede31ec20df7d86a124287ac12d13507651e2a693e9d4f35f0e7f92cba422c7", 81_088),
+];
+
+/// The Core ML chain, file by file, fetched and verified like every model.
+pub fn coreml_files() -> Vec<ModelFile> {
+    COREML_FILES
+        .iter()
+        .map(|&(path, sha256, bytes)| ModelFile {
+            name: COREML,
+            file: format!("{COREML_DIR}/{path}").into(),
+            url: format!(
+                "https://huggingface.co/FluidInference/kokoro-82m-coreml/resolve/{COREML_REVISION}/ANE/{path}"
+            )
+            .into(),
+            sha256,
+            min_bytes: bytes,
+        })
+        .collect()
+}
+
+/// Whether every file of the Core ML chain is in the cache directory
+/// `dir`.
+pub fn coreml_present(dir: &Path) -> bool {
+    coreml_files()
+        .iter()
+        .all(|f| dir.join(f.file.as_ref()).is_file())
+}
+
 /// Every file say needs to speak with `voice`.
 pub fn required(voice: &Voice) -> Vec<ModelFile> {
     let mut files = MODELS.to_vec();
+    if COREML_HERE {
+        files.extend(coreml_files());
+    }
     files.push(voice_model(voice));
     files
+}
+
+/// What `voice models` and the Status tab list: each model `voice` needs
+/// by its name, once; where it is under `dir`, a directory for one of
+/// many files; and whether all of it is there.
+pub fn listed(voice: &Voice, dir: &Path) -> Vec<(&'static str, PathBuf, bool)> {
+    listed_from(&required(voice), dir)
+}
+
+fn listed_from(files: &[ModelFile], dir: &Path) -> Vec<(&'static str, PathBuf, bool)> {
+    let mut rows: Vec<(&'static str, PathBuf, bool)> = Vec::new();
+    for model in files {
+        let file = Path::new(model.file.as_ref());
+        let present = dir.join(file).is_file();
+        match rows.iter_mut().find(|(name, ..)| *name == model.name) {
+            Some(row) => row.2 &= present,
+            None => {
+                let shown = file
+                    .components()
+                    .next()
+                    .map_or(file, |c| Path::new(c.as_os_str()));
+                rows.push((model.name, dir.join(shown), present));
+            }
+        }
+    }
+    rows
 }
 
 /// `(new file name, old upstream file name)`. Renamed in place so a cache
@@ -364,6 +483,10 @@ async fn ensure_on(
     let target = dir.join(model.file.as_ref());
     if verify(&target, model.sha256, model.min_bytes).is_ok() {
         return Ok(());
+    }
+    // A file of a model of many lives in a directory of its own.
+    if let Some(parent) = target.parent() {
+        std::fs::create_dir_all(parent)?;
     }
     let partial = target.with_extension("part");
     // Held for the rest of this call; dropping it (including on an
@@ -806,6 +929,95 @@ mod tests {
     }
 
     #[test]
+    fn a_file_inside_a_model_directory_is_fetched_into_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let body = body();
+        let server = TestServer::start(body.clone());
+        let model = pinned(
+            "chain/Stage.mlmodelc/weights/weight.bin",
+            server.port,
+            &body,
+        );
+        fetch(dir.path(), &model).unwrap();
+        let fetched = dir.path().join("chain/Stage.mlmodelc/weights/weight.bin");
+        assert_eq!(std::fs::read(&fetched).unwrap(), body);
+        assert!(!fetched.with_extension("part").exists());
+    }
+
+    #[test]
+    fn the_core_ml_chain_is_pinned_file_by_file() {
+        let files = coreml_files();
+        assert_eq!(files.len(), 7 * 4, "7 models of 4 files");
+        let mut seen = std::collections::HashSet::new();
+        for f in &files {
+            assert_eq!(f.name, COREML);
+            let inside = f
+                .file
+                .strip_prefix("kokoro-82m-coreml/")
+                .unwrap_or_else(|| panic!("{} is outside the chain's directory", f.file));
+            assert_eq!(
+                f.url.as_ref(),
+                format!(
+                    "https://huggingface.co/FluidInference/kokoro-82m-coreml/resolve/e61d9ee79a01ad4ebf6b3d8bcfe2a03f6b8da105/ANE/{inside}"
+                ),
+                "pinned to the revision, under ANE"
+            );
+            assert_eq!(f.sha256.len(), 64, "{}", f.file);
+            assert!(
+                f.sha256.bytes().all(|b| b.is_ascii_hexdigit()),
+                "{}",
+                f.file
+            );
+            assert!(f.min_bytes > 0, "{}", f.file);
+            assert!(seen.insert(f.file.clone()), "{} twice", f.file);
+        }
+        for stage in COREML_STAGES {
+            assert!(stage.ends_with(".mlmodelc"), "{stage}");
+            for part in ["coremldata.bin", "model.mil", "weights/weight.bin"] {
+                let file = format!("kokoro-82m-coreml/{stage}/{part}");
+                assert!(files.iter().any(|f| f.file == file), "{file} missing");
+            }
+        }
+        assert!(
+            COREML_STAGES.contains(&"KokoroProsody_v2.mlmodelc"),
+            "the fp32 prosody"
+        );
+        assert!(
+            COREML_STAGES.contains(&"KokoroTail_v2.mlmodelc"),
+            "the level fix"
+        );
+    }
+
+    #[test]
+    fn listed_names_each_model_once_and_a_chain_by_its_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut files = MODELS.to_vec();
+        files.extend(coreml_files());
+        let rows = listed_from(&files, dir.path());
+        assert_eq!(
+            rows,
+            vec![
+                ("kokoro", dir.path().join("kokoro-v1.0-fp32.onnx"), false),
+                (COREML, dir.path().join("kokoro-82m-coreml"), false),
+            ]
+        );
+        std::fs::write(dir.path().join("kokoro-v1.0-fp32.onnx"), b"x").unwrap();
+        for f in coreml_files().iter().skip(1) {
+            let path = dir.path().join(f.file.as_ref());
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"x").unwrap();
+        }
+        let rows = listed_from(&files, dir.path());
+        assert!(rows[0].2, "the ONNX model is there");
+        assert!(!rows[1].2, "a chain short of a file is not");
+        let first = dir.path().join(coreml_files()[0].file.as_ref());
+        std::fs::create_dir_all(first.parent().unwrap()).unwrap();
+        std::fs::write(first, b"x").unwrap();
+        assert!(listed_from(&files, dir.path())[1].2, "whole now");
+        assert!(coreml_present(dir.path()));
+    }
+
+    #[test]
     fn cache_dir_ends_with_voice() {
         let dir = cache_dir().unwrap();
         // `%LOCALAPPDATA%\voice\cache` on Windows.
@@ -858,8 +1070,14 @@ mod tests {
             emma.sha256,
             "669fe0647f9dd04fcab92f1439a40eeb4c8b4ab1f82e4996fe3d918ce4a63b73"
         );
-        let names: Vec<_> = required(heart).iter().map(|m| m.name).collect();
-        assert_eq!(names, ["kokoro", "voice"]);
+        let mut names: Vec<_> = required(heart).iter().map(|m| m.name).collect();
+        names.dedup();
+        let mut expected = vec!["kokoro"];
+        if COREML_HERE {
+            expected.push(COREML);
+        }
+        expected.push("voice");
+        assert_eq!(names, expected);
     }
 
     #[test]

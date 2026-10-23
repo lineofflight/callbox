@@ -146,6 +146,22 @@ fn write_wav(path: &std::path::Path, samples: &[f32]) {
     writer.finalize().unwrap();
 }
 
+/// Kokoro as the round trips speak through it: ONNX Runtime, as every
+/// system has it, or with `SAY_ENGINE=coreml` the Core ML chain, to hold
+/// the Mac's engine to the same rates.
+pub fn kokoro() -> Kokoro {
+    let engine = std::env::var("SAY_ENGINE").unwrap_or_default();
+    #[cfg(target_os = "macos")]
+    if engine == "coreml" {
+        return Kokoro::load_coreml(&say::models::cache_dir().unwrap(), voice_path).unwrap();
+    }
+    assert!(
+        engine.is_empty() || engine == "onnx",
+        "SAY_ENGINE is onnx, or coreml on a Mac"
+    );
+    Kokoro::load(&path("kokoro").unwrap(), voice_path).unwrap()
+}
+
 /// The voice each language's round trip is measured in: one of its own,
 /// so the numbers compare with espeak's on the same voice.
 fn native(language: Language) -> &'static say::voices::Voice {
@@ -165,7 +181,8 @@ fn native(language: Language) -> &'static say::voices::Voice {
 /// native voice, as `name`.
 pub fn round_trip(language: Language, name: &str, sentences: &[&str], read: Read) -> f64 {
     let voice = native(language);
-    let kokoro = Kokoro::load(&path("kokoro").unwrap(), voice_path).unwrap();
+    let kokoro = kokoro();
+    eprintln!("speaking through {}", kokoro.engine());
     let ear = Ear::load();
     let multilingual = Multilingual::default();
     let started = Instant::now();

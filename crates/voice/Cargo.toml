@@ -7,6 +7,10 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
+[features]
+# say through Core ML on a Mac: see say's feature of the same name.
+coreml = ["say/coreml"]
+
 [dependencies]
 anyhow.workspace = true
 clap.workspace = true
