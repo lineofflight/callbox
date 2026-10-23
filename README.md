@@ -645,11 +645,12 @@ in IPA as you or an agent would write it. The word is then said that way
 in any case, in its plural and possessive, and in every language,
 whatever say's own dictionary says.
 
-A pronunciation is for a single word in letters. On a term of several
-words, on one with digits such as `k8s`, or in phonemes with a sound
-Kokoro lacks, say ignores it and logs a line naming the term, once
-each time it reads the file again. So `Claude Code: cloud code` helps
-listen and leaves say as it was.
+A pronunciation is for a single word in letters. On a term with digits
+such as `k8s`, or in phonemes with a sound Kokoro lacks, say ignores it
+and logs a warning naming the term, once each time it reads the file
+again. On a term of several words it is ignored quietly (logged at
+debug): `Claude Code: cloud code` is listen's line, and leaves say as it
+was.
 
 For listen, the other ways are what Parakeet mishears the term as. A
 real word you also say, like "herder", is replaced too, so list only

@@ -179,6 +179,22 @@ pub fn all(results: Vec<(Part, anyhow::Result<()>)>) -> anyhow::Result<()> {
     anyhow::bail!("{}", failed.join("\n"))
 }
 
+/// `text` as XML character data, in a plist or a task.
+#[cfg(any(target_os = "macos", windows, test))]
+fn escape(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+}
+
+/// `escape`, undone.
+#[cfg(any(target_os = "macos", windows, test))]
+fn unescape(text: &str) -> String {
+    text.replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&amp;", "&")
+}
+
 /// Runs `command`, the service manager's own tool; what it wrote to
 /// stderr is the error.
 #[cfg(any(target_os = "macos", windows))]

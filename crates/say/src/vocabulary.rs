@@ -83,11 +83,17 @@ fn scan(text: &str) -> Parsed {
     parsed
 }
 
+/// Why a term of several words has no pronunciation. With one file for
+/// both parts, `Claude Code: cloud code` is listen's line, how it hears
+/// the term, and no slip to warn about on every reload: `read` logs this
+/// one reason at debug.
+const SEVERAL_WORDS: &str = "a pronunciation applies to a single word";
+
 /// How `term` is said, from what follows its colon, or why that cannot be
 /// used.
 fn pronunciation(term: &str, how: &str) -> Result<Pronunciation, String> {
     if term.contains(char::is_whitespace) {
-        return Err("a pronunciation applies to a single word".into());
+        return Err(SEVERAL_WORDS.into());
     }
     if !is_word(term) {
         return Err("a pronunciation needs a word written in letters".into());
@@ -203,10 +209,17 @@ fn read(file: &Path, log: bool) -> Parsed {
     }
     // Terms are settings, so the log may name them.
     for (term, why) in &parsed.ignored {
-        tracing::warn!(
-            "vocabulary {}: the pronunciation of {term} is ignored: {why}",
-            file.display()
-        );
+        if why == SEVERAL_WORDS {
+            tracing::debug!(
+                "vocabulary {}: the pronunciation of {term} is ignored: {why}",
+                file.display()
+            );
+        } else {
+            tracing::warn!(
+                "vocabulary {}: the pronunciation of {term} is ignored: {why}",
+                file.display()
+            );
+        }
     }
     tracing::info!(
         "vocabulary {}: {} terms, {} with a pronunciation",
@@ -381,6 +394,50 @@ mod tests {
         assert_eq!(ignored(text), ["Zhivago", "family", "empty"]);
         let (_, why) = &parsed.ignored[0];
         assert!(why.contains('ʑ'), "names what Kokoro lacks: {why}");
+    }
+
+    /// What `read` logs of `text`, written to `file`, at `level` and above.
+    fn logged(text: &str, level: tracing::Level) -> String {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join(FILE);
+        fs::write(&file, text).unwrap();
+        let out = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = out.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(move || Sink(sink.clone()))
+            .with_max_level(level)
+            .with_ansi(false)
+            .finish();
+        tracing::subscriber::with_default(subscriber, || {
+            read(&file, true);
+        });
+        String::from_utf8(out.lock().unwrap().clone()).unwrap()
+    }
+
+    struct Sink(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Sink {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// With one file for both parts, a term of several words with a way
+    /// it is said is listen's line: no warning on every reload, only a
+    /// debug line; a pronunciation say cannot use is still warned about.
+    #[test]
+    fn a_term_of_several_words_is_ignored_quietly() {
+        let text = "Claude Code: cloud code\nk8s: kates\nmise: meez\n";
+        let warned = logged(text, tracing::Level::WARN);
+        assert!(warned.contains("k8s"), "{warned}");
+        assert!(!warned.contains("Claude Code"), "{warned}");
+        let debugged = logged(text, tracing::Level::DEBUG);
+        assert!(debugged.contains("Claude Code"), "{debugged}");
     }
 
     #[test]

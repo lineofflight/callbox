@@ -448,9 +448,9 @@ fn the_status_tab_finds_the_daemon_past_a_proxy_in_the_environment() {
     assert!(!text.contains("Not running"), "{text:?}");
 }
 
-/// A setting say once had is an unknown key now: the screen says so, and
-/// saving another setting leaves it in the file. One a PSST that dictates
-/// keeps there is left alone too, without a word.
+/// A setting PSST once had at the top of the file is listen's now, or an
+/// unknown key: the screen says so, and saving another setting leaves it
+/// in the file.
 #[test]
 fn a_setting_psst_no_longer_has_is_named_and_left_alone() {
     let home = tempfile::tempdir().unwrap();
@@ -466,10 +466,10 @@ fn a_setting_psst_no_longer_has_is_named_and_left_alone() {
     // say logs the same warning before the screen opens, while the
     // terminal still turns Enter into a newline: the hints are the
     // screen's alone, so wait for both.
-    let text = screen.wait_for("the warning under the hints", |s| {
-        s.contains("Esc to close") && s.contains("sounds: unknown key, ignored")
+    screen.wait_for("the warning under the hints", |s| {
+        s.contains("Esc to close")
+            && s.contains("key: listen's setting; put it under `[listen]` (+1 more)")
     });
-    assert!(!text.contains("key: unknown key"), "{text:?}");
 
     screen.send(DOWN); // to the Speed row
     screen.send(ENTER);

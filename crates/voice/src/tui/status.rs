@@ -52,20 +52,29 @@ pub struct Downloading {
 pub enum Health {
     #[default]
     Unreachable,
+    /// Something that is not say answers on the port, a PSST say: its
+    /// `/health` names another service. Shown as not running, with who
+    /// holds the port, and previews are kept from playing through it.
+    Held,
     /// The models are still downloading or loading; `None` once nothing
     /// is downloading, meaning they are loading into memory.
     Starting(Option<Downloading>),
     Reachable(Info),
 }
 
-/// Parses a `/health` response body into `Health`: `Starting` while
-/// `Startup` in `mcp.rs` answers for it, `Reachable` once the full
-/// router has taken over, or `Unreachable` for anything not shaped like
-/// either.
+/// Parses a `/health` response body into `Health`: `Held` for one naming
+/// another service, as `mcp::probe` has it; `Starting` while `Startup`
+/// in `mcp.rs` answers for it, `Reachable` once the full router has
+/// taken over, or `Unreachable` for anything not shaped like either.
 pub fn health(body: &str) -> Health {
     let Ok(value) = serde_json::from_str::<serde_json::Value>(body) else {
         return Health::Unreachable;
     };
+    match value["name"].as_str() {
+        Some("voice") => {}
+        Some(_) => return Health::Held,
+        None => return Health::Unreachable,
+    }
     if value["state"] == "starting" {
         let downloading = serde_json::from_value(value["downloading"].clone()).ok();
         return Health::Starting(downloading);
@@ -136,6 +145,7 @@ mod tests {
     fn health_json(overrides: &str) -> String {
         format!(
             r#"{{
+                "name": "voice",
                 "pid": 123,
                 "version": "0.1.0",
                 "state": "idle",
@@ -251,6 +261,22 @@ mod tests {
                 done: 10,
                 total: None,
             }))
+        );
+    }
+
+    /// A PSST on say's port answers `/health` in say's shape, under its
+    /// own name: it is not say, and nothing of it is shown as say's.
+    #[test]
+    fn health_reads_another_service_s_health_as_held() {
+        let body = r#"{
+            "name": "psst", "pid": 1, "version": "1", "state": "idle", "speaking": false,
+            "muted": false, "agents": []
+        }"#;
+        assert_eq!(health(body), Health::Held);
+        assert_eq!(
+            health(r#"{"name": "psst", "state": "starting"}"#),
+            Health::Held,
+            "whatever it says of itself"
         );
     }
 

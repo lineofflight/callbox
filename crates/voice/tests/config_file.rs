@@ -19,7 +19,12 @@ fn both_parts_write_one_file_and_keep_each_other_s_lines() {
     listen::tui::save(&path, &listen::tui::app::Setting::Volume(0)).unwrap();
 
     let text = std::fs::read_to_string(&path).unwrap();
-    assert!(text.contains("# the voice agents start from\n"), "{text}");
+    // The order, the comment and the `[listen]` table are as they were;
+    // each part's change lands in its own place.
+    assert_eq!(
+        text,
+        "# the voice agents start from\nvoice = \"bf_emma\"\nspeed = 1.2\n\n[projects.\"~/x\"]\nspeed = 0.9\n\n[listen]\nkey = \"fn\"\nvolume = 0\n"
+    );
 
     let (say, warnings) = say::config::Config::parse(&text, Some(Path::new("/Users/me")));
     assert!(warnings.is_empty(), "{warnings:?}");

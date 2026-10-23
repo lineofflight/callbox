@@ -329,8 +329,8 @@ async fn serve_only_serves_the_instructions_and_speak_and_nothing_else() {
     assert_eq!(left, [".config", "speak.jsonl"], "nothing else under home");
 }
 
-/// A file may still name a setting say once had. It is an unknown key
-/// like any other: say says so, starts, and uses the rest of the file.
+/// A file may still name a setting say once had. It is listen's now, or
+/// an unknown key: say says so, starts, and uses the rest of the file.
 #[tokio::test]
 async fn say_starts_with_a_setting_it_no_longer_has_in_its_file() {
     let home = tempfile::tempdir().unwrap();
@@ -346,7 +346,10 @@ async fn say_starts_with_a_setting_it_no_longer_has_in_its_file() {
     };
     assert_eq!(health["voice"], "am_fenrir", "the rest of the file counts");
     let log = std::fs::read_to_string(log).unwrap();
-    assert!(log.contains("sounds: unknown key, ignored"), "{log}");
+    assert!(
+        log.contains("sounds: listen's setting; put it under `[listen]`"),
+        "{log}"
+    );
 }
 
 /// A proxy the shell exports is for other machines. A command still

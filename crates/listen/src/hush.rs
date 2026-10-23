@@ -11,13 +11,19 @@ const CONNECT: Duration = Duration::from_millis(200);
 /// How long say has to answer.
 const REPLY: Duration = Duration::from_secs(1);
 
-/// Ask say on `port` to stop speaking, without waiting for it.
+/// Ask say on `port` to stop speaking, without waiting for it. A thread
+/// the OS refuses is no reason to stop the dictation: it is logged.
 pub fn say(port: u16) {
-    std::thread::spawn(move || {
-        if let Err(e) = post(port) {
-            tracing::debug!("say did not answer the hush: {e}");
-        }
-    });
+    let spawned = std::thread::Builder::new()
+        .name("hush".into())
+        .spawn(move || {
+            if let Err(e) = post(port) {
+                tracing::debug!("say did not answer the hush: {e}");
+            }
+        });
+    if let Err(e) = spawned {
+        tracing::debug!("say was not hushed: {e}");
+    }
 }
 
 /// `POST /hush`, then wait for say's answer. say refuses any `Host` but

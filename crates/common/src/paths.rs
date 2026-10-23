@@ -153,36 +153,48 @@ mod tests {
         move |name| vars.get(name).cloned()
     }
 
-    #[test]
-    fn a_mac_keeps_its_files_where_the_two_tools_did() {
-        let p = Paths::resolve(Os::Mac, env(&[("HOME", "/Users/me")]));
-        assert_eq!(p.config, PathBuf::from("/Users/me/.config/voice"));
-        assert_eq!(p.data, PathBuf::from("/Users/me/.local/share/voice"));
-        assert_eq!(p.cache, PathBuf::from("/Users/me/Library/Caches/voice"));
-        assert_eq!(p.logs, PathBuf::from("/Users/me/Library/Logs/voice"));
-        assert_eq!(
-            p.socket,
-            PathBuf::from("/Users/me/Library/Caches/voice/listen.sock")
-        );
+    /// `dir`, absolute on this OS: as given on Unix, and on Windows, where
+    /// a path with no drive is not absolute, on `C:`. Expectations are
+    /// built with `join`, so each test runs wherever the tests do.
+    fn abs(dir: &str) -> String {
+        if cfg!(windows) {
+            format!("C:{}", dir.replace('/', "\\"))
+        } else {
+            dir.to_string()
+        }
     }
 
     #[test]
-    fn xdg_and_voice_variables_move_them() {
+    fn a_mac_keeps_its_files_where_the_two_tools_did() {
+        let p = Paths::resolve(Os::Mac, env(&[("HOME", "/Users/me")]));
+        let home = Path::new("/Users/me");
+        assert_eq!(p.config, home.join(".config").join("voice"));
+        assert_eq!(p.data, home.join(".local").join("share").join("voice"));
+        assert_eq!(p.cache, home.join("Library").join("Caches").join("voice"));
+        assert_eq!(p.logs, home.join("Library").join("Logs").join("voice"));
+        assert_eq!(p.socket, p.cache.join("listen.sock"));
+    }
+
+    #[test]
+    fn xdg_variables_move_them() {
         let p = Paths::resolve(
             Os::Linux,
             env(&[
                 ("HOME", "/home/me"),
-                ("XDG_CONFIG_HOME", "/x/config"),
-                ("XDG_DATA_HOME", "/x/data"),
-                ("XDG_CACHE_HOME", "/x/cache"),
-                ("XDG_RUNTIME_DIR", "/run/user/1"),
+                ("XDG_CONFIG_HOME", &abs("/x/config")),
+                ("XDG_DATA_HOME", &abs("/x/data")),
+                ("XDG_CACHE_HOME", &abs("/x/cache")),
+                ("XDG_RUNTIME_DIR", &abs("/run/user/1")),
             ]),
         );
-        assert_eq!(p.config, PathBuf::from("/x/config/voice"));
-        assert_eq!(p.data, PathBuf::from("/x/data/voice"));
-        assert_eq!(p.cache, PathBuf::from("/x/cache/voice"));
-        assert_eq!(p.logs, PathBuf::from("/x/cache/voice/logs"));
-        assert_eq!(p.socket, PathBuf::from("/run/user/1/voice-listen.sock"));
+        assert_eq!(p.config, Path::new(&abs("/x/config")).join("voice"));
+        assert_eq!(p.data, Path::new(&abs("/x/data")).join("voice"));
+        assert_eq!(p.cache, Path::new(&abs("/x/cache")).join("voice"));
+        assert_eq!(p.logs, p.cache.join("logs"));
+        assert_eq!(
+            p.socket,
+            Path::new(&abs("/run/user/1")).join("voice-listen.sock")
+        );
     }
 
     #[test]
@@ -191,12 +203,18 @@ mod tests {
             Os::Mac,
             env(&[
                 ("HOME", "/Users/me"),
-                ("XDG_CONFIG_HOME", "/x/config"),
-                ("XDG_CACHE_HOME", "/x/cache"),
+                ("XDG_CONFIG_HOME", &abs("/x/config")),
+                ("XDG_CACHE_HOME", &abs("/x/cache")),
             ]),
         );
-        assert_eq!(p.config, PathBuf::from("/x/config/voice"));
-        assert_eq!(p.cache, PathBuf::from("/Users/me/Library/Caches/voice"));
+        assert_eq!(p.config, Path::new(&abs("/x/config")).join("voice"));
+        assert_eq!(
+            p.cache,
+            Path::new("/Users/me")
+                .join("Library")
+                .join("Caches")
+                .join("voice")
+        );
     }
 
     #[test]
@@ -209,8 +227,9 @@ mod tests {
                 ("XDG_DATA_HOME", ""),
             ]),
         );
-        assert_eq!(p.config, PathBuf::from("/home/me/.config/voice"));
-        assert_eq!(p.data, PathBuf::from("/home/me/.local/share/voice"));
+        let home = Path::new("/home/me");
+        assert_eq!(p.config, home.join(".config").join("voice"));
+        assert_eq!(p.data, home.join(".local").join("share").join("voice"));
     }
 
     #[test]

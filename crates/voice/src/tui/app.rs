@@ -326,7 +326,9 @@ impl App {
             status::Health::Reachable(info) => {
                 info.agents.iter().map(|a| a.name.as_str()).collect()
             }
-            status::Health::Unreachable | status::Health::Starting(_) => Default::default(),
+            status::Health::Unreachable | status::Health::Held | status::Health::Starting(_) => {
+                Default::default()
+            }
         };
         let mut names: BTreeSet<String> =
             self.named_agents.iter().map(|a| a.name.clone()).collect();
@@ -630,6 +632,15 @@ impl App {
             }
             (Focus::List, Key::Esc) => vec![Effect::Quit],
             (_, Key::Backspace) => self.unset(),
+            // A preview would play through whatever holds the port.
+            (_, Key::Play) if self.health == status::Health::Held => {
+                self.status = Some(format!(
+                    "previews off: port {} is held by another service",
+                    common::port()
+                ));
+                self.source = Some(Source::Preview);
+                vec![]
+            }
             (_, Key::Play) => vec![self.preview()],
             (Focus::List, Key::Up) => {
                 if self.row == 0 {
@@ -1229,6 +1240,21 @@ mod tests {
         assert_eq!(app.status, None);
         app.previewed(Previewed::Failed("preview failed".into()));
         assert_eq!(app.status.as_deref(), Some("preview failed"));
+    }
+
+    /// A preview would reach whatever holds the port, a PSST say, and
+    /// play through it.
+    #[test]
+    fn a_preview_is_refused_while_another_service_holds_the_port() {
+        let mut app = app();
+        app.polled_health(status::Health::Held);
+        assert_eq!(app.update(Key::Play), Vec::<Effect>::new());
+        let status = app.status.clone().unwrap();
+        assert!(status.starts_with("previews off: port "), "{status}");
+        assert!(status.ends_with("is held by another service"), "{status}");
+
+        app.polled_health(status::Health::Unreachable);
+        assert_eq!(app.update(Key::Play).len(), 1, "a preview goes out again");
     }
 
     #[test]

@@ -820,6 +820,7 @@ mod tests {
             "/health",
             axum::routing::get(|| async {
                 axum::Json(serde_json::json!({
+                    "name": "voice",
                     "pid": 1,
                     "version": "9.9.9",
                     "state": "idle",

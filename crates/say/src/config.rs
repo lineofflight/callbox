@@ -32,9 +32,11 @@ pub const AGENTS: &str = "agents";
 /// listen's table in the user file, read past here without a warning.
 pub const LISTEN: &str = "listen";
 
-/// The settings a PSST that dictated kept at the top of the same file,
-/// read past here without a warning.
-const DICTATION: [&str; 4] = ["language", "key", "dictation", "history"];
+/// listen's settings, which go under `[listen]`. At the top of the file,
+/// where a PSST that dictated kept them, neither part reads them, so the
+/// warning says whose they are and where they go. `volume` at the top is
+/// say's own.
+const LISTENS: [&str; 5] = ["key", "latency", "sounds", "on_start", "history"];
 
 /// How an agent's replies are spoken. A project or an agent can change
 /// the voice and the speed.
@@ -98,7 +100,8 @@ impl Overrides {
     /// for each value it cannot use. `base` is what the table overlays, so
     /// what an unusable value falls back to. A `project` entry takes only
     /// the settings a project may set. `other` ends the warning for a key
-    /// it cannot take.
+    /// it cannot take; at the top of the file, one of listen's is named
+    /// as such instead.
     fn parse(
         table: &toml::Table,
         base: Settings,
@@ -110,7 +113,11 @@ impl Overrides {
         for (key, item) in table {
             let found = settings::find(key).filter(|s| s.per_project || !project);
             let Some(setting) = found else {
-                if project || !DICTATION.contains(&key.as_str()) {
+                if !project && LISTENS.contains(&key.as_str()) {
+                    warnings.push(format!(
+                        "{key}: listen's setting; put it under `[{LISTEN}]`"
+                    ));
+                } else {
                     warnings.push(format!("{key}: {other}"));
                 }
                 continue;
@@ -738,29 +745,63 @@ mod tests {
         );
     }
 
-    /// A file may still name a setting PSST once had.
+    /// A file may still name a setting PSST once had; one that is
+    /// listen's now is named as such.
     #[test]
     fn a_setting_psst_no_longer_has_is_an_unknown_key() {
         let (c, warnings) = parse("sounds = false\nvoice = \"af_nova\"");
         assert_eq!(c.voice.id, "af_nova", "the rest of the file still counts");
-        assert_eq!(warnings, ["sounds: unknown key, ignored"]);
+        assert_eq!(
+            warnings,
+            ["sounds: listen's setting; put it under `[listen]`"]
+        );
     }
 
-    /// The same file served a PSST that dictated, whose own settings are
-    /// no slip to warn about each time a command reads it.
+    /// The same file served a PSST that dictated, whose own settings at
+    /// the top are read by neither part now: each is named, those that
+    /// are listen's with where they go.
     #[test]
     fn the_settings_of_a_psst_that_dictates_are_read_past_without_a_word() {
         let (c, warnings) = parse(
             "key = \"right-option\"\ndictation = \"tap\"\nlanguage = \"auto\"\nhistory = false\nspeed = 1.2",
         );
         assert_eq!(c.speed, 1.2);
-        assert_eq!(warnings, [] as [&str; 0]);
+        assert_eq!(
+            warnings,
+            [
+                "dictation: unknown key, ignored",
+                "history: listen's setting; put it under `[listen]`",
+                "key: listen's setting; put it under `[listen]`",
+                "language: unknown key, ignored",
+            ]
+        );
 
         // In an entry they were never a setting.
         let (_, warnings) = parse("[agents.codex]\nkey = \"space\"");
         assert_eq!(
             warnings,
             ["agents.codex.key: only voice and speed can be set per agent; ignored"]
+        );
+    }
+
+    /// Each of listen's settings written above `[listen]`, where neither
+    /// part reads it, is named as listen's; `volume` at the top is say's
+    /// own, and taken.
+    #[test]
+    fn listen_s_settings_at_the_top_level_are_named_as_listen_s() {
+        let (c, warnings) = parse(
+            "key = \"fn\"\nlatency = 320\nsounds = false\non_start = \"x\"\nhistory = false\nvolume = 0.5",
+        );
+        assert_eq!(c.volume, 0.5);
+        assert_eq!(
+            warnings,
+            [
+                "history: listen's setting; put it under `[listen]`",
+                "key: listen's setting; put it under `[listen]`",
+                "latency: listen's setting; put it under `[listen]`",
+                "on_start: listen's setting; put it under `[listen]`",
+                "sounds: listen's setting; put it under `[listen]`",
+            ]
         );
     }
 

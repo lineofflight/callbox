@@ -9,7 +9,9 @@
 # Runs clippy and the tests, transcribes a fixture, and drives listen
 # through its socket with `--no-keys`: press, release, and the sentence
 # must land in the output file. VOICE_PORT points listen's hush at a port
-# nothing listens on.
+# nothing listens on. With no terminal on stdout, listen logs to files,
+# `~/.cache/voice/logs/listen.log.*` in the VM, shown when the flow
+# fails; `/tmp/listen.log` there catches only a panic.
 set -eu
 vm=voice
 root=$(pwd)
@@ -42,5 +44,7 @@ sh_vm ". ~/.cargo/env; cd ~/voice &&
   listen=\$! && sleep 8 &&
   ./target/debug/voice key press && sleep 6 && ./target/debug/voice key release && sleep 3 &&
   cat /tmp/out.txt && echo &&
-  grep -qi 'tests again' /tmp/out.txt && echo 'socket flow ok'
+  { grep -qi 'tests again' /tmp/out.txt && echo 'socket flow ok'; } ||
+  { echo 'socket flow failed; the last of ~/.cache/voice/logs/listen.log.* in the VM:' >&2;
+    tail -n 20 ~/.cache/voice/logs/listen.log.* >&2; false; }
   r=\$?; [ -z \"\${listen:-}\" ] || kill \$listen; exit \$r"

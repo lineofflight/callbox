@@ -11,14 +11,16 @@
 //! but under `HOST` it never learns of a crash. So each task runs voice as
 //! its daemon's supervisor, which does what launchd does: `restart_after`.
 
+use super::{escape, unescape};
 use crate::part::Part;
+use say::mcp::Probe;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 #[cfg(windows)]
 use {
     super::{run, said, stop_say, wait_for_health},
     anyhow::Context,
-    say::mcp::{self, Probe},
+    say::mcp,
     std::process::Command,
     std::time::Instant,
 };
@@ -125,20 +127,6 @@ impl Exec {
     }
 }
 
-/// `text` as XML character data.
-fn escape(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-}
-
-/// `escape`, undone.
-fn unescape(text: &str) -> String {
-    text.replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&amp;", "&")
-}
-
 /// `part`'s task, rendered here: at `user`'s logon it runs `exec`, until
 /// `voice stop` shuts the daemon down cleanly. `user` is their SID.
 /// `exe`, the binary that writes this, goes in `Source` for
@@ -241,6 +229,16 @@ fn registered_binary(xml: &str) -> Option<PathBuf> {
 pub enum Plan {
     /// The part's daemon already answers; nothing to do.
     AlreadyRunning,
+    /// Something that is not say holds its port. A say started over it
+    /// would exit at once, and its supervisor start it again every 10 s
+    /// for good, so nothing is registered: `apply` refuses, as `voice
+    /// run` does.
+    Held,
+    /// Task Scheduler has the task, but no file of this profile's is
+    /// here: another profile's, as a job loaded with no plist under this
+    /// home is another home's on the Mac. `/Create /F` would re-point it
+    /// without a word, so `apply` refuses instead, naming the task.
+    Theirs,
     Start {
         /// The task file is another binary's; don't touch it, but still
         /// run its task and say so.
@@ -250,7 +248,8 @@ pub enum Plan {
     },
 }
 
-/// `running`: the part's daemon already answers. `task`: the XML in
+/// `probed`: what answers on say's port, a daemon of ours, something
+/// else, or nothing, as it does for listen. `task`: the XML in
 /// `%LOCALAPPDATA%\voice\<part>.xml`, if the file is there, and
 /// `wanted`: what this binary would write. `current`: this binary,
 /// canonicalised. `installed`: whether Task Scheduler has the task,
@@ -258,16 +257,23 @@ pub enum Plan {
 ///
 /// The file is written unless it is another binary's or already as
 /// wanted, so this binary's own task follows a change to what `task`
-/// renders, and the task is created again whenever the file is.
+/// renders, and the task is created again whenever the file is. A task
+/// is only this profile's when its file is under this `%LOCALAPPDATA%`:
+/// `installed` without `task` is another profile's, never created over.
 pub fn decide(
-    running: bool,
+    probed: &Probe,
     task: Option<&str>,
     wanted: &str,
     current: &Path,
     installed: bool,
 ) -> Plan {
-    if running {
-        return Plan::AlreadyRunning;
+    match probed {
+        Probe::Running(_) => return Plan::AlreadyRunning,
+        Probe::Foreign => return Plan::Held,
+        Probe::Free => {}
+    }
+    if task.is_none() && installed {
+        return Plan::Theirs;
     }
     let foreign = task
         .and_then(registered_binary)
@@ -283,6 +289,8 @@ pub fn decide(
 /// Task Scheduler, for one part's task, behind a trait so `apply`'s
 /// sequencing runs against a fake in tests.
 pub trait Scheduler {
+    /// The task's name, as Task Scheduler lists it.
+    fn name(&self) -> String;
     /// Whether Task Scheduler has the task.
     fn is_installed(&self) -> bool;
     /// `schtasks /Create /XML xml`, in place of any task already there.
@@ -296,10 +304,12 @@ pub trait Scheduler {
 }
 
 /// Carries out `plan` against `scheduler` and `paths`: nothing for a
-/// daemon already running; for a start, writes `wanted` to the task file
-/// if told to, creates the task from the file if told to, then always
-/// runs it. Returns the warning to print, if the task file is a different
-/// binary's.
+/// daemon already running, and an error, before anything is written or
+/// asked of Task Scheduler, for a port something else holds or a task
+/// that is another profile's; for a start, writes `wanted` to the task
+/// file if told to, creates the task from the file if told to, then
+/// always runs it. Returns the warning to print, if the task file is a
+/// different binary's.
 pub fn apply(
     plan: &Plan,
     scheduler: &impl Scheduler,
@@ -307,13 +317,22 @@ pub fn apply(
     current_exe: &Path,
     wanted: &str,
 ) -> anyhow::Result<Option<String>> {
-    let Plan::Start {
-        foreign,
-        write_task,
-        create,
-    } = plan
-    else {
-        return Ok(None);
+    let (foreign, write_task, create) = match plan {
+        Plan::AlreadyRunning => return Ok(None),
+        Plan::Held => anyhow::bail!(
+            "port {} is held by another service; stop it first",
+            common::port()
+        ),
+        Plan::Theirs => anyhow::bail!(
+            "Task Scheduler has {}, but no task file of this profile's is at {}: another profile's task, left alone; delete it in Task Scheduler to start from here",
+            scheduler.name(),
+            paths.task.display()
+        ),
+        Plan::Start {
+            foreign,
+            write_task,
+            create,
+        } => (foreign, write_task, create),
     };
     let warning = foreign.as_ref().map(|other| {
         format!(
@@ -338,11 +357,13 @@ pub fn apply(
 }
 
 /// What `start` does for a `part` that is not running: renders the task
-/// this binary wants for `user`, then `decide`s and `apply`s. `system` is
-/// Windows' system directory, where the task's `HOST` is: without one
-/// this is an error, and nothing is asked of `scheduler`.
+/// this binary wants for `user`, then `decide`s on `probed`, what the
+/// port said, and `apply`s. `system` is Windows' system directory, where
+/// the task's `HOST` is: without one this is an error, and nothing is
+/// asked of `scheduler`.
 pub fn register(
     part: Part,
+    probed: &Probe,
     scheduler: &impl Scheduler,
     paths: &Paths,
     current_exe: &Path,
@@ -361,10 +382,10 @@ pub fn register(
     );
     let written = read_task_file(&paths.task);
 
-    // `running` is the caller's to rule out; `decide` still takes it so
-    // it can be tested as one complete, general decision.
+    // A running daemon is the caller's to rule out; `decide` still takes
+    // the probe so it can be tested as one complete, general decision.
     let plan = decide(
-        false,
+        probed,
         written.as_deref(),
         &wanted,
         current_exe,
@@ -377,9 +398,13 @@ pub fn register(
 /// its caller, the same way `Plan` is for `start`.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Stop {
-    /// Nothing is running, installed, or on disk: stop has nothing to
-    /// do, and says so.
+    /// Nothing runs, and no task file of this profile's is on disk: stop
+    /// has nothing to do, and says so. A task installed with no file here
+    /// is another profile's, left alone.
     Nothing,
+    /// listen answers on its socket, but not from this profile's task: a
+    /// `voice run listen` the user started, theirs to stop.
+    TheirOwn,
     Remove {
         /// A daemon answers, the task's or not; ask it to shut down
         /// before touching Task Scheduler.
@@ -391,19 +416,24 @@ pub enum Stop {
     },
 }
 
-/// `running`: the part's daemon answers, however it was started.
+/// `running`: `part`'s daemon answers, however it was started.
 /// `installed`: Task Scheduler has the task. `task_present`: its file
 /// exists under this `%LOCALAPPDATA%`. A task is only this profile's
 /// when its file is: one installed with no file here is another's, and
 /// left alone, so a test under a temporary profile never ends or
-/// deletes the user's own task.
-pub fn decide_stop(running: bool, installed: bool, task_present: bool) -> Stop {
+/// deletes the user's own task. say is asked to shut down whoever
+/// started it; listen has no such request, so one running outside this
+/// profile's task is the user's to stop.
+pub fn decide_stop(part: Part, running: bool, installed: bool, task_present: bool) -> Stop {
     let delete = installed && task_present;
+    if part == Part::Listen && running && !delete {
+        return Stop::TheirOwn;
+    }
     if !running && !delete && !task_present {
         return Stop::Nothing;
     }
     Stop::Remove {
-        shutdown: running,
+        shutdown: part == Part::Say && running,
         delete,
         remove_task: task_present,
     }
@@ -518,6 +548,10 @@ impl System {
 
 #[cfg(windows)]
 impl Scheduler for System {
+    fn name(&self) -> String {
+        self.task.clone()
+    }
+
     fn is_installed(&self) -> bool {
         self.schtasks("/Query")
             .output()
@@ -610,6 +644,7 @@ pub async fn start(part: Part) -> anyhow::Result<()> {
     let scheduler = System::new(system.as_deref(), part, &user)?;
     let warning = register(
         part,
+        &probed,
         &scheduler,
         &paths,
         &current_exe,
@@ -630,9 +665,11 @@ pub async fn start(part: Part) -> anyhow::Result<()> {
 }
 
 /// Stops `part` and removes it from Task Scheduler: asks say to shut
-/// down if it answers, deletes the task if installed, and removes its
-/// file if present. listen has no such request: ending its task ends it.
-/// Never touches the models, the database, the config or the logs.
+/// down if it answers, deletes the task if installed from this profile's
+/// file, and removes the file if present. listen has no such request:
+/// ending its task ends it, and one running outside that task is the
+/// user's to stop. Never touches the models, the database, the config or
+/// the logs.
 #[cfg(windows)]
 pub async fn stop(part: Part) -> anyhow::Result<()> {
     let paths = Paths::under(&local(), part);
@@ -640,13 +677,16 @@ pub async fn stop(part: Part) -> anyhow::Result<()> {
 
     let running = match part {
         Part::Say => matches!(mcp::probe(common::port()).await, Probe::Running(_)),
-        Part::Listen => false,
+        Part::Listen => {
+            listen::ipc::send(&common::paths::socket(), listen::ipc::Command::Status).is_ok()
+        }
     };
     let installed = scheduler.is_installed();
     let task_present = paths.task.exists();
 
-    match decide_stop(running, installed, task_present) {
+    match decide_stop(part, running, installed, task_present) {
         Stop::Nothing => println!("{}", said(part, false, false)),
+        Stop::TheirOwn => anyhow::bail!("stop the `voice run {}` you started", part.name()),
         Stop::Remove {
             shutdown,
             delete,
@@ -772,6 +812,11 @@ mod tests {
         assert_eq!(sid("S-1-\r\n"), None);
     }
 
+    /// What the probe says of a daemon that answers.
+    fn running() -> Probe {
+        Probe::Running(serde_json::json!({ "name": "voice", "pid": 1 }))
+    }
+
     /// The task `exe` would write for `part`.
     fn task_of(part: Part, exe: &str) -> String {
         let exe = Path::new(exe);
@@ -784,7 +829,7 @@ mod tests {
         for task in [None, Some(wanted.as_str())] {
             for installed in [false, true] {
                 assert_eq!(
-                    decide(true, task, &wanted, Path::new(CURRENT), installed),
+                    decide(&running(), task, &wanted, Path::new(CURRENT), installed),
                     Plan::AlreadyRunning
                 );
             }
@@ -793,30 +838,118 @@ mod tests {
 
     #[test]
     fn no_task_file_means_write_one_and_create_the_task() {
-        // Even over a task Task Scheduler has: nothing says whose it is.
-        for installed in [false, true] {
-            assert_eq!(
-                decide(
-                    false,
-                    None,
-                    &task_of(Part::Say, CURRENT),
-                    Path::new(CURRENT),
-                    installed
-                ),
-                Plan::Start {
-                    foreign: None,
-                    write_task: true,
-                    create: true,
-                }
-            );
+        assert_eq!(
+            decide(
+                &Probe::Free,
+                None,
+                &task_of(Part::Say, CURRENT),
+                Path::new(CURRENT),
+                false
+            ),
+            Plan::Start {
+                foreign: None,
+                write_task: true,
+                create: true,
+            }
+        );
+    }
+
+    /// What keeps a test under a temporary profile, or a second profile
+    /// on the PC, from re-pointing the user's own task: as a job loaded
+    /// with no plist under this home is another home's on the Mac, a task
+    /// installed with no file under this `%LOCALAPPDATA%` is another
+    /// profile's. `/Create /F` would silently replace it, so nothing is
+    /// created or run, and the error says which task and that no file of
+    /// this profile's is here.
+    #[test]
+    fn a_task_installed_from_another_profiles_file_is_neither_created_over_nor_run() {
+        let wanted = task_of(Part::Say, CURRENT);
+        assert_eq!(
+            decide(&Probe::Free, None, &wanted, Path::new(CURRENT), true),
+            Plan::Theirs
+        );
+
+        let local = tempfile::tempdir().unwrap();
+        let paths = Paths::under(local.path(), Part::Say);
+        let scheduler = FakeScheduler {
+            installed: true,
+            ..Default::default()
+        };
+        let err = apply(
+            &Plan::Theirs,
+            &scheduler,
+            &paths,
+            Path::new(CURRENT),
+            &wanted,
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(err.contains(&task_name(Part::Say, SID)), "{err}");
+        assert!(err.contains("no task file of this profile's"), "{err}");
+        assert!(err.contains(&paths.task.display().to_string()), "{err}");
+        assert!(
+            scheduler.calls.borrow().is_empty(),
+            "Task Scheduler is not touched"
+        );
+        assert!(!paths.task.exists(), "no file is written");
+    }
+
+    /// Something that is not say answers on the port, a PSST say: a say
+    /// started over it would exit at once, and its supervisor start it
+    /// again every 10 s for good, so nothing is registered.
+    #[test]
+    fn a_held_port_means_nothing_is_registered() {
+        let wanted = task_of(Part::Say, CURRENT);
+        for task in [None, Some(wanted.as_str()), Some("not a task")] {
+            for installed in [false, true] {
+                assert_eq!(
+                    decide(
+                        &Probe::Foreign,
+                        task,
+                        &wanted,
+                        Path::new(CURRENT),
+                        installed
+                    ),
+                    Plan::Held
+                );
+            }
         }
+
+        let local = tempfile::tempdir().unwrap();
+        let paths = Paths::under(local.path(), Part::Say);
+        let scheduler = FakeScheduler::default();
+        let err = register(
+            Part::Say,
+            &Probe::Foreign,
+            &scheduler,
+            &paths,
+            Path::new(CURRENT),
+            SID,
+            Some(Path::new(SYSTEM)),
+        )
+        .unwrap_err();
+        assert!(
+            err.to_string().contains("is held by another service"),
+            "{err}"
+        );
+        assert!(
+            scheduler.calls.borrow().is_empty(),
+            "Task Scheduler is not touched"
+        );
+        assert!(!paths.task.exists(), "no file is written");
     }
 
     #[test]
     fn a_current_task_already_installed_means_just_run() {
         let wanted = task_of(Part::Say, CURRENT);
         assert_eq!(
-            decide(false, Some(&wanted), &wanted, Path::new(CURRENT), true),
+            decide(
+                &Probe::Free,
+                Some(&wanted),
+                &wanted,
+                Path::new(CURRENT),
+                true
+            ),
             Plan::Start {
                 foreign: None,
                 write_task: false,
@@ -829,7 +962,13 @@ mod tests {
     fn a_current_task_not_installed_means_create_it_too() {
         let wanted = task_of(Part::Say, CURRENT);
         assert_eq!(
-            decide(false, Some(&wanted), &wanted, Path::new(CURRENT), false),
+            decide(
+                &Probe::Free,
+                Some(&wanted),
+                &wanted,
+                Path::new(CURRENT),
+                false
+            ),
             Plan::Start {
                 foreign: None,
                 write_task: false,
@@ -845,7 +984,7 @@ mod tests {
         for installed in [false, true] {
             assert_eq!(
                 decide(
-                    false,
+                    &Probe::Free,
                     Some(&stale),
                     &task_of(Part::Say, CURRENT),
                     exe,
@@ -865,7 +1004,7 @@ mod tests {
         for installed in [false, true] {
             assert_eq!(
                 decide(
-                    false,
+                    &Probe::Free,
                     Some(&task_of(Part::Say, OTHER)),
                     &task_of(Part::Say, CURRENT),
                     Path::new(CURRENT),
@@ -884,7 +1023,7 @@ mod tests {
     fn a_file_that_is_no_task_of_voices_is_written_over() {
         assert_eq!(
             decide(
-                false,
+                &Probe::Free,
                 Some("not a task"),
                 &task_of(Part::Say, CURRENT),
                 Path::new(CURRENT),
@@ -920,6 +1059,10 @@ mod tests {
     }
 
     impl Scheduler for FakeScheduler {
+        fn name(&self) -> String {
+            task_name(Part::Say, SID)
+        }
+
         fn is_installed(&self) -> bool {
             self.installed
         }
@@ -1064,6 +1207,7 @@ mod tests {
         let system = Path::new(SYSTEM);
         register(
             Part::Say,
+            &Probe::Free,
             scheduler,
             paths,
             Path::new(CURRENT),
@@ -1114,8 +1258,16 @@ mod tests {
         let paths = Paths::under(local.path(), Part::Say);
         let scheduler = FakeScheduler::default();
 
-        let err =
-            register(Part::Say, &scheduler, &paths, Path::new(CURRENT), SID, None).unwrap_err();
+        let err = register(
+            Part::Say,
+            &Probe::Free,
+            &scheduler,
+            &paths,
+            Path::new(CURRENT),
+            SID,
+            None,
+        )
+        .unwrap_err();
 
         assert_eq!(
             err.to_string(),
@@ -1146,7 +1298,13 @@ mod tests {
         // Not foreign: it is the daemon's path that says whose a task
         // is. Written again, for the host where it is now.
         assert_eq!(
-            decide(false, Some(&old), &task_of(Part::Say, CURRENT), exe, true),
+            decide(
+                &Probe::Free,
+                Some(&old),
+                &task_of(Part::Say, CURRENT),
+                exe,
+                true
+            ),
             Plan::Start {
                 foreign: None,
                 write_task: true,
@@ -1157,13 +1315,15 @@ mod tests {
 
     #[test]
     fn nothing_running_installed_or_on_disk_means_nothing_to_stop() {
-        assert_eq!(decide_stop(false, false, false), Stop::Nothing);
+        for part in Part::BOTH {
+            assert_eq!(decide_stop(part, false, false, false), Stop::Nothing);
+        }
     }
 
     #[test]
     fn running_or_a_task_file_under_this_profile_means_something_to_stop() {
         assert_eq!(
-            decide_stop(true, false, false),
+            decide_stop(Part::Say, true, false, false),
             Stop::Remove {
                 shutdown: true,
                 delete: false,
@@ -1171,7 +1331,7 @@ mod tests {
             }
         );
         assert_eq!(
-            decide_stop(false, true, true),
+            decide_stop(Part::Say, false, true, true),
             Stop::Remove {
                 shutdown: false,
                 delete: true,
@@ -1179,7 +1339,7 @@ mod tests {
             }
         );
         assert_eq!(
-            decide_stop(false, false, true),
+            decide_stop(Part::Say, false, false, true),
             Stop::Remove {
                 shutdown: false,
                 delete: false,
@@ -1187,12 +1347,42 @@ mod tests {
             }
         );
         assert_eq!(
-            decide_stop(true, true, true),
+            decide_stop(Part::Say, true, true, true),
             Stop::Remove {
                 shutdown: true,
                 delete: true,
                 remove_task: true,
             }
+        );
+    }
+
+    /// listen has no shutdown request: ending its task ends it. One that
+    /// answers on its socket but is not this profile's task is a `voice
+    /// run listen` the user started, theirs to stop; one that does not
+    /// answer is not running.
+    #[test]
+    fn a_listen_started_by_hand_is_the_users_to_stop() {
+        assert_eq!(
+            decide_stop(Part::Listen, true, false, false),
+            Stop::TheirOwn
+        );
+        assert_eq!(
+            decide_stop(Part::Listen, true, true, false),
+            Stop::TheirOwn,
+            "installed from another profile's file"
+        );
+        assert_eq!(
+            decide_stop(Part::Listen, true, true, true),
+            Stop::Remove {
+                shutdown: false,
+                delete: true,
+                remove_task: true,
+            },
+            "this profile's task: ended, never asked to shut down"
+        );
+        assert_eq!(
+            decide_stop(Part::Listen, false, false, false),
+            Stop::Nothing
         );
     }
 
@@ -1202,7 +1392,7 @@ mod tests {
     #[test]
     fn a_task_installed_from_another_profiles_file_is_left_alone() {
         assert_eq!(
-            decide_stop(true, true, false),
+            decide_stop(Part::Say, true, true, false),
             Stop::Remove {
                 shutdown: true,
                 delete: false,
@@ -1210,7 +1400,7 @@ mod tests {
             },
             "the daemon is asked to stop; the task is not touched"
         );
-        assert_eq!(decide_stop(false, true, false), Stop::Nothing);
+        assert_eq!(decide_stop(Part::Say, false, true, false), Stop::Nothing);
     }
 
     /// A task file on disk, whatever is in it.

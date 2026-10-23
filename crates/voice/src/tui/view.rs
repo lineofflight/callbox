@@ -239,7 +239,7 @@ fn tabs_row(app: &App) -> Line<'static> {
 fn title_mute(app: &App) -> Option<String> {
     match &app.health {
         status::Health::Reachable(info) => status::mute_label(info.muted, info.unmute_in_secs),
-        status::Health::Unreachable | status::Health::Starting(_) => None,
+        status::Health::Unreachable | status::Health::Held | status::Health::Starting(_) => None,
     }
 }
 
@@ -625,10 +625,15 @@ fn status_row(width: usize, label: &str, value: impl Into<String>) -> Line<'stat
 
 /// Running with its pid, version and state, "muted" folded in when it
 /// is; starting, with what it's doing; or not running, with the hint to
-/// start it.
+/// start it, or with who holds the port, where that hint would fail.
 fn daemon_lines(app: &App) -> Vec<Line<'static>> {
     match &app.health {
         status::Health::Unreachable => vec![status_row(12, "Not running", "voice start say")],
+        status::Health::Held => vec![status_row(
+            12,
+            "Not running",
+            format!("port {} is held by another service", common::port()),
+        )],
         status::Health::Starting(downloading) => {
             vec![status_row(12, "Starting", starting_doing(downloading))]
         }
@@ -672,7 +677,7 @@ fn starting_doing(downloading: &Option<status::Downloading>) -> String {
 fn agent_lines(app: &App) -> Vec<Line<'static>> {
     let agents: &[status::AgentRow] = match &app.health {
         status::Health::Reachable(info) => &info.agents,
-        status::Health::Unreachable | status::Health::Starting(_) => &[],
+        status::Health::Unreachable | status::Health::Held | status::Health::Starting(_) => &[],
     };
     if agents.is_empty() {
         return vec![Line::from("  none connected")];
@@ -2119,6 +2124,28 @@ mod tests {
                 "    Voice (Emma)  missing",
             ]
         );
+    }
+
+    /// Another service on the port, a PSST: not say, and not "Not running"
+    /// with the hint to start it, which would be refused.
+    #[test]
+    fn the_status_tab_says_who_holds_the_port() {
+        let mut app = status_tab();
+        app.polled_health(status::Health::Held);
+        let rows = trimmed(&app, 100, 30);
+        let daemon = row_with(&rows, "Daemon");
+        assert_eq!(
+            rows[daemon + 1],
+            format!(
+                "    Not running port {} is held by another service",
+                common::port()
+            )
+        );
+        assert!(
+            !rows.iter().any(|r| r.contains("voice start say")),
+            "{rows:#?}"
+        );
+        row_with(&rows, "none connected");
     }
 
     #[test]

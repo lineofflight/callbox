@@ -6,7 +6,7 @@
 //! of reading the real home directory or shelling out, so it is
 //! unit-tested directly.
 
-use super::{passed_on, run, said, stop_say, wait_for_health};
+use super::{escape, passed_on, run, said, stop_say, unescape, wait_for_health};
 use crate::part::Part;
 use say::mcp::{self, Probe};
 use std::path::{Path, PathBuf};
@@ -40,20 +40,6 @@ impl Paths {
 /// tracing starts, and stays small.
 fn launchd_log(logs: &Path, part: Part) -> PathBuf {
     logs.join(format!("{}.launchd.log", part.name()))
-}
-
-/// `text` as XML character data.
-fn escape(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-}
-
-/// `escape`, undone.
-fn unescape(text: &str) -> String {
-    text.replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&amp;", "&")
 }
 
 /// The plist, rendered here: `exe run <part> --log-files`, restarted by
@@ -116,6 +102,11 @@ fn registered_binary(xml: &str) -> Option<PathBuf> {
 pub enum Plan {
     /// The part's daemon already answers; nothing to do.
     AlreadyRunning,
+    /// Something that is not say holds its port. A say started over it
+    /// would exit at once, and launchd start it again every 10 s for
+    /// good, so nothing is registered: `apply` refuses, as `voice run`
+    /// does.
+    Held,
     Start {
         /// The plist runs a different binary than this one; don't touch
         /// it, but still bring its job up and say so.
@@ -129,7 +120,8 @@ pub enum Plan {
     },
 }
 
-/// `running`: the part's daemon already answers. `plist`: the XML in
+/// `probed`: what answers on say's port, a daemon of ours, something
+/// else, or nothing, as it does for listen. `plist`: the XML in
 /// `~/Library/LaunchAgents/<label>.plist`, if the file is there, and
 /// `wanted`: what this binary would write. `current`: this binary,
 /// canonicalised. `loaded`: whether launchd already has the job
@@ -144,14 +136,16 @@ pub enum Plan {
 /// never booted out, and bootstrapping over it fails with launchd's own
 /// word, as it should for a plist deleted by hand too.
 pub fn decide(
-    running: bool,
+    probed: &Probe,
     plist: Option<&str>,
     wanted: &str,
     current: &Path,
     loaded: bool,
 ) -> Plan {
-    if running {
-        return Plan::AlreadyRunning;
+    match probed {
+        Probe::Running(_) => return Plan::AlreadyRunning,
+        Probe::Foreign => return Plan::Held,
+        Probe::Free => {}
     }
     let foreign = plist
         .and_then(registered_binary)
@@ -201,10 +195,11 @@ fn bootstrap_with_retry(
 }
 
 /// Carries out `plan` against `launchctl` and `paths`: nothing for a
-/// daemon already running; for a start, boots the job out if told to,
-/// writes `wanted` to the plist if told to, bootstraps if told to, then
-/// always kickstarts. Returns the warning to print, if the plist runs a
-/// different binary.
+/// daemon already running, and an error, before anything is written or
+/// asked of launchd, for a port something else holds; for a start, boots
+/// the job out if told to, writes `wanted` to the plist if told to,
+/// bootstraps if told to, then always kickstarts. Returns the warning to
+/// print, if the plist runs a different binary.
 pub fn apply(
     plan: &Plan,
     launchctl: &impl Launchctl,
@@ -213,14 +208,18 @@ pub fn apply(
     wanted: &str,
     sleep: impl Fn(Duration),
 ) -> anyhow::Result<Option<String>> {
-    let Plan::Start {
-        foreign,
-        write_plist,
-        bootout,
-        bootstrap,
-    } = plan
-    else {
-        return Ok(None);
+    let (foreign, write_plist, bootout, bootstrap) = match plan {
+        Plan::AlreadyRunning => return Ok(None),
+        Plan::Held => anyhow::bail!(
+            "port {} is held by another service; stop it first",
+            common::port()
+        ),
+        Plan::Start {
+            foreign,
+            write_plist,
+            bootout,
+            bootstrap,
+        } => (foreign, write_plist, bootout, bootstrap),
     };
     let warning = foreign.as_ref().map(|other| {
         format!(
@@ -251,9 +250,13 @@ pub fn apply(
 /// its caller, the same way `Plan` is for `start`.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Stop {
-    /// Nothing is running, loaded, or on disk: stop has nothing to do,
-    /// and says so.
+    /// Nothing runs, and no plist of this home's is on disk: stop has
+    /// nothing to do, and says so. A job loaded with no plist here is
+    /// another home's, left alone.
     Nothing,
+    /// listen answers on its socket, but not from this home's job: a
+    /// `voice run listen` the user started, theirs to stop.
+    TheirOwn,
     Remove {
         /// A daemon answers, launchd-managed or not; ask it to shut
         /// down before touching launchd.
@@ -265,18 +268,23 @@ pub enum Stop {
     },
 }
 
-/// `running`: the part's daemon answers, however it was started.
+/// `running`: `part`'s daemon answers, however it was started.
 /// `loaded`: launchd has the job. `plist_present`: its plist exists
 /// under this home. A job is only this home's when its plist is: one
 /// loaded with no plist here is another home's, and left alone, so a
-/// test under a temporary home never unloads the user's own agent.
-pub fn decide_stop(running: bool, loaded: bool, plist_present: bool) -> Stop {
+/// test under a temporary home never unloads the user's own agent. say
+/// is asked to shut down whoever started it; listen has no such request,
+/// so one running outside this home's job is the user's to stop.
+pub fn decide_stop(part: Part, running: bool, loaded: bool, plist_present: bool) -> Stop {
     let bootout = loaded && plist_present;
+    if part == Part::Listen && running && !bootout {
+        return Stop::TheirOwn;
+    }
     if !running && !bootout && !plist_present {
         return Stop::Nothing;
     }
     Stop::Remove {
-        shutdown: running,
+        shutdown: part == Part::Say && running,
         bootout,
         remove_plist: plist_present,
     }
@@ -397,10 +405,10 @@ pub async fn start(part: Part) -> anyhow::Result<()> {
     let env = passed_on(|name| std::env::var_os(name));
     let wanted = plist(part, &current_exe, &paths.logs, &env);
     let written = std::fs::read_to_string(&paths.plist).ok();
-    // `running` is already handled above; `decide` still takes it so it
-    // can be tested as one complete, general decision.
+    // A running daemon is already handled above; `decide` still takes
+    // the probe so it can be tested as one complete, general decision.
     let plan = decide(
-        false,
+        &probed,
         written.as_deref(),
         &wanted,
         &current_exe,
@@ -427,22 +435,26 @@ pub async fn start(part: Part) -> anyhow::Result<()> {
 }
 
 /// Stops `part` and removes it from launchd: asks say to shut down if it
-/// answers, boots the job out if loaded, and removes the plist if
-/// present. listen has no such request: booting its job out ends it.
-/// Never touches the models, the database, the config or the logs.
+/// answers, boots the job out if loaded from this home's plist, and
+/// removes the plist if present. listen has no such request: booting its
+/// job out ends it, and one running outside that job is the user's to
+/// stop. Never touches the models, the database, the config or the logs.
 pub async fn stop(part: Part) -> anyhow::Result<()> {
     let paths = Paths::under(&common::paths::home(), part);
     let launchctl = System(part);
 
     let running = match part {
         Part::Say => matches!(mcp::probe(common::port()).await, Probe::Running(_)),
-        Part::Listen => false,
+        Part::Listen => {
+            listen::ipc::send(&common::paths::socket(), listen::ipc::Command::Status).is_ok()
+        }
     };
     let loaded = launchctl.is_loaded();
     let plist_present = paths.plist.exists();
 
-    match decide_stop(running, loaded, plist_present) {
+    match decide_stop(part, running, loaded, plist_present) {
         Stop::Nothing => println!("{}", said(part, false, false)),
+        Stop::TheirOwn => anyhow::bail!("stop the `voice run {}` you started", part.name()),
         Stop::Remove {
             shutdown,
             bootout,
@@ -600,6 +612,11 @@ mod tests {
         assert_eq!(registered_binary("<key>ProgramArguments</key>"), None);
     }
 
+    /// What the probe says of a daemon that answers.
+    fn running() -> Probe {
+        Probe::Running(serde_json::json!({ "name": "voice", "pid": 1 }))
+    }
+
     /// The plist `exe` would write for `part`, with nothing passed on.
     fn plist_of(part: Part, exe: &str) -> String {
         plist(
@@ -616,7 +633,7 @@ mod tests {
         for plist in [None, Some(wanted.as_str())] {
             for loaded in [false, true] {
                 assert_eq!(
-                    decide(true, plist, &wanted, Path::new(CURRENT), loaded),
+                    decide(&running(), plist, &wanted, Path::new(CURRENT), loaded),
                     Plan::AlreadyRunning
                 );
             }
@@ -631,7 +648,7 @@ mod tests {
         for loaded in [false, true] {
             assert_eq!(
                 decide(
-                    false,
+                    &Probe::Free,
                     None,
                     &plist_of(Part::Say, CURRENT),
                     Path::new(CURRENT),
@@ -647,11 +664,74 @@ mod tests {
         }
     }
 
+    /// PSST's `an_unreadable_plist_is_treated_as_not_foreign`: `start`
+    /// reads the plist with `read_to_string(..).ok()`, so one it cannot
+    /// read is as good as none, written over, and the loaded job, whose
+    /// it is unknown, is not booted out. PSST's `log_path` test has no
+    /// successor: voice derives launchd's log path from the part
+    /// (`launchd_log`, in `paths_sit_under_home`) instead of reading it
+    /// back out of the plist.
+    #[test]
+    fn an_unreadable_plist_is_written_over_and_the_loaded_job_left_alone() {
+        let wanted = plist_of(Part::Say, CURRENT);
+        assert_eq!(
+            decide(&Probe::Free, None, &wanted, Path::new(CURRENT), true),
+            start(None, true, false, true)
+        );
+    }
+
+    /// Something that is not say answers on the port, a PSST say: a say
+    /// started over it would exit at once, and launchd start it again
+    /// every 10 s for good, so nothing is registered.
+    #[test]
+    fn a_held_port_means_nothing_is_registered() {
+        let wanted = plist_of(Part::Say, CURRENT);
+        for plist in [None, Some(wanted.as_str()), Some("not a plist")] {
+            for loaded in [false, true] {
+                assert_eq!(
+                    decide(&Probe::Foreign, plist, &wanted, Path::new(CURRENT), loaded),
+                    Plan::Held
+                );
+            }
+        }
+
+        let home = tempfile::tempdir().unwrap();
+        let paths = Paths::under(home.path(), Part::Say);
+        let launchctl = FakeLaunchctl {
+            loaded: true,
+            ..Default::default()
+        };
+        let err = apply(
+            &Plan::Held,
+            &launchctl,
+            &paths,
+            Path::new(CURRENT),
+            &wanted,
+            no_sleep,
+        )
+        .unwrap_err();
+        assert!(
+            err.to_string().contains("is held by another service"),
+            "{err}"
+        );
+        assert!(
+            launchctl.calls.borrow().is_empty(),
+            "launchd is not touched"
+        );
+        assert!(!paths.plist.exists(), "no plist is written");
+    }
+
     #[test]
     fn a_matching_plist_already_loaded_means_just_kickstart() {
         let wanted = plist_of(Part::Say, CURRENT);
         assert_eq!(
-            decide(false, Some(&wanted), &wanted, Path::new(CURRENT), true),
+            decide(
+                &Probe::Free,
+                Some(&wanted),
+                &wanted,
+                Path::new(CURRENT),
+                true
+            ),
             Plan::Start {
                 foreign: None,
                 write_plist: false,
@@ -665,7 +745,13 @@ mod tests {
     fn a_matching_plist_not_loaded_means_bootstrap_too() {
         let wanted = plist_of(Part::Say, CURRENT);
         assert_eq!(
-            decide(false, Some(&wanted), &wanted, Path::new(CURRENT), false),
+            decide(
+                &Probe::Free,
+                Some(&wanted),
+                &wanted,
+                Path::new(CURRENT),
+                false
+            ),
             Plan::Start {
                 foreign: None,
                 write_plist: false,
@@ -686,7 +772,7 @@ mod tests {
         for loaded in [false, true] {
             assert_eq!(
                 decide(
-                    false,
+                    &Probe::Free,
                     Some(&stale),
                     &plist_of(Part::Say, CURRENT),
                     Path::new(CURRENT),
@@ -708,7 +794,7 @@ mod tests {
         for loaded in [false, true] {
             assert_eq!(
                 decide(
-                    false,
+                    &Probe::Free,
                     Some(&plist_of(Part::Say, OTHER)),
                     &plist_of(Part::Say, CURRENT),
                     Path::new(CURRENT),
@@ -728,7 +814,7 @@ mod tests {
     fn a_file_that_is_no_agent_of_voices_is_written_over() {
         assert_eq!(
             decide(
-                false,
+                &Probe::Free,
                 Some("not a plist"),
                 &plist_of(Part::Say, CURRENT),
                 Path::new(CURRENT),
@@ -927,13 +1013,15 @@ mod tests {
 
     #[test]
     fn nothing_running_loaded_or_on_disk_means_nothing_to_stop() {
-        assert_eq!(decide_stop(false, false, false), Stop::Nothing);
+        for part in Part::BOTH {
+            assert_eq!(decide_stop(part, false, false, false), Stop::Nothing);
+        }
     }
 
     #[test]
     fn running_or_a_plist_under_this_home_means_something_to_stop() {
         assert_eq!(
-            decide_stop(true, false, false),
+            decide_stop(Part::Say, true, false, false),
             Stop::Remove {
                 shutdown: true,
                 bootout: false,
@@ -941,7 +1029,7 @@ mod tests {
             }
         );
         assert_eq!(
-            decide_stop(false, true, true),
+            decide_stop(Part::Say, false, true, true),
             Stop::Remove {
                 shutdown: false,
                 bootout: true,
@@ -949,7 +1037,7 @@ mod tests {
             }
         );
         assert_eq!(
-            decide_stop(false, false, true),
+            decide_stop(Part::Say, false, false, true),
             Stop::Remove {
                 shutdown: false,
                 bootout: false,
@@ -957,10 +1045,48 @@ mod tests {
             }
         );
         assert_eq!(
-            decide_stop(true, true, true),
+            decide_stop(Part::Say, true, true, true),
             Stop::Remove {
                 shutdown: true,
                 bootout: true,
+                remove_plist: true,
+            }
+        );
+    }
+
+    /// listen has no shutdown request: booting its job out ends it. One
+    /// that answers on its socket but is not this home's launchd job is a
+    /// `voice run listen` the user started, theirs to stop, as Linux has
+    /// it; one that does not answer is not running.
+    #[test]
+    fn a_listen_started_by_hand_is_the_users_to_stop() {
+        assert_eq!(
+            decide_stop(Part::Listen, true, false, false),
+            Stop::TheirOwn
+        );
+        assert_eq!(
+            decide_stop(Part::Listen, true, true, false),
+            Stop::TheirOwn,
+            "loaded from another home's plist"
+        );
+        assert_eq!(
+            decide_stop(Part::Listen, true, true, true),
+            Stop::Remove {
+                shutdown: false,
+                bootout: true,
+                remove_plist: true,
+            },
+            "this home's job: booted out, never asked to shut down"
+        );
+        assert_eq!(
+            decide_stop(Part::Listen, false, false, false),
+            Stop::Nothing
+        );
+        assert_eq!(
+            decide_stop(Part::Listen, false, false, true),
+            Stop::Remove {
+                shutdown: false,
+                bootout: false,
                 remove_plist: true,
             }
         );
@@ -972,7 +1098,7 @@ mod tests {
     #[test]
     fn a_job_loaded_from_another_homes_plist_is_left_alone() {
         assert_eq!(
-            decide_stop(true, true, false),
+            decide_stop(Part::Say, true, true, false),
             Stop::Remove {
                 shutdown: true,
                 bootout: false,
@@ -980,7 +1106,7 @@ mod tests {
             },
             "the daemon is asked to stop; the job is not touched"
         );
-        assert_eq!(decide_stop(false, true, false), Stop::Nothing);
+        assert_eq!(decide_stop(Part::Say, false, true, false), Stop::Nothing);
     }
 
     /// A plist on disk, whatever is in it.

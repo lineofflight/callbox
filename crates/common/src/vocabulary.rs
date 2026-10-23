@@ -1,11 +1,12 @@
 //! The vocabulary file's format, which say and listen both read. A line
-//! holds terms split by commas, or one term, a colon, and the ways it is
-//! said, split by commas:
+//! holds terms split by commas, or terms, a colon, and the ways the last
+//! of them is said, split by commas:
 //!
 //! ```text
 //! Herdr: herder, hurder
 //! nginx: /ˌɛnʤɪnˈɛks/
 //! Ghostty, Kokoro
+//! Zed, Codex: co decks
 //! ```
 //!
 //! What a way of saying it means is each part's to decide.
