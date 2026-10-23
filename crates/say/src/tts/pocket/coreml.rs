@@ -818,10 +818,11 @@ mod tests {
         20.0 * crate::engine::rms(samples).log10()
     }
 
-    /// Each clip of Kyutai's PyTorch (`scripts/pocket-reference.sh`), the 5
-    /// English sentences in charles and the German one in juergen, beside
-    /// the middle of 3 of ours, as the model makes them, before say brings
-    /// them to its peak: one draw of the noise can be a few dB off.
+    /// Kyutai's PyTorch (`scripts/pocket-reference.sh`) on the 5 English
+    /// sentences in charles and the German one in juergen, beside ours, as
+    /// the model makes them, before say brings them to its peak: the middle
+    /// level and length of 5 of ours against the middle of PyTorch's from
+    /// seeds 0 to 4, since one draw of the noise can be 3 dB off on its own.
     #[test]
     #[ignore = "needs the Pocket packs and scripts/pocket-reference.sh's clips"]
     fn the_reference_audio_matches_by_level() {
@@ -844,7 +845,7 @@ mod tests {
             })
             .chain([(Language::German, "juergen", GERMAN, "de-juergen-1".into())]);
         for (language, voice, sentence, clip) in clips {
-            let ours: Vec<Vec<f32>> = (0..3)
+            let ours: Vec<Vec<f32>> = (0..5)
                 .map(|_| {
                     pocket
                         .synthesize_raw(sentence, language, voice)
@@ -852,10 +853,14 @@ mod tests {
                         .samples
                 })
                 .collect();
-            let theirs = read(&reference.join(format!("{clip}.wav")));
+            let theirs: Vec<Vec<f32>> = std::iter::once(reference.join(format!("{clip}.wav")))
+                .chain((1..5).map(|seed| reference.join(format!("seeds/{clip}-s{seed}.wav"))))
+                .map(|path| read(&path))
+                .collect();
             let a = middle(ours.iter().map(|s| level(s)).collect());
             let m = middle(ours.iter().map(|s| s.len() as f32).collect());
-            let (b, n) = (level(&theirs), theirs.len() as f32);
+            let b = middle(theirs.iter().map(|s| level(s)).collect());
+            let n = middle(theirs.iter().map(|s| s.len() as f32).collect());
             println!(
                 "{clip}: {:.2} s against {:.2} s, {a:.1} dB against {b:.1} dB",
                 m / 24_000.0,

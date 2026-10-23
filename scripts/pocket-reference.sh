@@ -7,7 +7,10 @@
 # It runs in the speech-engine bake-off's environment, venv-pocket, from
 # the main checkout's target/tts-bakeoff (or $BAKEOFF_DIR), and writes
 # target/pocket-parakeet/reference/<lang>-<voice>-<n>.wav: the bake-off's 5
-# English sentences in charles and alba, and its German one in juergen.
+# English sentences in charles and alba, and its German one in juergen, from
+# seed 0; and the same from seeds 1 to 4 as
+# reference/seeds/<lang>-<voice>-<n>-s<seed>.wav, so a level is checked
+# against the model's own spread and not one draw of its noise.
 #
 # The weights are the ones FluidInference converted: Kyutai's ungated
 # `english_2026-04` and `german` at kyutai/pocket-tts-without-voice-cloning
@@ -15,7 +18,7 @@
 # packs' to the bit; the package's own `english` and `german` are newer
 # models. Each voice is the pack's own state, its tokenizer the pack's
 # SentencePiece model, so only the engine differs. Each clip is generated
-# from seed 0 at the package's defaults (temperature 0.3, 1 flow step).
+# from its seed at the package's defaults (temperature 0.3, 1 flow step).
 # `curl` fetches the weights once; nothing else uses the network.
 set -euo pipefail
 
@@ -25,7 +28,7 @@ bakeoff=${BAKEOFF_DIR:-$main/target/tts-bakeoff}
 pack=$HOME/Library/Caches/voice/pocket-tts-coreml/v2.1
 out=$root/target/pocket-parakeet/reference
 rev=d29db7978e464fb90cb3359ee0c69a273b9142cc
-mkdir -p "$out/weights"
+mkdir -p "$out/weights" "$out/seeds"
 
 fetch() { # <language dir upstream> <name> <sha256>
   local file=$out/weights/$2.safetensors
@@ -68,14 +71,16 @@ for code, name, config, voices in plans:
         for s in sentences:
             if s["language"] != code:
                 continue
-            torch.manual_seed(0)
-            audio = model.generate_audio(state, s["text"]).detach().cpu().numpy().astype(np.float32)
             n = s["id"].split("-")[-1]
-            path = out / f"{code}-{voice}-{n}.wav"
-            with wave.open(str(path), "wb") as w:
-                w.setnchannels(1)
-                w.setsampwidth(2)
-                w.setframerate(model.sample_rate)
-                w.writeframes((np.clip(audio, -1, 1) * 32767).astype("<i2").tobytes())
-            print(f"{path.name}: {len(audio) / model.sample_rate:.2f} s")
+            for seed in range(5):
+                torch.manual_seed(seed)
+                audio = model.generate_audio(state, s["text"]).detach().cpu().numpy().astype(np.float32)
+                clip = f"{code}-{voice}-{n}"
+                path = out / f"{clip}.wav" if seed == 0 else out / "seeds" / f"{clip}-s{seed}.wav"
+                with wave.open(str(path), "wb") as w:
+                    w.setnchannels(1)
+                    w.setsampwidth(2)
+                    w.setframerate(model.sample_rate)
+                    w.writeframes((np.clip(audio, -1, 1) * 32767).astype("<i2").tobytes())
+                print(f"{path.name}: {len(audio) / model.sample_rate:.2f} s")
 PY
