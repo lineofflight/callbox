@@ -104,9 +104,6 @@ enum Command {
     /// Hear a WAV file as listen would and print the text, with timings.
     Transcribe {
         wav: PathBuf,
-        /// 640 or 320 ms.
-        #[arg(long, value_name = "MS")]
-        latency: Option<u32>,
         /// Milliseconds of audio per push, as a microphone would deliver
         /// it.
         #[arg(long, default_value_t = 80, value_name = "MS")]
@@ -484,15 +481,13 @@ fn key(verb: Verb) -> anyhow::Result<()> {
 
 /// Hears `wav` through listen's recogniser as the daemon would, printing
 /// the text, then the timings to stderr.
-fn transcribe(wav: &Path, latency: Option<u32>, chunk_ms: u32) -> anyhow::Result<()> {
+fn transcribe(wav: &Path, chunk_ms: u32) -> anyhow::Result<()> {
     use listen::engine::{self, SAMPLE_RATE};
-    let (config, _) = listen::config::Config::load(&common::paths::config_file());
-    let latency = latency.unwrap_or(config.latency);
     let samples = engine::read_wav(wav)?;
     let seconds = samples.len() as f32 / SAMPLE_RATE as f32;
 
     let loading = Instant::now();
-    let mut engine = engine::load(latency, &common::paths::cache_dir())?;
+    let mut engine = engine::load(&common::paths::cache_dir())?;
     let loaded = loading.elapsed();
     // Warm up, as the daemon does.
     let warming = Instant::now();
@@ -639,11 +634,7 @@ fn dispatch(command: Command) -> anyhow::Result<()> {
             runtime.shutdown_background();
             heard
         }
-        Command::Transcribe {
-            wav,
-            latency,
-            chunk_ms,
-        } => transcribe(&wav, latency, chunk_ms),
+        Command::Transcribe { wav, chunk_ms } => transcribe(&wav, chunk_ms),
         Command::Models { part, fetch } => runtime.block_on(models(&Config::load(), part, fetch)),
         Command::Config => voice::tui::run(runtime.handle().clone(), Config::load().base_url()),
         Command::Devices => {
@@ -1059,18 +1050,19 @@ mod tests {
             Cli::try_parse_from(["voice", "copy", "3"]).unwrap().command,
             Command::Copy { number: 3 }
         ));
-        let Command::Transcribe {
-            wav,
-            latency,
-            chunk_ms,
-        } = Cli::try_parse_from(["voice", "transcribe", "a.wav", "--latency", "320"])
-            .unwrap()
-            .command
+        let Command::Transcribe { wav, chunk_ms } =
+            Cli::try_parse_from(["voice", "transcribe", "a.wav"])
+                .unwrap()
+                .command
         else {
             panic!("not transcribe");
         };
         assert_eq!(wav, PathBuf::from("a.wav"));
-        assert_eq!((latency, chunk_ms), (Some(320), 80));
+        assert_eq!(chunk_ms, 80);
+        assert!(
+            Cli::try_parse_from(["voice", "transcribe", "a.wav", "--latency", "320"]).is_err(),
+            "no latency now"
+        );
         assert!(
             Cli::try_parse_from(["voice", "transcribe"]).is_err(),
             "no file"

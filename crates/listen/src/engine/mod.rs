@@ -1,25 +1,28 @@
-//! The recogniser: NVIDIA's Parakeet Unified 0.6B, an English model trained
-//! to stream. Audio goes in as it is recorded and words come out about a
-//! second behind, carried across pauses, so a sentence is not cut at every
-//! breath.
+//! The recogniser: NVIDIA's Parakeet TDT v3 0.6B, which hears 25
+//! languages and tells them apart itself. It was made to hear a whole
+//! recording, so listen streams it through a window (see `tdt`): each
+//! step hears the 15 s up to the audio just recorded, and a word is typed
+//! up to about 2 s after it was said.
 //!
-//! Two backends run the same model: Core ML on a Mac, where it runs on the
-//! Neural Engine to spare the battery, and ONNX Runtime everywhere.
+//! Two backends run the same model: Core ML on a Mac, where the encoder
+//! runs on the Neural Engine to spare the battery, and ONNX Runtime
+//! everywhere else.
 
 use anyhow::Result;
 use std::path::Path;
 
 #[cfg(target_os = "macos")]
 pub mod coreml;
-#[cfg(not(target_os = "macos"))]
 pub mod onnx;
 pub mod tdt;
-#[cfg(target_os = "macos")]
-pub mod v3;
 pub mod window;
 
-/// The directory, under the models directory, that holds the Core ML export.
-pub const COREML_DIR: &str = "parakeet-unified-en-0.6b-coreml";
+/// The window each step hears, in 80 ms frames: 12 new frames a step, and
+/// 12 more held back to be heard again with what follows them before
+/// their words are typed. The chunk sweep (`examples/sweep.rs`) picked
+/// it: fewer frames hear worse, more wait longer.
+pub const CHUNK: usize = 12;
+pub const HOLDBACK: usize = 12;
 
 /// Samples per second the recognisers take: mono, f32 in -1..1.
 pub const SAMPLE_RATE: u32 = 16_000;
@@ -44,20 +47,18 @@ pub trait Recognizer: Send {
 /// The directory, under the models directory, of this system's model, and
 /// a file in it that is there only once the download is whole.
 #[cfg(target_os = "macos")]
-pub const MODEL: (&str, &str) = (
-    COREML_DIR,
-    "parakeet_unified_encoder_streaming_70_2_2_int8.mlmodelc/weights/weight.bin",
-);
+pub const MODEL: (&str, &str) = (coreml::DIR, "Encoder.mlmodelc/weights/weight.bin");
 #[cfg(not(target_os = "macos"))]
-pub const MODEL: (&str, &str) = (onnx::DIR, "encoder.int8.onnx.data");
+pub const MODEL: (&str, &str) = (onnx::DIR, "encoder-model.int8.onnx");
 
-/// Load this system's recogniser, with the latency in milliseconds: Core
-/// ML on a Mac, where nothing else is tried, and ONNX Runtime elsewhere.
-pub fn load(latency: u32, models: &Path) -> Result<Box<dyn Recognizer>> {
+/// Load this system's recogniser: Core ML on a Mac, where nothing else is
+/// tried, and ONNX Runtime elsewhere.
+pub fn load(models: &Path) -> Result<Box<dyn Recognizer>> {
+    let layout = window::Layout::v3(CHUNK, HOLDBACK);
     #[cfg(target_os = "macos")]
-    return Ok(Box::new(coreml::CoreMl::load(models, latency)?));
+    return Ok(Box::new(coreml::load(models, layout)?));
     #[cfg(not(target_os = "macos"))]
-    return Ok(Box::new(onnx::Onnx::load(models, latency)?));
+    return Ok(Box::new(onnx::load(models, layout)?));
 }
 
 /// Hear a whole recording through `engine`, in pieces of `chunk` samples as

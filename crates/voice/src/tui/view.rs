@@ -2059,10 +2059,9 @@ mod tests {
             rows[1]
         );
         assert_eq!(
-            rows[3..9],
+            rows[3..8],
             [
                 "  > Key       Right Command         tap or hold to dictate",
-                "    Latency   640 ms                light on the battery",
                 "    Sounds    on                    a sound as dictation starts and stops",
                 "    Volume    20%                   of your volume, while you dictate",
                 "    On start  none                  command run as a dictation starts",
@@ -2101,10 +2100,7 @@ mod tests {
         for key in ["Right Option", "Right Shift", "F19"] {
             row_with(&rows, key);
         }
-        let app = pressed(
-            listen_tab(),
-            &[Key::Down, Key::Down, Key::Down, Key::Down, Key::Enter],
-        );
+        let app = pressed(listen_tab(), &[Key::Down, Key::Down, Key::Down, Key::Enter]);
         assert_eq!(hints(&app), "Enter to save · Esc to cancel");
         let app = pressed(listen_tab(), &[Key::Up]);
         assert_eq!(

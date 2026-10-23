@@ -90,10 +90,6 @@ impl Key {
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     pub key: Key,
-    /// How far behind your voice the words are, at most, in milliseconds:
-    /// 640, or 320 for three times the work on the Neural Engine. Both hear
-    /// as well.
-    pub latency: u32,
     /// A sound when dictation starts and stops.
     pub sounds: bool,
     /// The Mac's volume while you dictate, as a percentage of yours: 0
@@ -109,7 +105,6 @@ impl Default for Config {
     fn default() -> Self {
         Config {
             key: Key::RightCommand,
-            latency: 640,
             sounds: true,
             volume: 20,
             on_start: None,
@@ -117,8 +112,6 @@ impl Default for Config {
         }
     }
 }
-
-pub const LATENCIES: [u32; 2] = [640, 320];
 
 /// The table in `config.toml` that holds listen's settings.
 pub const TABLE: &str = "listen";
@@ -145,11 +138,17 @@ impl Config {
         };
         let mut config = Config::default();
         for (name, value) in table {
+            // listen hears through one window now; a file that chose
+            // between two is told so, not that the key is unknown.
+            if name == "latency" {
+                warnings
+                    .push("latency is no longer a setting: listen hears at one pace now".into());
+                continue;
+            }
             let one = toml::Table::from_iter([(name.clone(), value)]);
             match Config::deserialize(one) {
                 Ok(parsed) => match name.as_str() {
                     "key" => config.key = parsed.key,
-                    "latency" => config.latency = parsed.latency,
                     "sounds" => config.sounds = parsed.sounds,
                     "volume" => config.volume = parsed.volume,
                     "on_start" => config.on_start = parsed.on_start,
@@ -158,13 +157,6 @@ impl Config {
                 },
                 Err(e) => warnings.push(format!("ignoring `{TABLE}.{name}`: {}", e.message())),
             }
-        }
-        if !LATENCIES.contains(&config.latency) {
-            warnings.push(format!(
-                "latency {} is not one of 640 or 320; using 640",
-                config.latency
-            ));
-            config.latency = 640;
         }
         if config.volume > 100 {
             warnings.push(format!("volume {} is over 100; using 20", config.volume));
@@ -207,11 +199,10 @@ mod tests {
     #[test]
     fn every_setting_parses() {
         let (config, warnings) = Config::parse(
-            "[listen]\nkey = \"right-option\"\nlatency = 320\nsounds = false\nvolume = 0\non_start = \"voice hush\"\nhistory = false\n",
+            "[listen]\nkey = \"right-option\"\nsounds = false\nvolume = 0\non_start = \"voice hush\"\nhistory = false\n",
         );
         assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!(config.key, Key::RightOption);
-        assert_eq!(config.latency, 320);
         assert!(!config.sounds);
         assert_eq!(config.volume, 0);
         assert_eq!(config.on_start.as_deref(), Some("voice hush"));
@@ -235,10 +226,13 @@ mod tests {
     }
 
     #[test]
-    fn a_latency_out_of_the_list_falls_back() {
-        let (config, warnings) = Config::parse("[listen]\nlatency = 1120\n");
-        assert_eq!(config.latency, 640);
-        assert_eq!(warnings.len(), 1);
+    fn a_latency_key_is_unknown_now() {
+        let (config, warnings) = Config::parse("[listen]\nlatency = 320\n");
+        assert_eq!(config, Config::default());
+        assert_eq!(
+            warnings,
+            ["latency is no longer a setting: listen hears at one pace now"]
+        );
     }
 
     #[test]

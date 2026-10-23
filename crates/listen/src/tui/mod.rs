@@ -31,7 +31,6 @@ pub fn save(path: &Path, setting: &Setting) -> Result<()> {
         .with_context(|| format!("`{TABLE}` in {} is not a table", path.display()))?;
     match setting {
         Setting::Key(k) => set(table, "key", value(k.name())),
-        Setting::Latency(ms) => set(table, "latency", value(i64::from(*ms))),
         Setting::Sounds(on) => set(table, "sounds", value(*on)),
         Setting::Volume(percent) => set(table, "volume", value(i64::from(*percent))),
         Setting::History(on) => set(table, "history", value(*on)),
@@ -80,10 +79,10 @@ mod tests {
     fn saving_creates_the_file_and_directory() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("nested/config.toml");
-        save(&path, &Setting::Latency(320)).unwrap();
+        save(&path, &Setting::Volume(0)).unwrap();
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
-            "[listen]\nlatency = 320\n"
+            "[listen]\nvolume = 0\n"
         );
     }
 
@@ -138,7 +137,7 @@ mod tests {
             "voice = \"bf_emma\" # mine\n\n[projects.\"~/x\"]\nspeed = 1.2\n",
         )
         .unwrap();
-        save(&path, &Setting::Latency(320)).unwrap();
+        save(&path, &Setting::Volume(0)).unwrap();
         save(&path, &Setting::OnStart("say hi".into())).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(
@@ -146,7 +145,7 @@ mod tests {
             "{text}"
         );
         let (c, warnings) = Config::parse(&text);
-        assert_eq!((c.latency, c.on_start.as_deref()), (320, Some("say hi")));
+        assert_eq!((c.volume, c.on_start.as_deref()), (0, Some("say hi")));
         assert!(warnings.is_empty());
     }
 }

@@ -29,9 +29,9 @@ sh_vm 'command -v cmake >/dev/null && command -v cargo >/dev/null || {
 }'
 rsync -a --delete --exclude target/ --exclude dist/ --exclude .worktrees/ --exclude .git/ --exclude .superpowers/ \
   -e "ssh -F $HOME/.lima/$vm/ssh.config" "$root/" "lima-$vm:voice/"
-models="$HOME/Library/Caches/voice/parakeet-unified-en-0.6b-onnx"
+models="$HOME/Library/Caches/voice/parakeet-tdt-0.6b-v3-onnx"
 if [ -d "$models" ]; then
-  sh_vm "mkdir -p ~/.cache/voice && ln -sfn '$models' ~/.cache/voice/parakeet-unified-en-0.6b-onnx"
+  sh_vm "mkdir -p ~/.cache/voice && ln -sfn '$models' ~/.cache/voice/parakeet-tdt-0.6b-v3-onnx"
 fi
 sh_vm ". ~/.cargo/env; cd ~/voice &&
   sh scripts/fetch-models.sh >/dev/null &&

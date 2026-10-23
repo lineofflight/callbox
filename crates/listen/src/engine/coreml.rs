@@ -264,7 +264,7 @@ pub fn load(models: &Path, layout: Layout) -> Result<Tdt<CoreMl>> {
 
 /// A SentencePiece vocabulary as FluidInference ships it, a map of id to
 /// piece, by id, with `▁` as a space.
-pub(super) fn vocabulary(path: &Path) -> Result<Vec<String>> {
+fn vocabulary(path: &Path) -> Result<Vec<String>> {
     let read = || -> Result<Vec<String>> {
         let map: HashMap<String, String> = serde_json::from_str(&std::fs::read_to_string(path)?)?;
         let mut pieces = vec![String::new(); map.len()];

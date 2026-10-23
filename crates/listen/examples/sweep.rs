@@ -1,7 +1,7 @@
-//! The chunk sweep: listen's recognisers on directories of recordings,
+//! The chunk sweep: listen's recogniser on directories of recordings,
 //! each `<name>.wav` beside the `<name>.txt` said in it, heard as the
 //! microphone delivers them, 80 ms at a time. It prints a Markdown table
-//! per directory, a row per engine and window: the mean of the
+//! per directory, a row per window: the mean of the
 //! recordings' word error rates and the rate over all their words, the
 //! worst recording, the mean wall time of a step (encoding a window
 //! and decoding it), the longest a word waits for its text, and the CPU
@@ -17,7 +17,7 @@ mod wer;
 
 #[cfg(not(target_os = "macos"))]
 fn main() {
-    eprintln!("the sweep compares the Core ML engines, so it runs on a Mac");
+    eprintln!("the sweep hears through Core ML, so it runs on a Mac");
 }
 
 #[cfg(target_os = "macos")]
@@ -30,7 +30,7 @@ mod sweep {
     use super::wer::{wer, words};
     use anyhow::{Context, Result};
     use listen::engine::window::{Layout, Windower};
-    use listen::engine::{self, Recognizer, coreml, v3};
+    use listen::engine::{self, Recognizer, coreml};
     use std::path::{Path, PathBuf};
     use std::time::{Duration, Instant};
 
@@ -44,54 +44,21 @@ mod sweep {
         said: String,
     }
 
-    #[derive(Clone, Copy)]
-    enum Engine {
-        /// Parakeet Unified at a latency, and the window its export has.
-        Unified(u32, Layout),
-        V3(Layout),
+    fn label(layout: Layout) -> String {
+        format!("v3 {}+{}", layout.chunk, layout.right)
     }
 
-    impl Engine {
-        fn label(self) -> String {
-            match self {
-                Engine::Unified(latency, _) => format!("Unified {latency} ms"),
-                Engine::V3(layout) => format!("v3 {}+{}", layout.chunk, layout.right),
-            }
-        }
-
-        fn layout(self) -> Layout {
-            match self {
-                Engine::Unified(_, layout) | Engine::V3(layout) => layout,
-            }
-        }
-
-        fn load(self, models: &Path) -> Result<Box<dyn Recognizer>> {
-            Ok(match self {
-                Engine::Unified(latency, _) => Box::new(coreml::CoreMl::load(models, latency)?),
-                Engine::V3(layout) => Box::new(v3::load(models, layout)?),
-            })
-        }
-    }
-
-    fn engines() -> Vec<Engine> {
-        let unified = |chunk, right| Layout {
-            left: 70,
-            chunk,
-            right,
-        };
-        let mut engines = vec![
-            Engine::Unified(640, unified(7, 1)),
-            Engine::Unified(320, unified(2, 2)),
-        ];
+    fn layouts() -> Vec<Layout> {
+        let mut layouts = Vec::new();
         for chunk in [25, 12, 6] {
             for holdback in [0, 6, 12] {
-                engines.push(Engine::V3(Layout::v3(chunk, holdback)));
+                layouts.push(Layout::v3(chunk, holdback));
             }
         }
         // For reference, a recording of up to 12 s heard whole, in one step
         // at the end, as v3 was made to hear.
-        engines.push(Engine::V3(Layout::v3(150, 0)));
-        engines
+        layouts.push(Layout::v3(150, 0));
+        layouts
     }
 
     struct Row {
@@ -123,8 +90,8 @@ mod sweep {
             .collect::<Result<Vec<_>>>()?;
         let models = common::paths::cache_dir();
         let mut rows: Vec<Vec<Row>> = corpora.iter().map(|_| Vec::new()).collect();
-        for engine in engines() {
-            let label = engine.label();
+        for layout in layouts() {
+            let label = label(layout);
             if only
                 .as_ref()
                 .is_some_and(|only: &String| !only.split(',').any(|text| label.contains(text)))
@@ -132,14 +99,14 @@ mod sweep {
                 continue;
             }
             eprintln!("{label}");
-            let mut recognizer = engine.load(&models)?;
+            let mut recognizer: Box<dyn Recognizer> = Box::new(coreml::load(&models, layout)?);
             engine::transcribe(recognizer.as_mut(), &vec![0.0; 16_000], 1600)?;
             for ((_, recordings), rows) in corpora.iter().zip(&mut rows) {
                 let cpu = cpu_seconds()?;
                 let (mut rates, mut steps, mut stepping) = (Vec::new(), 0, Duration::ZERO);
                 let (mut wrong, mut said) = (0.0, 0);
                 for recording in recordings {
-                    let (text, n, time) = hear(recognizer.as_mut(), engine.layout(), recording)?;
+                    let (text, n, time) = hear(recognizer.as_mut(), layout, recording)?;
                     if heard {
                         eprintln!("  {}: {text:?}", recording.name);
                     }
@@ -156,7 +123,7 @@ mod sweep {
                     .unwrap_or_default();
                 rows.push(Row {
                     label: label.clone(),
-                    layout: engine.layout(),
+                    layout,
                     mean: rates.iter().map(|r| r.1).sum::<f64>() / rates.len().max(1) as f64,
                     pooled: wrong / said.max(1) as f64,
                     worst,

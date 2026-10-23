@@ -1490,7 +1490,7 @@ mod tests {
     #[test]
     fn on_listen_s_tab_the_keys_change_listen_s_settings() {
         let mut app = to_listen(app());
-        for _ in 0..3 {
+        for _ in 0..2 {
             assert!(app.update(Key::Down).is_empty());
         }
         assert_eq!(app.listen.row(), listen_app::Row::Volume);
@@ -1513,7 +1513,7 @@ mod tests {
     #[test]
     fn typing_on_start_types_p_rather_than_previewing() {
         let mut app = to_listen(app());
-        for _ in 0..4 {
+        for _ in 0..3 {
             app.update(Key::Down);
         }
         assert_eq!(app.listen.row(), listen_app::Row::OnStart);

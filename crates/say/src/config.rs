@@ -36,7 +36,7 @@ pub const LISTEN: &str = "listen";
 /// where a PSST that dictated kept them, neither part reads them, so the
 /// warning says whose they are and where they go. `volume` at the top is
 /// say's own.
-const LISTENS: [&str; 5] = ["key", "latency", "sounds", "on_start", "history"];
+const LISTENS: [&str; 4] = ["key", "sounds", "on_start", "history"];
 
 /// How an agent's replies are spoken. A project or an agent can change
 /// the voice and the speed.
@@ -789,16 +789,14 @@ mod tests {
     /// own, and taken.
     #[test]
     fn listen_s_settings_at_the_top_level_are_named_as_listen_s() {
-        let (c, warnings) = parse(
-            "key = \"fn\"\nlatency = 320\nsounds = false\non_start = \"x\"\nhistory = false\nvolume = 0.5",
-        );
+        let (c, warnings) =
+            parse("key = \"fn\"\nsounds = false\non_start = \"x\"\nhistory = false\nvolume = 0.5");
         assert_eq!(c.volume, 0.5);
         assert_eq!(
             warnings,
             [
                 "history: listen's setting; put it under `[listen]`",
                 "key: listen's setting; put it under `[listen]`",
-                "latency: listen's setting; put it under `[listen]`",
                 "on_start: listen's setting; put it under `[listen]`",
                 "sounds: listen's setting; put it under `[listen]`",
             ]

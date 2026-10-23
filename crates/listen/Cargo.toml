@@ -9,21 +9,18 @@ publish.workspace = true
 
 [dependencies]
 anyhow.workspace = true
-common = { path = "../common" }
+common = { path = "../common", features = ["onnx"] }
 cpal.workspace = true
 enigo = { version = "0.6", features = ["wayland"] }
 hound.workspace = true
+# ONNX Runtime, which runs Parakeet everywhere but the Mac, which has Core
+# ML. Built on the Mac too for now, so its test runs there.
+ort.workspace = true
 ratatui.workspace = true
 serde.workspace = true
 toml.workspace = true
 toml_edit.workspace = true
 tracing.workspace = true
-
-# ONNX Runtime, through parakeet-rs, everywhere but the Mac, which has
-# Core ML, in the environment say's models share.
-[target.'cfg(not(target_os = "macos"))'.dependencies]
-common = { path = "../common", features = ["onnx"] }
-parakeet-rs = "0.4.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"
@@ -32,7 +29,6 @@ core-graphics = "0.25.0"
 objc2.workspace = true
 objc2-core-ml = "0.3.2"
 objc2-foundation = "0.3"
-realfft = "3.5"
 serde_json.workspace = true
 
 [target.'cfg(windows)'.dependencies]

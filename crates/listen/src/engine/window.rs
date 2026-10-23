@@ -6,16 +6,15 @@
 //! for one more chunk. Every step encodes the window ending at the audio
 //! heard so far, and its frames not yet decoded, short of the right context
 //! held back for the next step to hear again with more audio after it, are
-//! new. Unified decodes just those; v3 decodes the whole window again and
-//! types what lies before the right context (see `tdt`).
+//! new. v3 decodes the whole window again and types what lies before the
+//! right context (see `tdt`).
 
 use std::ops::Range;
 
 /// Samples per encoder frame: 80 ms at 16 kHz.
 pub const FRAME_SAMPLES: usize = 1280;
 
-/// The encoder's window in encoder frames: baked into each of Unified's
-/// exports, chosen for v3's.
+/// The encoder's window in encoder frames.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Layout {
     pub left: usize,

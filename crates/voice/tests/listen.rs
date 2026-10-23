@@ -15,10 +15,7 @@ use std::time::{Duration, Instant};
 
 /// listen's models, as the real cache names them; whichever are there
 /// are linked into a daemon's home.
-const MODELS: [&str; 2] = [
-    "parakeet-unified-en-0.6b-coreml",
-    "parakeet-unified-en-0.6b-onnx",
-];
+const MODELS: [&str; 2] = ["parakeet-tdt-0.6b-v3-coreml", "parakeet-tdt-0.6b-v3-onnx"];
 
 /// A port nothing listens on: bound and released at once.
 fn free_port() -> u16 {
