@@ -228,32 +228,33 @@ fn config_toml(home: &tempfile::TempDir) -> String {
 
 #[test]
 fn the_list_renders_the_file_s_voice_and_speed() {
-    let home = home_with("bm_george", "1.1");
+    let home = home_with("paul", "1.1");
     let cwd = tempfile::tempdir().unwrap();
     let screen = Screen::open(home.path(), cwd.path());
 
-    let text = screen.wait_for_text("George");
+    let text = screen.wait_for_text("Paul");
     assert!(text.contains("Config  Say"), "the title: {text:?}");
     assert!(text.contains("Voice"), "{text:?}");
     assert!(text.contains("Speed"), "{text:?}");
     assert!(text.contains("1.1"), "the file's speed: {text:?}");
 }
 
-/// `am_fenrir` sits early enough among the American voices that opening
-/// the picker on it keeps its own heading, and the British heading right
-/// after it, in view on a 30-row screen (`voice_rows` in `view.rs` keeps
-/// the cursor centred, and American is the first accent listed).
+/// `alba` is Scottish, the accent between British and American, so
+/// opening the picker on it keeps its own heading and both of theirs in
+/// view on a 30-row screen (`voice_rows` in `view.rs` keeps the cursor
+/// centred).
 #[test]
 fn enter_on_voice_opens_the_picker_with_its_accent_headings() {
-    let home = home_with("am_fenrir", "1.0");
+    let home = home_with("alba", "1.0");
     let cwd = tempfile::tempdir().unwrap();
     let screen = Screen::open(home.path(), cwd.path());
-    screen.wait_for_text("Fenrir");
+    screen.wait_for_text("Alba");
 
     screen.send(ENTER);
-    let text = screen.wait_for_text("American");
+    let text = screen.wait_for_text("Scottish");
     assert!(text.contains("British"), "{text:?}");
-    assert!(text.contains("Fenrir *"), "the tab's own voice: {text:?}");
+    assert!(text.contains("American"), "{text:?}");
+    assert!(text.contains("Alba *"), "the tab's own voice: {text:?}");
     assert!(
         !text.contains("Speed"),
         "the list, not the picker: {text:?}"
@@ -261,37 +262,37 @@ fn enter_on_voice_opens_the_picker_with_its_accent_headings() {
 }
 
 /// Moving off the saved voice and choosing it writes the file and the
-/// list shows the new name. `bm_george`'s successor is `bf_isabella`:
-/// `voices::in_order` groups British voices `Emma, Fable, George,
-/// Isabella` alphabetically by name, ignoring gender.
+/// list shows the new name. `paul`'s successor is `vera`:
+/// `voices::in_order` groups British voices `Anna, Charles, Fantine,
+/// Paul, Vera` by name, whatever the gender.
 #[test]
 fn choosing_a_different_voice_saves_it_and_the_list_shows_it() {
-    let home = home_with("bm_george", "1.0");
+    let home = home_with("paul", "1.0");
     let cwd = tempfile::tempdir().unwrap();
     let screen = Screen::open(home.path(), cwd.path());
-    screen.wait_for_text("George");
+    screen.wait_for_text("Paul");
 
     screen.send(ENTER);
-    screen.wait_for_text("George *");
+    screen.wait_for_text("Paul *");
     screen.send(DOWN);
     // The id shows only on the cursor's own row, so waiting for it (rather
     // than the name, already in view before the cursor moves onto it)
     // waits for the move itself.
-    let text = screen.wait_for_text("bf_isabella");
-    assert!(text.contains("Isabella"), "{text:?}");
+    let text = screen.wait_for_text("vera");
+    assert!(text.contains("Vera"), "{text:?}");
 
     screen.send(ENTER);
     // "enter open" is the list's hint; the picker's is "enter choose", so
     // waiting for it means Enter was processed and the list is back.
     let text = screen.wait_for("back at the list", |s| s.contains("to change"));
-    assert!(text.contains("Isabella"), "{text:?}");
-    assert!(!text.contains("George"), "{text:?}");
-    assert_eq!(config_toml(&home), "voice = \"bf_isabella\"\nspeed = 1.0\n");
+    assert!(text.contains("Vera"), "{text:?}");
+    assert!(!text.contains("Paul"), "{text:?}");
+    assert_eq!(config_toml(&home), "voice = \"vera\"\nspeed = 1.0\n");
 }
 
 #[test]
 fn esc_in_a_picker_cancels_without_saving() {
-    let home = home_with("bf_emma", "1.2");
+    let home = home_with("charles", "1.2");
     let cwd = tempfile::tempdir().unwrap();
     let screen = Screen::open(home.path(), cwd.path());
     screen.wait_for_text("1.2");
@@ -307,7 +308,7 @@ fn esc_in_a_picker_cancels_without_saving() {
     assert!(text.contains("1.2"), "the speed row unchanged: {text:?}");
     assert_eq!(
         config_toml(&home),
-        "voice = \"bf_emma\"\nspeed = 1.2\n",
+        "voice = \"charles\"\nspeed = 1.2\n",
         "nothing written"
     );
 }
@@ -380,7 +381,7 @@ fn the_status_tab_reads_not_running_and_is_reached_with_arrows() {
         "none connected",
         "Config",
         "Models",
-        "Kokoro",
+        "Pocket TTS, English",
     ] {
         assert!(text.contains(expected), "{expected:?} in {text:?}");
     }
@@ -529,7 +530,7 @@ fn recorded(db: &Path, agent: &str, characters: u32, played_ms: u64) {
         Reply {
             at: say::db::now(),
             agent: agent.into(),
-            voice: "bf_emma".into(),
+            voice: "charles".into(),
             language: "en".into(),
             characters,
         },
@@ -587,7 +588,7 @@ fn the_stats_tab_shows_the_replies_in_the_database() {
 /// itself: quitting restarts nothing.
 #[test]
 fn the_listen_tab_changes_listen_s_settings() {
-    let home = home_with("bf_emma", "1.0");
+    let home = home_with("charles", "1.0");
     let cwd = tempfile::tempdir().unwrap();
     let mut screen = Screen::open(home.path(), cwd.path());
     screen.wait_for_text("Say");
@@ -611,7 +612,7 @@ fn the_listen_tab_changes_listen_s_settings() {
     );
     let text = config_toml(&home);
     assert!(
-        text.starts_with("voice = \"bf_emma\"\nspeed = 1.0\n"),
+        text.starts_with("voice = \"charles\"\nspeed = 1.0\n"),
         "{text}"
     );
     assert!(text.ends_with("[listen]\nsounds = false\n"), "{text}");

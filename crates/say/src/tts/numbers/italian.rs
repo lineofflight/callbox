@@ -1,14 +1,9 @@
-//! Italian for Charsiu: numbers read as words before phonemising, and
-//! Charsiu's IPA in the symbols Kokoro's `if_sara` was trained on, less
-//! its slips: che said with a palatal c, the silent h of ho sounded, a
-//! word's first r heard as z and d or g as j. No stress is added: Italian
-//! spelling doesn't show it, and marking every word's next to last
-//! syllable misled Whisper more than it helped. Without these fixes
-//! Whisper misheard 9.7% of the words Kokoro spoke, against none with
-//! them.
+//! Italian numbers read as words: digits grouped by `.` or `,`, a
+//! decimal, a percent sign, and uno agreeing with the noun after it, as
+//! in ventuna case. Kept until the round trips through listen decide
+//! whether Pocket needs it.
 
-use super::ipa;
-use super::numbers::Numbers;
+use super::Numbers;
 
 const NUMBERS: Numbers = Numbers {
     cardinal,
@@ -208,31 +203,9 @@ fn below_hundred(n: usize) -> String {
     }
 }
 
-/// Charsiu's IPA for the lowercase `word` in Kokoro's phonemes: che's
-/// palatal c is k, h is silent, e is and rather than è, and a first r
-/// heard as z, or d or g as j, is put back: ramo, da, già.
-pub fn map(word: &str, ipa: &str) -> String {
-    if word == "e" {
-        return "e".into();
-    }
-    let mut phonemes: Vec<char> = ipa::symbols(ipa)
-        .chars()
-        .filter(|&c| c != 'h')
-        .map(|c| if c == 'c' { 'k' } else { c })
-        .collect();
-    match (word.chars().next(), phonemes.first()) {
-        (Some('r'), Some('z')) => phonemes[0] = 'r',
-        (Some('d'), Some('j')) => phonemes[0] = 'd',
-        (Some('g'), Some('j')) => phonemes[0] = 'ʤ',
-        _ => {}
-    }
-    phonemes.into_iter().collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tts::kokoro::Vocab;
 
     #[test]
     fn cardinals_are_read_as_italian_words() {
@@ -326,66 +299,6 @@ mod tests {
             ("pagina 21", "pagina ventuno"),
         ] {
             assert_eq!(read_numbers(text), want, "{text}");
-        }
-    }
-
-    #[test]
-    fn charsius_conventions_become_kokoros() {
-        for (word, ipa, want) in [
-            // The affricates are one symbol each.
-            ("principale", "print͡ʃipale", "prinʧipale"),
-            ("aggiorni", "add͡ʒorni", "adʤorni"),
-            ("funzione", "funt͡sjone", "funʦjone"),
-            // Che and chi are said with a k.
-            ("che", "ce", "ke"),
-            ("chi", "ci", "ki"),
-            // H is silent.
-            ("ho", "hɔ", "ɔ"),
-            ("hanno", "hanno", "anno"),
-            // And, not is.
-            ("e", "ɛ", "e"),
-            ("è", "ɛ", "ɛ"),
-            ("pagamenti", "paɡamenti", "paɡamenti"),
-        ] {
-            assert_eq!(map(word, ipa), want, "{word}");
-        }
-    }
-
-    #[test]
-    fn a_first_r_heard_as_z_or_d_or_g_as_j_is_put_back() {
-        for (word, ipa, want) in [
-            ("ramo", "zamo", "ramo"),
-            ("rete", "zete", "rete"),
-            ("da", "ja", "da"),
-            ("dai", "jaj", "daj"),
-            ("già", "ja", "ʤa"),
-            ("giù", "ju", "ʤu"),
-            // Where the spelling agrees, nothing changes.
-            ("zero", "dzɛro", "dzɛro"),
-            ("json", "jɛson", "jɛson"),
-            ("ieri", "jɛri", "jɛri"),
-        ] {
-            assert_eq!(map(word, ipa), want, "{word}");
-        }
-    }
-
-    #[test]
-    fn every_phoneme_mapped_is_one_kokoro_has() {
-        let vocab = Vocab::embedded().unwrap();
-        for (word, ipa) in [
-            ("principale", "print͡ʃipale"),
-            ("che", "ce"),
-            ("dagli", "daʎʎi"),
-            ("configurazione", "konfiɡuratt͡sjone"),
-            ("ho", "hɔ"),
-            ("rilascio", "rilaʃʃo"),
-        ] {
-            let ps = map(word, ipa);
-            assert_eq!(
-                vocab.encode(&ps).len(),
-                ps.chars().count(),
-                "{word}: {ps} has phonemes Kokoro lacks"
-            );
         }
     }
 }

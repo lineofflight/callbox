@@ -390,8 +390,8 @@ fn play(synthesised: Receiver<Synthesised>, output: Arc<dyn Output>, recorder: A
     }
 }
 
-/// Silence after a sentence at speed 1.0: about what Kokoro leaves between
-/// two sentences it speaks in one go.
+/// Silence after a sentence at speed 1.0: about what a voice leaves
+/// between two sentences it speaks in one go.
 const SENTENCE_PAUSE: Duration = Duration::from_millis(400);
 /// Silence after a clause of a sentence spoken in pieces.
 const CLAUSE_PAUSE: Duration = Duration::from_millis(150);
@@ -403,7 +403,7 @@ const WINDOW: Duration = Duration::from_millis(10);
 const MARGIN: Duration = Duration::from_millis(10);
 /// The ramp at either end of a piece, so no edge clicks.
 const FADE: Duration = Duration::from_millis(5);
-/// What a piece plays at, at volume 1.0: Kokoro peaks near full scale,
+/// What a piece plays at, at volume 1.0: Pocket peaks near full scale,
 /// as loud as mastered music, and speech belongs under it.
 const LEVEL: f64 = 0.5;
 
@@ -412,8 +412,8 @@ fn silence(pause: Duration, rate: u32, speed: f64) -> usize {
     (pause.as_secs_f64() * f64::from(rate) / speed).round() as usize
 }
 
-/// `pcm` ready to follow the piece before it: the silence Kokoro leaves
-/// around its speech trimmed, its ends faded, scaled to `volume` of
+/// `pcm` ready to follow the piece before it: the silence the engine
+/// leaves around its speech trimmed, its ends faded, scaled to `volume` of
 /// `LEVEL`, and `pause` of silence at `speed` after it, so every piece is
 /// spaced alike.
 fn shaped(pcm: Pcm, pause: Duration, speed: f64, volume: f64) -> Pcm {
@@ -480,8 +480,7 @@ impl Drop for Claim {
 mod tests {
     use super::*;
     use crate::engine::{RecordingTts, ToneTts};
-    use crate::tts::g2p::{Phonemizer, Phonemizers};
-    use crate::voices::{Accent, default_voice, find};
+    use crate::voices::{default_voice, find};
     use std::sync::Mutex;
     use std::sync::atomic::AtomicU64;
     use std::time::Instant;
@@ -564,7 +563,7 @@ mod tests {
             rate: 24_000,
         };
         let peak = |pcm: &Pcm| pcm.samples.iter().fold(0f32, |m, s| m.max(s.abs()));
-        // Kokoro peaks near full scale; at 1.0 a piece plays at half of it.
+        // Pocket peaks near full scale; at 1.0 a piece plays at half of it.
         let near = |got: f32, want: f32| (got - want).abs() < 1e-6;
         let loud = peak(&shaped(tone.clone(), Duration::ZERO, 1.0, 1.0));
         assert!(near(loud, 0.4), "{loud}");
@@ -735,7 +734,7 @@ mod tests {
         assert!(!s.muted());
     }
 
-    /// An interrupt that comes while Kokoro is still synthesising.
+    /// An interrupt that comes while the engine is still synthesising.
     struct InterruptedDuringSynthesis(Arc<FakeSpeaker>);
     impl Tts for InterruptedDuringSynthesis {
         fn synthesize(&self, text: &str, voice: &Voice, speed: f64) -> Result<Pcm> {
@@ -780,32 +779,6 @@ mod tests {
         assert_eq!(output.played(), ok, "the worker survived");
     }
 
-    /// Phonemises each text with misaki, as Kokoro does before it speaks,
-    /// then speaks like `ToneTts`.
-    struct MisakiTts(Arc<Phonemizer>);
-    impl Tts for MisakiTts {
-        fn synthesize(&self, text: &str, voice: &Voice, speed: f64) -> Result<Pcm> {
-            self.0.phonemize(text)?;
-            ToneTts.synthesize(text, voice, speed)
-        }
-    }
-
-    /// misaki-rs panics on a word ending in a letter outside ASCII and
-    /// "ing", slicing inside the letter. Until it reads such a word the
-    /// sentence holding it is dropped; either way the one after it is
-    /// spoken, by the same phonemiser.
-    #[test]
-    fn a_sentence_misaki_panics_on_does_not_stop_the_next() {
-        let tts = MisakiTts(Phonemizers::default().get(Accent::American));
-        let (s, output) = speech_with(Arc::new(tts), Duration::ZERO);
-        for text in ["I'm sautéing the config.", "学习ing", "ok"] {
-            say(&s, text).unwrap();
-        }
-        wait_until("the queue to drain", || !s.speaking());
-        let last = output.played().last().copied();
-        assert_eq!(last, Some(sentence(2, 1.0)), "the worker survived");
-    }
-
     #[test]
     fn synthesis_errors_are_logged_not_returned() {
         let (s, output) = speech_with(Arc::new(FlakyTts), Duration::ZERO);
@@ -845,29 +818,26 @@ mod tests {
     fn each_utterance_is_spoken_with_its_own_voice_and_speed() {
         let tts = Arc::new(RecordingTts::default());
         let (s, output) = speech_with(tts.clone(), Duration::ZERO);
-        let american = settings("af_heart", 1.2);
-        let british = settings("bm_george", 0.8);
+        let american = settings("eve", 1.2);
+        let british = settings("paul", 0.8);
         for (text, settings) in [("one", american), ("two", british), ("three", american)] {
             s.speak(text, ENGLISH, settings).unwrap();
         }
         wait_until("the queue to drain", || !s.speaking());
-        assert_eq!(
-            tts.calls(),
-            [("af_heart", 1.2), ("bm_george", 0.8), ("af_heart", 1.2)]
-        );
+        assert_eq!(tts.calls(), [("eve", 1.2), ("paul", 0.8), ("eve", 1.2)]);
         assert_eq!(output.played().len(), 3);
     }
 
     #[test]
     fn a_voice_that_cannot_be_readied_falls_back_to_the_user_voice() {
-        let tts = Arc::new(RecordingTts::missing(&["af_sky"]));
+        let tts = Arc::new(RecordingTts::missing(&["mary"]));
         let (s, output) = speech_with(tts.clone(), Duration::ZERO);
-        s.speak("one", ENGLISH, settings("af_sky", 1.3)).unwrap();
-        s.speak("two", ENGLISH, settings("af_heart", 1.1)).unwrap();
+        s.speak("one", ENGLISH, settings("mary", 1.3)).unwrap();
+        s.speak("two", ENGLISH, settings("eve", 1.1)).unwrap();
         wait_until("the queue to drain", || !s.speaking());
         assert_eq!(
             tts.calls(),
-            [("bf_emma", 1.3), ("af_heart", 1.1)],
+            [("charles", 1.3), ("eve", 1.1)],
             "the fallback keeps the utterance's speed"
         );
         assert_eq!(output.played(), [sentence(3, 1.3), sentence(3, 1.1)]);
@@ -877,13 +847,13 @@ mod tests {
     fn english_is_spoken_in_the_agents_voice_whatever_its_accent() {
         let tts = Arc::new(RecordingTts::default());
         let (s, _) = speech_with(tts.clone(), Duration::ZERO);
-        for id in ["ff_siwis", "ef_dora", "hm_psi"] {
+        for id in ["estelle", "lola", "marius"] {
             s.speak("hello", ENGLISH, settings(id, 1.0)).unwrap();
         }
         wait_until("the queue to drain", || !s.speaking());
         assert_eq!(
             tts.calls(),
-            [("ff_siwis", 1.0), ("ef_dora", 1.0), ("hm_psi", 1.0)]
+            [("estelle", 1.0), ("lola", 1.0), ("marius", 1.0)]
         );
         assert_eq!(tts.languages(), [ENGLISH; 3]);
     }
@@ -893,11 +863,11 @@ mod tests {
         let tts = Arc::new(RecordingTts::default());
         let (s, output) = speech_with(tts.clone(), Duration::ZERO);
         for (text, language, voice) in [
-            ("uno", Language::Spanish, "em_alex"),
-            ("dos", Language::Spanish, "bf_emma"),
-            ("tres", Language::Portuguese, "ef_dora"),
-            ("quatre", Language::French, "ff_siwis"),
-            ("cinque", Language::Italian, "af_heart"),
+            ("uno", Language::Spanish, "giovanni"),
+            ("dos", Language::Spanish, "charles"),
+            ("tres", Language::Portuguese, "lola"),
+            ("quatre", Language::French, "estelle"),
+            ("cinque", Language::Italian, "eve"),
         ] {
             s.speak(text, language, settings(voice, 1.2)).unwrap();
         }
@@ -905,11 +875,11 @@ mod tests {
         assert_eq!(
             tts.calls(),
             [
-                ("em_alex", 1.2),
-                ("bf_emma", 1.2),
-                ("ef_dora", 1.2),
-                ("ff_siwis", 1.2),
-                ("af_heart", 1.2),
+                ("giovanni", 1.2),
+                ("charles", 1.2),
+                ("lola", 1.2),
+                ("estelle", 1.2),
+                ("eve", 1.2),
             ],
             "no voice is swapped for another"
         );
@@ -928,16 +898,16 @@ mod tests {
 
     #[test]
     fn a_missing_voice_falls_back_to_the_daemon_voice_in_any_language() {
-        let tts = Arc::new(RecordingTts::missing(&["hf_alpha"]));
+        let tts = Arc::new(RecordingTts::missing(&["javert"]));
         let (s, _) = speech_with(tts.clone(), Duration::ZERO);
-        s.speak("namaste", Language::Hindi, settings("hf_alpha", 0.9))
+        s.speak("hallo", Language::German, settings("javert", 0.9))
             .unwrap();
         wait_until("the queue to drain", || !s.speaking());
-        assert_eq!(tts.calls(), [("bf_emma", 0.9)]);
-        assert_eq!(tts.languages(), [Language::Hindi]);
+        assert_eq!(tts.calls(), [("charles", 0.9)]);
+        assert_eq!(tts.languages(), [Language::German]);
     }
 
-    /// Takes `per_char` per character to synthesise, as Kokoro takes longer
+    /// Takes `per_char` per character to synthesise, as Pocket takes longer
     /// over longer text, speaks like `ToneTts`, and notes when each
     /// synthesis finished.
     struct Slow {
@@ -1124,12 +1094,12 @@ mod tests {
     fn a_reply_is_spoken_a_sentence_at_a_time_in_its_voice_speed_and_language() {
         let tts = Arc::new(RecordingTts::default());
         let (s, output) = speech_with(tts.clone(), Duration::ZERO);
-        let dora = settings("ef_dora", 1.25);
-        let said = s.speak("¿Listo? Sí. Hecho.", Language::Spanish, dora);
+        let lola = settings("lola", 1.25);
+        let said = s.speak("¿Listo? Sí. Hecho.", Language::Spanish, lola);
         said.unwrap();
         wait_until("the reply to play", || !s.speaking());
         assert_eq!(tts.texts(), ["¿Listo?", "Sí.", "Hecho."]);
-        assert_eq!(tts.calls(), [("ef_dora", 1.25); 3]);
+        assert_eq!(tts.calls(), [("lola", 1.25); 3]);
         assert_eq!(tts.languages(), [Language::Spanish; 3]);
         let played = [7, 3, 6].map(|n| sentence(n, 1.25));
         assert_eq!(output.played(), played, "each followed by a pause");
@@ -1152,7 +1122,7 @@ mod tests {
     }
 
     /// Speaks like `ToneTts` inside 250 ms of silence before and 650 ms
-    /// after, as Kokoro does.
+    /// after, as an engine may.
     struct Padded;
     impl Tts for Padded {
         fn synthesize(&self, text: &str, voice: &Voice, speed: f64) -> Result<Pcm> {
@@ -1278,7 +1248,7 @@ mod tests {
             .unwrap();
         wait_until("the queue to drain", || !s.speaking());
         assert_eq!(output.generation(), 1, "it interrupted");
-        assert_eq!(tts.calls(), [("bf_emma", 1.0)]);
+        assert_eq!(tts.calls(), [("charles", 1.0)]);
         assert_eq!(tts.languages(), [Language::Spanish]);
     }
 
@@ -1326,7 +1296,7 @@ mod tests {
     #[test]
     fn speak_for_queues_a_reply_with_its_agent_voice_language_and_characters() {
         let (s, _output, recorder) = speech_recording(Arc::new(ToneTts), Duration::ZERO);
-        let settings = settings("bf_emma", 1.0);
+        let settings = settings("charles", 1.0);
         s.speak_for("claude", "hi there", Language::English, settings)
             .unwrap();
         wait_until("the queue to drain", || !s.speaking());
@@ -1334,7 +1304,7 @@ mod tests {
         assert_eq!(queued.len(), 1);
         let (_, reply) = &queued[0];
         assert_eq!(reply.agent, "claude");
-        assert_eq!(reply.voice, "bf_emma");
+        assert_eq!(reply.voice, "charles");
         assert_eq!(reply.language, "en");
         assert_eq!(reply.characters, "hi there".chars().count() as u32);
     }

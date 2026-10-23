@@ -134,14 +134,14 @@ mod tests {
         let path = dir.path().join("config.toml");
         std::fs::write(
             &path,
-            "voice = \"bf_emma\" # mine\n\n[projects.\"~/x\"]\nspeed = 1.2\n",
+            "voice = \"charles\" # mine\n\n[projects.\"~/x\"]\nspeed = 1.2\n",
         )
         .unwrap();
         save(&path, &Setting::Volume(0)).unwrap();
         save(&path, &Setting::OnStart("say hi".into())).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(
-            text.starts_with("voice = \"bf_emma\" # mine\n\n[projects.\"~/x\"]\nspeed = 1.2\n"),
+            text.starts_with("voice = \"charles\" # mine\n\n[projects.\"~/x\"]\nspeed = 1.2\n"),
             "{text}"
         );
         let (c, warnings) = Config::parse(&text);

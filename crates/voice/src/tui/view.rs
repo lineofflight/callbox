@@ -20,7 +20,7 @@ use ratatui::widgets::{
     Paragraph,
 };
 use say::settings::{Kind, SETTINGS, Setting, VOICE, Value};
-use say::voices::{self, Voice};
+use say::voices;
 
 /// The cursor's mark, and the room it takes on every row of a list.
 const CURSOR: &str = "> ";
@@ -295,7 +295,7 @@ fn centred_offset(cursor: usize, total: usize, visible: usize) -> usize {
 /// writes it.
 fn shown(value: Value) -> String {
     match value {
-        Value::Voice(voice) => voice.name(),
+        Value::Voice(voice) => voice.name.to_string(),
         number => number.to_string(),
     }
 }
@@ -388,24 +388,30 @@ fn voice_rows(app: &App) -> (Vec<Line<'static>>, usize) {
     };
     let fallback = app.scoped().then_some(app.saved.voice.id);
     // Room for the longest name and a star, so the genders line up.
-    let name_width = app.voices.iter().map(|v| v.name().len()).max().unwrap_or(0) + 2;
+    let name_width = app
+        .voices
+        .iter()
+        .map(|v| v.name.chars().count())
+        .max()
+        .unwrap_or(0)
+        + 2;
     // "female" is the longer of the two gender words.
     let gender_width = "female".len();
     let mut rows = Vec::new();
     let mut cursor = 0;
     let mut accent = None;
     for (i, voice) in app.voices.iter().enumerate() {
-        if accent != Some(voice.accent()) {
-            accent = Some(voice.accent());
-            rows.push(Line::from(voice.accent().name()).bold());
+        if accent != Some(voice.accent) {
+            accent = Some(voice.accent);
+            rows.push(Line::from(voice.accent.name()).bold());
         }
         let on_cursor = i == app.voice_row;
         if on_cursor {
             cursor = rows.len();
         }
         let star = if chosen == Some(voice.id) { " *" } else { "" };
-        let name = format!("{}{star}", voice.name());
-        let gender = voice.gender().word();
+        let name = format!("{}{star}", voice.name);
+        let gender = voice.gender.word();
         let mut spans = vec![
             Span::raw(format!("  {name:<name_width$}  ")),
             Span::raw(format!("{gender:<gender_width$}")).dim(),
@@ -696,7 +702,7 @@ fn agent_lines(app: &App) -> Vec<Line<'static>> {
         .iter()
         .map(|a| {
             let voice = voices::find(&a.voice)
-                .map(Voice::name)
+                .map(|v| v.name.to_string())
                 .unwrap_or_else(|| a.voice.clone());
             let project = a
                 .project
@@ -1216,9 +1222,9 @@ mod tests {
         voices::find(id).unwrap()
     }
 
-    fn fenrir() -> Overrides {
+    fn michael() -> Overrides {
         Overrides {
-            voice: Some(voice("am_fenrir")),
+            voice: Some(voice("michael")),
             speed: None,
             ..Overrides::default()
         }
@@ -1285,7 +1291,7 @@ mod tests {
             rows[2..11],
             [
                 "",
-                "  > Voice    default (Emma)",
+                "  > Voice    default (Charles)",
                 "    Speed    1.1",
                 "",
                 "",
@@ -1319,7 +1325,7 @@ mod tests {
             rows[2..10],
             [
                 "",
-                "  > Voice    Emma",
+                "  > Voice    Charles",
                 "    Speed    1.0",
                 "    Volume   0.8",
                 "",
@@ -1336,7 +1342,7 @@ mod tests {
         let rows = screen(&app(), 100, 5);
         for (row, text) in rows.iter().zip([
             "Config",
-            "  > Voice    Emma",
+            "  > Voice    Charles",
             "    Speed    1.0",
             "    Volume   0.8",
             "  Enter/Space to change",
@@ -1351,7 +1357,7 @@ mod tests {
         assert!(rows[3].starts_with("  Enter/Space to change"), "{rows:#?}");
 
         // The picker keeps its title and five voices.
-        let app = pressed(project_tab(fenrir()), &[Key::Enter]);
+        let app = pressed(project_tab(michael()), &[Key::Enter]);
         let rows = trimmed(&app, 100, 14);
         assert!(
             rows[1].starts_with("Config  Say  Project  Agents  Listen  Status"),
@@ -1372,14 +1378,14 @@ mod tests {
         assert_eq!((speed, volume), (voice + 1, voice + 2));
         assert_eq!(
             rows[voice].trim_end(),
-            "  > Voice    Emma",
+            "  > Voice    Charles",
             "the name alone"
         );
         assert_eq!(rows[speed].trim_end(), "    Speed    1.0");
         assert_eq!(rows[volume].trim_end(), "    Volume   0.8");
         for (row, value) in [(speed, "1.0"), (volume, "0.8")] {
             assert_eq!(
-                column(&rows[voice], "Emma"),
+                column(&rows[voice], "Charles"),
                 column(&rows[row], value),
                 "values line up"
             );
@@ -1388,14 +1394,14 @@ mod tests {
         assert_eq!(help, volume + 2, "the help follows the list");
         row_with(&rows, "~/.config/voice/config.toml");
         row_with(&rows, "Esc to close");
-        for gone in ["bf_emma", "British", "voice config", "│", "┌"] {
+        for gone in ["charles", "British", "voice config", "│", "┌"] {
             assert!(!rows.iter().any(|r| r.contains(gone)), "{gone:?}");
         }
     }
 
     #[test]
     fn the_title_stays_visible_in_a_narrow_header() {
-        for app in [app(), project_app(fenrir())] {
+        for app in [app(), project_app(michael())] {
             let rows = screen(&app, 30, 30);
             assert!(rows[0].starts_with("voice"), "{:?}", rows[0]);
         }
@@ -1404,7 +1410,7 @@ mod tests {
     #[test]
     fn the_cursor_row_is_blue_from_its_mark_to_its_value() {
         let app = app();
-        for text in ["> ", "Voice", "Emma"] {
+        for text in ["> ", "Voice", "Charles"] {
             let cell = cell(&app, "> Voice", text);
             assert_eq!(cell.fg, Color::Blue, "{text}");
             assert_eq!(cell.bg, Color::Reset, "{text}: no fill");
@@ -1445,14 +1451,8 @@ mod tests {
         assert_eq!(
             headings,
             [
-                "American",
-                "British",
-                "French",
-                "Italian",
-                "Spanish",
-                "Brazilian",
-                "Hindi",
-                "Japanese",
+                "British", "Scottish", "American", "Canadian", "French", "German", "Spanish",
+                "Italian", "Other",
             ]
         );
     }
@@ -1461,21 +1461,17 @@ mod tests {
     fn voices_read_by_name_with_their_gender_dim_beside() {
         let app = pressed(app(), &[Key::Enter]);
         let rows = screen(&app, 100, 30);
-        let isabella_row = row_with(&rows, "Isabella");
-        let fable_row = row_with(&rows, "Fable");
-        assert!(
-            rows[isabella_row].contains("female"),
-            "{:?}",
-            rows[isabella_row]
-        );
-        assert!(rows[fable_row].contains("male"), "{:?}", rows[fable_row]);
+        let vera_row = row_with(&rows, "Vera");
+        let paul_row = row_with(&rows, "Paul");
+        assert!(rows[vera_row].contains("female"), "{:?}", rows[vera_row]);
+        assert!(rows[paul_row].contains("male"), "{:?}", rows[paul_row]);
         assert_eq!(
-            column(&rows[isabella_row], "female"),
-            column(&rows[fable_row], "male"),
+            column(&rows[vera_row], "female"),
+            column(&rows[paul_row], "male"),
             "genders line up"
         );
         assert!(modifiers_of(&app, "female").contains(Modifier::DIM));
-        assert!(!modifiers_of(&app, "Isabella").contains(Modifier::DIM));
+        assert!(!modifiers_of(&app, "Vera").contains(Modifier::DIM));
     }
 
     #[test]
@@ -1483,53 +1479,46 @@ mod tests {
         let mut app = pressed(app(), &[Key::Enter]);
         let rows = screen(&app, 100, 30);
         assert!(
-            rows[row_with(&rows, "Emma *")].contains("bf_emma"),
+            rows[row_with(&rows, "Charles *")].contains("charles"),
             "the cursor's own row"
         );
-        assert!(
-            !rows.iter().any(|r| r.contains("bf_isabella")),
-            "not another row"
-        );
+        assert!(!rows.iter().any(|r| r.contains("vera")), "not another row");
 
-        app.voice_row = app
-            .voices
-            .iter()
-            .position(|v| v.id == "bf_isabella")
-            .unwrap();
+        app.voice_row = app.voices.iter().position(|v| v.id == "vera").unwrap();
         let rows = screen(&app, 100, 30);
         assert!(
-            rows[row_with(&rows, "Isabella")].contains("bf_isabella"),
+            rows[row_with(&rows, "Vera")].contains("vera"),
             "now the cursor's row"
         );
         assert!(
-            !rows.iter().any(|r| r.contains("bf_emma")),
-            "Emma's is gone"
+            !rows.iter().any(|r| r.contains("charles")),
+            "Charles's is gone"
         );
-        assert!(modifiers_of(&app, "bf_isabella").contains(Modifier::DIM));
+        assert!(modifiers_of(&app, "vera").contains(Modifier::DIM));
     }
 
     #[test]
     fn the_voice_cursor_row_is_blue_with_its_id_still_dim() {
         let app = pressed(app(), &[Key::Enter]);
-        for text in ["> ", "Emma *", "bf_emma"] {
-            let cell = cell(&app, "bf_emma", text);
+        for text in ["> ", "Charles *", "charles"] {
+            let cell = cell(&app, "charles", text);
             assert_eq!(cell.fg, Color::Blue, "{text}");
             assert_eq!(cell.bg, Color::Reset, "{text}: no fill");
             assert!(!cell.modifier.contains(Modifier::REVERSED), "{text}");
         }
         assert!(
-            cell(&app, "bf_emma", "bf_emma")
+            cell(&app, "charles", "charles")
                 .modifier
                 .contains(Modifier::DIM)
         );
-        assert_eq!(cell(&app, "Isabella", "Isabella").fg, Color::Reset);
+        assert_eq!(cell(&app, "Vera", "Vera").fg, Color::Reset);
     }
 
     #[test]
     fn the_picker_names_the_project_on_its_tab() {
-        let rows = screen(&pressed(project_tab(fenrir()), &[Key::Enter]), 100, 20);
+        let rows = screen(&pressed(project_tab(michael()), &[Key::Enter]), 100, 20);
         row_with(&rows, "  Voice for ~/code/website");
-        let rows = screen(&pressed(project_app(fenrir()), &[Key::Enter]), 100, 20);
+        let rows = screen(&pressed(project_app(michael()), &[Key::Enter]), 100, 20);
         assert_eq!(rows[row_with(&rows, "  Voice")].trim(), "Voice");
     }
 
@@ -1538,7 +1527,7 @@ mod tests {
         let mut app = pressed(app(), &[Key::Enter]);
         app.voice_row = app.voices.len() - 1;
         let rows = screen(&app, 100, 15);
-        row_with(&rows, "jf_tebukuro");
+        row_with(&rows, "marius");
         row_with(&rows, "Enter/Space to choose");
     }
 
@@ -1548,12 +1537,12 @@ mod tests {
         app.voice_row = app
             .voices
             .iter()
-            .position(|v| v.accent() == Accent::British)
+            .position(|v| v.accent == Accent::American)
             .unwrap();
         let rows = screen(&app, 100, 15);
-        let selected = row_with(&rows, "bf_emma");
-        row_with(&rows[..selected], "Sky");
-        row_with(&rows[selected + 1..], "Fable");
+        let selected = row_with(&rows, "eve");
+        row_with(&rows[..selected], "Eponine");
+        row_with(&rows[selected + 1..], "George");
     }
 
     #[test]
@@ -1623,7 +1612,7 @@ mod tests {
 
     #[test]
     fn the_current_tab_is_lit_and_filled_once_the_tab_bar_has_focus() {
-        let mut app = project_app(fenrir());
+        let mut app = project_app(michael());
         let rows = trimmed(&app, 100, 30);
         assert!(
             rows[1].starts_with("Config  Say  Project  Agents  Listen  Status"),
@@ -1667,30 +1656,30 @@ mod tests {
     fn project_rows_its_entry_leaves_out_read_default() {
         let app = project_tab(Overrides::default());
         let rows = screen(&app, 100, 30);
-        row_with(&rows, "Voice    default (Emma)");
+        row_with(&rows, "Voice    default (Charles)");
         row_with(&rows, "Speed    default (1.0)");
-        let under = cell(&app, "> Voice", "default (Emma)");
+        let under = cell(&app, "> Voice", "default (Charles)");
         assert_eq!(under.fg, Color::Blue, "under the cursor");
         assert!(under.modifier.contains(Modifier::DIM), "and still dim");
 
-        let app = project_tab(fenrir());
+        let app = project_tab(michael());
         let rows = screen(&app, 100, 30);
         assert_eq!(
             rows[row_with(&rows, "> Voice")].trim_end(),
-            "  > Voice    Fenrir"
+            "  > Voice    Michael"
         );
         row_with(&rows, "Speed    default (1.0)");
         assert!(modifiers_of(&app, "default (1.0)").contains(Modifier::DIM));
-        assert!(!modifiers_of(&app, "Fenrir").contains(Modifier::DIM));
-        for gone in ["(overridden)", "am_fenrir", "American"] {
+        assert!(!modifiers_of(&app, "Michael").contains(Modifier::DIM));
+        for gone in ["(overridden)", "michael", "American"] {
             assert!(!rows.iter().any(|r| r.contains(gone)), "{gone}");
         }
     }
 
     #[test]
     fn the_default_tab_shows_the_default_settings_beside_a_project() {
-        let rows = screen(&project_app(fenrir()), 100, 30);
-        row_with(&rows, "Voice    Emma");
+        let rows = screen(&project_app(michael()), 100, 30);
+        row_with(&rows, "Voice    Charles");
         row_with(&rows, "Speed    1.0");
         for gone in ["default (", "(overridden)", "Only for agents", "British"] {
             assert!(!rows.iter().any(|r| r.contains(gone)), "{gone}");
@@ -1699,7 +1688,7 @@ mod tests {
 
     #[test]
     fn a_project_row_s_help_names_its_directory_on_the_line_after() {
-        let rows = trimmed(&project_tab(fenrir()), 100, 30);
+        let rows = trimmed(&project_tab(michael()), 100, 30);
         let help = row_with(
             &rows,
             "  The voice that speaks agents' replies, each in its own accent.",
@@ -1712,7 +1701,7 @@ mod tests {
 
     #[test]
     fn switching_tabs_keeps_the_rows_where_they_are() {
-        let mut app = project_app(fenrir());
+        let mut app = project_app(michael());
         let before = screen(&app, 100, 30);
         app.update(Key::Tab);
         let after = screen(&app, 100, 30);
@@ -1723,25 +1712,25 @@ mod tests {
 
     #[test]
     fn the_project_voice_picker_marks_its_voice_and_the_default() {
-        let rows = screen(&pressed(project_tab(fenrir()), &[Key::Enter]), 100, 40);
-        let fenrir = &rows[row_with(&rows, "Fenrir *")];
+        let rows = screen(&pressed(project_tab(michael()), &[Key::Enter]), 100, 40);
+        let michael = &rows[row_with(&rows, "Michael *")];
         assert!(
-            fenrir.contains("am_fenrir"),
-            "the cursor's own id: {fenrir:?}"
+            michael.contains("michael"),
+            "the cursor's own id: {michael:?}"
         );
-        let default = &rows[row_with(&rows, "Emma")];
+        let default = &rows[row_with(&rows, "Charles")];
         assert!(default.contains("default"), "{default:?}");
-        assert!(!default.contains("bf_emma"), "not the cursor: {default:?}");
+        assert!(!default.contains("charles"), "not the cursor: {default:?}");
         assert!(!default.contains('*'), "{default:?}");
         assert!(!rows.iter().any(|r| r.contains("yours")));
 
         let app = pressed(project_tab(Overrides::default()), &[Key::Enter]);
         let rows = screen(&app, 100, 40);
-        let default = &rows[row_with(&rows, "Emma")];
-        assert!(default.contains("bf_emma"), "now the cursor: {default:?}");
+        let default = &rows[row_with(&rows, "Charles")];
+        assert!(default.contains("charles"), "now the cursor: {default:?}");
         assert!(default.contains("default"), "{default:?}");
         assert!(
-            cell(&app, "bf_emma", "default")
+            cell(&app, "charles", "default")
                 .modifier
                 .contains(Modifier::DIM)
         );
@@ -1802,15 +1791,15 @@ mod tests {
 
     #[test]
     fn the_project_tab_lists_no_volume_row() {
-        let rows = screen(&project_tab(fenrir()), 100, 30);
+        let rows = screen(&project_tab(michael()), 100, 30);
         assert!(!rows.iter().any(|r| r.contains("Volume")), "{rows:#?}");
-        let rows = screen(&project_app(fenrir()), 100, 30);
+        let rows = screen(&project_app(michael()), 100, 30);
         row_with(&rows, "Volume   0.8");
     }
 
     #[test]
     fn key_hints_follow_the_list_and_the_picker() {
-        let mut app = project_app(fenrir());
+        let mut app = project_app(michael());
         assert_eq!(
             hints(&app),
             "Enter/Space to change · ↑ to tabs · p to play · Esc to close",
@@ -1851,7 +1840,7 @@ mod tests {
 
     #[test]
     fn hints_read_as_claude_code_s_all_dim() {
-        let app = project_tab(fenrir());
+        let app = project_tab(michael());
         assert_eq!(
             hints(&app),
             "Enter/Space to change · ↑ to tabs · p to play · ⌫ to reset · Esc to close",
@@ -1868,10 +1857,10 @@ mod tests {
     fn one_column_at_any_width() {
         let rows = screen(&app(), 40, 20);
         let voice = &rows[row_with(&rows, "> Voice")];
-        assert!(voice.contains("Emma"), "{voice:?}");
+        assert!(voice.contains("Charles"), "{voice:?}");
         let rows = screen(&pressed(app(), &[Key::Enter]), 40, 20);
-        let emma = &rows[row_with(&rows, "Emma *")];
-        assert!(emma.contains("bf_emma"), "{emma:?}");
+        let charles = &rows[row_with(&rows, "Charles *")];
+        assert!(charles.contains("charles"), "{charles:?}");
     }
 
     #[test]
@@ -1886,7 +1875,7 @@ mod tests {
             ]
         };
         let with_status = || {
-            let mut app = project_tab(fenrir());
+            let mut app = project_tab(michael());
             app.status = Some("previews off: say is not running".into());
             app
         };
@@ -1916,7 +1905,7 @@ mod tests {
         let screens = || {
             open(app)
                 .into_iter()
-                .chain(open(|| project_tab(fenrir())))
+                .chain(open(|| project_tab(michael())))
                 .chain(open(with_status))
                 .chain(statuses())
                 .chain(listens())
@@ -1978,7 +1967,7 @@ mod tests {
             let rows = trimmed(app, 100, 30);
             column(&rows[row_with(&rows, text)], text)
         };
-        for (mut app, anchor) in [(app(), "Voice"), (project_tab(fenrir()), "Voice")] {
+        for (mut app, anchor) in [(app(), "Voice"), (project_tab(michael()), "Voice")] {
             let before = column_of(&app, anchor);
             app.update(Key::Up);
             assert_eq!(app.focus, Focus::Tabs, "{anchor}: up should reach the tabs");
@@ -2141,7 +2130,7 @@ mod tests {
     fn the_status_tab_reads_not_running_without_a_daemon() {
         let rows = trimmed(&status_tab(), 100, 30);
         assert_eq!(
-            rows[2..17],
+            rows[2..22],
             [
                 "",
                 "  Daemon",
@@ -2156,8 +2145,13 @@ mod tests {
                 "    Vocabulary  0 pronunciations",
                 "",
                 "  Models",
-                "    Kokoro        missing",
-                "    Voice (Emma)  missing",
+                "    Pocket TTS, English     missing",
+                "    Pocket TTS, French      missing",
+                "    Pocket TTS, German      missing",
+                "    Pocket TTS, Spanish     missing",
+                "    Pocket TTS, Portuguese  missing",
+                "    Pocket TTS, Italian     missing",
+                "    Voice (Charles)         missing",
             ]
         );
     }
@@ -2200,7 +2194,7 @@ mod tests {
     #[test]
     fn the_status_tab_reads_starting_with_a_download_in_progress() {
         let mut app = status_tab();
-        let downloading = "downloading the kokoro model, 42 of 100 MB";
+        let downloading = "downloading Pocket TTS, English (42 of 100 MB)";
         app.polled_daemon(answering(
             part(PartState::Starting, Some(downloading)),
             part(PartState::Off, None),
@@ -2208,7 +2202,7 @@ mod tests {
         assert_eq!(
             daemon_rows(&app),
             [
-                "    Starting  downloading the kokoro model, 42 of 100 MB",
+                "    Starting  downloading Pocket TTS, English (42 of 100 MB)",
                 "    listen    off",
             ]
         );
@@ -2416,12 +2410,12 @@ mod tests {
                 status::AgentRow {
                     name: "claude-code".into(),
                     project: Some("~/code/psst".into()),
-                    voice: "am_fenrir".into(),
+                    voice: "michael".into(),
                 },
                 status::AgentRow {
                     name: "codex".into(),
                     project: None,
-                    voice: "bf_emma".into(),
+                    voice: "charles".into(),
                 },
             ],
         }));
@@ -2431,10 +2425,10 @@ mod tests {
             "{rows:#?}"
         );
         let claude = &rows[row_with(&rows, "claude-code")];
-        assert!(claude.contains("Fenrir"), "{claude:?}");
+        assert!(claude.contains("Michael"), "{claude:?}");
         assert!(claude.contains("~/code/psst"), "{claude:?}");
         let codex = &rows[row_with(&rows, "codex")];
-        assert!(codex.contains("Emma"), "{codex:?}");
+        assert!(codex.contains("Charles"), "{codex:?}");
     }
 
     /// The Status tab over the vocabulary file `text`.
@@ -2497,21 +2491,18 @@ mod tests {
     #[test]
     fn the_status_tab_shows_cached_models_as_present() {
         let dir = tempfile::tempdir().unwrap();
-        let voice = voices::default_voice();
-        // Every file of Kokoro: the ONNX model's one, or the chain's 28.
-        for model in say::models::required(voice) {
-            if model.name == "kokoro" {
-                let path = dir.path().join(model.file.as_ref());
-                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-                std::fs::write(path, b"x").unwrap();
-            }
+        // Every file of English's pack.
+        for model in say::models::pack(say::language::Language::English) {
+            let path = dir.path().join(model.file.as_ref());
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"x").unwrap();
         }
         let mut app = status_tab();
         app.cache_dir = Some(dir.path().to_path_buf());
         let rows = screen(&app, 100, 30);
-        let kokoro = &rows[row_with(&rows, "Kokoro")];
-        assert!(kokoro.contains("present"), "{kokoro:?}");
-        let voice = &rows[row_with(&rows, "Voice (Emma)")];
+        let english = &rows[row_with(&rows, "Pocket TTS, English")];
+        assert!(english.contains("present"), "{english:?}");
+        let voice = &rows[row_with(&rows, "Voice (Charles)")];
         assert!(voice.contains("missing"), "{voice:?}");
     }
 
@@ -2931,7 +2922,7 @@ mod tests {
                 .map(|&name| status::AgentRow {
                     name: name.into(),
                     project: None,
-                    voice: "bf_emma".into(),
+                    voice: "charles".into(),
                 })
                 .collect(),
         })
@@ -2968,14 +2959,14 @@ mod tests {
     #[test]
     fn drilling_into_an_agent_shows_the_breadcrumb_and_its_rows() {
         let mut app = agents_tab();
-        app.set_named_agents(vec![named("codex", fenrir())]);
+        app.set_named_agents(vec![named("codex", michael())]);
         app.update(Key::Enter);
         let rows = trimmed(&app, 100, 20);
         assert!(
             rows.iter().any(|r| r.contains("Agents › codex")),
             "{rows:#?}"
         );
-        row_with(&rows, "Fenrir");
+        row_with(&rows, "Michael");
         row_with(&rows, "Speed");
         assert!(
             !rows.iter().any(|r| r.contains("Volume")),
@@ -2995,7 +2986,7 @@ mod tests {
         app.update(Key::Enter); // open the voice picker
         let rows = trimmed(&app, 100, 40);
         row_with(&rows, "Voice for codex");
-        let default = &rows[row_with(&rows, "Emma")];
+        let default = &rows[row_with(&rows, "Charles")];
         assert!(default.contains("default"), "{default:?}");
     }
 

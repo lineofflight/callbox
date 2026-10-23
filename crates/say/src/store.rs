@@ -481,7 +481,7 @@ mod tests {
         Reply {
             at,
             agent: agent.into(),
-            voice: "bf_emma".into(),
+            voice: "charles".into(),
             language: "en".into(),
             characters,
         }

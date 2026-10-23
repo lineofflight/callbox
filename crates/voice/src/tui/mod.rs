@@ -446,10 +446,10 @@ async fn preview(
 }
 
 /// The `/say` request for a preview: `voice` saying its name, such as
-/// "Hi, I'm Emma.", over whatever is playing.
+/// "Hi, I'm Charles.", over whatever is playing.
 fn body(voice: &Voice, speed: f64, volume: f64) -> serde_json::Value {
     serde_json::json!({
-        "text": format!("Hi, I'm {}.", voice.name()),
+        "text": format!("Hi, I'm {}.", voice.name),
         "voice": voice.id,
         "speed": speed,
         "volume": volume,
@@ -494,12 +494,12 @@ mod tests {
 
     #[test]
     fn a_preview_introduces_its_voice_and_cuts_off_the_last() {
-        let fenrir = voices::find("am_fenrir").unwrap();
+        let michael = voices::find("michael").unwrap();
         assert_eq!(
-            body(fenrir, 1.2, 0.6),
+            body(michael, 1.2, 0.6),
             serde_json::json!({
-                "text": "Hi, I'm Fenrir.",
-                "voice": "am_fenrir",
+                "text": "Hi, I'm Michael.",
+                "voice": "michael",
                 "speed": 1.2,
                 "volume": 0.6,
                 "interrupt": true,
@@ -552,7 +552,7 @@ mod tests {
         let path = dir.path().join("config.toml");
         std::fs::write(
             &path,
-            "[agents.codex]\nvoice = \"am_fenrir\"\n\n[agents.agy]\nspeed = 1.1\n",
+            "[agents.codex]\nvoice = \"michael\"\n\n[agents.agy]\nspeed = 1.1\n",
         )
         .unwrap();
         let (_, _, agents) = read(&path, None).unwrap();
@@ -571,7 +571,7 @@ mod tests {
                     name: "codex".into(),
                     connected: false,
                     overrides: Overrides {
-                        voice: Some(voices::find("am_fenrir").unwrap()),
+                        voice: Some(voices::find("michael").unwrap()),
                         ..Overrides::default()
                     },
                 },
@@ -690,16 +690,16 @@ mod tests {
         };
         let website = "~/code/website".to_string();
         let mut app = App::new(yours, project(&website, Overrides::default()), None);
-        let fenrir = voices::find("am_fenrir").unwrap();
+        let michael = voices::find("michael").unwrap();
         let entry = |app: &App| app.project.as_ref().unwrap().overrides;
 
-        let result = settings::save_project(&path, &website, "voice", Value::Voice(fenrir));
+        let result = settings::save_project(&path, &website, "voice", Value::Voice(michael));
         written(&mut app, &path, result);
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
-            "speed = 1.1\n\n[projects.\"~/code/website\"]\nvoice = \"am_fenrir\"\n"
+            "speed = 1.1\n\n[projects.\"~/code/website\"]\nvoice = \"michael\"\n"
         );
-        assert_eq!(entry(&app).voice, Some(fenrir));
+        assert_eq!(entry(&app).voice, Some(michael));
         assert_eq!(app.saved, yours);
 
         let result = settings::unset_project(&path, &website, "voice");
@@ -889,7 +889,7 @@ mod tests {
                     "version": "9.9.9",
                     "pid": 1,
                     "state": "starting",
-                    "downloading": {"model": "kokoro", "done": 123, "total": 456},
+                    "downloading": {"model": "Pocket TTS, English", "done": 123, "total": 456},
                 }))
             }),
         );

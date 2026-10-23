@@ -21,7 +21,7 @@ tracing.workspace = true
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true
 
-# Core ML, which say's Kokoro and listen's Parakeet both run through on a
+# Core ML, which say's Pocket and listen's Parakeet both run through on a
 # Mac.
 [target.'cfg(target_os = "macos")'.dependencies]
 block2 = "0.6"

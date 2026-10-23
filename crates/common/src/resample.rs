@@ -1,4 +1,4 @@
-//! Mono f32 resampling via rubato's FFT resampler. Used to bring Kokoro's
+//! Mono f32 resampling via rubato's FFT resampler. Used to bring Pocket's
 //! 24 kHz to the speaker rate, and the microphone's rate to the 16 kHz
 //! listen's recognizer hears.
 

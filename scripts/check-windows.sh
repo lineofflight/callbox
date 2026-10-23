@@ -14,9 +14,7 @@
 # Needs, once:
 #   rustup target add x86_64-pc-windows-gnu
 #   brew install mingw-w64
-# mingw-w64's gcc compiles ring, SQLite and, for the tests, aws-lc; its
-# headers are what bindgen reads to write Whisper's bindings for Windows.
-# libclang is whichever bindgen finds, Xcode's or Homebrew's.
+# mingw-w64's gcc compiles ring, SQLite and, for the tests, aws-lc.
 #
 # The first run takes a minute or two; after that, seconds. It builds
 # into target/win-check, 1.6 GB, apart from the Mac's own build, so
@@ -32,15 +30,9 @@ sysroot=$(brew --prefix mingw-w64)/toolchain-x86_64
 [ $# -gt 0 ] || set -- clippy --all-targets -- -D warnings
 subcommand=$1
 shift
-# DOCS_RS makes whisper-rs-sys skip building whisper.cpp, and ort-sys
-# skip fetching ONNX Runtime, as they do on docs.rs: a type-check needs
-# neither, and there is no ONNX Runtime for this target to fetch.
-# Without the sysroot bindgen cannot read the headers, whisper-rs-sys
-# falls back on bindings written for Linux, and the check stops at
-# "attempt to compute `12_usize - 16_usize`". It does not look again
-# once it has: `cargo clean -p whisper-rs-sys --target $target
-# --target-dir <that directory>`, then run this again.
+# DOCS_RS makes ort-sys skip fetching ONNX Runtime, as it does on
+# docs.rs: a type-check needs none, and there is none for this target to
+# fetch.
 export DOCS_RS=1
-export BINDGEN_EXTRA_CLANG_ARGS_x86_64_pc_windows_gnu="--sysroot=$sysroot"
 exec cargo "$subcommand" --target "$target" \
   --target-dir "${VOICE_WIN_CHECK_DIR:-target/win-check}" "$@"

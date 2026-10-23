@@ -835,15 +835,22 @@ mod tests {
         let at = Instant::now();
         let mut progress = Progress::default();
         assert_eq!(
-            progress.line(&downloading("kokoro", 1), at).as_deref(),
-            Some("voice is starting: downloading the kokoro model, 1 of 547 MB")
+            progress
+                .line(&downloading("Pocket TTS, English", 1), at)
+                .as_deref(),
+            Some("voice is starting: downloading Pocket TTS, English (1 of 547 MB)")
         );
         let soon = at + REPORT_EVERY / 2;
-        assert_eq!(progress.line(&downloading("kokoro", 20), soon), None);
+        assert_eq!(
+            progress.line(&downloading("Pocket TTS, English", 20), soon),
+            None
+        );
         let later = at + REPORT_EVERY;
         assert_eq!(
-            progress.line(&downloading("kokoro", 90), later).as_deref(),
-            Some("voice is starting: downloading the kokoro model, 90 of 547 MB")
+            progress
+                .line(&downloading("Pocket TTS, English", 90), later)
+                .as_deref(),
+            Some("voice is starting: downloading Pocket TTS, English (90 of 547 MB)")
         );
         assert!(
             progress.line(&downloading("voice", 1), later).is_some(),

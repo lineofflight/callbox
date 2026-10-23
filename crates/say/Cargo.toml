@@ -12,10 +12,6 @@ anyhow.workspace = true
 axum = "0.8"
 common = { path = "../common", features = ["onnx"] }
 cpal.workspace = true
-hex = "0.4"
-jpreprocess = "0.15"
-jpreprocess-core = "0.15"
-misaki-rs = { version = "0.6.0", default-features = false }
 ort.workspace = true
 regex = "1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "http2", "stream", "json"] }
@@ -24,7 +20,6 @@ rusqlite = { version = "0.40.2", default-features = false, features = ["bundled"
 schemars = "1"
 serde.workspace = true
 serde_json.workspace = true
-sha2 = "0.10"
 tokio = { version = "1.53", features = ["rt-multi-thread", "macros", "sync", "time", "signal"] }
 tokio-util = "0.7"
 toml.workspace = true
@@ -36,7 +31,7 @@ ort = { workspace = true, features = ["coreml"] }
 libproc = "0.14"
 objc2.workspace = true
 objc2-app-kit.workspace = true
-# Kokoro through Core ML (see `tts::coreml`).
+# Pocket through Core ML (see `tts::pocket::coreml`).
 objc2-core-ml = "0.3.2"
 objc2-foundation = "0.3"
 
@@ -53,11 +48,6 @@ windows-sys.workspace = true
 [dev-dependencies]
 hound.workspace = true
 rmcp = { version = "3.4", features = ["client", "transport-streamable-http-client-reqwest", "reqwest"] }
+sha2.workspace = true
 tempfile.workspace = true
 tracing-subscriber.workspace = true
-# The ear the round trips in `tests/<language>.rs` hear say's speech
-# with. say itself only speaks.
-whisper-rs = { version = "0.16", features = ["tracing_backend"] }
-
-[target.'cfg(target_os = "macos")'.dev-dependencies]
-whisper-rs = { version = "0.16", features = ["tracing_backend", "metal"] }

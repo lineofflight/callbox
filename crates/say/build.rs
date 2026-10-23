@@ -1,8 +1,8 @@
 //! Links Clang's runtime on the Mac, as ort did before 2.0.0-rc.15. ONNX
-//! Runtime's Core ML code and whisper's Metal code call
-//! `__isPlatformVersionAtLeast`; rc.15 leaves it to std, whose copy thin
-//! LTO drops, so a release build would not link. Without clang, which
-//! say's C dependencies need anyway, the build stops here and says why.
+//! Runtime's Core ML code calls `__isPlatformVersionAtLeast`; rc.15 leaves
+//! it to std, whose copy thin LTO drops, so a release build would not
+//! link. Without clang, which say's C dependencies need anyway, the build
+//! stops here and says why.
 
 use std::process::Command;
 

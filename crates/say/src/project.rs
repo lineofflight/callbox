@@ -292,11 +292,11 @@ mod tests {
     use std::fs;
 
     /// The user settings every test's entries lie over.
-    const USER: &str = "voice = \"bm_george\"\nspeed = 0.8\n";
+    const USER: &str = "voice = \"paul\"\nspeed = 0.8\n";
 
     fn user() -> Settings {
         Settings {
-            voice: crate::voices::find("bm_george").unwrap(),
+            voice: crate::voices::find("paul").unwrap(),
             speed: 0.8,
             ..Settings::default()
         }
@@ -345,12 +345,12 @@ mod tests {
     fn an_entry_sets_its_directorys_agents_key_by_key() {
         let root = tempfile::tempdir().unwrap();
         let app = dir(&root, "app");
-        let projects = projects(&file(&[(&app, "voice = \"af_heart\"")]), &app);
+        let projects = projects(&file(&[(&app, "voice = \"eve\"")]), &app);
         assert_eq!(
             projects.effective(Some(1), None),
             Effective {
                 settings: Settings {
-                    voice: crate::voices::find("af_heart").unwrap(),
+                    voice: crate::voices::find("eve").unwrap(),
                     speed: 0.8,
                     ..Settings::default()
                 },
@@ -376,7 +376,7 @@ mod tests {
         let app = dir(&root, "app");
         let deep = dir(&root, "app/src/deep");
         let projects = projects(&file(&[(&app, "speed = 1.2")]), &deep);
-        assert_eq!(spoken(&projects, 1), ("bm_george", 1.2));
+        assert_eq!(spoken(&projects, 1), ("paul", 1.2));
         assert_eq!(entry(&projects), written(&app));
     }
 
@@ -385,15 +385,12 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let app = dir(&root, "app");
         let tool = dir(&root, "app/tool");
-        let text = file(&[
-            (&tool, "voice = \"bf_isabella\""),
-            (&app, "voice = \"af_heart\""),
-        ]);
+        let text = file(&[(&tool, "voice = \"vera\""), (&app, "voice = \"eve\"")]);
         let inside = projects(&text, &dir(&root, "app/tool/src"));
-        assert_eq!(spoken(&inside, 1).0, "bf_isabella");
+        assert_eq!(spoken(&inside, 1).0, "vera");
         assert_eq!(entry(&inside), written(&tool));
         let beside = projects(&text, &dir(&root, "app/docs"));
-        assert_eq!(spoken(&beside, 1).0, "af_heart");
+        assert_eq!(spoken(&beside, 1).0, "eve");
         assert_eq!(entry(&beside), written(&app));
     }
 
@@ -401,10 +398,10 @@ mod tests {
     fn a_directory_outside_every_entry_gets_the_user_settings() {
         let root = tempfile::tempdir().unwrap();
         let app = dir(&root, "app");
-        let text = file(&[(&app, "voice = \"af_heart\"")]);
+        let text = file(&[(&app, "voice = \"eve\"")]);
         for cwd in [dir(&root, "apple"), root.path().to_path_buf()] {
             let projects = projects(&text, &cwd);
-            assert_eq!(spoken(&projects, 1), ("bm_george", 0.8), "{cwd:?}");
+            assert_eq!(spoken(&projects, 1), ("paul", 0.8), "{cwd:?}");
             assert_eq!(entry(&projects), None, "{cwd:?}");
         }
     }
@@ -417,14 +414,14 @@ mod tests {
     #[test]
     fn an_agent_entry_overrides_the_user_key_by_key() {
         let root = tempfile::tempdir().unwrap();
-        let (config, warnings) = Config::parse(&agent_file("codex", "voice = \"af_heart\""), None);
+        let (config, warnings) = Config::parse(&agent_file("codex", "voice = \"eve\""), None);
         assert!(warnings.is_empty(), "{warnings:?}");
         let projects = Projects::new(&config, None, move |_| Some(root.path().to_path_buf()));
         assert_eq!(
             projects.effective(Some(1), Some("codex")),
             Effective {
                 settings: Settings {
-                    voice: crate::voices::find("af_heart").unwrap(),
+                    voice: crate::voices::find("eve").unwrap(),
                     speed: 0.8,
                     ..Settings::default()
                 },
@@ -457,15 +454,15 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let app = dir(&root, "app");
         let text = format!(
-            "{}[agents.codex]\nvoice = \"bm_george\"\n",
-            file(&[(&app, "voice = \"af_heart\"\nspeed = 1.1")]),
+            "{}[agents.codex]\nvoice = \"paul\"\n",
+            file(&[(&app, "voice = \"eve\"\nspeed = 1.1")]),
         );
         let projects = projects(&text, &app);
         assert_eq!(
             projects.effective(Some(1), Some("codex")),
             Effective {
                 settings: Settings {
-                    voice: crate::voices::find("bm_george").unwrap(),
+                    voice: crate::voices::find("paul").unwrap(),
                     speed: 1.1,
                     ..Settings::default()
                 },
@@ -479,7 +476,7 @@ mod tests {
             projects.effective(Some(1), Some("someone-else")),
             Effective {
                 settings: Settings {
-                    voice: crate::voices::find("af_heart").unwrap(),
+                    voice: crate::voices::find("eve").unwrap(),
                     speed: 1.1,
                     ..Settings::default()
                 },
@@ -495,13 +492,13 @@ mod tests {
     fn an_agent_entry_matches_by_name_alone_not_nested_in_any_project() {
         let root = tempfile::tempdir().unwrap();
         let elsewhere = dir(&root, "elsewhere");
-        let text = agent_file("codex", "voice = \"af_heart\"");
+        let text = agent_file("codex", "voice = \"eve\"");
         let (config, warnings) = Config::parse(&text, None);
         assert!(warnings.is_empty(), "{warnings:?}");
         let projects = Projects::new(&config, None, move |_| Some(elsewhere.clone()));
         assert_eq!(
             projects.effective(Some(1), Some("codex")).settings.voice.id,
-            "af_heart",
+            "eve",
             "matches wherever the agent works"
         );
         assert_eq!(
@@ -520,32 +517,24 @@ mod tests {
         let link = root.path().join("link");
         std::os::unix::fs::symlink(&real, &link).unwrap();
 
-        let linked_entry = projects(&file(&[(&link, "voice = \"af_heart\"")]), &src);
-        assert_eq!(
-            spoken(&linked_entry, 1).0,
-            "af_heart",
-            "an entry through a link"
-        );
+        let linked_entry = projects(&file(&[(&link, "voice = \"eve\"")]), &src);
+        assert_eq!(spoken(&linked_entry, 1).0, "eve", "an entry through a link");
         assert_eq!(entry(&linked_entry), written(&link), "named as written");
 
-        let linked_agent = projects(&file(&[(&real, "voice = \"af_heart\"")]), &link.join("src"));
-        assert_eq!(
-            spoken(&linked_agent, 1).0,
-            "af_heart",
-            "an agent through a link"
-        );
+        let linked_agent = projects(&file(&[(&real, "voice = \"eve\"")]), &link.join("src"));
+        assert_eq!(spoken(&linked_agent, 1).0, "eve", "an agent through a link");
     }
 
     #[test]
     fn an_entry_for_a_missing_directory_is_kept_and_matches_nothing() {
         let root = tempfile::tempdir().unwrap();
         let gone = root.path().join("gone");
-        let text = file(&[(&gone, "voice = \"af_heart\"")]);
+        let text = file(&[(&gone, "voice = \"eve\"")]);
         let (config, warnings) = Config::parse(&text, None);
         assert!(warnings.is_empty(), "not an error: {warnings:?}");
         assert_eq!(config.projects[0].path, gone, "kept as written");
         let projects = projects(&text, &dir(&root, "elsewhere"));
-        assert_eq!(spoken(&projects, 1), ("bm_george", 0.8));
+        assert_eq!(spoken(&projects, 1), ("paul", 0.8));
     }
 
     #[test]
@@ -617,9 +606,9 @@ mod tests {
         let on = std::time::Duration::from_secs(if cfg!(windows) { 1 } else { 0 });
         set_modified(&path, first + on);
         assert_eq!(projects.user().speed, 1.2);
-        let isabella = crate::voices::find("bf_isabella").unwrap();
-        settings::save(&path, "voice", Value::Voice(isabella)).unwrap();
-        assert_eq!(projects.user().voice.id, "bf_isabella");
+        let vera = crate::voices::find("vera").unwrap();
+        settings::save(&path, "voice", Value::Voice(vera)).unwrap();
+        assert_eq!(projects.user().voice.id, "vera");
         assert_eq!(projects.user().speed, 1.2);
     }
 
@@ -653,15 +642,11 @@ mod tests {
         let (dir, path) = user_file("");
         let app = dir.path().join("app");
         fs::create_dir_all(&app).unwrap();
-        fs::write(&path, file(&[(&app, "voice = \"af_sky\"")])).unwrap();
+        fs::write(&path, file(&[(&app, "voice = \"mary\"")])).unwrap();
         let projects = watching(&path, Some(app.clone()));
-        assert_eq!(spoken(&projects, 1), ("af_sky", 0.8));
-        fs::write(
-            &path,
-            file(&[(&app, "voice = \"bf_isabella\"\nspeed = 1.3")]),
-        )
-        .unwrap();
-        assert_eq!(spoken(&projects, 1), ("bf_isabella", 1.3));
+        assert_eq!(spoken(&projects, 1), ("mary", 0.8));
+        fs::write(&path, file(&[(&app, "voice = \"vera\"\nspeed = 1.3")])).unwrap();
+        assert_eq!(spoken(&projects, 1), ("vera", 1.3));
     }
 
     #[test]
@@ -669,11 +654,11 @@ mod tests {
         let (dir, path) = user_file("");
         let app = dir.path().join("app");
         fs::create_dir_all(&app).unwrap();
-        fs::write(&path, file(&[(&app, "voice = \"af_sky\"")])).unwrap();
+        fs::write(&path, file(&[(&app, "voice = \"mary\"")])).unwrap();
         let projects = watching(&path, Some(app));
-        assert_eq!(spoken(&projects, 1), ("af_sky", 0.8));
+        assert_eq!(spoken(&projects, 1), ("mary", 0.8));
         settings::save(&path, "speed", Value::Number(0.9)).unwrap();
-        assert_eq!(spoken(&projects, 1), ("af_sky", 0.9), "the new user speed");
+        assert_eq!(spoken(&projects, 1), ("mary", 0.9), "the new user speed");
     }
 
     #[test]
@@ -681,7 +666,7 @@ mod tests {
         let (dir, path) = user_file("");
         let app = dir.path().join("app");
         fs::create_dir_all(&app).unwrap();
-        fs::write(&path, file(&[(&app, "voice = \"af_sky\"")])).unwrap();
+        fs::write(&path, file(&[(&app, "voice = \"mary\"")])).unwrap();
         let projects = watching(&path, Some(app.clone()));
         assert_eq!(entry(&projects), written(&app));
         fs::write(&path, USER).unwrap();
@@ -701,11 +686,11 @@ mod tests {
         let (dir, path) = user_file("");
         let app = dir.path().join("app");
         fs::create_dir_all(&app).unwrap();
-        fs::write(&path, file(&[(&app, "voice = \"af_sky\"")])).unwrap();
+        fs::write(&path, file(&[(&app, "voice = \"mary\"")])).unwrap();
         let projects = watching(&path, Some(app.clone()));
         fs::write(&path, "speed = \n").unwrap();
         assert_eq!(projects.user(), user());
-        assert_eq!(spoken(&projects, 1), ("af_sky", 0.8));
+        assert_eq!(spoken(&projects, 1), ("mary", 0.8));
         assert_eq!(entry(&projects), written(&app));
     }
 
@@ -714,7 +699,7 @@ mod tests {
         let (dir, path) = user_file("");
         let app = dir.path().join("app");
         fs::create_dir_all(&app).unwrap();
-        fs::write(&path, file(&[(&app, "voice = \"af_sky\"")])).unwrap();
+        fs::write(&path, file(&[(&app, "voice = \"mary\"")])).unwrap();
         let projects = watching(&path, Some(app));
         fs::remove_file(&path).unwrap();
         assert_eq!(
@@ -740,16 +725,16 @@ mod tests {
         let config = parse("speed = 1.0\n[projects.\"~/a\"]\n[projects.\"~/b\"]");
         assert_eq!(
             reloaded(&config),
-            "config reloaded: voice bf_emma at speed 1, 2 projects"
+            "config reloaded: voice charles at speed 1, 2 projects"
         );
-        let config = parse("voice = \"af_sky\"\nspeed = 1.2\n[projects.\"~/a\"]");
+        let config = parse("voice = \"mary\"\nspeed = 1.2\n[projects.\"~/a\"]");
         assert_eq!(
             reloaded(&config),
-            "config reloaded: voice af_sky at speed 1.2, 1 project"
+            "config reloaded: voice mary at speed 1.2, 1 project"
         );
         assert_eq!(
             reloaded(&Config::default()),
-            "config reloaded: voice bf_emma at speed 1, 0 projects"
+            "config reloaded: voice charles at speed 1, 0 projects"
         );
     }
 }

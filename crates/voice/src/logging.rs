@@ -46,9 +46,7 @@ pub fn filter(asked: Option<&str>) -> EnvFilter {
             filter = add(filter, &format!("{own}=info"));
         }
     }
-    // misaki-rs logs every text it phonemises via the `log` crate's
-    // tracing bridge: off, whatever level is asked for.
-    add(filter, "misaki_rs=off")
+    filter
 }
 
 /// A daily rotating appender in `common::paths::log_dir()`, named

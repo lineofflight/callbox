@@ -220,7 +220,7 @@ mod tests {
 
     #[test]
     fn an_unknown_setting_is_named() {
-        let (_, warnings) = Config::parse("[listen]\nvoice = \"bf_emma\"\n");
+        let (_, warnings) = Config::parse("[listen]\nvoice = \"charles\"\n");
         assert_eq!(warnings.len(), 1);
         assert!(warnings[0].contains("voice"), "{warnings:?}");
     }
@@ -257,7 +257,7 @@ mod tests {
 
     #[test]
     fn listen_reads_its_own_table_and_nothing_else() {
-        let text = "voice = \"bf_emma\"\nkey = \"fn\"\n\n[projects.\"~/x\"]\nspeed = 1.2\n\n[listen]\nkey = \"right-option\"\nvolume = 0\n";
+        let text = "voice = \"charles\"\nkey = \"fn\"\n\n[projects.\"~/x\"]\nspeed = 1.2\n\n[listen]\nkey = \"right-option\"\nvolume = 0\n";
         let (c, warnings) = Config::parse(text);
         assert_eq!((c.key, c.volume), (Key::RightOption, 0));
         assert!(warnings.is_empty(), "{warnings:?}");

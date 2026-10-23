@@ -1,12 +1,9 @@
-//! French for Charsiu: numbers read as words before phonemising, and
-//! Charsiu's IPA stressed as espeak stresses French, on each word's last
-//! vowel, which Kokoro's `ff_siwis` was trained to hear. Charsiu says le
-//! as les and et with its t, so a few little words are given. Without
-//! these fixes Whisper misheard 9.1% of the words Kokoro spoke, against
-//! 1.3% with them.
+//! French numbers read as words: digits grouped by `.`, `,` or a space,
+//! a decimal, a percent sign, and un agreeing with the noun after it, as
+//! in vingt et une pages. Kept until the round trips through listen decide
+//! whether Pocket needs it.
 
-use super::ipa;
-use super::numbers::Numbers;
+use super::Numbers;
 use regex::Regex;
 use std::sync::LazyLock;
 
@@ -35,31 +32,6 @@ const TENS: [&str; 7] = [
     "quarante",
     "cinquante",
     "soixante",
-];
-
-/// Vowels in Charsiu's French IPA, less the schwa, which is never
-/// stressed.
-const VOWELS: &str = "aɑeɛioɔuyøœ";
-
-/// Words French leaves unstressed: articles, pronouns, prepositions,
-/// conjunctions and the auxiliaries of j'ai and il a.
-const UNSTRESSED: [&str; 56] = [
-    "a", "à", "ai", "au", "aux", "avec", "ce", "ces", "cet", "dans", "de", "des", "du", "elle",
-    "elles", "en", "est", "et", "il", "ils", "je", "la", "le", "les", "leur", "lui", "ma", "mais",
-    "me", "mes", "mon", "ne", "nous", "on", "ou", "par", "pas", "plus", "pour", "quand", "que",
-    "qui", "sa", "sans", "se", "ses", "si", "son", "sur", "te", "tout", "tu", "un", "une", "vous",
-    "y",
-];
-
-/// Little words Charsiu says as others: le as les, et with its t, est
-/// and c'est with theirs, ces as cesse. Hier it says as ʼje.
-const WORDS: [(&str, &str); 6] = [
-    ("le", "lə"),
-    ("et", "e"),
-    ("est", "ɛ"),
-    ("c'est", "sɛ"),
-    ("ces", "se"),
-    ("hier", "jɛʁ"),
 ];
 
 /// Endings of nouns that are nearly always feminine.
@@ -244,30 +216,9 @@ fn below_hundred(n: u64, before_mille: bool) -> String {
     }
 }
 
-/// Charsiu's IPA for the lowercase `word`, in Kokoro's phonemes with the
-/// stress espeak would give it: before the last vowel, unless the word,
-/// or what follows its apostrophe, is a little word.
-pub fn map(word: &str, ipa: &str) -> String {
-    let word = word.replace('’', "'");
-    let phonemes = match WORDS.iter().find(|(w, _)| *w == word) {
-        Some((_, phonemes)) => phonemes.to_string(),
-        None => ipa::symbols(ipa),
-    };
-    let tail = word.rsplit('\'').next().unwrap_or(&word);
-    if UNSTRESSED.contains(&tail) {
-        return phonemes;
-    }
-    let chars: Vec<char> = phonemes.chars().collect();
-    match chars.iter().rposition(|&c| VOWELS.contains(c)) {
-        Some(at) => ipa::stress_at(&chars, at),
-        None => phonemes,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tts::kokoro::Vocab;
 
     #[test]
     fn cardinals_are_read_as_french_words() {
@@ -430,76 +381,6 @@ mod tests {
             ("page 1", "page un"),
         ] {
             assert_eq!(read_numbers(text), want, "{text}");
-        }
-    }
-
-    #[test]
-    fn stress_goes_before_each_words_last_vowel() {
-        for (word, ipa, want) in [
-            ("corrigé", "kɔʁiʒe", "kɔʁiʒˈe"),
-            ("modification", "mɔdifikasjɔ̃", "mɔdifikasjˈɔ̃"),
-            ("branche", "bʁɑ̃ʃ", "bʁˈɑ̃ʃ"),
-            ("calcule", "kalkyl", "kalkˈyl"),
-            ("relu", "ʁəly", "ʁəlˈy"),
-            ("demande", "dəmɑ̃d", "dəmˈɑ̃d"),
-            ("exécuté", "ɛgzekyte", "ɛɡzekytˈe"),
-            // An elided little word before it doesn't take the stress.
-            ("l'api", "lapi", "lapˈi"),
-            ("d'habitude", "dabityd", "dabitˈyd"),
-        ] {
-            assert_eq!(map(word, ipa), want, "{word}");
-        }
-    }
-
-    #[test]
-    fn little_words_stay_unstressed() {
-        for (word, ipa) in [
-            ("la", "la"),
-            ("dans", "dɑ̃"),
-            ("de", "də"),
-            ("que", "kə"),
-            ("les", "le"),
-            ("j'ai", "ʒɛ"),
-            ("qu'il", "kil"),
-            ("n’a", "na"),
-        ] {
-            assert_eq!(map(word, ipa), ipa, "{word}");
-        }
-    }
-
-    #[test]
-    fn little_words_charsiu_gets_wrong_are_given() {
-        for (word, ipa, want) in [
-            ("le", "le", "lə"),
-            ("et", "et", "e"),
-            ("est", "ɛst", "ɛ"),
-            ("c'est", "sɛst", "sɛ"),
-            ("c’est", "sɛst", "sɛ"),
-            ("ces", "sɛs", "se"),
-            ("hier", "ʼje", "jˈɛʁ"),
-        ] {
-            assert_eq!(map(word, ipa), want, "{word}");
-        }
-    }
-
-    #[test]
-    fn every_phoneme_mapped_is_one_kokoro_has() {
-        let vocab = Vocab::embedded().unwrap();
-        for (word, ipa) in [
-            ("exécuté", "ɛgzekyte"),
-            ("suite", "sɥit"),
-            ("hier", "ʼje"),
-            ("un", "œ̃"),
-            ("œil", "œj"),
-            ("peux", "pø"),
-            ("impôts", "ɛ̃po"),
-        ] {
-            let ps = map(word, ipa);
-            assert_eq!(
-                vocab.encode(&ps).len(),
-                ps.chars().count(),
-                "{word}: {ps} has phonemes Kokoro lacks"
-            );
         }
     }
 }

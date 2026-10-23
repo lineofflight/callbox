@@ -1,5 +1,6 @@
 use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use say::config::Config;
+use say::language::Language;
 use say::mcp::{self, Probe};
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
@@ -139,12 +140,7 @@ enum Command {
     Supervise,
     /// Print the prompt say gives agents, for clients that drop it.
     #[command(hide = true)]
-    Prompt {
-        /// Instead, one JSON line per persona: its accent, a voice with
-        /// that accent, and the persona text. For the persona test.
-        #[arg(long)]
-        personas: bool,
-    },
+    Prompt,
 }
 
 /// The part `voice run` runs alone, with its own options. Whether listen
@@ -384,23 +380,24 @@ async fn models(config: &Config, part: Option<Part>, fetch: bool) -> anyhow::Res
     Ok(())
 }
 
-/// say's models as `psst models` listed them, each by name and path, or
-/// missing and how to fetch it.
+/// say's models, each by name and path, or missing and how it arrives:
+/// what say starts with, English's pack and the voice, fetched with
+/// `fetch`; another language's pack the first time it is spoken.
 async fn say_models(config: &Config, fetch: bool) -> anyhow::Result<()> {
+    let first = say::models::required(Language::English, config.voice.id)?;
     if fetch {
-        say::models::ensure_all(config.voice, &mut progress_printer()).await?;
-        say::models::ensure_dictionary(&mut progress_printer()).await?;
+        say::models::ensure(&first, &mut progress_printer()).await?;
     }
     let dir = say::models::cache_dir()?;
-    let mut rows = say::models::listed(config.voice, &dir);
-    let dictionary = say::models::dictionary_dir()?;
-    let unpacked = dictionary.exists();
-    rows.push((say::models::DICTIONARY.name, dictionary, unpacked));
+    let rows = say::models::listed(config.voice, &dir);
+    let width = rows.iter().map(|(name, ..)| name.len()).max().unwrap_or(0);
     for (name, path, present) in rows {
         if present {
-            println!("{name:<10} {}", path.display());
+            println!("{name:<width$} {}", path.display());
+        } else if first.iter().any(|file| file.name == name) {
+            println!("{name:<width$} missing: run `voice models say --fetch`");
         } else {
-            println!("{name:<10} missing: run `voice models say --fetch`");
+            println!("{name:<width$} missing: fetched the first time it is spoken");
         }
     }
     Ok(())
@@ -641,14 +638,8 @@ fn dispatch(command: Command) -> anyhow::Result<()> {
             print!("{}", say::audio::playback::list_devices()?);
             Ok(())
         }
-        Command::Prompt { personas: false } => {
-            println!("{}", mcp::instructions(Config::load().voice.accent()));
-            Ok(())
-        }
-        Command::Prompt { personas: true } => {
-            for line in mcp::personas() {
-                println!("{line}");
-            }
+        Command::Prompt => {
+            println!("{}", mcp::instructions());
             Ok(())
         }
     }
@@ -955,15 +946,7 @@ mod tests {
     #[test]
     fn say_takes_its_words_and_an_optional_voice_and_speed() {
         let cli = Cli::try_parse_from([
-            "voice",
-            "say",
-            "--voice",
-            "bf_isabella",
-            "--speed",
-            "1.1",
-            "Right",
-            "then,",
-            "off",
+            "voice", "say", "--voice", "vera", "--speed", "1.1", "Right", "then,", "off",
         ])
         .unwrap();
         let Command::Say {
@@ -976,7 +959,7 @@ mod tests {
             panic!("not say");
         };
         assert_eq!(text, ["Right", "then,", "off"]);
-        assert_eq!((voice.as_deref(), speed), (Some("bf_isabella"), Some(1.1)));
+        assert_eq!((voice.as_deref(), speed), (Some("vera"), Some(1.1)));
         assert_eq!(language, None);
 
         let cli = Cli::try_parse_from(["voice", "say", "Right", "then."]).unwrap();
@@ -1076,7 +1059,7 @@ mod tests {
         let bad_voice = say::config::Overrides::new(Some("xx_nobody"), None, None).unwrap_err();
         assert_eq!(
             refused(&bad_voice),
-            "--voice \"xx_nobody\" is not a Kokoro voice (see `voice config`)"
+            "--voice \"xx_nobody\" is not a voice (see `voice config`)"
         );
         let bad_speed = say::config::Overrides::new(None, Some(9.0), None).unwrap_err();
         assert!(bad_speed.starts_with("speed: "), "{bad_speed}");

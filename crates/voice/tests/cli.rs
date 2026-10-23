@@ -4,7 +4,6 @@ use rmcp::ServiceExt;
 use rmcp::model::{ClientCapabilities, Implementation, InitializeRequestParams};
 use rmcp::transport::StreamableHttpClientTransport;
 use say::mcp::Probe;
-use say::voices::Accent;
 use std::path::Path;
 use std::process::{Command, Stdio};
 use std::sync::Arc;
@@ -47,8 +46,8 @@ fn voice(home: &Path, port: u16) -> Command {
 }
 
 #[test]
-fn prompt_prints_the_mcp_instructions_for_the_configured_voice() {
-    // An empty home: the default voice, never the user's own.
+fn prompt_prints_the_mcp_instructions() {
+    // An empty home: the default settings, never the user's own.
     let home = tempfile::tempdir().unwrap();
     let output = voice(home.path(), free_port())
         .arg("prompt")
@@ -57,10 +56,15 @@ fn prompt_prints_the_mcp_instructions_for_the_configured_voice() {
     assert!(output.status.success());
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
-        format!(
-            "{}\n",
-            say::mcp::instructions(say::voices::default_voice().accent())
-        )
+        format!("{}\n", say::mcp::instructions())
+    );
+    let personas = voice(home.path(), free_port())
+        .args(["prompt", "--personas"])
+        .output()
+        .unwrap();
+    assert!(
+        !personas.status.success(),
+        "one persona, so no list of them"
     );
 }
 
@@ -115,7 +119,7 @@ fn say_refuses_an_unknown_voice() {
     assert!(!output.status.success());
     assert_eq!(
         String::from_utf8(output.stderr).unwrap(),
-        "voice: --voice \"xx_nobody\" is not a Kokoro voice (see `voice config`)\n"
+        "voice: --voice \"xx_nobody\" is not a voice (see `voice config`)\n"
     );
 }
 
@@ -198,14 +202,14 @@ async fn voice_in(
 #[tokio::test]
 async fn status_says_say_is_starting_and_how_far_the_download_has_got() {
     let (port, startup, shutdown) = starting_daemon().await;
-    startup.downloading("kokoro", 100 << 20, Some(310 << 20));
+    startup.downloading("Pocket TTS, English", 100 << 20, Some(310 << 20));
     let (stdout, stderr, ok) = voice_at(port, &["status"]).await;
     assert!(ok, "{stderr}");
     assert_eq!(
         stdout,
         format!(
             "voice: not running; `voice start` starts it\n\
-             say answers on port {port} (pid {}) outside voice: downloading the kokoro model, 100 of 310 MB\n\
+             say answers on port {port} (pid {}) outside voice: downloading Pocket TTS, English (100 of 310 MB)\n\
              listen: off\n",
             std::process::id()
         )
@@ -323,16 +327,15 @@ async fn serve_only_logging(home: &Path, log: Stdio) -> ServeOnly {
     }
 }
 
-/// What an eval talks to: the instructions for the configured voice and
-/// `say`'s usual reply, with no models downloaded or loaded, no reply
-/// recorded and no log files written, since nothing else appears under
-/// home.
+/// What an eval talks to: the instructions and `say`'s usual reply, with
+/// no models downloaded or loaded, no reply recorded and no log files
+/// written, since nothing else appears under home.
 #[tokio::test]
 async fn serve_only_serves_the_instructions_and_speak_and_nothing_else() {
     let home = tempfile::tempdir().unwrap();
     let config = home.path().join(".config/voice");
     std::fs::create_dir_all(&config).unwrap();
-    std::fs::write(config.join("config.toml"), "voice = \"am_fenrir\"\n").unwrap();
+    std::fs::write(config.join("config.toml"), "voice = \"michael\"\n").unwrap();
     let daemon = serve_only(home.path()).await;
 
     let uri = format!("http://127.0.0.1:{}/mcp", daemon.port);
@@ -345,7 +348,7 @@ async fn serve_only_serves_the_instructions_and_speak_and_nothing_else() {
     .unwrap();
     assert_eq!(
         client.peer_info().unwrap().instructions.as_deref(),
-        Some(say::mcp::instructions(Accent::American).as_str())
+        Some(say::mcp::instructions().as_str())
     );
     let speak = serde_json::from_value(serde_json::json!({
         "name": "say",
@@ -380,7 +383,7 @@ async fn say_starts_with_a_setting_it_no_longer_has_in_its_file() {
     let home = tempfile::tempdir().unwrap();
     let config = home.path().join(".config/voice");
     std::fs::create_dir_all(&config).unwrap();
-    let text = "sounds = false\nvoice = \"am_fenrir\"\n";
+    let text = "sounds = false\nvoice = \"michael\"\n";
     std::fs::write(config.join("config.toml"), text).unwrap();
     let log = home.path().join("log");
     let daemon = serve_only_logging(home.path(), std::fs::File::create(&log).unwrap().into()).await;
@@ -388,7 +391,7 @@ async fn say_starts_with_a_setting_it_no_longer_has_in_its_file() {
     let Probe::Running(health) = say::mcp::probe(daemon.port).await else {
         panic!("say is not running");
     };
-    assert_eq!(health["voice"], "am_fenrir", "the rest of the file counts");
+    assert_eq!(health["voice"], "michael", "the rest of the file counts");
     let log = std::fs::read_to_string(log).unwrap();
     assert!(
         log.contains("sounds: listen's setting; put it under `[listen]`"),
@@ -414,28 +417,4 @@ async fn commands_reach_the_daemon_past_a_proxy_in_the_environment() {
     let (stdout, stderr, ok) = voice_behind(proxy, daemon.port, &["stop"]).await;
     assert!(ok, "{stderr}");
     assert_eq!(stdout, "voice stopped\n");
-}
-
-#[test]
-fn prompt_personas_lists_one_json_line_per_accent() {
-    let home = tempfile::tempdir().unwrap();
-    let output = voice(home.path(), free_port())
-        .args(["prompt", "--personas"])
-        .output()
-        .unwrap();
-    assert!(output.status.success());
-    let text = String::from_utf8(output.stdout).unwrap();
-    let lines: Vec<serde_json::Value> = text
-        .lines()
-        .map(|l| serde_json::from_str(l).unwrap())
-        .collect();
-    assert_eq!(lines.len(), 8);
-    let british = lines.iter().find(|l| l["accent"] == "British").unwrap();
-    assert_eq!(british["voice"].as_str().unwrap().chars().next(), Some('b'));
-    assert!(
-        british["text"]
-            .as_str()
-            .unwrap()
-            .starts_with("You sound British:")
-    );
 }

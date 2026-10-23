@@ -4,7 +4,7 @@
 //! holds, so no test fetches a model: none turns listen on, and say fails
 //! to bind at once but in those that need the models, `cargo test
 //! --release -p voice --test daemon -- --ignored`, whose ports are free
-//! and whose homes link to the real cache's Kokoro.
+//! and whose homes link to the real cache's Pocket packs.
 
 use common::Os;
 use common::paths::Paths;
@@ -356,17 +356,17 @@ fn link(model: &Path, at: &Path) {
     }
 }
 
-/// say's models in `home`'s cache, as links to the real cache's Kokoro,
-/// its voices and naist-jdic.
+/// say's models in `home`'s cache, as a link to the real cache's Pocket
+/// packs, read and checked against their pins, never written: say starts
+/// with English and its default voice, which are there.
 fn link_say_s_models(home: &Path) {
     let cache = paths(home).cache;
     std::fs::create_dir_all(&cache).unwrap();
     let real = Paths::here().cache;
-    for name in names(&real) {
-        if name.starts_with("kokoro-") || name == "naist-jdic-0.15.0" {
-            link(&real.join(&name), &cache.join(&name));
-        }
-    }
+    link(
+        &real.join(say::models::POCKET_DIR),
+        &cache.join(say::models::POCKET_DIR),
+    );
 }
 
 /// `POST /shutdown` to say on `port`, as `psst stop` sent it.

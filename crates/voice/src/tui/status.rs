@@ -19,7 +19,7 @@ pub struct AgentRow {
     /// The project directory it works in, as the config file names it.
     #[serde(default)]
     pub project: Option<String>,
-    /// Its voice's id, such as `bf_emma`.
+    /// Its voice's id, such as `charles`.
     pub voice: String,
 }
 
@@ -109,18 +109,11 @@ pub fn model_rows(voice: &Voice, dir: Option<&Path>) -> Vec<ModelRow> {
         .collect()
 }
 
-/// `kokoro` by its own name, capitalised; the voice file named for the
-/// voice it is.
+/// A pack by its own name; the voice file named for the voice it is.
 fn model_label(name: &str, voice: &Voice) -> String {
     match name {
-        "voice" => format!("Voice ({})", voice.name()),
-        name => {
-            let mut chars = name.chars();
-            match chars.next() {
-                Some(first) => first.to_uppercase().collect::<String>() + chars.as_str(),
-                None => name.to_string(),
-            }
-        }
+        "voice" => format!("Voice ({})", voice.name),
+        name => name.to_string(),
     }
 }
 
@@ -128,6 +121,7 @@ fn model_label(name: &str, voice: &Voice) -> String {
 mod tests {
     use super::*;
     use crate::daemon::protocol::{PartState, PartStatus};
+    use say::language::Language;
     use say::voices;
 
     fn parse(body: &str) -> Option<Info> {
@@ -181,8 +175,8 @@ mod tests {
             "pid": 1, "version": "1", "state": "speaking", "speaking": true,
             "muted": true,
             "agents": [
-                {"name": "claude-code", "voice": "am_fenrir", "project": "~/code/psst"},
-                {"name": "codex", "voice": "bf_emma"}
+                {"name": "claude-code", "voice": "michael", "project": "~/code/psst"},
+                {"name": "codex", "voice": "charles"}
             ]
         }"#;
         let info = parse(body).unwrap();
@@ -192,12 +186,12 @@ mod tests {
                 AgentRow {
                     name: "claude-code".into(),
                     project: Some("~/code/psst".into()),
-                    voice: "am_fenrir".into(),
+                    voice: "michael".into(),
                 },
                 AgentRow {
                     name: "codex".into(),
                     project: None,
-                    voice: "bf_emma".into(),
+                    voice: "charles".into(),
                 },
             ]
         );
@@ -224,7 +218,7 @@ mod tests {
     fn health_reads_a_say_still_starting_as_unreachable() {
         let downloading = r#"{
             "name": "voice", "version": "0.1.0", "pid": 1, "state": "starting",
-            "downloading": {"model": "kokoro", "done": 123, "total": 456}
+            "downloading": {"model": "Pocket TTS, English", "done": 123, "total": 456}
         }"#;
         assert_eq!(health(downloading), Health::Unreachable);
         let loading = r#"{
@@ -316,44 +310,47 @@ mod tests {
         );
     }
 
-    fn heart() -> &'static Voice {
-        voices::find("af_heart").unwrap()
+    fn eve() -> &'static Voice {
+        voices::find("eve").unwrap()
     }
 
     #[test]
     fn without_a_cache_directory_every_model_reads_missing() {
-        let rows = model_rows(heart(), None);
-        assert_eq!(rows.len(), 2, "kokoro, voice");
+        let rows = model_rows(eve(), None);
+        let labels: Vec<_> = rows.iter().map(|r| r.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            [
+                "Pocket TTS, English",
+                "Pocket TTS, French",
+                "Pocket TTS, German",
+                "Pocket TTS, Spanish",
+                "Pocket TTS, Portuguese",
+                "Pocket TTS, Italian",
+                "Voice (Eve)",
+            ]
+        );
         assert!(rows.iter().all(|r| !r.present), "{rows:?}");
-        assert_eq!(rows[0].label, "Kokoro");
-        assert_eq!(rows[1].label, "Voice (Heart)");
     }
 
-    /// Kokoro is one row, present once every file of it is there: the ONNX
-    /// model's one, or the Core ML chain's 28 on a Mac.
+    /// A pack is one row, present once every file of it is there.
     #[test]
     fn a_model_reads_present_once_its_files_are_in_the_cache() {
         let dir = tempfile::tempdir().unwrap();
-        let kokoro: Vec<_> = models::required(heart())
-            .into_iter()
-            .filter(|m| m.name == "kokoro")
-            .collect();
-        for file in &kokoro[1..] {
+        let english = models::pack(Language::English);
+        for file in &english[1..] {
             let path = dir.path().join(file.file.as_ref());
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, b"x").unwrap();
         }
-        let rows = model_rows(heart(), Some(dir.path()));
-        assert_eq!(
-            rows[0].present,
-            kokoro.len() == 1,
-            "short of its first file"
-        );
-        let first = dir.path().join(kokoro[0].file.as_ref());
+        let rows = model_rows(eve(), Some(dir.path()));
+        assert!(!rows[0].present, "short of its first file");
+        let first = dir.path().join(english[0].file.as_ref());
         std::fs::create_dir_all(first.parent().unwrap()).unwrap();
         std::fs::write(first, b"x").unwrap();
-        let rows = model_rows(heart(), Some(dir.path()));
-        assert!(rows[0].present, "kokoro is there");
-        assert!(!rows[1].present, "the voice is not");
+        let rows = model_rows(eve(), Some(dir.path()));
+        assert!(rows[0].present, "English is there");
+        assert!(!rows[1].present, "French is not");
+        assert!(!rows[6].present, "nor the voice");
     }
 }

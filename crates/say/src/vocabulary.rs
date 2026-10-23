@@ -4,7 +4,7 @@
 //! `common::vocabulary` reads, and is read again whenever it changes.
 //!
 //! Speech takes the first way a term is said after its colon, a respelling
-//! or phonemes (see `tts::lexicon`). listen reads the same file, for how
+//! or phonemes (see `tts::ipa`). listen reads the same file, for how
 //! a term is spelled and the ways it is misheard; a term without a way of
 //! saying it changes nothing here.
 

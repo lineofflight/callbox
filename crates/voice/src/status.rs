@@ -192,7 +192,7 @@ fn agent_lines(health: &Value) -> Vec<String> {
             let name = a["name"].as_str().unwrap_or("?");
             let voice_id = a["voice"].as_str().unwrap_or("?");
             let voice = say::voices::find(voice_id)
-                .map(|v| v.name())
+                .map(|v| v.name.to_string())
                 .unwrap_or_else(|| voice_id.to_string());
             match a["project"].as_str() {
                 Some(dir) => format!("  {name} — {voice} in {dir}"),
@@ -215,7 +215,7 @@ mod tests {
             "state": "idle",
             "speaking": false,
             "muted": false,
-            "voice": "bf_emma",
+            "voice": "charles",
             "speed": 1.0,
             "vocabulary_terms": 3,
             "vocabulary_pronunciations": 1,
@@ -232,7 +232,7 @@ mod tests {
             "version": "0.1.0",
             "pid": 4242,
             "state": "starting",
-            "downloading": { "model": "kokoro", "done": 100u64 << 20, "total": 310u64 << 20 },
+            "downloading": { "model": "Pocket TTS, English", "done": 100u64 << 20, "total": 310u64 << 20 },
         })
     }
 
@@ -328,12 +328,12 @@ mod tests {
     fn a_starting_voice_says_how_far_say_has_got() {
         let starting = part(
             PartState::Starting,
-            Some("downloading the kokoro model, 100 of 310 MB"),
+            Some("downloading Pocket TTS, English (100 of 310 MB)"),
         );
         let daemon = running(starting, PartStatus::default());
         assert_eq!(
             summary(Some(&daemon), &Probe::Running(downloading())),
-            "voice: starting, pid 4242: downloading the kokoro model, 100 of 310 MB\n\
+            "voice: starting, pid 4242: downloading Pocket TTS, English (100 of 310 MB)\n\
              listen: off"
         );
     }
@@ -406,7 +406,7 @@ mod tests {
             summary(None, &Probe::Running(downloading())),
             format!(
                 "voice: not running; `voice start` starts it\n\
-                 say answers on port {port} (pid 4242) outside voice: downloading the kokoro model, 100 of 310 MB\n\
+                 say answers on port {port} (pid 4242) outside voice: downloading Pocket TTS, English (100 of 310 MB)\n\
                  listen: off"
             )
         );
@@ -423,8 +423,8 @@ mod tests {
             "unmute_in_secs": 1500,
             "config": null,
             "agents": [
-                {"name": "claude-code", "voice": "am_fenrir", "project": "~/code/psst"},
-                {"name": "codex", "voice": "bf_emma"},
+                {"name": "claude-code", "voice": "michael", "project": "~/code/psst"},
+                {"name": "codex", "voice": "charles"},
             ],
         });
         let daemon = running(part(PartState::On, None), PartStatus::default());
@@ -434,8 +434,8 @@ mod tests {
              \x20\x20State: speaking\n\
              \x20\x20Muted, 25 min left\n\
              \x20\x20Agents:\n\
-             \x20\x20\x20\x20claude-code — Fenrir in ~/code/psst\n\
-             \x20\x20\x20\x20codex — Emma\n\
+             \x20\x20\x20\x20claude-code — Michael in ~/code/psst\n\
+             \x20\x20\x20\x20codex — Charles\n\
              \x20\x20Config: none\n\
              listen: off"
         );

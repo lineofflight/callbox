@@ -20,10 +20,11 @@ pub mod safetensors;
 pub mod text;
 pub mod tokenizer;
 
-use crate::engine::Pcm;
+use crate::engine::{Pcm, Tts};
 use crate::language::Language;
 use crate::models::ModelFile;
 use crate::vocabulary::{Pronunciation, Vocabulary};
+use crate::voices::Voice;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -57,7 +58,7 @@ const RETRY_AFTER: Duration = Duration::from_secs(600);
 /// Nor a voice, for this long.
 const VOICE_RETRY_AFTER: Duration = Duration::from_secs(60);
 /// Every piece peaks here, below full scale to leave the resampler
-/// headroom, as Kokoro's did.
+/// headroom.
 const SPEECH_PEAK: f32 = 0.95;
 /// A peak below this is silence; scaling it up would only amplify noise.
 const SILENCE_PEAK: f32 = 1e-4;
@@ -359,21 +360,24 @@ impl Pocket {
         if !packs::all_in(&self.shared.cache, &packs::pack(language)) {
             let mut files = packs::pack(language);
             files.push(packs::voice_file(language, voice)?);
-            let slot = match self.fetch_in_background(language, files) {
-                Ok(()) => Slot::Fetching,
-                Err(e) => Slot::Failed(
-                    Instant::now(),
-                    format!("Pocket's {name} pack could not be fetched: {e}"),
-                ),
-            };
-            slots.insert(language, slot);
+            if let Err(e) = self.fetch_in_background(language, files) {
+                let e = format!("Pocket's {name} pack could not be fetched: {e}");
+                slots.insert(language, Slot::Failed(Instant::now(), e.clone()));
+                bail!("{e}");
+            }
+            slots.insert(language, Slot::Fetching);
             bail!("the {name} pack is being fetched");
         }
-        // In the cache already: loaded here, unlocked, as it takes a while.
+        // In the cache already: loaded here, unlocked, as it takes a while,
+        // once fetching has checked it against its pins, and fetched again
+        // what fails them.
         slots.insert(language, Slot::Loading);
         drop(slots);
-        let loaded = catch_unwind(AssertUnwindSafe(|| self.shared.load(language)))
-            .unwrap_or_else(|_| Err(anyhow!("panicked")));
+        let loaded = catch_unwind(AssertUnwindSafe(|| {
+            (self.shared.fetch)(&packs::pack(language))?;
+            self.shared.load(language)
+        }))
+        .unwrap_or_else(|_| Err(anyhow!("panicked")));
         let mut slots = lock(&self.shared.packs);
         match loaded {
             Ok(pack) => {
@@ -559,6 +563,27 @@ impl Pocket {
             tracing::warn!("Pocket reached the end of a chunk's {limit} frames before it ended");
         }
         Ok(audio)
+    }
+}
+
+/// say's engine. Pocket speaks at one pace, so `speed` is not heard.
+impl Tts for Pocket {
+    fn prepare(&self, voice: &Voice) -> Result<()> {
+        self.prepare_voice(voice.id)
+    }
+
+    fn synthesize(&self, text: &str, voice: &Voice, speed: f64) -> Result<Pcm> {
+        self.synthesize_in(text, Language::English, voice, speed)
+    }
+
+    fn synthesize_in(
+        &self,
+        text: &str,
+        language: Language,
+        voice: &Voice,
+        _speed: f64,
+    ) -> Result<Pcm> {
+        self.synthesize_text(text, language, voice.id)
     }
 }
 
@@ -893,6 +918,33 @@ mod tests {
         }
         assert_eq!(loads.load(Ordering::SeqCst), 1, "loaded once");
         assert_eq!(pocket.loaded(), [Language::English]);
+    }
+
+    #[test]
+    fn a_pack_in_the_cache_is_checked_against_its_pins_before_it_loads() {
+        let cache = tempfile::tempdir().unwrap();
+        write_pack(cache.path(), Language::German, 127);
+        let fetched = Arc::new(Mutex::new(Vec::new()));
+        let noted = fetched.clone();
+        let (pocket, _) = pocket_in(cache.path(), 126, vec![2], move |files: &[ModelFile]| {
+            let files: Vec<_> = files.iter().map(|f| f.file.to_string()).collect();
+            noted.lock().unwrap().push(files);
+            Ok(())
+        });
+        assert!(
+            pocket
+                .synthesize_text("Ich habe es.", Language::German, "charles")
+                .is_ok()
+        );
+        let pack: Vec<_> = packs::pack(Language::German)
+            .iter()
+            .map(|f| f.file.to_string())
+            .collect();
+        assert_eq!(
+            fetched.lock().unwrap()[0],
+            pack,
+            "the pack, before its voice"
+        );
     }
 
     #[test]

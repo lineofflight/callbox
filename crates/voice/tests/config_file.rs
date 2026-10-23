@@ -11,7 +11,7 @@ fn both_parts_write_one_file_and_keep_each_other_s_lines() {
     let path = dir.path().join("config.toml");
     std::fs::write(
         &path,
-        "# the voice agents start from\nvoice = \"bf_emma\"\n\n[projects.\"~/x\"]\nspeed = 0.9\n\n[listen]\nkey = \"fn\"\n",
+        "# the voice agents start from\nvoice = \"charles\"\n\n[projects.\"~/x\"]\nspeed = 0.9\n\n[listen]\nkey = \"fn\"\n",
     )
     .unwrap();
 
@@ -23,12 +23,12 @@ fn both_parts_write_one_file_and_keep_each_other_s_lines() {
     // each part's change lands in its own place.
     assert_eq!(
         text,
-        "# the voice agents start from\nvoice = \"bf_emma\"\nspeed = 1.2\n\n[projects.\"~/x\"]\nspeed = 0.9\n\n[listen]\nkey = \"fn\"\nvolume = 0\n"
+        "# the voice agents start from\nvoice = \"charles\"\nspeed = 1.2\n\n[projects.\"~/x\"]\nspeed = 0.9\n\n[listen]\nkey = \"fn\"\nvolume = 0\n"
     );
 
     let (say, warnings) = say::config::Config::parse(&text, Some(Path::new("/Users/me")));
     assert!(warnings.is_empty(), "{warnings:?}");
-    assert_eq!(say.voice.id, "bf_emma");
+    assert_eq!(say.voice.id, "charles");
     assert_eq!(say.speed, 1.2);
     assert_eq!(say.projects.len(), 1, "{text}");
     assert_eq!(say.projects[0].dir, "~/x");

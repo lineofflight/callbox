@@ -1,8 +1,16 @@
-//! Numbers written as words before phonemising, as French, Italian,
-//! Portuguese and Hindi read them: digits grouped in thousands by `.` or
-//! `,`, or in lakhs as 1,00,000, a decimal separator, a version such as
-//! 1.2.3, a letter glued before them and a percent sign after. Charsiu
-//! reads digits as other numbers, or not at all.
+//! Numbers read as words, a reader a language, kept until the round
+//! trips through listen decide whether Pocket needs them: they were
+//! written for a phonemiser that read digits as other numbers, or not at
+//! all. `Numbers` is the reader French, Italian and Portuguese share:
+//! digits grouped in thousands by `.` or `,`, or in lakhs as 1,00,000, a
+//! decimal separator, a version such as 1.2.3, a letter glued before them
+//! and a percent sign after. English and Spanish have their own.
+
+pub mod english;
+pub mod french;
+pub mod italian;
+pub mod portuguese;
+pub mod spanish;
 
 use regex::Regex;
 use std::sync::LazyLock;

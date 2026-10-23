@@ -1,10 +1,10 @@
-//! Expand numerics to words before phonemisation. Kokoro mangles digits.
-//! Order matters: a minus sign is read first, and commas that list numbers
-//! are told from those that group one in thousands; then money owns the
-//! `$` and decimal, then percent, then bare decimals, then remaining
-//! integers and ordinals.
+//! English numbers read as words, kept until the round trips through
+//! listen decide whether Pocket needs it. Order matters: a minus sign is
+//! read first, and commas that list numbers are told from those that
+//! group one in thousands; then money owns the `$` and decimal, then
+//! percent, then bare decimals, then remaining integers and ordinals.
 
-use super::numbers::thousands;
+use super::thousands;
 use regex::{Captures, Regex};
 use std::sync::LazyLock;
 

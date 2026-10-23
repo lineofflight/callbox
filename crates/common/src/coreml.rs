@@ -1,4 +1,4 @@
-//! The little of Core ML say's Kokoro and Pocket and listen's Parakeet
+//! The little of Core ML say's Pocket and listen's Parakeet
 //! need: load a compiled model, read what it takes and gives, make and
 //! read multi-arrays, run a prediction, and ask where a model would run.
 //! Every call into Core ML is here.
@@ -204,9 +204,8 @@ impl Element for Half {
 
 /// Zeroed bytes kept past the end of every array's buffer. The BNNS kernels
 /// Core ML runs on the CPU read a little past an input's end, and a buffer
-/// that ends exactly at a page boundary then faults: FluidAudio met it in
-/// Kokoro's vocoder on macOS 27 and keeps this much slack, a whole page,
-/// behind every input.
+/// that ends exactly at a page boundary then faults: FluidAudio met it on
+/// macOS 27 and keeps this much slack, a whole page, behind every input.
 const SLACK: usize = 16_384;
 
 /// A packed array of `dims` holding `data`, in a buffer of this crate's

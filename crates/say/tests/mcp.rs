@@ -10,7 +10,6 @@ use say::language::Language;
 use say::mcp::{self, Probe};
 use say::project::Projects;
 use say::speech::Speech;
-use say::voices::Accent;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -126,11 +125,11 @@ async fn speak_takes_the_language_its_text_is_in() {
     assert_eq!(
         tts.calls(),
         [
-            ("bf_emma", 1.0),
-            ("bf_emma", 1.0),
-            ("bf_emma", 1.0),
-            ("bf_emma", 1.0),
-            ("bf_emma", 1.0),
+            ("charles", 1.0),
+            ("charles", 1.0),
+            ("charles", 1.0),
+            ("charles", 1.0),
+            ("charles", 1.0),
         ],
         "the agent's own voice speaks every language"
     );
@@ -211,7 +210,7 @@ async fn speak_speaks_a_language_not_ready_yet_as_english() {
     assert_eq!(tts.languages(), want);
     for (voice, _) in tts.calls() {
         assert_eq!(
-            voice, "bf_emma",
+            voice, "charles",
             "the agent's own voice, whatever the language"
         );
     }
@@ -266,12 +265,12 @@ async fn initialize_lists_speak_and_instructions() {
     assert_eq!(info.server_info.as_ref().unwrap().name, "voice");
     assert!(instructions.contains("call `say` before anything else"));
     assert!(instructions.contains("never speak more than twice in a turn"));
-    assert!(instructions.contains("You sound British: dry and unflappable"));
+    assert!(instructions.contains(mcp::PERSONA));
     assert!(instructions.contains("Do not mention the tool."));
     let tools = client.list_all_tools().await.unwrap();
     let say = tools.iter().find(|t| t.name == "say").unwrap();
     assert!(
-        !say.description.as_deref().unwrap().contains("You sound"),
+        !say.description.as_deref().unwrap().contains(mcp::PERSONA),
         "it has the instructions already"
     );
     assert!(
@@ -312,10 +311,7 @@ async fn pi_is_pointed_at_a_guide_that_returns_the_instructions() {
 
     let guide = serde_json::from_value(serde_json::json!({ "name": "guide" })).unwrap();
     let ok = client.call_tool(guide).await.unwrap();
-    assert_eq!(
-        ok.content[0].as_text().unwrap().text,
-        mcp::instructions(Accent::British)
-    );
+    assert_eq!(ok.content[0].as_text().unwrap().text, mcp::instructions());
 
     client.cancel().await.unwrap();
     shutdown.cancel();
@@ -335,19 +331,16 @@ async fn pi_reads_the_instructions_in_the_description_of_say() {
     let say = tools.iter().find(|t| t.name == "say").unwrap();
     let described = say.description.as_deref().unwrap();
     assert!(described.starts_with("Speak a brief"), "{described}");
-    assert!(
-        described.ends_with(&mcp::instructions(Accent::British)),
-        "{described}"
-    );
+    assert!(described.ends_with(&mcp::instructions()), "{described}");
 
     client.cancel().await.unwrap();
     shutdown.cancel();
 }
 
 #[tokio::test]
-async fn an_american_voice_gets_an_american_persona_and_shows_in_health() {
+async fn every_voice_gets_the_one_persona_and_its_own_shows_in_health() {
     let config = Config {
-        voice: say::voices::find("af_heart").unwrap(),
+        voice: say::voices::find("eve").unwrap(),
         speed: 1.2,
         ..Config::default()
     };
@@ -358,10 +351,10 @@ async fn an_american_voice_gets_an_american_persona_and_shows_in_health() {
     let info = client.peer_info().unwrap().clone();
     assert_eq!(
         info.instructions.as_deref(),
-        Some(mcp::instructions(Accent::American).as_str())
+        Some(mcp::instructions().as_str())
     );
     let health = health(port).await;
-    assert_eq!(health["voice"], "af_heart");
+    assert_eq!(health["voice"], "eve");
     assert_eq!(health["speed"], 1.2);
 
     client.cancel().await.unwrap();
@@ -475,7 +468,7 @@ async fn a_connecting_client_registers_as_an_agent() {
     let agents = health(port).await["agents"].clone();
     assert_eq!(agents[0]["pid"], std::process::id());
     assert_eq!(agents[0]["name"], "rmcp");
-    assert_eq!(agents[0]["voice"], "bf_emma", "the user voice");
+    assert_eq!(agents[0]["voice"], "charles", "the user voice");
     assert_eq!(agents[0]["speed"], 1.0);
     assert_eq!(agents[0]["project"], serde_json::Value::Null);
 
@@ -527,7 +520,7 @@ fn client_named(name: &str) -> InitializeRequestParams {
 }
 
 /// The test process is the agent, working in a project whose entry picks
-/// an American voice over the user's British one.
+/// an American voice over the user's British one, in the one persona.
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 #[tokio::test]
 async fn a_project_sets_its_agents_persona_voice_and_speed() {
@@ -535,7 +528,7 @@ async fn a_project_sets_its_agents_persona_voice_and_speed() {
     let home = tempfile::tempdir().unwrap();
     let file = home.path().join("config.toml");
     let entry = |body| with_project("", project.path(), body);
-    std::fs::write(&file, entry("voice = \"af_heart\"\nspeed = 1.3")).unwrap();
+    std::fs::write(&file, entry("voice = \"eve\"\nspeed = 1.3")).unwrap();
     let me = Pid::try_from(std::process::id()).unwrap();
     let dir = project.path().join("src");
     std::fs::create_dir(&dir).unwrap();
@@ -550,20 +543,20 @@ async fn a_project_sets_its_agents_persona_voice_and_speed() {
     let info = client.peer_info().unwrap().clone();
     assert_eq!(
         info.instructions.as_deref(),
-        Some(mcp::instructions(Accent::American).as_str())
+        Some(mcp::instructions().as_str())
     );
     client.call_tool(call("hello".into())).await.unwrap();
     wait_until_quiet(&speech).await;
-    assert_eq!(tts.calls(), [("af_heart", 1.3)]);
+    assert_eq!(tts.calls(), [("eve", 1.3)]);
 
     let health = health(port).await;
     assert_eq!(
         (&health["voice"], &health["speed"]),
-        (&"bf_emma".into(), &1.0.into()),
+        (&"charles".into(), &1.0.into()),
         "the user settings stay"
     );
     let agent = &health["agents"][0];
-    assert_eq!(agent["voice"], "af_heart");
+    assert_eq!(agent["voice"], "eve");
     assert_eq!(agent["speed"], 1.3);
     assert_eq!(
         agent["project"],
@@ -573,10 +566,10 @@ async fn a_project_sets_its_agents_persona_voice_and_speed() {
 
     // Edited without a restart or a new connection: the next `say`
     // follows the entry.
-    std::fs::write(&file, entry("voice = \"bf_isabella\"")).unwrap();
+    std::fs::write(&file, entry("voice = \"vera\"")).unwrap();
     client.call_tool(call("again".into())).await.unwrap();
     wait_until_quiet(&speech).await;
-    assert_eq!(tts.calls(), [("af_heart", 1.3), ("bf_isabella", 1.0)]);
+    assert_eq!(tts.calls(), [("eve", 1.3), ("vera", 1.0)]);
 
     client.cancel().await.unwrap();
     shutdown.cancel();
@@ -593,11 +586,11 @@ async fn an_agent_entry_overrides_its_project_and_the_user() {
     let file = home.path().join("config.toml");
     let entry = |body: &str| {
         format!(
-            "{}\n[agents.codex]\nvoice = \"bm_george\"\n",
+            "{}\n[agents.codex]\nvoice = \"paul\"\n",
             with_project("", project.path(), body)
         )
     };
-    std::fs::write(&file, entry("voice = \"af_heart\"\nspeed = 1.3")).unwrap();
+    std::fs::write(&file, entry("voice = \"eve\"\nspeed = 1.3")).unwrap();
     let me = Pid::try_from(std::process::id()).unwrap();
     let dir = project.path().join("src");
     std::fs::create_dir(&dir).unwrap();
@@ -612,21 +605,21 @@ async fn an_agent_entry_overrides_its_project_and_the_user() {
     let info = client.peer_info().unwrap().clone();
     assert_eq!(
         info.instructions.as_deref(),
-        Some(mcp::instructions(Accent::British).as_str()),
-        "codex's own voice, bm_george, is British"
+        Some(mcp::instructions().as_str()),
+        "the one persona, whatever codex's own voice"
     );
     client.call_tool(call("hello".into())).await.unwrap();
     wait_until_quiet(&speech).await;
     assert_eq!(
         tts.calls(),
-        [("bm_george", 1.3)],
+        [("paul", 1.3)],
         "the agent's voice, the project's speed under it"
     );
 
     let health_body = health(port).await;
     let agent = &health_body["agents"][0];
     assert_eq!(agent["name"], "codex");
-    assert_eq!(agent["voice"], "bm_george");
+    assert_eq!(agent["voice"], "paul");
     assert_eq!(agent["voice_source"], "agent");
     assert_eq!(agent["speed"], 1.3, "the project's, the agent sets none");
     assert_eq!(
@@ -637,14 +630,10 @@ async fn an_agent_entry_overrides_its_project_and_the_user() {
 
     // Removed without a restart or a new connection: the next `say`
     // falls back to the project's voice.
-    std::fs::write(
-        &file,
-        with_project("", project.path(), "voice = \"af_heart\""),
-    )
-    .unwrap();
+    std::fs::write(&file, with_project("", project.path(), "voice = \"eve\"")).unwrap();
     client.call_tool(call("again".into())).await.unwrap();
     wait_until_quiet(&speech).await;
-    assert_eq!(tts.calls(), [("bm_george", 1.3), ("af_heart", 1.0)]);
+    assert_eq!(tts.calls(), [("paul", 1.3), ("eve", 1.0)]);
     let health_body = health(port).await;
     assert_eq!(health_body["agents"][0]["voice_source"], "project");
 
@@ -741,9 +730,9 @@ async fn say_speaks_the_user_settings_with_the_request_over_them() {
     let project = tempfile::tempdir().unwrap();
     let dir = project.path().to_path_buf();
     let config = parsed(&with_project(
-        "voice = \"af_heart\"\nspeed = 1.2\n",
+        "voice = \"eve\"\nspeed = 1.2\n",
         &dir,
-        "voice = \"af_sky\"\nspeed = 0.8",
+        "voice = \"mary\"\nspeed = 0.8",
     ));
     let tts = Arc::new(say::engine::RecordingTts::default());
     let (port, shutdown, speech) = start_serving(
@@ -757,34 +746,29 @@ async fn say_speaks_the_user_settings_with_the_request_over_them() {
     for body in [
         serde_json::json!({ "text": "hello" }),
         serde_json::json!({ "text": "hello", "speed": 0.9 }),
-        serde_json::json!({ "text": "hello", "voice": "bf_isabella" }),
-        serde_json::json!({ "text": "hello", "voice": "bm_george", "speed": 1.4 }),
+        serde_json::json!({ "text": "hello", "voice": "vera" }),
+        serde_json::json!({ "text": "hello", "voice": "paul", "speed": 1.4 }),
     ] {
         assert_eq!(say(port, body).await, outcome("queued"));
     }
     wait_until_quiet(&speech).await;
     assert_eq!(
         tts.calls(),
-        [
-            ("af_heart", 1.2),
-            ("af_heart", 0.9),
-            ("bf_isabella", 1.2),
-            ("bm_george", 1.4)
-        ]
+        [("eve", 1.2), ("eve", 0.9), ("vera", 1.2), ("paul", 1.4)]
     );
     shutdown.cancel();
 }
 
 #[tokio::test]
 async fn say_takes_a_language_too() {
-    let config = parsed("voice = \"af_heart\"\n");
+    let config = parsed("voice = \"eve\"\n");
     let tts = Arc::new(say::engine::RecordingTts::default());
     let (port, shutdown, speech) =
         start_serving(Arc::new(NullOutput::new()), tts.clone(), config, |_| None).await;
 
     for body in [
         serde_json::json!({ "text": "Hola.", "language": "es" }),
-        serde_json::json!({ "text": "Hola.", "language": "es", "voice": "em_alex" }),
+        serde_json::json!({ "text": "Hola.", "language": "es", "voice": "giovanni" }),
         serde_json::json!({ "text": "Hello.", "language": "xx" }),
         serde_json::json!({ "text": "Hola.", "language": "es", "interrupt": true }),
         serde_json::json!({ "text": "Hola.", "language": "es", "speed": 0.8 }),
@@ -796,11 +780,11 @@ async fn say_takes_a_language_too() {
     assert_eq!(
         tts.calls(),
         [
-            ("af_heart", 1.0),
-            ("em_alex", 1.0),
-            ("af_heart", 1.0),
-            ("af_heart", 1.0),
-            ("af_heart", 0.8),
+            ("eve", 1.0),
+            ("giovanni", 1.0),
+            ("eve", 1.0),
+            ("eve", 1.0),
+            ("eve", 0.8),
         ]
     );
     assert_eq!(
@@ -823,96 +807,11 @@ async fn say_takes_a_language_too() {
             Some(&Language::English),
             "{language:?}"
         );
-        assert_eq!(
-            tts.calls().last().unwrap().0,
-            "af_heart",
-            "the user's voice"
-        );
+        assert_eq!(tts.calls().last().unwrap().0, "eve", "the user's voice");
     }
     let (status, _) = say(port, serde_json::json!({ "text": "Hola.", "language": 3 })).await;
     assert_eq!(status, 400, "a language is a string");
     shutdown.cancel();
-}
-
-/// Keeps what it is given to play, and plays none of it.
-#[derive(Default)]
-struct Kept(std::sync::Mutex<Vec<(Vec<f32>, u32)>>);
-impl Output for Kept {
-    fn play_since(&self, _since: u64, samples: &[f32], rate: u32) -> anyhow::Result<bool> {
-        self.0.lock().unwrap().push((samples.to_vec(), rate));
-        Ok(false)
-    }
-    fn interrupt(&self) {}
-    fn generation(&self) -> u64 {
-        0
-    }
-}
-
-/// Kokoro, noting the language and voice of each synthesis.
-struct Noted {
-    kokoro: say::tts::kokoro::Kokoro,
-    calls: std::sync::Mutex<Vec<(Language, &'static str)>>,
-}
-impl Tts for Noted {
-    fn prepare(&self, voice: &say::voices::Voice) -> anyhow::Result<()> {
-        self.kokoro.prepare(voice)
-    }
-    fn synthesize(
-        &self,
-        text: &str,
-        voice: &say::voices::Voice,
-        speed: f64,
-    ) -> anyhow::Result<say::engine::Pcm> {
-        self.synthesize_in(text, Language::English, voice, speed)
-    }
-    fn synthesize_in(
-        &self,
-        text: &str,
-        language: Language,
-        voice: &say::voices::Voice,
-        speed: f64,
-    ) -> anyhow::Result<say::engine::Pcm> {
-        self.calls.lock().unwrap().push((language, voice.id));
-        self.kokoro.synthesize_in(text, language, voice, speed)
-    }
-}
-
-/// The agent's voice is Dora's; `/say` asks for Spanish, which she speaks
-/// through Charsiu. How well is `tests/spanish.rs`'s to measure.
-#[tokio::test]
-#[ignore = "needs the Kokoro model and the ef_dora voice"]
-async fn say_speaks_spanish_in_the_agents_voice() {
-    let models = say::models::path;
-    let kokoro =
-        say::tts::kokoro::Kokoro::load(&models("kokoro").unwrap(), say::models::voice_path)
-            .unwrap();
-    let tts = Arc::new(Noted {
-        kokoro,
-        calls: Default::default(),
-    });
-    let output = Arc::new(Kept::default());
-    let config = Config {
-        voice: say::voices::find("ef_dora").unwrap(),
-        ..Config::default()
-    };
-    let (port, shutdown, speech) =
-        start_serving(output.clone(), tts.clone(), config, |_| None).await;
-    let said = "Hay tres pruebas fallidas en el módulo de pagos; las arreglo enseguida.";
-    assert_eq!(
-        say(port, serde_json::json!({ "text": said, "language": "es" })).await,
-        outcome("queued")
-    );
-    let deadline = Instant::now() + Duration::from_secs(120);
-    while speech.speaking() {
-        assert!(Instant::now() < deadline, "timed out waiting for speech");
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    shutdown.cancel();
-
-    assert_eq!(*tts.calls.lock().unwrap(), [(Language::Spanish, "ef_dora")]);
-    let (samples, rate) = output.0.lock().unwrap().pop().expect("nothing played");
-    let seconds = samples.len() as f32 / rate as f32;
-    assert!((2.0..10.0).contains(&seconds), "{seconds} s");
 }
 
 #[tokio::test]
@@ -1228,7 +1127,7 @@ async fn say_refuses_bad_text_voice_and_speed() {
         (serde_json::json!({ "text": "x".repeat(601) }), length),
         (
             serde_json::json!({ "text": "hello", "voice": "xx_nobody" }),
-            "voice: \"xx_nobody\" is not a Kokoro voice (see `voice config`)",
+            "voice: \"xx_nobody\" is not a voice (see `voice config`)",
         ),
         (
             serde_json::json!({ "text": "hello", "speed": 2.0 }),
@@ -1272,7 +1171,7 @@ async fn health_and_loopback_guard() {
     assert_eq!(health["name"], "voice");
     assert_eq!(health["state"], "idle");
     assert_eq!(health["speaking"], false);
-    assert_eq!(health["voice"], "bf_emma");
+    assert_eq!(health["voice"], "charles");
     assert_eq!(health["speed"], 1.0);
     assert_eq!(health["vocabulary_terms"], 0);
     assert_eq!(health["vocabulary_pronunciations"], 0);
@@ -1560,17 +1459,17 @@ async fn a_starting_daemon_says_how_far_it_has_got_and_speaks_once_the_models_ar
     assert_eq!(starting["version"], env!("CARGO_PKG_VERSION"));
     assert_eq!(starting.get("downloading"), None, "{starting}");
 
-    startup.downloading("kokoro", 300 << 20, Some(547 << 20));
+    startup.downloading("Pocket TTS, English", 300 << 20, Some(547 << 20));
     assert_eq!(
         health(port).await["downloading"],
-        serde_json::json!({ "model": "kokoro", "done": 300 << 20, "total": 547 << 20 })
+        serde_json::json!({ "model": "Pocket TTS, English", "done": 300 << 20, "total": 547 << 20 })
     );
     let Probe::Running(probed) = mcp::probe(port).await else {
         panic!("a starting daemon is say, not a foreign service");
     };
     assert_eq!(
         mcp::starting(&probed).as_deref(),
-        Some("downloading the kokoro model, 300 of 547 MB")
+        Some("downloading Pocket TTS, English (300 of 547 MB)")
     );
 
     let started = Instant::now();
@@ -1585,7 +1484,7 @@ async fn a_starting_daemon_says_how_far_it_has_got_and_speaks_once_the_models_ar
     assert_eq!(refused.is_error, Some(true), "{refused:?}");
     assert_eq!(
         refused.content[0].as_text().unwrap().text,
-        "say is starting: downloading the kokoro model, 300 of 547 MB"
+        "say is starting: downloading Pocket TTS, English (300 of 547 MB)"
     );
     let refused = reqwest::Client::new()
         .post(format!("http://127.0.0.1:{port}/say"))
@@ -1596,7 +1495,7 @@ async fn a_starting_daemon_says_how_far_it_has_got_and_speaks_once_the_models_ar
     assert_eq!(refused.status(), 503);
     assert_eq!(
         refused.text().await.unwrap(),
-        "say is starting: downloading the kokoro model, 300 of 547 MB\n"
+        "say is starting: downloading Pocket TTS, English (300 of 547 MB)\n"
     );
     assert!(
         started.elapsed() < Duration::from_secs(2),

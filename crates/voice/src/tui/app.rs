@@ -1001,15 +1001,15 @@ mod tests {
         let mut app = app();
         assert!(app.update(Key::Enter).is_empty());
         assert_eq!(app.focus, Focus::Picker);
-        assert_eq!(app.voices[app.voice_row].id, "bf_emma");
+        assert_eq!(app.voices[app.voice_row].id, "charles");
     }
 
     #[test]
     fn voices_are_the_cursor_rows_in_accent_order() {
         let app = app();
-        assert_eq!(app.voices.len(), 34, "no header rows among them");
-        assert_eq!(app.voices[0].accent(), Accent::American);
-        assert_eq!(app.voices[33].accent(), Accent::Japanese);
+        assert_eq!(app.voices.len(), 19, "no header rows among them");
+        assert_eq!(app.voices[0].accent, Accent::British);
+        assert_eq!(app.voices[18].accent, Accent::Other);
     }
 
     #[test]
@@ -1020,7 +1020,7 @@ mod tests {
             assert!(app.update(key).is_empty(), "{key:?}");
         }
         assert!(app.update(Key::Esc).is_empty());
-        assert_eq!(app.saved.voice.id, "bf_emma");
+        assert_eq!(app.saved.voice.id, "charles");
     }
 
     #[test]
@@ -1036,7 +1036,7 @@ mod tests {
         app.update(Key::Enter);
         app.update(Key::Down);
         let browsed = app.voices[app.voice_row];
-        assert_ne!(browsed.id, "bf_emma");
+        assert_ne!(browsed.id, "charles");
         assert_eq!(app.update(Key::Play), preview(browsed, 1.2));
         assert_eq!(app.focus, Focus::Picker, "playing keeps the picker open");
     }
@@ -1303,9 +1303,9 @@ mod tests {
         App::new(saved, Some(project), None)
     }
 
-    fn fenrir() -> Overrides {
+    fn michael() -> Overrides {
         Overrides {
-            voice: Some(voice("am_fenrir")),
+            voice: Some(voice("michael")),
             speed: None,
             ..Overrides::default()
         }
@@ -1622,25 +1622,25 @@ mod tests {
     #[test]
     fn project_rows_its_entry_leaves_out_are_default() {
         let saved = Settings {
-            voice: voice("bm_george"),
+            voice: voice("paul"),
             speed: 1.1,
             ..Settings::default()
         };
-        let mut app = project_app(saved, fenrir());
+        let mut app = project_app(saved, michael());
         assert_eq!(app.value(&settings::VOICE), Some(Value::Voice(saved.voice)));
         app.update(Key::Tab);
         assert_eq!(
             app.value(&settings::VOICE),
-            Some(Value::Voice(voice("am_fenrir")))
+            Some(Value::Voice(voice("michael")))
         );
         assert_eq!(app.value(&settings::SPEED), None);
     }
 
     #[test]
     fn the_default_tab_edits_the_default_settings_with_a_project_too() {
-        let mut app = project_app(Settings::default(), fenrir());
+        let mut app = project_app(Settings::default(), michael());
         app.update(Key::Enter);
-        assert_eq!(app.voices[app.voice_row].id, "bf_emma", "not the project's");
+        assert_eq!(app.voices[app.voice_row].id, "charles", "not the project's");
         app.update(Key::Down);
         let browsed = app.voices[app.voice_row];
         assert_eq!(
@@ -1655,10 +1655,10 @@ mod tests {
     #[test]
     fn a_project_voice_picker_opens_on_the_voice_its_agents_use() {
         let saved = Settings {
-            voice: voice("bm_george"),
+            voice: voice("paul"),
             ..Settings::default()
         };
-        for (overrides, want) in [(fenrir(), "am_fenrir"), (Overrides::default(), "bm_george")] {
+        for (overrides, want) in [(michael(), "michael"), (Overrides::default(), "paul")] {
             let mut app = project_app(saved, overrides);
             app.update(Key::Tab);
             app.update(Key::Enter);
@@ -1701,22 +1701,22 @@ mod tests {
     #[test]
     fn p_in_the_list_plays_the_tab_s_voice_and_speed() {
         let saved = Settings {
-            voice: voice("bm_george"),
+            voice: voice("paul"),
             speed: 0.8,
             ..Settings::default()
         };
         let entry = Overrides {
             speed: Some(1.2),
-            ..fenrir()
+            ..michael()
         };
         let mut app = project_app(saved, entry);
-        assert_eq!(app.update(Key::Play), preview(voice("bm_george"), 0.8));
+        assert_eq!(app.update(Key::Play), preview(voice("paul"), 0.8));
         app.update(Key::Tab);
-        assert_eq!(app.update(Key::Play), preview(voice("am_fenrir"), 1.2));
+        assert_eq!(app.update(Key::Play), preview(voice("michael"), 1.2));
         app.update(Key::Down);
         assert_eq!(
             app.update(Key::Play),
-            preview(voice("am_fenrir"), 1.2),
+            preview(voice("michael"), 1.2),
             "whichever row"
         );
         assert_eq!(app.focus, Focus::List);
@@ -1725,13 +1725,13 @@ mod tests {
     #[test]
     fn project_previews_use_the_project_voice_and_speed() {
         let saved = Settings {
-            voice: voice("bm_george"),
+            voice: voice("paul"),
             speed: 0.8,
             ..Settings::default()
         };
         let entry = Overrides {
             speed: Some(1.2),
-            ..fenrir()
+            ..michael()
         };
         let mut app = project_app(saved, entry);
         app.update(Key::Tab);
@@ -1744,7 +1744,7 @@ mod tests {
         app.update(Key::Enter);
         assert_eq!(app.slider, 1.2, "the entry's speed");
         app.update(Key::Right);
-        assert_eq!(app.update(Key::Play), preview(voice("am_fenrir"), 1.25));
+        assert_eq!(app.update(Key::Play), preview(voice("michael"), 1.25));
         assert_eq!(
             app.update(Key::Enter),
             vec![Effect::WriteEntry {
@@ -1781,7 +1781,7 @@ mod tests {
     fn backspace_sets_a_project_row_back_to_default_from_the_list_or_a_picker() {
         let entry = Overrides {
             speed: Some(1.2),
-            ..fenrir()
+            ..michael()
         };
         let mut app = project_app(Settings::default(), entry);
         assert!(
@@ -1820,15 +1820,15 @@ mod tests {
     #[test]
     fn backspace_in_the_voice_picker_moves_the_cursor_to_the_default_voice() {
         let saved = Settings {
-            voice: voice("bm_george"),
+            voice: voice("paul"),
             ..Settings::default()
         };
-        let mut app = project_app(saved, fenrir());
+        let mut app = project_app(saved, michael());
         app.update(Key::Tab);
         app.update(Key::Enter);
         app.update(Key::Down);
         app.update(Key::Backspace);
-        assert_eq!(app.voices[app.voice_row].id, "bm_george");
+        assert_eq!(app.voices[app.voice_row].id, "paul");
         assert_eq!(app.focus, Focus::Picker, "the picker stays open");
     }
 
@@ -1971,7 +1971,7 @@ mod tests {
                 .map(|&name| status::AgentRow {
                     name: name.into(),
                     project: None,
-                    voice: "bf_emma".into(),
+                    voice: "charles".into(),
                 })
                 .collect(),
         })
@@ -1989,7 +1989,7 @@ mod tests {
     fn agents_are_every_connected_or_named_agent_sorted_by_name() {
         let mut app = app();
         app.set_named_agents(vec![
-            named("codex", fenrir()),
+            named("codex", michael()),
             named("zed", Overrides::default()),
         ]);
         app.polled_health(connected(&["agy", "codex"]));
@@ -1999,14 +1999,14 @@ mod tests {
         assert!(by_name("agy").connected, "connected, not named");
         assert_eq!(by_name("agy").overrides, Overrides::default());
         assert!(by_name("codex").connected, "both");
-        assert_eq!(by_name("codex").overrides, fenrir());
+        assert_eq!(by_name("codex").overrides, michael());
         assert!(!by_name("zed").connected, "named, not connected");
     }
 
     #[test]
     fn the_agents_tab_opens_on_its_own_list_and_enter_drills_into_one() {
         let mut app = app();
-        app.set_named_agents(vec![named("codex", fenrir())]);
+        app.set_named_agents(vec![named("codex", michael())]);
         while app.tab != Tab::Agents {
             app.update(Key::Tab);
         }
@@ -2018,7 +2018,7 @@ mod tests {
         assert_eq!(app.rows().len(), 2, "voice and speed only");
         assert_eq!(
             app.value(&settings::VOICE),
-            Some(Value::Voice(voice("am_fenrir")))
+            Some(Value::Voice(voice("michael")))
         );
     }
 
@@ -2036,7 +2036,7 @@ mod tests {
     #[test]
     fn esc_from_a_drilled_agent_goes_back_to_its_list_not_quit() {
         let mut app = app();
-        app.set_named_agents(vec![named("codex", fenrir())]);
+        app.set_named_agents(vec![named("codex", michael())]);
         while app.tab != Tab::Agents {
             app.update(Key::Tab);
         }
@@ -2050,7 +2050,7 @@ mod tests {
     #[test]
     fn an_open_agent_nothing_lists_any_more_stays_open_until_left() {
         let mut app = app();
-        app.set_named_agents(vec![named("codex", fenrir())]);
+        app.set_named_agents(vec![named("codex", michael())]);
         while app.tab != Tab::Agents {
             app.update(Key::Tab);
         }
@@ -2099,7 +2099,7 @@ mod tests {
     #[test]
     fn unsetting_an_agent_row_clears_its_entry() {
         let mut app = app();
-        app.set_named_agents(vec![named("codex", fenrir())]);
+        app.set_named_agents(vec![named("codex", michael())]);
         while app.tab != Tab::Agents {
             app.update(Key::Tab);
         }
@@ -2112,7 +2112,7 @@ mod tests {
             }]
         );
         assert_eq!(
-            app.voices[app.voice_row].id, "bf_emma",
+            app.voices[app.voice_row].id, "charles",
             "back to the default"
         );
     }
@@ -2120,7 +2120,7 @@ mod tests {
     #[test]
     fn a_disconnected_named_agent_stays_reachable_by_name_after_a_reorder() {
         let mut app = app();
-        app.set_named_agents(vec![named("zed", fenrir())]);
+        app.set_named_agents(vec![named("zed", michael())]);
         app.polled_health(connected(&["zed"]));
         while app.tab != Tab::Agents {
             app.update(Key::Tab);
@@ -2133,7 +2133,7 @@ mod tests {
         assert_eq!(app.agent_tab().unwrap().name, "zed");
         assert_eq!(
             app.value(&settings::VOICE),
-            Some(Value::Voice(voice("am_fenrir")))
+            Some(Value::Voice(voice("michael")))
         );
     }
 }

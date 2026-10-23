@@ -1,20 +1,20 @@
 //! say as a part that turns on and off inside a process: on, it serves
 //! agents on its port at once and loads the models behind the server;
-//! off, it stops serving and lets go of all of it, Kokoro included, so
+//! off, it stops serving and lets go of all of it, Pocket included, so
 //! an off say holds nothing.
 
 use crate::agents::{self, AgentHosts, Refresher};
 use crate::audio::playback::Player;
 use crate::config::Config;
 use crate::engine::{Output, Pending, Tts};
+use crate::language::Language;
 use crate::mcp::{self, Probe, Startup};
+use crate::models::ModelFile;
 use crate::project::Projects;
 use crate::speech::Speech;
 use crate::store::{self, Recorder};
-use crate::tts::kokoro::Kokoro;
-use crate::voices::Voice;
+use crate::tts::pocket::Pocket;
 use crate::{db, models};
-use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 use tokio::net::TcpListener;
@@ -50,7 +50,7 @@ pub struct Say {
     /// The server's own task, aborted when it will not stop.
     serving: AbortHandle,
     loader: Option<JoinHandle<()>>,
-    /// The engine the loader hands Kokoro to; `None` when one was given.
+    /// The engine the loader hands Pocket to; `None` when one was given.
     pending: Option<Arc<Pending>>,
     /// Held: dropped, it stops refreshing the agents.
     _refresher: Refresher,
@@ -171,7 +171,7 @@ impl Say {
     }
 
     /// What agents' speech is queued on, for a dictation in the same
-    /// process to hush. Held past `off`, it keeps Kokoro.
+    /// process to hush. Held past `off`, it keeps Pocket.
     pub fn speech(&self) -> Arc<Speech> {
         self.speech.clone()
     }
@@ -183,7 +183,7 @@ impl Say {
 
     /// Stops serving, giving the server 12 s to finish, stops loading the
     /// models if it still is, cuts off what is being said, and lets go of
-    /// everything: Kokoro, the player and the recorder go as the speech
+    /// everything: Pocket, the player and the recorder go as the speech
     /// threads end.
     pub async fn off(mut self) {
         self.shutdown.cancel();
@@ -197,7 +197,7 @@ impl Say {
             let _ = loader.await;
         }
         // Cut off first, so the worker skips what is queued; dropping then
-        // fails what still waits for Kokoro (see `Drop`).
+        // fails what still waits for Pocket (see `Drop`).
         self.speech.hush();
         drop(self);
         info!("say off");
@@ -251,7 +251,7 @@ async fn claim(port: u16) -> anyhow::Result<TcpListener> {
 }
 
 /// Loads the models behind the server, noting how far it has got in
-/// `startup`, and hands Kokoro to `pending`: say is on. A failure is kept
+/// `startup`, and hands Pocket to `pending`: say is on. A failure is kept
 /// in `failed` and takes the server down: there is nothing to speak with.
 async fn load(
     config: Config,
@@ -261,15 +261,15 @@ async fn load(
     shutdown: CancellationToken,
 ) {
     let loaded = tokio::select! {
-        loaded = kokoro(&config, &startup) => loaded,
+        loaded = pocket(&config, &startup) => loaded,
         () = shutdown.cancelled() => {
             info!("stopped while starting");
             return;
         }
     };
     match loaded {
-        Ok(kokoro) => {
-            pending.set(Arc::new(kokoro));
+        Ok(pocket) => {
+            pending.set(Arc::new(pocket));
             startup.ready();
             info!("say ready at {}/mcp", config.base_url());
         }
@@ -281,10 +281,11 @@ async fn load(
     }
 }
 
-/// Downloads the models `config` needs that are missing, as `startup`
-/// notes, then loads Kokoro.
-async fn kokoro(config: &Config, startup: &Startup) -> anyhow::Result<Kokoro> {
-    models::ensure_all(config.voice, &mut |model, done, total| {
+/// Downloads what say starts with that is missing, as `startup` notes:
+/// Pocket's English pack and `config`'s voice. Then loads Pocket.
+async fn pocket(config: &Config, startup: &Startup) -> anyhow::Result<Pocket> {
+    let files = models::required(Language::English, config.voice.id)?;
+    models::ensure(&files, &mut |model, done, total| {
         startup.downloading(model, done, total)
     })
     .await?;
@@ -294,34 +295,24 @@ async fn kokoro(config: &Config, startup: &Startup) -> anyhow::Result<Kokoro> {
     let voice = config.voice;
     let runtime = tokio::runtime::Handle::current();
     let vocabulary = config.vocabulary.clone();
-    let kokoro = tokio::task::spawn_blocking(move || {
-        // Other voices, such as a project's, are fetched by the speech
-        // worker the first time they speak.
-        let kokoro = load_kokoro(move |voice| runtime.block_on(models::ensure_voice(voice)))?
-            .saying(vocabulary);
-        kokoro.prepare(voice)?;
-        anyhow::Ok(kokoro)
+    let pocket = tokio::task::spawn_blocking(move || {
+        // Another language's pack, and another voice, such as a project's,
+        // are fetched the first time they are spoken.
+        let fetch =
+            move |files: &[ModelFile]| runtime.block_on(models::ensure(files, &mut |_, _, _| {}));
+        let pocket = Pocket::load(&models::cache_dir()?, fetch)?.saying(vocabulary);
+        pocket.prepare(voice)?;
+        anyhow::Ok(pocket)
     })
     .await??;
     info!(
         "models loaded in {:?} through {}; voice {} at speed {}",
         started.elapsed(),
-        kokoro.engine(),
+        pocket.engine(),
         voice.id,
         config.speed
     );
-    Ok(kokoro)
-}
-
-/// Kokoro as this system runs it: through Core ML on a Mac, through ONNX
-/// Runtime elsewhere.
-fn load_kokoro(
-    fetch: impl Fn(&Voice) -> anyhow::Result<PathBuf> + Send + Sync + 'static,
-) -> anyhow::Result<Kokoro> {
-    #[cfg(target_os = "macos")]
-    return Kokoro::load_coreml(&models::cache_dir()?, fetch);
-    #[cfg(not(target_os = "macos"))]
-    return Kokoro::load(&models::path("kokoro")?, fetch);
+    Ok(pocket)
 }
 
 #[cfg(test)]

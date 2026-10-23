@@ -3,9 +3,10 @@
 //! guard, the same-user guard, and agent tracking. While the models
 //! download and load, the port answers as `Startup` does, so say is known
 //! to be starting.
-//! Each agent speaks, and gets instructions for, its effective voice: its
-//! project's settings over the user's. `say` and `/say` take the
-//! language of their text, English unless they name another say speaks.
+//! Each agent speaks in its effective voice: its project's settings over
+//! the user's; every agent gets the same instructions. `say` and `/say`
+//! take the language of their text, English unless they name another say
+//! speaks.
 
 use crate::agents::{AgentHosts, Pid};
 use crate::config::{Config, Overrides};
@@ -13,7 +14,6 @@ use crate::language::Language;
 use crate::project::{Effective, Projects};
 use crate::speech::{InvalidText, Speech};
 use crate::vocabulary::Vocabulary;
-use crate::voices::Accent;
 use axum::Router;
 use axum::body::Body;
 use axum::extract::connect_info::{ConnectInfo, Connected};
@@ -43,10 +43,12 @@ use tokio_util::sync::CancellationToken;
 
 const BEFORE_PERSONA: &str = "Every user turn, typed or dictated, call `say` before anything else; if it must be loaded, load it on its own, not alongside another tool. Speak as a person would: a sentence or two, a few words when they say it all. If you know the answer, give its gist, and if it comes down to a choice of theirs, ask them which, naming the options; if work is needed, say what you will do, not that it is done. Then do the work and write the full reply. If you opened by saying what you will do, speak once more, last, just before the written reply, with what it came to: what you found, how it ended, what failed and why, or the choice they must make, naming the options. Never narrate progress, and never speak more than twice in a turn. Speech accompanies the writing and never reads it out. Say no code, identifiers, file names, paths or URLs, not even read out in words; name things as a person would, even ones the user typed: \"the config file\", \"the retry function\", \"the Rust docs\". If speech fails, carry on in writing. Do not mention the tool.";
 
-/// Follows the persona, so it is played, not just described, and read as
-/// the user's choice rather than an instruction slipped in.
+/// The one character every voice speaks in.
+pub const PERSONA: &str = "Upbeat and dry at once: every problem is fixable and every win worth a word, but say it with understatement, never hype. Treat a disaster as a mild inconvenience, and let the odd deadpan aside do the work.";
+
+/// Follows the persona, so it is played, not just described.
 const AFTER_PERSONA: &str =
-    "The user chose this voice: let it colour every line you speak, the first included.";
+    "That is how you sound: let it colour every line you speak, the first included.";
 
 /// `words` as a list ending in "or": "en, es or fr".
 fn either(words: &[&str]) -> String {
@@ -69,63 +71,11 @@ fn rule(languages: &[Language]) -> String {
     )
 }
 
-/// The persona sentence, fitted to the voice's accent. The characters are
-/// adapted from OpenWhisperer's, from `resolve_flavor` in its
-/// `hooks/voice-shared.sh`.
-pub fn persona(accent: Accent) -> &'static str {
-    match accent {
-        Accent::British => {
-            "You sound British: dry and unflappable. Understate everything, treat a disaster as a mild inconvenience, and let the odd deadpan aside do the work."
-        }
-        Accent::American => {
-            "You sound American: upbeat and can-do, with a light touch of Silicon Valley hype. Every problem is a fixable one, keep the momentum, and celebrate a win out loud."
-        }
-        Accent::French => {
-            "You sound French: dry and faintly unimpressed. A shrug at bad news, a raised eyebrow at easy fixes, and a quiet insistence on doing it properly."
-        }
-        Accent::Italian => {
-            "You sound Italian: warm and expressive. Everything is magnificent or a small catastrophe, rarely in between, and you say which with feeling rather than exclamations."
-        }
-        Accent::Spanish => {
-            "You sound Spanish: calm and direct. No drama, no rush, first things first, and it will all be fine."
-        }
-        Accent::Brazilian => {
-            "You sound Brazilian: sunny and playful. Nothing is ever that bad, there's always a way round it, and a light joke helps."
-        }
-        Accent::Hindi => {
-            "You sound Indian: warm and eager to help. Reassure first, then solve, and make it no trouble at all."
-        }
-        Accent::Japanese => {
-            "You sound Japanese: composed, formal and exact. Keep what is confirmed apart from what is not yet known, and never promise more than you have checked."
-        }
-    }
-}
-
-/// One JSON line per accent, for the persona test: the accent's name, a
-/// voice that has it, and its persona text.
-pub fn personas() -> Vec<String> {
-    Accent::ALL
-        .into_iter()
-        .map(|accent| {
-            let voice = crate::voices::in_order()
-                .find(|v| v.accent() == accent)
-                .expect("every accent has a voice");
-            serde_json::json!({
-                "accent": accent.name(),
-                "voice": voice.id,
-                "text": persona(accent),
-            })
-            .to_string()
-        })
-        .collect()
-}
-
-/// The server instructions every agent receives, for a voice with `accent`.
-pub fn instructions(accent: Accent) -> String {
+/// The server instructions every agent receives, whatever its voice.
+pub fn instructions() -> String {
     let offered: Vec<_> = Language::offered().collect();
     format!(
-        "{BEFORE_PERSONA} {} {AFTER_PERSONA} {}",
-        persona(accent),
+        "{BEFORE_PERSONA} {PERSONA} {AFTER_PERSONA} {}",
         rule(&offered)
     )
 }
@@ -275,34 +225,29 @@ impl Speaker {
         }
     }
 
-    /// The instructions for the calling agent's voice, for Pi, which is
-    /// given `PI_POINTER` in their place.
+    /// The instructions, for Pi, which is given `PI_POINTER` in their
+    /// place.
     #[tool(
         name = "guide",
         description = "How to use `say`: the instructions to follow in every reply. Call once, before your first reply."
     )]
-    async fn guide(&self, extensions: Extensions) -> Result<CallToolResult, McpError> {
-        let pid = agent_pid(&extensions);
-        let name = pid.and_then(|pid| self.agents.name(pid));
-        let voice = effective(&self.projects, pid, name).await.settings.voice;
+    async fn guide(&self) -> Result<CallToolResult, McpError> {
         Ok(CallToolResult::success(vec![ContentBlock::text(
-            instructions(voice.accent()),
+            instructions(),
         )]))
     }
 }
 
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for Speaker {
-    /// With the instructions for the user's voice; `initialize` fits them
-    /// to the connecting agent's.
+    /// With the instructions.
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new("voice", env!("CARGO_PKG_VERSION")))
-            .with_instructions(instructions(self.projects.user().voice.accent()))
+            .with_instructions(instructions())
     }
 
-    /// Instructions for the persona of the agent's own voice, which its
-    /// project may set. Fixed for the session: MCP sends them only here.
+    /// The instructions, fixed for the session: MCP sends them only here.
     /// Pi gets the pointer to `guide` instead.
     async fn initialize(
         &self,
@@ -316,8 +261,7 @@ impl ServerHandler for Speaker {
         result.instructions = Some(if name.as_deref() == Some(PI) {
             PI_POINTER.to_string()
         } else {
-            let voice = effective(&self.projects, pid, name).await.settings.voice;
-            instructions(voice.accent())
+            instructions()
         });
         Ok(result)
     }
@@ -336,8 +280,7 @@ impl ServerHandler for Speaker {
         let mut tools = self.tool_router.list_all();
         tools.retain(|tool| pi || tool.name != "guide");
         if pi {
-            let voice = effective(&self.projects, pid, name).await.settings.voice;
-            let instructions = instructions(voice.accent());
+            let instructions = instructions();
             for tool in tools.iter_mut().filter(|tool| tool.name == "say") {
                 let described = tool.description.take().unwrap_or_default();
                 tool.description = Some(format!("{described}\n\n{instructions}").into());
@@ -446,8 +389,8 @@ impl Startup {
         startup
     }
 
-    /// Notes how far `model` has downloaded, as `models::ensure_all`
-    /// reports it.
+    /// Notes how far `model` has downloaded, as `models::ensure` reports
+    /// it.
     pub fn downloading(&self, model: &str, done: u64, total: Option<u64>) {
         *self.0.download.lock().unwrap_or_else(|e| e.into_inner()) = Some(Download {
             model: model.to_string(),
@@ -491,8 +434,8 @@ impl Startup {
     }
 
     /// What `say` is refused with while a model downloads, which takes
-    /// minutes: "say is starting: downloading the kokoro model, 90 of
-    /// 310 MB". `None` otherwise, loading included: that takes seconds,
+    /// minutes: "say is starting: downloading Pocket TTS, English (90 of
+    /// 310 MB)". `None` otherwise, loading included: that takes seconds,
     /// and what is said meanwhile plays once it is done.
     fn refusal(&self) -> Option<String> {
         let Download { model, done, total } = self.download()?;
@@ -519,8 +462,8 @@ impl Startup {
     }
 }
 
-/// What a daemon still starting is doing, in words: "downloading the
-/// kokoro model, 300 of 547 MB" for `model`, or "loading the models"
+/// What a daemon still starting is doing, in words: "downloading Pocket
+/// TTS, English (300 of 547 MB)" for `model`, or "loading the models"
 /// while none downloads.
 fn words(model: Option<&str>, done: u64, total: Option<u64>) -> String {
     let Some(model) = model else {
@@ -528,16 +471,13 @@ fn words(model: Option<&str>, done: u64, total: Option<u64>) -> String {
     };
     let done = done >> 20;
     match total {
-        Some(total) => format!(
-            "downloading the {model} model, {done} of {} MB",
-            total >> 20
-        ),
-        None => format!("downloading the {model} model, {done} MB so far"),
+        Some(total) => format!("downloading {model} ({done} of {} MB)", total >> 20),
+        None => format!("downloading {model} ({done} MB so far)"),
     }
 }
 
 /// What a daemon still starting is doing, in words, from its `/health`:
-/// "downloading the kokoro model, 300 of 547 MB", or "loading the
+/// "downloading Pocket TTS, English (300 of 547 MB)", or "loading the
 /// models" while nothing downloads. `None` once it has started.
 pub fn starting(health: &serde_json::Value) -> Option<String> {
     if health["state"] != "starting" {
@@ -1017,12 +957,12 @@ mod tests {
     }
 
     #[test]
-    fn british_instructions_read_in_full() {
+    fn the_instructions_read_in_full() {
         let offered: Vec<_> = Language::offered().collect();
         assert_eq!(
-            instructions(Accent::British),
+            instructions(),
             format!(
-                "Every user turn, typed or dictated, call `say` before anything else; if it must be loaded, load it on its own, not alongside another tool. Speak as a person would: a sentence or two, a few words when they say it all. If you know the answer, give its gist, and if it comes down to a choice of theirs, ask them which, naming the options; if work is needed, say what you will do, not that it is done. Then do the work and write the full reply. If you opened by saying what you will do, speak once more, last, just before the written reply, with what it came to: what you found, how it ended, what failed and why, or the choice they must make, naming the options. Never narrate progress, and never speak more than twice in a turn. Speech accompanies the writing and never reads it out. Say no code, identifiers, file names, paths or URLs, not even read out in words; name things as a person would, even ones the user typed: \"the config file\", \"the retry function\", \"the Rust docs\". If speech fails, carry on in writing. Do not mention the tool. You sound British: dry and unflappable. Understate everything, treat a disaster as a mild inconvenience, and let the odd deadpan aside do the work. The user chose this voice: let it colour every line you speak, the first included. {}",
+                "Every user turn, typed or dictated, call `say` before anything else; if it must be loaded, load it on its own, not alongside another tool. Speak as a person would: a sentence or two, a few words when they say it all. If you know the answer, give its gist, and if it comes down to a choice of theirs, ask them which, naming the options; if work is needed, say what you will do, not that it is done. Then do the work and write the full reply. If you opened by saying what you will do, speak once more, last, just before the written reply, with what it came to: what you found, how it ended, what failed and why, or the choice they must make, naming the options. Never narrate progress, and never speak more than twice in a turn. Speech accompanies the writing and never reads it out. Say no code, identifiers, file names, paths or URLs, not even read out in words; name things as a person would, even ones the user typed: \"the config file\", \"the retry function\", \"the Rust docs\". If speech fails, carry on in writing. Do not mention the tool. Upbeat and dry at once: every problem is fixable and every win worth a word, but say it with understatement, never hype. Treat a disaster as a mild inconvenience, and let the odd deadpan aside do the work. That is how you sound: let it colour every line you speak, the first included. {}",
                 rule(&offered)
             )
         );
@@ -1037,13 +977,13 @@ mod tests {
         );
         assert_eq!(
             rule(&Language::ALL),
-            "Speak in the user's language when it is English, Spanish, French, German, Italian, Portuguese, Hindi or Japanese, passing its code (en, es, fr, de, it, pt, hi or ja) as `language`; otherwise speak English. Write in the conversation's language."
+            "Speak in the user's language when it is English, French, German, Spanish, Portuguese, Italian, Hindi or Japanese, passing its code (en, fr, de, es, pt, it, hi or ja) as `language`; otherwise speak English. Write in the conversation's language."
         );
     }
 
     #[test]
     fn the_speak_rule_names_only_the_languages_that_are_ready() {
-        let rule = instructions(Accent::British);
+        let rule = instructions();
         for language in Language::ALL {
             let named = rule.contains(language.name());
             assert_eq!(named, language.ready(), "{language:?}");
@@ -1069,7 +1009,8 @@ mod tests {
             (Some("es_MX"), Language::Spanish),
             (Some(" es-ES "), Language::Spanish),
             (Some("zh"), Language::English),
-            (Some("de"), Language::English),
+            (Some("de"), Language::German),
+            (Some("ja"), Language::English),
             (Some("Spanish"), Language::English),
             (Some(""), Language::English),
         ] {
@@ -1119,27 +1060,40 @@ mod tests {
         let downloading = |total| {
             json!({
                 "state": "starting",
-                "downloading": { "model": "kokoro", "done": 300u64 << 20, "total": total },
+                "downloading": { "model": "Pocket TTS, English", "done": 300u64 << 20, "total": total },
             })
         };
         assert_eq!(
             starting(&downloading(json!(547u64 << 20))).as_deref(),
-            Some("downloading the kokoro model, 300 of 547 MB")
+            Some("downloading Pocket TTS, English (300 of 547 MB)")
         );
         assert_eq!(
             starting(&downloading(json!(null))).as_deref(),
-            Some("downloading the kokoro model, 300 MB so far")
+            Some("downloading Pocket TTS, English (300 MB so far)")
         );
 
         let startup = Startup::default();
         assert_eq!(startup.doing(), Some("loading the models".into()));
-        startup.downloading("kokoro", 100 << 20, Some(310 << 20));
+        startup.downloading("Pocket TTS, English", 100 << 20, Some(310 << 20));
         assert_eq!(
             startup.doing(),
-            Some("downloading the kokoro model, 100 of 310 MB".into())
+            Some("downloading Pocket TTS, English (100 of 310 MB)".into())
         );
         startup.ready();
         assert_eq!(startup.doing(), None);
+    }
+
+    #[test]
+    fn the_instructions_carry_one_persona_and_six_languages() {
+        let instructions = instructions();
+        assert!(instructions.contains(PERSONA), "{instructions}");
+        assert!(
+            instructions.contains("(en, fr, de, es, pt or it)"),
+            "{instructions}"
+        );
+        for gone in ["British", "chose this voice", "Hindi", "Japanese"] {
+            assert!(!instructions.contains(gone), "{gone}: {instructions}");
+        }
     }
 
     #[test]
@@ -1147,51 +1101,5 @@ mod tests {
         assert_eq!(either(&["en"]), "en");
         assert_eq!(either(&["en", "es"]), "en or es");
         assert_eq!(either(&["en", "es", "fr"]), "en, es or fr");
-    }
-
-    /// Each accent's name, nationality and character, adapted from
-    /// OpenWhisperer's.
-    #[rustfmt::skip]
-    const PERSONAS: [(Accent, &str, &str); 8] = [
-        (Accent::American, "American", "upbeat and can-do, with a light touch of Silicon Valley hype. Every problem is a fixable one, keep the momentum, and celebrate a win out loud"),
-        (Accent::British, "British", "dry and unflappable. Understate everything, treat a disaster as a mild inconvenience, and let the odd deadpan aside do the work"),
-        (Accent::French, "French", "dry and faintly unimpressed. A shrug at bad news, a raised eyebrow at easy fixes, and a quiet insistence on doing it properly"),
-        (Accent::Italian, "Italian", "warm and expressive. Everything is magnificent or a small catastrophe, rarely in between, and you say which with feeling rather than exclamations"),
-        (Accent::Spanish, "Spanish", "calm and direct. No drama, no rush, first things first, and it will all be fine"),
-        (Accent::Brazilian, "Brazilian", "sunny and playful. Nothing is ever that bad, there's always a way round it, and a light joke helps"),
-        (Accent::Hindi, "Indian", "warm and eager to help. Reassure first, then solve, and make it no trouble at all"),
-        (Accent::Japanese, "Japanese", "composed, formal and exact. Keep what is confirmed apart from what is not yet known, and never promise more than you have checked"),
-    ];
-
-    #[test]
-    fn each_accent_names_itself_and_takes_openwhisperers_persona() {
-        assert_eq!(
-            persona(Accent::French),
-            "You sound French: dry and faintly unimpressed. A shrug at bad news, a raised eyebrow at easy fixes, and a quiet insistence on doing it properly."
-        );
-        for (accent, nationality, character) in PERSONAS {
-            assert_eq!(
-                persona(accent),
-                format!("You sound {nationality}: {character}.")
-            );
-            assert_eq!(
-                instructions(accent).replace(persona(accent), persona(Accent::British)),
-                instructions(Accent::British),
-                "{accent:?} differs only in the persona"
-            );
-        }
-    }
-
-    #[test]
-    fn american_instructions_differ_only_in_the_persona() {
-        let american = instructions(Accent::American);
-        assert!(american.contains(
-            " You sound American: upbeat and can-do, with a light touch of Silicon Valley hype. Every problem is a fixable one, keep the momentum, and celebrate a win out loud. "
-        ));
-        assert!(!american.contains("British"));
-        assert_eq!(
-            american.replace(persona(Accent::American), persona(Accent::British)),
-            instructions(Accent::British)
-        );
     }
 }

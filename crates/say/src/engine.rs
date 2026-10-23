@@ -55,7 +55,7 @@ pub trait Tts: Send + Sync {
     }
 }
 
-/// An engine not there yet: Kokoro, while the daemon already serving
+/// An engine not there yet: Pocket, while the daemon already serving
 /// agents loads it. Every call waits for `set`, so speech queued before
 /// the models are loaded plays once they are, or fails once `abandon`
 /// gives up on them.
@@ -295,8 +295,8 @@ mod tests {
 
     #[test]
     fn fixtures_behave() {
-        let emma = crate::voices::default_voice();
-        let pcm = ToneTts.synthesize("abcde", emma, 1.0).unwrap();
+        let charles = crate::voices::default_voice();
+        let pcm = ToneTts.synthesize("abcde", charles, 1.0).unwrap();
         assert_eq!(pcm.rate, 24_000);
         assert!(
             (pcm.duration_secs() - 0.1).abs() < 1e-3,
@@ -318,17 +318,17 @@ mod tests {
     #[test]
     fn pending_waits_for_the_engine_it_is_given() {
         let pending = Arc::new(Pending::default());
-        let emma = crate::voices::default_voice();
+        let charles = crate::voices::default_voice();
         let waiting = {
             let pending = pending.clone();
-            std::thread::spawn(move || pending.synthesize("abcde", emma, 1.0))
+            std::thread::spawn(move || pending.synthesize("abcde", charles, 1.0))
         };
         std::thread::sleep(std::time::Duration::from_millis(50));
         assert!(!waiting.is_finished(), "nothing to speak with yet");
         pending.set(Arc::new(ToneTts));
         let pcm = waiting.join().unwrap().unwrap();
-        assert_eq!(pcm, ToneTts.synthesize("abcde", emma, 1.0).unwrap());
-        assert!(pending.prepare(emma).is_ok(), "delegated, at once");
+        assert_eq!(pcm, ToneTts.synthesize("abcde", charles, 1.0).unwrap());
+        assert!(pending.prepare(charles).is_ok(), "delegated, at once");
     }
 
     /// say turned off while its models load: what waits for the engine
@@ -336,10 +336,10 @@ mod tests {
     #[test]
     fn an_abandoned_pending_fails_what_waits_on_it() {
         let pending = Arc::new(Pending::default());
-        let emma = crate::voices::default_voice();
+        let charles = crate::voices::default_voice();
         let waiting = {
             let pending = pending.clone();
-            std::thread::spawn(move || pending.synthesize("abcde", emma, 1.0))
+            std::thread::spawn(move || pending.synthesize("abcde", charles, 1.0))
         };
         std::thread::sleep(std::time::Duration::from_millis(50));
         assert!(!waiting.is_finished(), "nothing to speak with yet");
@@ -347,18 +347,21 @@ mod tests {
         let e = waiting.join().unwrap().unwrap_err();
         assert!(e.to_string().contains("turned off"), "{e}");
         pending.set(Arc::new(ToneTts));
-        assert!(pending.synthesize("abcde", emma, 1.0).is_err(), "too late");
-        assert!(pending.prepare(emma).is_err());
+        assert!(
+            pending.synthesize("abcde", charles, 1.0).is_err(),
+            "too late"
+        );
+        assert!(pending.prepare(charles).is_err());
     }
 
-    /// say turned off once its models loaded: Kokoro goes with the speech
+    /// say turned off once its models loaded: Pocket goes with the speech
     /// threads, which finish what they are at with it.
     #[test]
     fn abandoning_an_engine_already_set_keeps_it() {
         let pending = Pending::default();
         pending.set(Arc::new(ToneTts));
         pending.abandon();
-        let emma = crate::voices::default_voice();
-        assert!(pending.synthesize("abcde", emma, 1.0).is_ok());
+        let charles = crate::voices::default_voice();
+        assert!(pending.synthesize("abcde", charles, 1.0).is_ok());
     }
 }
