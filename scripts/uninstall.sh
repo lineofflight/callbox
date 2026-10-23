@@ -1,18 +1,15 @@
 #!/bin/sh
-# On a Mac: stop say and listen, take them out of launchd, and remove the
-# app and its command. Config, history, models and logs stay; their paths
-# and sizes are printed.
+# On a Mac: take voice out of launchd, which ends it, and remove the app
+# and its command. Config, history, models and logs stay; their paths and
+# sizes are printed.
 set -eu
 app="$HOME/Applications/Voice.app"
-if [ -x "$app/Contents/MacOS/voice" ]; then
-	"$app/Contents/MacOS/voice" stop || true
-else
-	# No binary left to ask: undo what `voice start` did by hand.
-	for part in say listen; do
-		launchctl bootout "gui/$(id -u)/ht.lineofflig.voice.$part" 2>/dev/null || true
-		rm -f "$HOME/Library/LaunchAgents/ht.lineofflig.voice.$part.plist"
-	done
-fi
+# The one job `voice start` registers, and the two, one a part, the first
+# build did.
+for label in ht.lineofflig.voice ht.lineofflig.voice.say ht.lineofflig.voice.listen; do
+	launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true
+	rm -f "$HOME/Library/LaunchAgents/$label.plist"
+done
 rm -rf "$app"
 rm -f "$HOME/.local/bin/voice"
 echo "removed $app and ~/.local/bin/voice"

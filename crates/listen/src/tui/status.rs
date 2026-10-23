@@ -5,7 +5,8 @@ use common::paths;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Status {
-    /// What the daemon reports, a line each; `None` when nothing answers.
+    /// What the daemon reports of listen, a line each; `None` when
+    /// nothing answers or listen is off.
     pub daemon: Option<Vec<String>>,
     pub config_file: String,
     pub vocabulary_file: String,
@@ -25,7 +26,8 @@ pub fn models() -> Vec<(&'static str, bool)> {
 }
 
 /// Where listen's files are, and whether its model is whole. What the
-/// daemon reports is the binary's to ask: `daemon` is left `None`.
+/// daemon reports of listen is the binary's to ask, on its own socket:
+/// `daemon` is left `None`.
 pub fn gather() -> Status {
     let daemon = None;
     let vocabulary_file = paths::vocabulary_file();

@@ -51,10 +51,7 @@ pub fn listen_lines(listen: &PartStatus) -> Vec<String> {
 
 /// `{name}: {state}`, and its detail after another colon if it has one.
 fn word(name: &str, part: &PartStatus) -> String {
-    match &part.detail {
-        Some(detail) => format!("{name}: {}: {detail}", part.state.word()),
-        None => format!("{name}: {}", part.state.word()),
-    }
+    format!("{name}: {}", crate::tui::status::part_word(part))
 }
 
 /// say's lines: the daemon's word for it when the daemon answers, else

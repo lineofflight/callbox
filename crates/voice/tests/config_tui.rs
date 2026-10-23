@@ -348,9 +348,9 @@ fn a_repository_s_working_directory_gets_a_project_tab() {
     assert!(text.contains("Speed"), "{text:?}");
 }
 
-/// With no daemon running, the Status tab reads not running and no
-/// agents connected; reached with ↑←→↓ over the tab bar, not only with
-/// Tab.
+/// With no daemon running, the Status tab reads not running, both parts
+/// off and no agents connected; reached with ↑←→↓ over the tab bar, not
+/// only with Tab.
 #[test]
 fn the_status_tab_reads_not_running_and_is_reached_with_arrows() {
     let home = tempfile::tempdir().unwrap();
@@ -368,12 +368,15 @@ fn the_status_tab_reads_not_running_and_is_reached_with_arrows() {
     screen.send(RIGHT); // Listen -> Status
     screen.send(DOWN); // down to the Status tab's own rows
     // The Listen tab on the way has a Daemon row too; the hint to start
-    // say is the Status tab's alone.
-    let text = screen.wait_for_text("voice start say");
+    // voice is the Status tab's alone.
+    let text = screen.wait_for_text("voice start");
     for expected in [
         "Daemon",
         "Not running",
-        "voice start say",
+        "voice start",
+        "say",
+        "off",
+        "listen",
         "Agents",
         "none connected",
         "Config",
@@ -429,7 +432,8 @@ fn starting_daemon() -> (tokio::runtime::Runtime, u16) {
 }
 
 /// A proxy the shell exports is for other machines: the screen still
-/// finds the daemon on this one. Nothing listens at the proxy.
+/// finds say on this one, though no daemon answers on the socket under
+/// its home. Nothing listens at the proxy.
 #[test]
 fn the_status_tab_finds_the_daemon_past_a_proxy_in_the_environment() {
     let (_runtime, port) = starting_daemon();
@@ -444,8 +448,8 @@ fn the_status_tab_finds_the_daemon_past_a_proxy_in_the_environment() {
     screen.send(TAB); // Say -> Agents
     screen.send(TAB); // Agents -> Listen
     screen.send(TAB); // Listen -> Status
-    let text = screen.wait_for_text("Starting");
-    assert!(!text.contains("Not running"), "{text:?}");
+    let text = screen.wait_for_text("starting: loading the models");
+    assert!(!text.contains("say           off"), "{text:?}");
 }
 
 /// A setting PSST once had at the top of the file is listen's now, or an
@@ -574,8 +578,8 @@ fn the_stats_tab_shows_the_replies_in_the_database() {
 }
 
 /// The Listen tab, after Agents: listen's settings in the same screen,
-/// saved under `[listen]` in the same file. Under a home with no agent
-/// of listen's, quitting says to restart it by hand, and touches nothing.
+/// saved under `[listen]` in the same file, which the daemon reads again
+/// itself: quitting restarts nothing.
 #[test]
 fn the_listen_tab_changes_listen_s_settings() {
     let home = home_with("bf_emma", "1.0");
@@ -595,7 +599,6 @@ fn the_listen_tab_changes_listen_s_settings() {
     screen.wait_for_text("Sounds    off");
 
     screen.send(ESC);
-    screen.wait_for_text("voice run listen");
     let status = screen.wait_for_exit();
     assert!(status.success(), "{status:?}");
     assert!(

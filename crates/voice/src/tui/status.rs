@@ -1,10 +1,12 @@
-//! What `/health` says, parsed down to what `voice config` shows: the
-//! "Muted" note beside the title on every tab, and the Status tab's own
-//! Daemon and Agents sections. No I/O: `mod.rs` polls `/health` off the
-//! UI thread and hands the body to `health`; `view.rs` renders what comes
-//! back. Model presence is checked straight from `say::models`, since
-//! that works without the daemon.
+//! What `/health` and the daemon's socket say, parsed down to what `voice
+//! config` shows: the "Muted" note beside the title on every tab, the
+//! Status tab's own Daemon and Agents sections, and the Listen tab's
+//! daemon rows. No I/O: `mod.rs` polls both off the UI thread and hands
+//! the body to `health`; `view.rs` renders what comes back. Model
+//! presence is checked straight from `say::models`, since that works
+//! without the daemon.
 
+use crate::daemon::protocol::{DaemonStatus, PartState, PartStatus};
 use say::models::{self, ModelFile};
 use say::voices::Voice;
 use serde::Deserialize;
@@ -97,6 +99,27 @@ pub fn mute_label(muted: bool, unmute_in_secs: Option<u64>) -> Option<String> {
         Some(secs) if secs < 60 => format!("Muted, {secs}s left"),
         Some(secs) => format!("Muted, {} min left", secs.div_ceil(60)),
     })
+}
+
+/// A part's state as the daemon words it, then what it is doing or why it
+/// failed, if it says: `off`, `starting: loading the models`.
+pub fn part_word(part: &PartStatus) -> String {
+    match &part.detail {
+        Some(detail) => format!("{}: {detail}", part.state.word()),
+        None => part.state.word().to_string(),
+    }
+}
+
+/// The Listen tab's rows under its Daemon row: listen's, as `voice
+/// status` lists them, without their indent; `None` when the daemon does
+/// not answer or listen is off.
+pub fn listen_daemon(daemon: Option<&DaemonStatus>) -> Option<Vec<String>> {
+    let listen = &daemon?.listen;
+    if listen.state == PartState::Off {
+        return None;
+    }
+    let rows = crate::status::listen_lines(listen).into_iter();
+    Some(rows.map(|row| row.trim_start().to_string()).collect())
 }
 
 /// Whether a required model is cached.
@@ -322,6 +345,52 @@ mod tests {
         assert_eq!(
             mute_label(true, Some(1500)),
             Some("Muted, 25 min left".to_string())
+        );
+    }
+
+    #[test]
+    fn a_part_reads_as_its_state_then_what_it_is_doing() {
+        assert_eq!(part_word(&PartStatus::default()), "off");
+        let starting = PartStatus {
+            state: PartState::Starting,
+            detail: Some("loading the models".into()),
+            ..PartStatus::default()
+        };
+        assert_eq!(part_word(&starting), "starting: loading the models");
+    }
+
+    /// The daemon answering with listen as given.
+    fn with_listen(listen: PartStatus) -> DaemonStatus {
+        DaemonStatus {
+            version: "0.1.0".into(),
+            pid: 4242,
+            say: PartStatus::default(),
+            listen,
+        }
+    }
+
+    /// The Listen tab's own rows sit under its Daemon row: `voice
+    /// status`'s, without their indent.
+    #[test]
+    fn the_listen_tab_lists_listen_s_rows_unless_listen_is_off() {
+        assert_eq!(listen_daemon(None), None, "no daemon");
+        let off = with_listen(PartStatus::default());
+        assert_eq!(listen_daemon(Some(&off)), None);
+
+        let on = with_listen(PartStatus {
+            state: PartState::On,
+            recogniser: Some("Core ML".into()),
+            dictations: Some(3),
+            last_error: Some("the key is not watched".into()),
+            ..PartStatus::default()
+        });
+        assert_eq!(
+            listen_daemon(Some(&on)).unwrap(),
+            [
+                "recogniser  Core ML",
+                "dictations  3",
+                "last error  the key is not watched"
+            ]
         );
     }
 

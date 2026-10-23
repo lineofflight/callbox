@@ -1,9 +1,9 @@
 //! `voice config`: the settings screen. It edits the user file, which say
 //! reads again when it changes: say's settings on one tab, the current
 //! project's entry on another, then the agents, then listen's settings,
-//! say's status and the stats. It previews voices through say's `/say`.
-//! listen reads the file as it starts, so `run` says whether one of its
-//! settings was saved, for the caller to start it again.
+//! the daemon's status and the stats. It previews voices through say's
+//! `/say`. The daemon reads listen's settings again when the file
+//! changes, so nothing is restarted after a save.
 
 pub mod app;
 pub mod logo;
@@ -11,6 +11,7 @@ pub mod stats;
 pub mod status;
 pub mod view;
 
+use crate::daemon::protocol;
 use anyhow::{Context, Result, bail};
 use app::{Agent, App, Effect, Key, Previewed, Project, Scope, Tab};
 use ratatui::DefaultTerminal;
@@ -29,8 +30,7 @@ use tokio::runtime::Handle;
 
 /// Runs the screen until the user quits. Blocks, so call it off the async
 /// threads; previews go out on `runtime` to the daemon at `base_url`.
-/// True when a listen setting was saved, so its daemon needs a restart.
-pub fn run(runtime: Handle, base_url: String) -> Result<bool> {
+pub fn run(runtime: Handle, base_url: String) -> Result<()> {
     if !std::io::stdout().is_terminal() {
         bail!("voice config needs a terminal");
     }
@@ -92,9 +92,10 @@ fn event_loop(
     runtime: &Handle,
     base_url: &str,
     logo: &logo::State,
-) -> Result<bool> {
+) -> Result<()> {
     let (sent, previews) = mpsc::channel();
     let (health_sent, healths) = mpsc::channel();
+    let (daemon_sent, daemons) = mpsc::channel();
     let (stats_sent, stats_polls) = mpsc::channel();
     let (listen_sent, listen_polls) = mpsc::channel();
     // The daemon binds its port before loading models, so a preview
@@ -102,9 +103,10 @@ fn event_loop(
     let client = say::mcp::client(Some(Duration::from_secs(2)));
     let say_url = format!("{base_url}/say");
     let health_url = format!("{base_url}/health");
-    // `None` polls right away; after that, every second on the Status
-    // tab and every two elsewhere, since the "Muted" note beside the
-    // title needs it on every tab too.
+    // `None` polls right away, `/health` and the daemon's socket both;
+    // after that, every second on the Status tab and every two
+    // elsewhere, since the "Muted" note beside the title needs it on
+    // every tab too, and the Listen tab what the daemon says of listen.
     let mut last_health_poll: Option<Instant> = None;
     // `None` while the Stats tab is not showing, so entering it always
     // fetches right away; `Some((at, range))` after, so a range change
@@ -114,9 +116,6 @@ fn event_loop(
     // `None` while the Listen tab is not showing, so entering it gathers
     // listen's status right away; then every `poll_interval`.
     let mut last_listen_poll: Option<Instant> = None;
-    // Whether a listen setting reached the file: its daemon reads the
-    // file only as it starts, so the caller starts it again.
-    let mut listen_saved = false;
     loop {
         terminal.draw(|frame| view::draw(frame, app, file, logo))?;
         // A short wait for a key, so a preview's outcome shows without one.
@@ -134,6 +133,9 @@ fn event_loop(
         while let Ok(health) = healths.try_recv() {
             app.polled_health(health);
         }
+        while let Ok(daemon) = daemons.try_recv() {
+            app.polled_daemon(daemon);
+        }
         while let Ok(data) = stats_polls.try_recv() {
             app.polled_stats(data);
         }
@@ -149,6 +151,11 @@ fn event_loop(
             runtime.spawn(async move {
                 let _ = health_sent.send(fetch_health(&client, &health_url).await);
             });
+            // The socket is asked off this thread too.
+            let daemon_sent = daemon_sent.clone();
+            runtime.spawn_blocking(move || {
+                let _ = daemon_sent.send(protocol::status(&common::paths::socket()));
+            });
         }
         if app.tab != Tab::Stats {
             last_stats_poll = None;
@@ -161,8 +168,7 @@ fn event_loop(
                 let _ = stats_sent.send(fetch_stats(range));
             });
         }
-        // listen's status asks its daemon over its socket: off this
-        // thread, as the health polls are.
+        // listen's files are read off this thread too.
         if app.tab != Tab::Listen {
             last_listen_poll = None;
         } else if last_listen_poll.is_none_or(|at| now.duration_since(at) >= poll_every) {
@@ -174,7 +180,7 @@ fn event_loop(
         }
         for effect in effects {
             match effect {
-                Effect::Quit => return Ok(listen_saved),
+                Effect::Quit => return Ok(()),
                 Effect::Preview {
                     voice,
                     speed,
@@ -203,9 +209,7 @@ fn event_loop(
                     written(app, path, saved);
                 }
                 Effect::Listen(setting) => {
-                    let saved = listen::tui::save(path, &setting);
-                    listen_saved |= saved.is_ok();
-                    written(app, path, saved);
+                    written(app, path, listen::tui::save(path, &setting));
                 }
             }
         }

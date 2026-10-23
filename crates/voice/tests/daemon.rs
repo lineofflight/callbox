@@ -326,6 +326,42 @@ fn a_forced_run_leaves_the_saved_parts_alone_and_ends_when_its_part_fails() {
     );
 }
 
+/// `voice stop` and `voice start` ask the daemon that answers: never run
+/// `voice start` here without one, or it would register a job with the
+/// real launchd under this home, nor `voice start listen`, which fetches
+/// listen's model.
+#[test]
+fn stop_and_start_turn_a_part_off_and_on_in_the_running_daemon() {
+    let home = tempfile::tempdir().unwrap();
+    let port = held_port();
+    let parts = paths(home.path()).data.join("parts.toml");
+    std::fs::create_dir_all(parts.parent().unwrap()).unwrap();
+    std::fs::write(&parts, "say = true\nlisten = false\n").unwrap();
+    let daemon = Daemon::start(home.path(), port, &[]);
+
+    let stop = daemon.cli(&["stop", "say"]);
+    assert!(stop.ok, "{}", stop.stderr);
+    assert_eq!(stop.stdout, "say stopped\n");
+    let again = daemon.cli(&["stop", "say"]);
+    assert!(again.ok, "{}", again.stderr);
+    assert_eq!(again.stdout, "say is not running\n");
+    assert_eq!(
+        std::fs::read_to_string(&parts).unwrap(),
+        "say = false\nlisten = false\n"
+    );
+
+    // Refused before the daemon is asked.
+    let start = daemon.cli(&["start", "say"]);
+    assert!(!start.ok);
+    assert!(
+        start.stderr.contains("is held by another service"),
+        "{}",
+        start.stderr
+    );
+    let status = daemon.cli(&["status"]).stdout;
+    assert_eq!(status.lines().nth(1), Some("say: off"), "{status}");
+}
+
 /// `at` as a link to the real cache's `model`.
 fn link(model: &Path, at: &Path) {
     #[cfg(unix)]

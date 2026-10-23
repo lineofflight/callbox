@@ -17,14 +17,8 @@ cask "voice" do
   app "Voice.app"
   binary "#{appdir}/Voice.app/Contents/MacOS/voice"
 
-  uninstall launchctl: [
-              "ht.lineofflig.voice.say",
-              "ht.lineofflig.voice.listen",
-            ],
-            delete:    [
-              "~/Library/LaunchAgents/ht.lineofflig.voice.say.plist",
-              "~/Library/LaunchAgents/ht.lineofflig.voice.listen.plist",
-            ]
+  uninstall launchctl: "ht.lineofflig.voice",
+            delete:    "~/Library/LaunchAgents/ht.lineofflig.voice.plist"
 
   zap trash: [
     "~/.config/voice",

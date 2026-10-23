@@ -33,14 +33,13 @@ fn cli() -> Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Start a part in the background, now and at every login; both when
-    /// none is named.
+    /// Turn a part on, now and at every login, starting voice in the
+    /// background if it isn't running; both when none is named.
     Start {
         #[arg(value_enum)]
         part: Option<Part>,
     },
-    /// Stop a part, and no longer start it at login; both when none is
-    /// named.
+    /// Turn a part off, now and at every login; both when none is named.
     Stop {
         #[arg(value_enum)]
         part: Option<Part>,
@@ -132,15 +131,12 @@ enum Command {
         #[arg(long, hide = true, global = true)]
         log_files: bool,
     },
-    /// Run a part's daemon, and again whenever it ends any way but
-    /// cleanly: what the task that starts the part at logon runs, since
-    /// Task Scheduler will not do it. The Mac has launchd for this.
+    /// Run the daemon, and again whenever it ends any way but cleanly:
+    /// what the task that starts voice at logon runs, since Task
+    /// Scheduler will not do it. The Mac has launchd for this.
     #[cfg(windows)]
     #[command(hide = true)]
-    Supervise {
-        #[arg(value_enum)]
-        part: Part,
-    },
+    Supervise,
     /// Print the prompt say gives agents, for clients that drop it.
     #[command(hide = true)]
     Prompt {
@@ -554,7 +550,7 @@ fn is_daemon(command: &Command) -> bool {
 /// which says what became of the daemon in the daemon's log.
 fn log_files(command: &Command) -> bool {
     #[cfg(windows)]
-    if let Command::Supervise { .. } = command {
+    if matches!(command, Command::Supervise) {
         return true;
     }
     daemon(command)
@@ -634,7 +630,7 @@ fn dispatch(command: Command) -> anyhow::Result<()> {
         Command::Start { part } => runtime.block_on(each(part, service::start)),
         Command::Stop { part } => runtime.block_on(each(part, service::stop)),
         #[cfg(windows)]
-        Command::Supervise { part } => noted(service::supervise(part), true),
+        Command::Supervise => noted(service::supervise(), true),
         Command::Status { json } => runtime.block_on(status(&Config::load(), json)),
         Command::Hush => runtime.block_on(hush(&Config::load())),
         Command::Mute { span } => runtime.block_on(mute(&Config::load(), span)),
@@ -654,14 +650,7 @@ fn dispatch(command: Command) -> anyhow::Result<()> {
             chunk_ms,
         } => transcribe(&wav, latency, chunk_ms),
         Command::Models { part, fetch } => runtime.block_on(models(&Config::load(), part, fetch)),
-        Command::Config => {
-            let config = Config::load();
-            // A listen setting saved applies once its daemon starts again.
-            if voice::tui::run(runtime.handle().clone(), config.base_url())? {
-                println!("{}", service::restart(Part::Listen)?);
-            }
-            Ok(())
-        }
+        Command::Config => voice::tui::run(runtime.handle().clone(), Config::load().base_url()),
         Command::Devices => {
             print!("{}", say::audio::playback::list_devices()?);
             Ok(())
@@ -907,17 +896,14 @@ mod tests {
 
     #[test]
     fn only_windows_has_the_hidden_command_that_supervises_the_daemon() {
-        let parsed = Cli::try_parse_from(["voice", "supervise", "say"]);
+        let parsed = Cli::try_parse_from(["voice", "supervise"]);
         assert_eq!(parsed.is_ok(), cfg!(windows), "what its task runs there");
         #[cfg(windows)]
         {
-            assert!(matches!(
-                parsed.unwrap().command,
-                Command::Supervise { part: Part::Say }
-            ));
+            assert!(matches!(parsed.unwrap().command, Command::Supervise));
             assert!(
-                Cli::try_parse_from(["voice", "supervise"]).is_err(),
-                "one part's supervisor"
+                Cli::try_parse_from(["voice", "supervise", "say"]).is_err(),
+                "the one daemon's supervisor"
             );
         }
 

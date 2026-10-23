@@ -206,9 +206,9 @@ async fn status_says_say_is_starting_and_how_far_the_download_has_got() {
     shutdown.cancel();
 }
 
-/// `voice stop say` against a daemon no agent runs: nothing to boot out,
-/// no plist under its empty home; it asks the daemon to shut down and
-/// waits for the port.
+/// `voice stop say` with a say on its port but no daemon on the socket
+/// under its empty home: it asks say to shut down and waits for the
+/// port.
 #[tokio::test]
 async fn stop_stops_a_daemon_still_starting() {
     let (port, _startup, shutdown) = starting_daemon().await;
@@ -232,8 +232,8 @@ async fn run_say_beside_a_running_say_ends_with_why() {
     shutdown.cancel();
 }
 
-/// `voice stop say` with nothing on say's port, nothing loaded and no
-/// plist under its empty home: nothing to stop, and no error.
+/// `voice stop say` with nothing on say's port and no daemon on the
+/// socket under its empty home: nothing to stop, and no error.
 #[tokio::test]
 async fn stop_says_say_is_not_running_with_nothing_on_its_port() {
     let (stdout, stderr, ok) = voice_at(free_port(), &["stop", "say"]).await;

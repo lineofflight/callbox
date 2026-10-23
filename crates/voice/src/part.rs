@@ -24,15 +24,6 @@ impl Part {
             Part::Listen => "listen",
         }
     }
-
-    /// The part's label with the service manager: its launchd job on a
-    /// Mac.
-    pub fn label(self) -> &'static str {
-        match self {
-            Part::Say => "ht.lineofflig.voice.say",
-            Part::Listen => "ht.lineofflig.voice.listen",
-        }
-    }
 }
 
 /// The parts a command named: `part`, or both when it named none.
@@ -56,11 +47,9 @@ mod tests {
     }
 
     #[test]
-    fn each_part_has_its_name_and_its_label() {
+    fn each_part_has_its_name() {
         assert_eq!(Part::Say.name(), "say");
         assert_eq!(Part::Listen.name(), "listen");
-        assert_eq!(Part::Say.label(), "ht.lineofflig.voice.say");
-        assert_eq!(Part::Listen.label(), "ht.lineofflig.voice.listen");
     }
 
     #[test]

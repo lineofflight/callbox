@@ -4,6 +4,7 @@
 
 use super::stats;
 use super::status;
+use crate::daemon::protocol::DaemonStatus;
 use listen::tui::app as listen_app;
 use say::config::{Overrides, Settings};
 use say::settings::{self, Kind, Os, SETTINGS, Setting, Value};
@@ -217,6 +218,9 @@ pub struct App {
     /// note beside the title and everything the Status tab shows both
     /// come from it.
     pub health: status::Health,
+    /// What the daemon last said on its socket, for the Status tab's
+    /// Daemon section and the Listen tab's; `None` when nothing answers.
+    pub daemon: Option<DaemonStatus>,
     /// The user's vocabulary, for the Status tab's count of the terms
     /// that say how they are pronounced.
     pub vocabulary: Vocabulary,
@@ -239,7 +243,8 @@ pub struct App {
     /// listen's settings, hosted on the Listen tab: its own cursor and
     /// mode, fed listen's keys while that tab's list has focus.
     pub listen: listen_app::App,
-    /// What listen's daemon and files say, as last gathered.
+    /// What the daemon says of listen, and listen's files, as last
+    /// gathered.
     pub listen_status: listen::tui::status::Status,
 }
 
@@ -267,6 +272,7 @@ impl App {
             status,
             source,
             health: status::Health::default(),
+            daemon: None,
             vocabulary: Vocabulary::default(),
             cache_dir: None,
             stats_tab: stats::Tab::default(),
@@ -306,9 +312,19 @@ impl App {
         self.stats_data = data;
     }
 
-    /// After a poll of listen's daemon and files.
+    /// After a poll of the daemon's socket.
+    pub fn polled_daemon(&mut self, daemon: Option<DaemonStatus>) {
+        self.listen_status.daemon = status::listen_daemon(daemon.as_ref());
+        self.daemon = daemon;
+    }
+
+    /// After a gathering of listen's files, which leaves what the daemon
+    /// says of listen to `polled_daemon`.
     pub fn polled_listen(&mut self, status: listen::tui::status::Status) {
-        self.listen_status = status;
+        self.listen_status = listen::tui::status::Status {
+            daemon: self.listen_status.daemon.take(),
+            ..status
+        };
     }
 
     /// The file's own agent entries, replacing what was last read; set
