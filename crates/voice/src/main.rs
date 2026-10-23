@@ -221,6 +221,15 @@ async fn cancel_on(signal: impl Future<Output = std::io::Result<()>>, shutdown: 
 /// by `/shutdown`, as `voice stop` does, and with the error when its
 /// models cannot be loaded.
 async fn run(config: Config) -> anyhow::Result<()> {
+    // Ends cleanly, as launchd and the Windows supervisor would otherwise
+    // start it again and again.
+    if let Probe::Running(v) = mcp::probe(config.port).await {
+        match mcp::starting(&v) {
+            Some(doing) => println!("say is already starting (pid {}): {doing}", v["pid"]),
+            None => println!("say is already running (pid {})", v["pid"]),
+        }
+        return Ok(());
+    }
     let say = Say::on(config).await?;
     tokio::select! {
         () = ctrl_c() => {}

@@ -170,14 +170,15 @@ impl Say {
     }
 
     /// Stops serving, giving the server 12 s to finish, stops loading the
-    /// models if it still is, and lets go of everything: Kokoro, the
-    /// player and the recorder go once the speech threads, which nothing
-    /// feeds any more, end.
+    /// models if it still is, cuts off what is being said, and lets go of
+    /// everything: Kokoro, the player and the recorder go as the speech
+    /// threads end.
     pub async fn off(mut self) {
         self.shutdown.cancel();
         match tokio::time::timeout(STOP, &mut self.server).await {
+            Ok(Ok(Ok(()))) => {}
             Ok(Ok(Err(e))) => tracing::warn!("say's server: {e:#}"),
-            Ok(_) => {}
+            Ok(Err(e)) => tracing::warn!("say's server: {e}"),
             Err(_) => {
                 tracing::warn!("say did not stop within 12 s");
                 self.server.abort();
@@ -188,20 +189,22 @@ impl Say {
             loader.abort();
             let _ = loader.await;
         }
-        // What waits for Kokoro fails, so the speech worker can end.
-        if let Some(pending) = &self.pending {
-            pending.abandon();
-        }
+        // Cut off first, so the worker skips what is queued; dropping then
+        // fails what still waits for Kokoro (see `Drop`).
+        self.speech.hush();
         drop(self);
         info!("say off");
     }
 }
 
-/// A `Say` dropped without `off` stops serving all the same, so it
-/// cannot keep the port.
+/// A `Say` dropped without `off` stops serving and loading all the
+/// same, so it cannot keep the port, or the speech worker waiting.
 impl Drop for Say {
     fn drop(&mut self) {
         self.shutdown.cancel();
+        if let Some(pending) = &self.pending {
+            pending.abandon();
+        }
     }
 }
 
@@ -390,5 +393,20 @@ mod tests {
         assert!(!speech.speaking(), "still speaking 1 s after the hush");
         drop(speech);
         say.off().await;
+    }
+
+    #[tokio::test]
+    async fn off_lets_go_of_what_it_was_saying() {
+        let output = Arc::new(Endless::default());
+        let say = on(free_port(), output.clone()).await.unwrap();
+        say.speech()
+            .speak("one two three", Language::English, Settings::default())
+            .unwrap();
+        say.off().await;
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while Arc::strong_count(&output) > 1 && Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(Arc::strong_count(&output), 1, "still held 1 s after off");
     }
 }

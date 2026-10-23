@@ -350,4 +350,15 @@ mod tests {
         assert!(pending.synthesize("abcde", emma, 1.0).is_err(), "too late");
         assert!(pending.prepare(emma).is_err());
     }
+
+    /// say turned off once its models loaded: Kokoro goes with the speech
+    /// threads, which finish what they are at with it.
+    #[test]
+    fn abandoning_an_engine_already_set_keeps_it() {
+        let pending = Pending::default();
+        pending.set(Arc::new(ToneTts));
+        pending.abandon();
+        let emma = crate::voices::default_voice();
+        assert!(pending.synthesize("abcde", emma, 1.0).is_ok());
+    }
 }

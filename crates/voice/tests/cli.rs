@@ -220,6 +220,28 @@ async fn stop_stops_a_daemon_still_starting() {
     assert!(shutdown.is_cancelled());
 }
 
+/// A say started beside one already running, as launchd might start it,
+/// says so and ends cleanly, so that it is not started again and again.
+#[tokio::test]
+async fn run_say_beside_a_running_say_says_so_and_ends_cleanly() {
+    let (port, startup, shutdown) = starting_daemon().await;
+    let (stdout, stderr, ok) = voice_at(port, &["run", "say"]).await;
+    assert!(ok, "{stderr}");
+    assert!(
+        stdout.starts_with("say is already starting (pid ")
+            && stdout.ends_with("): loading the models\n"),
+        "{stdout}"
+    );
+    startup.ready();
+    let (stdout, stderr, ok) = voice_at(port, &["run", "say"]).await;
+    assert!(ok, "{stderr}");
+    assert!(
+        stdout.starts_with("say is already running (pid ") && stdout.ends_with(")\n"),
+        "{stdout}"
+    );
+    shutdown.cancel();
+}
+
 /// `voice stop say` with nothing on say's port, nothing loaded and no
 /// plist under its empty home: nothing to stop, and no error.
 #[tokio::test]
