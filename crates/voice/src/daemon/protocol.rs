@@ -1,6 +1,9 @@
 //! What is asked and answered over the daemon's socket: one line a
 //! request, one line a reply (`ok`, `stopped`, `not running`, `stopping`
-//! or `error: …`), but for `status`, whose reply is one line of JSON.
+//! or `error: …`), but for `status`, whose reply is one line of JSON, and
+//! `hear`, whose `ok` is followed by the words as they are heard, then
+//! the close. Its client may write `stop`, which ends the dictation as a
+//! tap would; going away does the same.
 
 use clap::ValueEnum;
 use listen::grants::Grants;

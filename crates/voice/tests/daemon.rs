@@ -251,7 +251,14 @@ fn the_daemon_runs_with_say_failed_when_its_port_is_held() {
         key.stderr,
         "voice: listen is off; `voice start listen` turns it on\n"
     );
-    assert_eq!(daemon.send("hear"), "error: not yet");
+    let off = "listen is off; `voice start listen` turns it on";
+    assert_eq!(daemon.send("hear"), format!("error: {off}"));
+    let heard = daemon.cli(&["listen"]);
+    assert!(!heard.ok);
+    assert_eq!(
+        (heard.stdout.as_str(), heard.stderr),
+        ("", format!("voice: {off}\n"))
+    );
     assert_eq!(daemon.send("on both"), "error: unknown command \"on both\"");
 
     let paths = paths(home.path());

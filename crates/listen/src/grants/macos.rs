@@ -8,6 +8,7 @@ use core_foundation::base::{Boolean, TCFType};
 use core_foundation::boolean::CFBoolean;
 use core_foundation::dictionary::{CFDictionary, CFDictionaryRef};
 use core_foundation::string::{CFString, CFStringRef};
+use objc2::rc::autoreleasepool;
 use objc2::runtime::Bool;
 use objc2::{class, msg_send};
 use objc2_foundation::NSString;
@@ -29,19 +30,23 @@ pub struct System;
 
 impl Granter for System {
     fn check(&self) -> Grants {
-        // SAFETY: both only read this process's grants; the media type is
-        // an immutable AVFoundation constant.
-        let (accessibility, status) = unsafe {
-            let status: isize = msg_send![
-                class!(AVCaptureDevice),
-                authorizationStatusForMediaType: AVMediaTypeAudio
-            ];
-            (AXIsProcessTrusted() != 0, status)
-        };
-        Grants {
-            accessibility,
-            microphone: microphone(status),
-        }
+        // Its own pool: it runs on long-lived tokio threads, which have
+        // none to take what AVFoundation autoreleases.
+        autoreleasepool(|_| {
+            // SAFETY: both only read this process's grants; the media type
+            // is an immutable AVFoundation constant.
+            let (accessibility, status) = unsafe {
+                let status: isize = msg_send![
+                    class!(AVCaptureDevice),
+                    authorizationStatusForMediaType: AVMediaTypeAudio
+                ];
+                (AXIsProcessTrusted() != 0, status)
+            };
+            Grants {
+                accessibility,
+                microphone: microphone(status),
+            }
+        })
     }
 
     fn ask_microphone(&self) {

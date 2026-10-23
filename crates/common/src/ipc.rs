@@ -8,13 +8,36 @@ use std::path::Path;
 use std::time::{Duration, Instant};
 
 /// What a client holds to the daemon, and the daemon to a client.
-pub trait Connection: Read + Write + Send {}
+pub trait Connection: Read + Write + Send {
+    /// Another handle to the same connection, so one thread can read it
+    /// while another writes.
+    fn try_clone(&self) -> std::io::Result<Box<dyn Connection>>;
+    /// Reads no more, through any handle: one waiting to read wakes to
+    /// the end. Writing goes on.
+    fn close_read(&self) -> std::io::Result<()>;
+}
 
 #[cfg(unix)]
-impl Connection for std::os::unix::net::UnixStream {}
+impl Connection for std::os::unix::net::UnixStream {
+    fn try_clone(&self) -> std::io::Result<Box<dyn Connection>> {
+        Ok(Box::new(std::os::unix::net::UnixStream::try_clone(self)?))
+    }
+
+    fn close_read(&self) -> std::io::Result<()> {
+        self.shutdown(std::net::Shutdown::Read)
+    }
+}
 
 #[cfg(windows)]
-impl Connection for std::net::TcpStream {}
+impl Connection for std::net::TcpStream {
+    fn try_clone(&self) -> std::io::Result<Box<dyn Connection>> {
+        Ok(Box::new(std::net::TcpStream::try_clone(self)?))
+    }
+
+    fn close_read(&self) -> std::io::Result<()> {
+        self.shutdown(std::net::Shutdown::Read)
+    }
+}
 
 /// How long a client may take to say its piece, and to take the reply;
 /// and how long a client waits for a reply unless it asks for longer.
@@ -363,7 +386,15 @@ mod tests {
         }
     }
 
-    impl Connection for Duplex {}
+    impl Connection for Duplex {
+        fn try_clone(&self) -> std::io::Result<Box<dyn Connection>> {
+            Err(std::io::ErrorKind::Unsupported.into())
+        }
+
+        fn close_read(&self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
 
     /// What a client gets for `request`, and how many times the handler ran.
     fn ask(secret: Option<&str>, request: &str) -> (String, usize) {

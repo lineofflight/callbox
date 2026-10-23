@@ -175,26 +175,28 @@ async fn start_listen() -> anyhow::Result<()> {
 }
 
 /// The checklist, against the daemon on `socket`, until listen is on or
-/// cannot be; Ctrl+C leaves listen on, waiting for its grants.
+/// cannot be; Ctrl+C leaves listen on, waiting for any grant it lacks.
 #[cfg(target_os = "macos")]
 async fn grant_listen(socket: &Path) -> anyhow::Result<()> {
-    tokio::select! {
-        walked = walk(socket) => walked,
-        Ok(()) = tokio::signal::ctrl_c() => {
-            println!(
-                "listen stays on; the next `voice start listen`, or the next login, picks it up once the grants are there"
-            );
+    let (config, _) = listen::config::Config::load(&common::paths::config_file());
+    let mut checklist = Checklist::new(config.key.label(), Instant::now());
+    let walked = tokio::select! {
+        walked = walk(socket, &mut checklist) => Some(walked),
+        Ok(()) = tokio::signal::ctrl_c() => None,
+    };
+    match walked {
+        Some(walked) => walked,
+        None => {
+            println!("{}", checklist.interrupted());
             Ok(())
         }
     }
 }
 
 /// Asks the daemon on `socket` how listen is doing once a second, and does
-/// what the checklist makes of it.
+/// what `checklist` makes of it.
 #[cfg(target_os = "macos")]
-async fn walk(socket: &Path) -> anyhow::Result<()> {
-    let (config, _) = listen::config::Config::load(&common::paths::config_file());
-    let mut checklist = Checklist::new(config.key.label(), Instant::now());
+async fn walk(socket: &Path, checklist: &mut Checklist) -> anyhow::Result<()> {
     loop {
         let status = protocol::status(socket);
         for step in checklist.next(status.as_ref(), Instant::now()) {

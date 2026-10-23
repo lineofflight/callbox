@@ -9,11 +9,17 @@
 //! daemon asks only when `voice start listen` tells it to. Accessibility
 //! granted after voice started has voice start itself again, since a key
 //! tap sees keys only in a process started after the grant.
+//!
+//! A client can have listen hear it once, `voice listen`: the words go
+//! back over its connection as they come, never typed, and the daemon
+//! logs only that a dictation started and stopped.
 
 pub mod parts;
 pub mod protocol;
 
+use crate::hear::{self, SocketOutput};
 use crate::part::Part;
+use crate::status::pronoun;
 use common::ipc::{self, Connection};
 use listen::grants::{Granter, Grants, Needs};
 use listen::keys::KeyEvent;
@@ -36,6 +42,7 @@ const TICK: Duration = Duration::from_secs(2);
 /// What listen starting is doing.
 const FETCHING: &str = "fetching the speech model";
 const LOADING: &str = "loading the recogniser";
+const RESTARTING: &str = "starting again to watch the key";
 
 /// Held while listen's model is fetched: a load started while another
 /// still fetches would write the same files at once.
@@ -71,6 +78,8 @@ enum Message {
         generation: u64,
         listen: anyhow::Result<Listen>,
     },
+    /// The client of dictation `id` said `stop`, or went away.
+    ClientDone(u64),
 }
 
 enum SayPart {
@@ -267,6 +276,7 @@ impl Daemon {
                 message = received.recv() => match message {
                     Some(Message::Client { line, connection }) => self.answer(&line, connection).await,
                     Some(Message::Loaded { generation, listen }) => self.loaded(generation, listen).await,
+                    Some(Message::ClientDone(id)) => self.client_done(id),
                     None => return Ok(()),
                 },
                 _ = tick.tick() => self.tick().await,
@@ -295,7 +305,7 @@ impl Daemon {
     async fn answer(&mut self, line: &str, mut connection: Box<dyn Connection>) {
         self.check_parts().await;
         let reply = match Request::parse(line) {
-            Some(request) => self.reply(request).await,
+            Some(request) => self.reply(request, connection.as_ref()).await,
             None => refused(line),
         };
         if let Err(e) = writeln!(connection, "{reply}") {
@@ -303,7 +313,8 @@ impl Daemon {
         }
     }
 
-    async fn reply(&mut self, request: Request) -> String {
+    /// The reply to `request`, from the client on `connection`.
+    async fn reply(&mut self, request: Request, connection: &dyn Connection) -> String {
         match request {
             Request::Status => {
                 self.check_grants();
@@ -326,7 +337,7 @@ impl Daemon {
                 "stopping".to_string()
             }
             Request::Key(verb) => self.key(verb),
-            Request::Hear => error("not yet"),
+            Request::Hear => self.hear(connection),
             Request::Grant(which) => grant(self.granter.as_ref(), which),
         }
     }
@@ -394,8 +405,15 @@ impl Daemon {
                 self.listen = ListenPart::Waiting(missing);
             }
             ListenPlan::Restart => {
-                info!("Accessibility granted; starting again to watch the key");
+                info!("Accessibility granted; {RESTARTING}");
                 self.restarting = true;
+                // So the answer that has it start again says so.
+                self.generation += 1;
+                self.listen = ListenPart::Starting {
+                    generation: self.generation,
+                    config: self.listen_config.clone(),
+                    doing: Arc::new(Mutex::new(RESTARTING)),
+                };
             }
             ListenPlan::Start => self.load_listen(),
         }
@@ -474,6 +492,51 @@ impl Daemon {
             }
             ListenPart::Starting { .. } | ListenPart::Waiting(_) | ListenPart::Failed(_) => true,
             ListenPart::Off => false,
+        }
+    }
+
+    /// A dictation for the client on `connection`, whose words go back on
+    /// it as they come: `ok`, its client watched for a `stop`; or why not.
+    fn hear(&self, connection: &dyn Connection) -> String {
+        let listen = match &self.listen {
+            ListenPart::On { listen, .. } => listen,
+            ListenPart::Starting { .. } => return error("listen is starting"),
+            ListenPart::Waiting(missing) => {
+                return error(&format!(
+                    "listen is waiting for {missing}; `voice start listen` asks for {}",
+                    pronoun(missing)
+                ));
+            }
+            ListenPart::Off | ListenPart::Failed(_) => {
+                return error("listen is off; `voice start listen` turns it on");
+            }
+        };
+        let (output, watched) = match connection.try_clone().and_then(|output| {
+            let watched = connection.try_clone()?;
+            Ok((output, watched))
+        }) {
+            Ok(both) => both,
+            Err(e) => return error(&format!("cannot hear: {e}")),
+        };
+        match listen.hear(Box::new(SocketOutput(output))) {
+            Ok(id) => {
+                // Handled after this reply is written: the loop takes one
+                // message at a time.
+                let messages = self.messages.clone();
+                hear::watch(watched, id, move |id| {
+                    let _ = messages.blocking_send(Message::ClientDone(id));
+                });
+                "ok".to_string()
+            }
+            Err(e) => error(&format!("{e:#}")),
+        }
+    }
+
+    /// The client of dictation `id` is done: it stops as a tap would, if
+    /// it still runs.
+    fn client_done(&self, id: u64) {
+        if let ListenPart::On { listen, .. } = &self.listen {
+            listen.client_done(id);
         }
     }
 
@@ -731,6 +794,101 @@ mod tests {
     use say::language::Language;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::Instant;
+
+    /// A daemon as `new` makes one, listen as given, but for the config,
+    /// which is never read here.
+    fn daemon(part: ListenPart, grants: Grants, trusted_at_start: bool) -> Daemon {
+        Daemon {
+            forced: None,
+            parts: Parts::default(),
+            say: SayPart::Off,
+            listen: part,
+            hush: Hush::default(),
+            options: Arc::new(listen::part::Options::default()),
+            granter: Box::new(Fake::new(grants)),
+            trusted_at_start,
+            config_text: None,
+            listen_config: listen::config::Config::default(),
+            generation: 0,
+            messages: mpsc::channel(1).0,
+            stopping: false,
+            restarting: false,
+        }
+    }
+
+    /// A client that sends and takes nothing.
+    struct Nowhere;
+
+    impl std::io::Read for Nowhere {
+        fn read(&mut self, _buf: &mut [u8]) -> std::io::Result<usize> {
+            Ok(0)
+        }
+    }
+
+    impl Write for Nowhere {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Connection for Nowhere {
+        fn try_clone(&self) -> std::io::Result<Box<dyn Connection>> {
+            Ok(Box::new(Nowhere))
+        }
+
+        fn close_read(&self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn hear_is_refused_until_listen_is_on() {
+        let refused = |part| daemon(part, Grants::BOTH, true).hear(&Nowhere);
+        let off = "error: listen is off; `voice start listen` turns it on";
+        assert_eq!(refused(ListenPart::Off), off);
+        assert_eq!(refused(ListenPart::Failed("listen panicked".into())), off);
+        assert_eq!(
+            refused(ListenPart::Waiting("Accessibility".into())),
+            "error: listen is waiting for Accessibility; `voice start listen` asks for it"
+        );
+        assert_eq!(
+            refused(ListenPart::Waiting(
+                "the Microphone and Accessibility".into()
+            )),
+            "error: listen is waiting for the Microphone and Accessibility; `voice start listen` asks for them"
+        );
+        let starting = ListenPart::Starting {
+            generation: 1,
+            config: listen::config::Config::default(),
+            doing: Arc::new(Mutex::new(LOADING)),
+        };
+        assert_eq!(refused(starting), "error: listen is starting");
+    }
+
+    /// The answer that has voice start again says so, not that listen
+    /// still waits for the grant it now has.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn accessibility_granted_since_voice_started_has_listen_start_again() {
+        let mut d = daemon(
+            ListenPart::Waiting("Accessibility".into()),
+            Grants::BOTH,
+            false,
+        );
+        d.check_grants();
+        assert!(d.restarting);
+        assert_eq!(
+            d.listen_status(),
+            part(
+                PartState::Starting,
+                Some("starting again to watch the key".into())
+            )
+        );
+    }
 
     #[test]
     fn a_listen_setting_waits_for_the_dictation_in_progress() {

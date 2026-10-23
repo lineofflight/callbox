@@ -11,7 +11,7 @@ use voice::daemon::protocol::{self, DaemonStatus, Request, Verb};
 use voice::daemon::{self, Forced};
 use voice::logging::{self, noted};
 use voice::part::{self, Part, Switch};
-use voice::{service, status};
+use voice::{hear, service, status};
 
 #[derive(Parser)]
 #[command(name = "voice", version)]
@@ -99,6 +99,8 @@ enum Command {
         #[arg(value_enum)]
         verb: Verb,
     },
+    /// Hear you once and print what you said, through voice.
+    Listen,
     /// Hear a WAV file as listen would and print the text, with timings.
     Transcribe {
         wav: PathBuf,
@@ -632,6 +634,12 @@ fn dispatch(command: Command) -> anyhow::Result<()> {
         Command::History { clear } => history(clear),
         Command::Copy { number } => copy(number),
         Command::Key { verb } => key(verb),
+        Command::Listen => {
+            let heard = runtime.block_on(hear::listen_once(&common::paths::socket()));
+            // Not waiting on stdin for an Enter that will not come now.
+            runtime.shutdown_background();
+            heard
+        }
         Command::Transcribe {
             wav,
             latency,
@@ -728,6 +736,23 @@ mod tests {
             );
         }
         assert!(Cli::try_parse_from(["voice", "press"]).is_err());
+    }
+
+    #[test]
+    fn listen_takes_nothing() {
+        assert!(matches!(
+            Cli::try_parse_from(["voice", "listen"]).unwrap().command,
+            Command::Listen
+        ));
+        assert!(Cli::try_parse_from(["voice", "listen", "now"]).is_err());
+        let mut help = Vec::new();
+        Cli::command().write_long_help(&mut help).unwrap();
+        let help = String::from_utf8(help).unwrap();
+        // The doc comment's period is clap's to drop here.
+        assert!(
+            help.contains("  listen      Hear you once and print what you said, through voice\n"),
+            "{help}"
+        );
     }
 
     #[test]

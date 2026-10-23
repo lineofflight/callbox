@@ -9,7 +9,7 @@ use crate::engine::{self, Recognizer, SAMPLE_RATE};
 use crate::history;
 use crate::keys::{self, KeyEvent, Listener};
 use crate::output::{self, Capture, Output};
-use crate::session::{Event, Files, Session, Status};
+use crate::session::{Event, Files, Refusal, Session, Status};
 use anyhow::{Context, Result, anyhow, bail};
 use std::any::Any;
 use std::panic::{self, AssertUnwindSafe};
@@ -159,7 +159,7 @@ impl Listen {
 
     /// Starts a dictation whose words go to `client` instead of the
     /// keyboard, as a tap would; its id, for `client_done`. Fails while
-    /// another dictation runs.
+    /// another dictation runs, or when the recording will not start.
     pub fn hear(&self, client: Box<dyn Output>) -> Result<u64> {
         let id = self.heard.fetch_add(1, Ordering::SeqCst) + 1;
         let (started, answer) = channel();
@@ -169,8 +169,9 @@ impl Listen {
             started,
         })?;
         match answer.recv_timeout(ANSWER) {
-            Ok(true) => Ok(id),
-            Ok(false) => bail!("listen is busy: a dictation is running"),
+            Ok(Ok(())) => Ok(id),
+            Ok(Err(Refusal::Busy)) => bail!("listen is busy: a dictation is running"),
+            Ok(Err(Refusal::Unrecorded(why))) => bail!("listen {why}"),
             Err(RecvTimeoutError::Timeout) => bail!("listen did not answer within 2 s"),
             Err(RecvTimeoutError::Disconnected) => bail!("listen is stopping"),
         }
@@ -269,7 +270,7 @@ fn message(panic: &(dyn Any + Send)) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::session::tests::{Script, Silence, Typed, within_2s};
+    use crate::session::tests::{Deaf, Script, Silence, Typed, within_2s};
     use crate::trigger::HOLD;
 
     /// listen on `engine`, typing into `typed`, its files in `dir`, with
@@ -350,6 +351,35 @@ mod tests {
         let e = listen.hear(Box::new(Typed::default())).unwrap_err();
         assert!(e.to_string().contains("listen is busy"), "{e}");
         listen.key(KeyEvent::Up).unwrap();
+        listen.off();
+    }
+
+    #[test]
+    fn hear_says_why_the_microphone_would_not_open() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config {
+            sounds: false,
+            history: false,
+            ..Config::default()
+        };
+        let files = Files {
+            vocabulary: dir.path().join("vocabulary.txt"),
+            history: dir.path().join("history.txt"),
+        };
+        let keyboard = Box::new(Typed::default());
+        let engine = Box::new(Script(vec![]));
+        let listen = Listen::on_with(
+            config,
+            engine,
+            Box::new(Deaf),
+            keyboard,
+            files,
+            false,
+            || {},
+        )
+        .unwrap();
+        let e = listen.hear(Box::new(Typed::default())).unwrap_err();
+        assert_eq!(e.to_string(), "listen cannot record: no microphone");
         listen.off();
     }
 

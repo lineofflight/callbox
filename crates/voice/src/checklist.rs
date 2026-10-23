@@ -12,6 +12,9 @@ use std::time::{Duration, Instant};
 /// How long the daemon may go unanswering, as while it starts again to
 /// watch the key, before the checklist gives up on it.
 const PATIENCE: Duration = Duration::from_secs(15);
+/// How long listen may be starting, since its state last changed, before
+/// the checklist gives up on it: its model is fetched already.
+const STARTING: Duration = Duration::from_secs(60);
 
 /// What the checklist does next.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,6 +62,10 @@ pub struct Checklist {
     begun: bool,
     /// The grants as last seen, to tell one arriving.
     seen: Option<Grants>,
+    /// A grant was missing at some point.
+    missed: bool,
+    /// listen's state as last seen, and since when.
+    state: Option<(PartState, Instant)>,
     microphone_asked: bool,
     microphone_opened: bool,
     accessibility_asked: bool,
@@ -73,6 +80,8 @@ impl Checklist {
             answered: now,
             begun: false,
             seen: None,
+            missed: false,
+            state: None,
             microphone_asked: false,
             microphone_opened: false,
             accessibility_asked: false,
@@ -92,7 +101,12 @@ impl Checklist {
         };
         self.answered = now;
         let listen = &status.listen;
-        match listen.state {
+        if self.state.is_none_or(|(was, _)| was != listen.state) {
+            self.state = Some((listen.state, now));
+        }
+        // However listen left waiting, the grant that let it go is named.
+        let mut steps = self.arrived(status.grants);
+        steps.extend(match listen.state {
             PartState::On => vec![Step::Ready(format!(
                 "listen ready: hold {} to dictate",
                 self.key
@@ -102,14 +116,53 @@ impl Checklist {
                 vec![Step::Fail(why.to_string())]
             }
             PartState::Off => vec![Step::Fail("listen was turned off".into())],
-            PartState::Starting => Vec::new(),
+            PartState::Starting => self.starting(now),
             PartState::Waiting => self.waiting(listen.detail.as_deref(), status.grants),
+        });
+        steps
+    }
+
+    /// What Ctrl+C leaves on the terminal: that listen stays on, once it
+    /// has waited for a grant; else nothing, to end the line ^C is on.
+    pub fn interrupted(&self) -> &'static str {
+        if self.missed {
+            "listen stays on; the next `voice start listen`, or the next login, picks it up once the grants are there"
+        } else {
+            ""
         }
     }
 
-    /// listen waiting: the line saying so, the first time; each grant
-    /// that has arrived since; then the first still missing, Microphone
-    /// first, unless it was taken already.
+    /// A line for each grant that has arrived since the last look.
+    fn arrived(&mut self, grants: Option<Grants>) -> Vec<Step> {
+        let Some(grants) = grants else {
+            return Vec::new();
+        };
+        self.missed |= grants.missing().is_some();
+        let Some(seen) = self.seen.replace(grants) else {
+            return Vec::new();
+        };
+        let mut steps = Vec::new();
+        if seen.microphone != Microphone::Granted && grants.microphone == Microphone::Granted {
+            steps.push(print("  Microphone     granted"));
+        }
+        if !seen.accessibility && grants.accessibility {
+            steps.push(print("  Accessibility  granted"));
+        }
+        steps
+    }
+
+    /// listen starting: given up on once it has been for a minute.
+    fn starting(&self, now: Instant) -> Vec<Step> {
+        match self.state {
+            Some((_, since)) if now.duration_since(since) > STARTING => vec![Step::Fail(
+                "listen is still starting; see voice status".into(),
+            )],
+            _ => Vec::new(),
+        }
+    }
+
+    /// listen waiting: the line saying so, the first time; then the first
+    /// grant still missing, Microphone first, unless it was taken already.
     fn waiting(&mut self, detail: Option<&str>, grants: Option<Grants>) -> Vec<Step> {
         let mut steps = Vec::new();
         if !self.begun {
@@ -119,14 +172,6 @@ impl Checklist {
         let Some(grants) = grants else {
             return steps;
         };
-        if let Some(seen) = self.seen.replace(grants) {
-            if seen.microphone != Microphone::Granted && grants.microphone == Microphone::Granted {
-                steps.push(print("  Microphone     granted"));
-            }
-            if !seen.accessibility && grants.accessibility {
-                steps.push(print("  Accessibility  granted"));
-            }
-        }
         if grants.microphone != Microphone::Granted {
             steps.extend(self.microphone(grants.microphone));
         } else if !grants.accessibility && !self.accessibility_asked {
@@ -253,15 +298,78 @@ mod tests {
             ]
         );
         assert_eq!(checklist.next(Some(&microphone), at + secs(4)), []);
-        // voice starting again, to watch the key.
+        // voice starting again, to watch the key: Accessibility came.
         assert_eq!(checklist.next(None, at + secs(6)), []);
         let starting = listen(PartState::Starting, Some("loading the recogniser"));
-        assert_eq!(checklist.next(Some(&starting), at + secs(7)), []);
         assert_eq!(
-            checklist.next(Some(&listen(PartState::On, None)), at + secs(8)),
+            checklist.next(Some(&starting), at + secs(7)),
+            [print("  Accessibility  granted")]
+        );
+        assert_eq!(checklist.next(Some(&starting), at + secs(8)), []);
+        assert_eq!(
+            checklist.next(Some(&listen(PartState::On, None)), at + secs(9)),
             [Step::Ready(
                 "listen ready: hold Right Command to dictate".into()
             )]
+        );
+    }
+
+    /// The last grant's line comes however listen leaves waiting: straight
+    /// to on, between two looks at it.
+    #[test]
+    fn the_last_grant_is_named_when_listen_comes_on_at_once() {
+        let at = Instant::now();
+        let mut checklist = Checklist::new("Right Command", at);
+        checklist.next(Some(&waiting(false, Microphone::Granted)), at + secs(1));
+        assert_eq!(
+            checklist.next(Some(&listen(PartState::On, None)), at + secs(2)),
+            [
+                print("  Accessibility  granted"),
+                Step::Ready("listen ready: hold Right Command to dictate".into()),
+            ]
+        );
+
+        // Both granted from the start: nothing came, so nothing is named.
+        let mut checklist = Checklist::new("Right Command", at);
+        assert_eq!(
+            checklist.next(Some(&listen(PartState::On, None)), at + secs(1)),
+            [Step::Ready(
+                "listen ready: hold Right Command to dictate".into()
+            )]
+        );
+    }
+
+    #[test]
+    fn listen_starting_for_a_minute_is_given_up_on() {
+        let at = Instant::now();
+        let mut checklist = Checklist::new("Right Command", at);
+        let fetching = listen(PartState::Starting, Some("fetching the speech model"));
+        let loading = listen(PartState::Starting, Some("loading the recogniser"));
+        checklist.next(Some(&waiting(false, Microphone::Granted)), at);
+        checklist.next(Some(&fetching), at + secs(10));
+        assert_eq!(checklist.next(Some(&loading), at + secs(70)), []);
+        assert_eq!(
+            checklist.next(Some(&loading), at + secs(71)),
+            [Step::Fail(
+                "listen is still starting; see voice status".into()
+            )]
+        );
+    }
+
+    /// Ctrl+C leaves listen on: it says so when listen waited for a grant,
+    /// and otherwise only ends the line the ^C is on.
+    #[test]
+    fn ctrl_c_says_listen_stays_on_only_once_a_grant_was_missing() {
+        let at = Instant::now();
+        let mut checklist = Checklist::new("Right Command", at);
+        let starting = listen(PartState::Starting, Some("loading the recogniser"));
+        checklist.next(Some(&starting), at + secs(1));
+        assert_eq!(checklist.interrupted(), "");
+        checklist.next(Some(&waiting(false, Microphone::Granted)), at + secs(2));
+        checklist.next(Some(&starting), at + secs(3));
+        assert_eq!(
+            checklist.interrupted(),
+            "listen stays on; the next `voice start listen`, or the next login, picks it up once the grants are there"
         );
     }
 

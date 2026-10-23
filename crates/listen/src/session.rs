@@ -51,17 +51,26 @@ pub enum Event {
     /// The key, and when.
     Key(KeyEvent, Instant),
     /// Start a dictation, as a tap would, whose words go to `client` and
-    /// never the keyboard. `started` says whether it did: not while
-    /// another runs, or its text waits for the key.
+    /// never the keyboard. `started` says whether it did, or why not.
     Hear {
         client: Box<dyn Output>,
         id: u64,
-        started: Sender<bool>,
+        started: Sender<Result<(), Refusal>>,
     },
     /// The client of dictation `id` is done: stop it as the quiet does.
     ClientDone(u64),
     /// Cancel any dictation, as Esc does, and end.
     Off,
+}
+
+/// Why a dictation for a client did not start.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refusal {
+    /// Another dictation runs, its text waits for the key, or the key
+    /// that stopped it is still down.
+    Busy,
+    /// The recording would not start: why, as the last error says it.
+    Unrecorded(String),
 }
 
 /// The files a session reads and writes.
@@ -164,8 +173,9 @@ impl Session {
                     started,
                 }) => {
                     let heard = self.hear(client, id);
+                    let running = heard.is_ok();
                     // Nobody waits for it any more: no one would hear it.
-                    if started.send(heard).is_err() && heard {
+                    if started.send(heard).is_err() && running {
                         let action = self.trigger.on(Input::Escape);
                         self.act(action);
                     }
@@ -183,11 +193,15 @@ impl Session {
         }
     }
 
-    /// Start a dictation for `client`, as a tap would, unless one runs or
-    /// its text waits for the key; whether it started.
-    fn hear(&mut self, client: Box<dyn Output>, id: u64) -> bool {
-        if self.current.is_some() || self.waiting.is_some() || self.trigger.recording() {
-            return false;
+    /// Start a dictation for `client`, as a tap would, unless one runs,
+    /// its text waits for the key, or the key that stopped it is down.
+    fn hear(&mut self, client: Box<dyn Output>, id: u64) -> Result<(), Refusal> {
+        let busy = self.current.is_some()
+            || self.waiting.is_some()
+            || self.trigger.recording()
+            || self.trigger.key_down();
+        if busy {
+            return Err(Refusal::Busy);
         }
         let now = Instant::now();
         let action = self.trigger.on(Input::Down(now));
@@ -197,7 +211,12 @@ impl Session {
         }
         let action = self.trigger.on(Input::Up(now));
         self.act(action);
-        self.current.as_ref().is_some_and(|d| d.client.is_some())
+        if self.current.as_ref().is_some_and(|d| d.client.is_some()) {
+            return Ok(());
+        }
+        // It pressed from idle, so only the recording failed to start.
+        let why = self.status.lock().unwrap().last_error.clone();
+        Err(Refusal::Unrecorded(why.unwrap_or_default()))
     }
 
     /// Stop the dictation for client `id`, if it is the one running.
@@ -210,6 +229,12 @@ impl Session {
     }
 
     fn key(&mut self, event: KeyEvent, at: Instant) {
+        // A client's dictation is no shortcut: a key typed meanwhile, as
+        // Enter in the client's terminal, is not its to cancel.
+        let client = self.current.as_ref().is_some_and(|d| d.client.is_some());
+        if event == KeyEvent::Other && client {
+            return;
+        }
         let input = match event {
             KeyEvent::Down => Input::Down(at),
             KeyEvent::Up => Input::Up(at),
@@ -1090,7 +1115,8 @@ pub(crate) mod tests {
         true
     }
 
-    /// Asks the session on `tx` to hear `client` as dictation `id`.
+    /// Asks the session on `tx` to hear `client` as dictation `id`;
+    /// whether it started.
     fn hear(tx: &Sender<Event>, client: &Typed, id: u64) -> bool {
         let (started, answer) = channel();
         let client = Box::new(client.clone());
@@ -1100,7 +1126,7 @@ pub(crate) mod tests {
             started,
         })
         .unwrap();
-        answer.recv().unwrap()
+        answer.recv().unwrap().is_ok()
     }
 
     #[test]
@@ -1165,7 +1191,7 @@ pub(crate) mod tests {
             started,
         })
         .unwrap();
-        assert!(answer.recv().unwrap());
+        assert_eq!(answer.recv().unwrap(), Ok(()));
         assert!(within_2s(|| !status.lock().unwrap().recording));
         assert_eq!(
             status.lock().unwrap().dictations,
@@ -1209,6 +1235,73 @@ pub(crate) mod tests {
         tx.send(Event::ClientDone(7)).unwrap();
         tx.send(Event::Key(KeyEvent::Down, Instant::now())).unwrap();
         assert!(within_2s(|| status.lock().unwrap().recording));
+    }
+
+    /// Enter pressed in the client's terminal is no shortcut: it cancels
+    /// nothing. The key stops the dictation as a tap would, and Esc
+    /// cancels it.
+    #[test]
+    fn a_client_dictation_ignores_other_keys_but_the_key_and_esc() {
+        let keyboard = Typed::default();
+        let s = session(vec!["Hello ", "world "], &keyboard);
+        let status = s.status.clone();
+        let (tx, _thread) = running(s);
+        let client = Typed::default();
+        assert!(hear(&tx, &client, 1));
+        tx.send(Event::Key(KeyEvent::Other, Instant::now()))
+            .unwrap();
+        assert!(within_2s(|| *client.text.lock().unwrap() == "Hello world"));
+        assert!(status.lock().unwrap().recording, "cancelled by another key");
+
+        let t = Instant::now();
+        tx.send(Event::Key(KeyEvent::Down, t)).unwrap();
+        tx.send(Event::Key(KeyEvent::Up, t + Duration::from_millis(50)))
+            .unwrap();
+        assert!(
+            within_2s(|| Arc::strong_count(&client.text) == 1),
+            "the key did not stop it"
+        );
+        assert_eq!(*client.text.lock().unwrap(), "Hello world ");
+        assert_eq!(status.lock().unwrap().dictations, 1);
+
+        let cancelled = Typed::default();
+        assert!(hear(&tx, &cancelled, 2));
+        tx.send(Event::Key(KeyEvent::Escape, Instant::now()))
+            .unwrap();
+        assert!(
+            within_2s(|| Arc::strong_count(&cancelled.text) == 1),
+            "Esc did not cancel it"
+        );
+        assert_eq!(
+            status.lock().unwrap().dictations,
+            1,
+            "cancelled, not stopped"
+        );
+        assert_eq!(*keyboard.text.lock().unwrap(), "");
+    }
+
+    /// A microphone that will not open.
+    pub(crate) struct Deaf;
+    impl Capturer for Deaf {
+        fn start(&self) -> Result<Box<dyn Recorded>> {
+            anyhow::bail!("no microphone")
+        }
+    }
+
+    /// A client is told the microphone would not open, not that listen is
+    /// busy; and the key it pressed is up again, so the next one is heard.
+    #[test]
+    fn a_hear_the_microphone_refuses_says_why() {
+        let config = Config {
+            sounds: false,
+            history: false,
+            ..Config::default()
+        };
+        let mut s = with_capturer(vec![], &Typed::default(), config, Box::new(Deaf));
+        let unrecorded = Err(Refusal::Unrecorded("cannot record: no microphone".into()));
+        assert_eq!(s.hear(Box::new(Typed::default()), 1), unrecorded);
+        assert_eq!(s.hear(Box::new(Typed::default()), 2), unrecorded);
+        assert!(!s.trigger.key_down());
     }
 
     #[cfg(target_os = "macos")]

@@ -1,9 +1,10 @@
 //! listen end to end: a recording heard as if spoken, dictations started
 //! and stopped over the socket as a key would, and what it types written
-//! to a file. Needs the models: `cargo test --release -p voice --test
-//! listen -- --ignored`. Each daemon's home is a temporary directory whose
-//! cache links to the real cache's Parakeet folders, read-only; its
-//! `VOICE_PORT` names a port nothing answers on.
+//! to a file, or what `voice listen` prints. Needs the models: `cargo
+//! test --release -p voice --test listen -- --ignored`. Each daemon's
+//! home is a temporary directory whose cache links to the real cache's
+//! Parakeet folders, read-only; its `VOICE_PORT` names a port nothing
+//! answers on.
 
 use common::Os;
 use common::paths::Paths;
@@ -79,6 +80,18 @@ impl Daemon {
         String::from_utf8_lossy(&out.stdout).into_owned()
     }
 
+    /// `voice listen`, with nothing on its stdin and its stdout a pipe.
+    fn listen(&self) -> Client {
+        let child = voice(self.home.path(), self.port)
+            .arg("listen")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        Client(Some(child))
+    }
+
     fn typed(&self) -> String {
         std::fs::read_to_string(self.home.path().join("typed.txt")).unwrap_or_default()
     }
@@ -100,6 +113,31 @@ impl Drop for Daemon {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
+    }
+}
+
+/// `voice listen`, killed when dropped, even when a test fails.
+struct Client(Option<Child>);
+
+impl Client {
+    /// How it ended, which it must within `limit`, and what it printed.
+    fn ended_within(mut self, limit: Duration) -> std::process::Output {
+        let deadline = Instant::now() + limit;
+        let child = self.0.as_mut().unwrap();
+        while child.try_wait().unwrap().is_none() {
+            assert!(Instant::now() < deadline, "still listening after {limit:?}");
+            sleep(Duration::from_millis(100));
+        }
+        self.0.take().unwrap().wait_with_output().unwrap()
+    }
+}
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        if let Some(mut child) = self.0.take() {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
     }
 }
 
@@ -175,7 +213,12 @@ fn wer(truth: &str, heard: &str) -> f32 {
 #[test]
 #[ignore = "needs the models"]
 fn a_held_key_types_as_you_speak() {
-    let d = Daemon::start("refactor");
+    held_key_types_as_you_speak(&Daemon::start("refactor"));
+}
+
+/// The key held over `refactor`: its words come while it is held, and
+/// the rest when it is let go.
+fn held_key_types_as_you_speak(d: &Daemon) {
     assert_eq!(d.cli(&["key", "press"]).trim(), "");
     sleep(Duration::from_secs(3));
     let early = d.typed();
@@ -247,6 +290,43 @@ fn the_vocabulary_is_read_at_each_dictation() {
     d.cli(&["key", "release"]);
     let typed = d.typed_when_done();
     assert!(typed.contains("Tests Suite"), "{typed:?}");
+}
+
+#[test]
+#[ignore = "needs the models"]
+fn voice_listen_prints_a_fixture_s_words_and_types_nothing() {
+    let d = Daemon::start("short");
+    let heard = d.listen().ended_within(Duration::from_secs(40));
+    let printed = String::from_utf8_lossy(&heard.stdout).to_lowercase();
+    assert!(
+        heard.status.success(),
+        "{}",
+        String::from_utf8_lossy(&heard.stderr)
+    );
+    assert!(printed.contains("tests again"), "{printed:?}");
+    assert!(printed.ends_with('\n'), "{printed:?}");
+    assert_eq!(d.typed(), "", "typed into the output file");
+}
+
+#[test]
+#[ignore = "needs the models"]
+fn a_client_that_goes_away_ends_its_dictation_and_the_key_still_works() {
+    let d = Daemon::start("refactor");
+    let client = d.listen();
+    sleep(Duration::from_secs(1));
+    let status = d.cli(&["status"]);
+    assert!(status.contains("now         recording"), "{status}");
+    drop(client);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !d.cli(&["status"]).contains("now         idle") {
+        assert!(
+            Instant::now() < deadline,
+            "the dictation outlived its client"
+        );
+        sleep(Duration::from_millis(100));
+    }
+    assert_eq!(d.typed(), "", "the client's words were typed");
+    held_key_types_as_you_speak(&d);
 }
 
 #[test]

@@ -1,8 +1,8 @@
 //! voice, the one binary over say and listen. The binary in `main.rs` is
 //! the command line; what it is built from lives here, so it can be
-//! tested: the parts, the daemon and its socket, where the log goes, what
-//! `voice status` says, how each part is started and stopped, and the
-//! settings screen.
+//! tested: the parts, the daemon and its socket, `voice listen`, where
+//! the log goes, what `voice status` says, how each part is started and
+//! stopped, and the settings screen.
 //!
 //! `service/windows.rs` keeps the rule `say` states for code that runs
 //! on one OS: its decisions compile under `cfg(any(windows, test))`, so
@@ -11,6 +11,7 @@
 
 pub mod checklist;
 pub mod daemon;
+pub mod hear;
 pub mod logging;
 pub mod part;
 pub mod service;
