@@ -251,12 +251,13 @@ fn seam(
 /// typed, read again within `TOLERANCE` frames of it. The nearest that
 /// says the same behind one that says the word typed before it, when two
 /// are typed; else the nearest that says the same; else, as FluidAudio's
-/// seam does, the first word that begins within `JITTER` frames of the
-/// last one's, other than the word typed before it, if one's text begins
-/// with the other's: the same word cut off or carried on, not the next
-/// word, which may begin with it too (`in` and `it`). With none of those,
-/// the words up to the first that begins past the last word's last frame:
-/// one that begins on that frame is more likely the last word read
+/// seam does, the first word that begins from `JITTER` frames before the
+/// last one to a frame past its end, other than the word typed before it,
+/// if one's text begins with the other's: the same word cut off or carried
+/// on, not the next word, which may begin with it too (`in` and `it`) and,
+/// when the last word is not read at all, begins further on. With none of
+/// those, the words up to the first that begins past the last word's last
+/// frame: one that begins on that frame is more likely the last word read
 /// differently than the next word.
 fn already(words: &[Typed], typed: &[Typed]) -> usize {
     let Some(last) = typed.last() else {
@@ -274,7 +275,7 @@ fn already(words: &[Typed], typed: &[Typed]) -> usize {
     let extended = || {
         let overlaps = |k: usize| {
             words[k].start + JITTER >= last.start
-                && words[k].start <= last.end + JITTER
+                && words[k].start <= last.end + 1
                 && !before.is_some_and(|b| same(k, b))
         };
         (0..words.len()).find(|&k| overlaps(k)).filter(|&k| {
@@ -642,6 +643,21 @@ mod tests {
         };
         // w1 is read as w7 now, and w10 follows it: w10 is new.
         let tokens = [(0, 5), (7, 14), (10, 17), (3, 22), (4, 30)];
+        let (chosen, _) = seam(&tokens, &pieces, &[typed_so_far], 28, false);
+        assert_eq!(typed(&tokens, chosen), " w10 w3");
+    }
+
+    #[test]
+    fn a_word_beginning_with_the_last_one_typed_is_new_when_that_one_is_gone() {
+        let pieces = vocabulary();
+        let typed_so_far = Typed {
+            core: "w1".into(),
+            start: 14,
+            end: 14,
+        };
+        // w1 is not read at all now; w10, which begins with it, follows
+        // three frames after where it was.
+        let tokens = [(0, 8), (10, 17), (3, 22), (4, 30)];
         let (chosen, _) = seam(&tokens, &pieces, &[typed_so_far], 28, false);
         assert_eq!(typed(&tokens, chosen), " w10 w3");
     }
