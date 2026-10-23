@@ -3,7 +3,7 @@
 //! connection; what is asked and answered is the caller's.
 
 use anyhow::{Context, Result};
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{Read, Write};
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -70,27 +70,42 @@ impl<R: Read> Read for Deadline<R> {
     }
 }
 
+/// Read up to a newline from `reader`, a byte at a time so nothing past it
+/// is taken: what the client sends next is for the handler. At most `left`
+/// bytes in all.
+fn read_line(reader: &mut impl Read, left: &mut u64) -> Result<String> {
+    let mut bytes = Vec::new();
+    let mut byte = [0u8];
+    while *left > 0 {
+        if reader.read(&mut byte)? == 0 {
+            break;
+        }
+        *left -= 1;
+        bytes.push(byte[0]);
+        if byte[0] == b'\n' {
+            break;
+        }
+    }
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
 /// Read one request from `stream`. With a `secret`, the first line must be
 /// it and the request the second; a client without it is told so and gets
 /// `None`.
 fn request<S: Read + Write>(stream: &mut S, secret: Option<&str>) -> Result<Option<String>> {
-    let reader = Deadline {
+    let mut reader = Deadline {
         inner: Read::by_ref(stream),
         deadline: Instant::now() + REQUEST_DEADLINE,
     };
-    let mut lines = BufReader::new(reader.take(MAX_REQUEST));
-    let mut line = String::new();
-    lines.read_line(&mut line)?;
+    let mut left = MAX_REQUEST;
+    let mut line = read_line(&mut reader, &mut left)?;
     if let Some(secret) = secret {
         let ok = authorized(secret, line.trim());
-        line.clear();
-        if ok {
-            lines.read_line(&mut line)?;
-        } else {
-            drop(lines);
+        if !ok {
             writeln!(stream, "error: not allowed")?;
             return Ok(None);
         }
+        line = read_line(&mut reader, &mut left)?;
     }
     Ok(Some(line.trim().to_string()))
 }
@@ -233,7 +248,7 @@ mod tcp {
         if contact(path).is_some_and(|(p, _)| TcpStream::connect((Ipv4Addr::LOCALHOST, p)).is_ok())
         {
             anyhow::bail!(
-                "voice is already running (port file {} answers)",
+                "voice is already running (its socket {} answers)",
                 path.display()
             );
         }
@@ -372,11 +387,14 @@ mod tests {
         .unwrap();
         let started = Instant::now();
         let mut stream = std::os::unix::net::UnixStream::connect(&path).unwrap();
+        stream.set_read_timeout(Some(TIMEOUT)).unwrap();
+        // The server may close on the unread rest: both can fail.
         let _ = stream.write_all(format!("{}\n", "x".repeat(10_000)).as_bytes());
         let mut reply = Vec::new();
         let _ = stream.read_to_end(&mut reply);
         assert!(started.elapsed() < Duration::from_secs(2));
-        assert!(seen.lock().unwrap().iter().all(|&n| n <= 512));
+        assert!(String::from_utf8_lossy(&reply).starts_with("heard x"));
+        assert_eq!(*seen.lock().unwrap(), [512]);
     }
 
     #[cfg(unix)]
@@ -448,5 +466,27 @@ mod tests {
         let mut heard = String::new();
         hearing.read_to_string(&mut heard).unwrap();
         assert_eq!(heard, "one two");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn what_follows_the_first_line_reaches_the_handler() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("d.sock");
+        serve(&path, |line, mut conn| {
+            let mut more = Vec::new();
+            let mut byte = [0u8];
+            while conn.read(&mut byte).unwrap_or(0) == 1 && byte[0] != b'\n' {
+                more.push(byte[0]);
+            }
+            let _ = writeln!(conn, "{line} then {}", String::from_utf8_lossy(&more));
+        })
+        .unwrap();
+        let mut stream = std::os::unix::net::UnixStream::connect(&path).unwrap();
+        stream.set_read_timeout(Some(TIMEOUT)).unwrap();
+        stream.write_all(b"hear\nmore\n").unwrap();
+        let mut reply = String::new();
+        stream.read_to_string(&mut reply).unwrap();
+        assert_eq!(reply.trim(), "hear then more");
     }
 }
