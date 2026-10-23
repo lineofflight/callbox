@@ -305,6 +305,12 @@ impl Pocket {
         self
     }
 
+    /// Draws the noise from `seed` from here on, not from the clock: for
+    /// measuring, so a round trip says the same each time it runs.
+    pub fn reseed(&self, seed: u64) {
+        *lock(&self.rng) = Rng::seeded(seed);
+    }
+
     /// What speaks: "Core ML" or "ONNX Runtime".
     pub fn engine(&self) -> &'static str {
         self.shared.format.engine()
@@ -1194,5 +1200,15 @@ mod tests {
             gaussian(&mut Rng::seeded(7), 4, 1.0),
             gaussian(&mut Rng::seeded(8), 4, 1.0)
         );
+    }
+
+    #[test]
+    fn a_seed_draws_the_same_noise_each_time() {
+        let (_cache, pocket, _) = pocket(126, vec![4], offline);
+        pocket.reseed(7);
+        let first = lock(&pocket.rng).next_u64();
+        pocket.reseed(7);
+        assert_eq!(lock(&pocket.rng).next_u64(), first);
+        assert_eq!(first, Rng::seeded(7).next_u64());
     }
 }

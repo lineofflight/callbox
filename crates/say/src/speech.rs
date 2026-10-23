@@ -392,9 +392,9 @@ fn play(synthesised: Receiver<Synthesised>, output: Arc<dyn Output>, recorder: A
 
 /// Silence after a sentence at speed 1.0: about what a voice leaves
 /// between two sentences it speaks in one go.
-const SENTENCE_PAUSE: Duration = Duration::from_millis(400);
+pub const SENTENCE_PAUSE: Duration = Duration::from_millis(400);
 /// Silence after a clause of a sentence spoken in pieces.
-const CLAUSE_PAUSE: Duration = Duration::from_millis(150);
+pub const CLAUSE_PAUSE: Duration = Duration::from_millis(150);
 /// Quieter than this, a window at a piece's edge is silence: -60 dBFS.
 const SILENCE_RMS: f32 = 0.001;
 /// The windows a piece's edges are judged in.
@@ -419,8 +419,8 @@ fn silence(pause: Duration, rate: u32, speed: f64) -> usize {
 /// `pcm` ready to follow the piece before it: the silence the engine
 /// leaves around its speech trimmed, its ends faded, scaled to `volume` of
 /// `LEVEL`, and `pause` of silence at `speed` after it, so every piece is
-/// spaced alike.
-fn shaped(pcm: Pcm, pause: Duration, speed: f64, volume: f64) -> Pcm {
+/// spaced alike. Public for the round trips, which hear what say plays.
+pub fn shaped(pcm: Pcm, pause: Duration, speed: f64, volume: f64) -> Pcm {
     let Pcm { samples, rate } = pcm;
     let window = silence(WINDOW, rate, 1.0).max(1);
     let margin = silence(MARGIN, rate, 1.0);

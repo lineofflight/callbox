@@ -1,0 +1,57 @@
+//! Brazilian Portuguese through Pocket's `charles`, heard back by listen's
+//! Parakeet v3.
+
+mod common;
+
+use common::{Held, assert_no_worse, round_trip, wer};
+use say::language::Language;
+use say::tts::numbers::portuguese::read_numbers;
+
+const SENTENCES: [&str; 5] = [
+    "Pronto, corrigi o teste e enviei a alteração para o ramo principal.",
+    "Revisei o código e encontrei um erro na função que calcula os impostos.",
+    "Os testes passam agora, mas a implantação está demorando mais do que o normal.",
+    "Você quer que eu atualize as dependências antes de abrir o pedido de mudança?",
+    "Não consegui me conectar ao banco de dados, então vou tentar de novo em um minuto.",
+];
+
+/// Numbers, tech words, and nasal vowels: requisições, permissões.
+const HARD: [&str; 5] = [
+    "Há 3 testes falhando no módulo de pagamentos; vou corrigir isso agora mesmo.",
+    "Executei o comando e o contêiner do Docker reiniciou sem problemas.",
+    "A chamada para a API retorna um JSON vazio quando o usuário não tem permissões.",
+    "Os registros mostram que 42 requisições falharam desde ontem à noite.",
+    "Deixei as alterações no arquivo de configuração; dê uma olhada quando puder.",
+];
+
+/// The rates first measured through Core ML, the mean of two runs; Task 8
+/// fills in ONNX. FluidInference's April pack says nothing there: its
+/// models give NaN from the first step, whatever the voice or the text,
+/// so every sentence is silence and what Pocket makes of the Brazilian
+/// wording is not heard yet.
+const MAIN: Held = Held {
+    coreml: 1.0,
+    onnx: f64::NAN,
+};
+const HARD_NOW: Held = Held {
+    coreml: 1.0,
+    onnx: f64::NAN,
+};
+
+#[test]
+fn numbers_count_as_the_speech_said_them() {
+    let wer = |said, heard| wer(said, heard, read_numbers);
+    assert_eq!(wer("Há 3 testes", "Há três testes"), 0.0);
+    assert_eq!(wer("42 requisições", "quarenta e duas requisições"), 0.0);
+    assert_eq!(wer("42 requisições", "40 e 2 requisições"), 0.0);
+    assert_eq!(wer("42 requisições", "42 requisição"), 0.25);
+}
+
+#[test]
+#[ignore = "needs the Pocket packs and listen's model"]
+fn portuguese_round_trips_no_worse_than_measured() {
+    let main = round_trip(Language::Portuguese, "pt", &SENTENCES, read_numbers);
+    let hard = round_trip(Language::Portuguese, "pt_hard", &HARD, read_numbers);
+    assert_no_worse(main, MAIN);
+    assert_no_worse(hard, HARD_NOW);
+}
