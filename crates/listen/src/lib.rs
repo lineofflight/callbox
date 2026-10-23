@@ -8,6 +8,7 @@
 pub mod audio;
 pub mod config;
 pub mod engine;
+pub mod grants;
 pub mod history;
 pub mod keys;
 pub mod models;

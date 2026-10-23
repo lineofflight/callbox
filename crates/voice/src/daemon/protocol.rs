@@ -3,6 +3,7 @@
 //! or `error: …`), but for `status`, whose reply is one line of JSON.
 
 use clap::ValueEnum;
+use listen::grants::Grants;
 use listen::keys::KeyEvent;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -42,6 +43,14 @@ impl Verb {
     }
 }
 
+/// What `voice start listen` has the daemon ask macOS for: the daemon
+/// asks, so the grant is its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Grant {
+    Microphone,
+    Accessibility,
+}
+
 /// What a client asks of the daemon.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
@@ -55,6 +64,8 @@ pub enum Request {
     Key(Verb),
     /// A dictation whose words come back to the client.
     Hear,
+    /// Show macOS's prompt for a grant listen waits for.
+    Grant(Grant),
 }
 
 impl Request {
@@ -67,6 +78,8 @@ impl Request {
             Request::Stop => "stop".into(),
             Request::Key(verb) => verb.word().into(),
             Request::Hear => "hear".into(),
+            Request::Grant(Grant::Microphone) => "grant microphone".into(),
+            Request::Grant(Grant::Accessibility) => "grant accessibility".into(),
         }
     }
 
@@ -79,6 +92,8 @@ impl Request {
             Request::Off,
             Request::Stop,
             Request::Hear,
+            Request::Grant(Grant::Microphone),
+            Request::Grant(Grant::Accessibility),
         ]
         .into_iter()
         .chain(verbs.map(Request::Key))
@@ -119,6 +134,9 @@ pub struct DaemonStatus {
     pub pid: u32,
     pub say: PartStatus,
     pub listen: PartStatus,
+    /// listen's grants, as checked for this answer: on a Mac only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub grants: Option<Grants>,
 }
 
 /// How a part is doing; for listen on, what `voice status` lists of it.
@@ -204,6 +222,8 @@ mod tests {
             Request::Key(Verb::Toggle),
             Request::Key(Verb::Cancel),
             Request::Hear,
+            Request::Grant(Grant::Microphone),
+            Request::Grant(Grant::Accessibility),
         ];
         let lines: Vec<String> = all.iter().map(Request::line).collect();
         assert_eq!(
@@ -217,13 +237,23 @@ mod tests {
                 "release",
                 "toggle",
                 "cancel",
-                "hear"
+                "hear",
+                "grant microphone",
+                "grant accessibility"
             ]
         );
         for request in all {
             assert_eq!(Request::parse(&request.line()), Some(request.clone()));
         }
-        for line in ["on both", "", "status now", "on say", "off say", "on"] {
+        for line in [
+            "on both",
+            "",
+            "status now",
+            "on say",
+            "off say",
+            "on",
+            "grant",
+        ] {
             assert_eq!(Request::parse(line), None, "{line:?}");
         }
     }
@@ -283,6 +313,7 @@ mod tests {
                 dictations: Some(3),
                 ..PartStatus::default()
             },
+            grants: None,
         };
         let json = serde_json::to_value(&status).unwrap();
         assert_eq!(
@@ -299,6 +330,30 @@ mod tests {
                     "dictations": 3,
                 },
             })
+        );
+        assert_eq!(
+            serde_json::from_value::<DaemonStatus>(json).unwrap(),
+            status
+        );
+    }
+
+    /// On a Mac the status carries listen's grants; elsewhere it has none.
+    #[test]
+    fn a_status_carries_the_grants_only_where_there_are_some() {
+        let status = DaemonStatus {
+            version: "0.1.0".into(),
+            pid: 4242,
+            say: PartStatus::default(),
+            listen: PartStatus::default(),
+            grants: Some(Grants {
+                accessibility: false,
+                microphone: listen::grants::Microphone::NotAsked,
+            }),
+        };
+        let json = serde_json::to_value(&status).unwrap();
+        assert_eq!(
+            json["grants"],
+            serde_json::json!({ "accessibility": false, "microphone": "not-asked" })
         );
         assert_eq!(
             serde_json::from_value::<DaemonStatus>(json).unwrap(),

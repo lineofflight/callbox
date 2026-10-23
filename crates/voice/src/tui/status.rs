@@ -6,7 +6,7 @@
 //! `health`; `view.rs` renders what comes back. Model presence is checked
 //! straight from `say::models`, since that works without the daemon.
 
-use crate::daemon::protocol::{DaemonStatus, PartState};
+use crate::daemon::protocol::DaemonStatus;
 use say::models::{self, ModelFile};
 use say::voices::Voice;
 use serde::Deserialize;
@@ -75,16 +75,19 @@ pub fn health(body: &str) -> Health {
         .unwrap_or(Health::Unreachable)
 }
 
-/// The Listen tab's rows under its Daemon row: listen's, as `voice
+/// The Listen tab's Daemon row and the rows under it: listen's state in
+/// `voice status`'s words, its detail with it, then its rows as `voice
 /// status` lists them, without their indent; `None` when the daemon does
-/// not answer or listen is off.
+/// not answer.
 pub fn listen_daemon(daemon: Option<&DaemonStatus>) -> Option<Vec<String>> {
     let listen = &daemon?.listen;
-    if listen.state == PartState::Off {
-        return None;
-    }
     let rows = crate::status::listen_lines(listen).into_iter();
-    Some(rows.map(|row| row.trim_start().to_string()).collect())
+    let rows = rows.map(|row| row.trim_start().to_string());
+    Some(
+        std::iter::once(crate::status::listen_word(listen))
+            .chain(rows)
+            .collect(),
+    )
 }
 
 /// Whether a required model is cached.
@@ -124,7 +127,7 @@ fn model_label(model: &ModelFile, voice: &Voice) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::daemon::protocol::PartStatus;
+    use crate::daemon::protocol::{PartState, PartStatus};
     use say::voices;
 
     fn parse(body: &str) -> Option<Info> {
@@ -260,16 +263,40 @@ mod tests {
             pid: 4242,
             say: PartStatus::default(),
             listen,
+            grants: None,
         }
     }
 
-    /// The Listen tab's own rows sit under its Daemon row: `voice
+    /// The Listen tab's Daemon row words listen by its state, as `voice
+    /// status` does, detail and all; its own rows sit under it: `voice
     /// status`'s, without their indent.
     #[test]
-    fn the_listen_tab_lists_listen_s_rows_unless_listen_is_off() {
+    fn the_listen_tab_words_listen_by_its_state_then_lists_its_rows() {
         assert_eq!(listen_daemon(None), None, "no daemon");
         let off = with_listen(PartStatus::default());
-        assert_eq!(listen_daemon(Some(&off)), None);
+        assert_eq!(listen_daemon(Some(&off)).unwrap(), ["off"]);
+        let state = |state, detail: &str| {
+            with_listen(PartStatus {
+                state,
+                detail: Some(detail.into()),
+                ..PartStatus::default()
+            })
+        };
+        let failed = state(PartState::Failed, "listen panicked: boom");
+        assert_eq!(
+            listen_daemon(Some(&failed)).unwrap(),
+            ["failed: listen panicked: boom"]
+        );
+        let starting = state(PartState::Starting, "loading the recogniser");
+        assert_eq!(
+            listen_daemon(Some(&starting)).unwrap(),
+            ["starting: loading the recogniser"]
+        );
+        let waiting = state(PartState::Waiting, "waiting for Accessibility");
+        assert_eq!(
+            listen_daemon(Some(&waiting)).unwrap(),
+            ["on, waiting for Accessibility; `voice start listen` asks for it"]
+        );
 
         let on = with_listen(PartStatus {
             state: PartState::On,
@@ -281,6 +308,7 @@ mod tests {
         assert_eq!(
             listen_daemon(Some(&on)).unwrap(),
             [
+                "on",
                 "recogniser  Core ML",
                 "dictations  3",
                 "last error  the key is not watched"

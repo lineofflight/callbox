@@ -6,6 +6,8 @@
 //! each asks the daemon to turn listen on or off, which it remembers:
 //! `voice start listen` runs voice first if it does not answer, and
 //! `voice stop listen` with no daemon saves listen off in `parts.toml`.
+//! On a Mac, `voice start listen` in a terminal then walks you through
+//! the grants listen waits for (`checklist`).
 //!
 //! macOS registers one LaunchAgent (`macos`) and Windows one logon task
 //! with Task Scheduler (`windows`), each behind its own `cfg`; Linux has
@@ -20,6 +22,8 @@ mod macos;
 #[cfg(any(windows, test))]
 mod windows;
 
+#[cfg(target_os = "macos")]
+use crate::checklist::{self, Checklist, Pane, Step};
 use crate::daemon::parts::{self, Parts};
 use crate::daemon::protocol::{self, DaemonStatus, PartState, Request};
 use crate::part::Switch;
@@ -148,14 +152,75 @@ async fn start_voice() -> anyhow::Result<()> {
 
 /// Turns listen on in the daemon, starting the daemon first if it does
 /// not answer. listen's model is fetched first, in the foreground, so the
-/// first start is not a silent download in the background. Then waits
-/// for listen to come on.
+/// first start is not a silent download in the background. Then, on a Mac
+/// in a terminal, walks through the grants listen waits for; from a
+/// script, fails saying which it waits for; else waits for listen to come
+/// on.
 async fn start_listen() -> anyhow::Result<()> {
     listen::models::ensure(&common::paths::cache_dir())?;
     ensure_daemon().await?;
     let socket = common::paths::socket();
     protocol::outcome(&protocol::ask(&socket, &Request::On)?)?;
+    #[cfg(target_os = "macos")]
+    {
+        use std::io::IsTerminal;
+        if std::io::stdout().is_terminal() {
+            return grant_listen(&socket).await;
+        }
+        if let Some(waiting) = checklist::scripted(protocol::status(&socket).as_ref()) {
+            anyhow::bail!("{waiting}");
+        }
+    }
     wait_for_listen(&socket).await
+}
+
+/// The checklist, against the daemon on `socket`, until listen is on or
+/// cannot be; Ctrl+C leaves listen on, waiting for its grants.
+#[cfg(target_os = "macos")]
+async fn grant_listen(socket: &Path) -> anyhow::Result<()> {
+    tokio::select! {
+        walked = walk(socket) => walked,
+        Ok(()) = tokio::signal::ctrl_c() => {
+            println!(
+                "listen stays on; the next `voice start listen`, or the next login, picks it up once the grants are there"
+            );
+            Ok(())
+        }
+    }
+}
+
+/// Asks the daemon on `socket` how listen is doing once a second, and does
+/// what the checklist makes of it.
+#[cfg(target_os = "macos")]
+async fn walk(socket: &Path) -> anyhow::Result<()> {
+    let (config, _) = listen::config::Config::load(&common::paths::config_file());
+    let mut checklist = Checklist::new(config.key.label(), Instant::now());
+    loop {
+        let status = protocol::status(socket);
+        for step in checklist.next(status.as_ref(), Instant::now()) {
+            match step {
+                Step::Print(line) => println!("{line}"),
+                Step::Ask(grant) => {
+                    protocol::outcome(&protocol::ask(socket, &Request::Grant(grant))?)?;
+                }
+                Step::Open(pane) => open(pane),
+                Step::Ready(line) => {
+                    println!("{line}");
+                    return Ok(());
+                }
+                Step::Fail(why) => anyhow::bail!("{why}"),
+            }
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+}
+
+/// Opens System Settings at `pane`.
+#[cfg(target_os = "macos")]
+fn open(pane: Pane) {
+    if let Err(e) = Command::new("open").arg(pane.url()).status() {
+        tracing::warn!("cannot open System Settings: {e}");
+    }
 }
 
 /// Stops voice, then takes it out of the service manager, if this home
@@ -610,6 +675,7 @@ mod tests {
             pid: 4242,
             say,
             listen: PartStatus::default(),
+            grants: None,
         }
     }
 

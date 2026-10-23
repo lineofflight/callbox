@@ -5,8 +5,8 @@ use common::paths;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Status {
-    /// What the daemon reports of listen, a line each; `None` when
-    /// nothing answers or listen is off.
+    /// What the daemon reports of listen: its state, then a line each
+    /// under it; `None` when nothing answers.
     pub daemon: Option<Vec<String>>,
     pub config_file: String,
     pub vocabulary_file: String,

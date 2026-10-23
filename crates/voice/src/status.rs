@@ -2,7 +2,8 @@
 //! the daemon reports it, and of say on what `psst status` read from
 //! `/health`: state, muted, each agent by name, voice and project, and the
 //! config file; then listen. The words the settings screen shares with it
-//! are here too: `part_word`, `listen_lines` and `mute_label`.
+//! are here too: `part_word`, `listen_word`, `listen_lines` and
+//! `mute_label`.
 
 use crate::daemon::protocol::{DaemonStatus, PartState, PartStatus};
 use say::mcp::{self, Probe};
@@ -17,12 +18,44 @@ pub fn summary(daemon: Option<&DaemonStatus>, say: &Probe) -> String {
     };
     match daemon {
         Some(daemon) => {
-            lines.push(format!("listen: {}", part_word(&daemon.listen)));
+            lines.push(format!("listen: {}", listen_word(&daemon.listen)));
             lines.extend(listen_lines(&daemon.listen));
         }
         None => lines.push("listen: off".to_string()),
     }
     lines.join("\n")
+}
+
+/// listen's state as `voice status` words it: a listen waiting for a
+/// grant is on, saying which and how to give it; any other, as
+/// `part_word` has it.
+pub fn listen_word(listen: &PartStatus) -> String {
+    match waiting_for(listen) {
+        Some(missing) => format!(
+            "on, waiting for {missing}; `voice start listen` asks for {}",
+            pronoun(missing)
+        ),
+        None => part_word(listen),
+    }
+}
+
+/// What listen waits for, from its detail, when it waits for a grant:
+/// `Accessibility`, `the Microphone and Accessibility`.
+pub fn waiting_for(listen: &PartStatus) -> Option<&str> {
+    if listen.state != PartState::Waiting {
+        return None;
+    }
+    listen.detail.as_deref()?.strip_prefix("waiting for ")
+}
+
+/// What stands for `missing` after it is named: `them` for both grants,
+/// `it` for one.
+pub fn pronoun(missing: &str) -> &'static str {
+    if missing.contains(" and ") {
+        "them"
+    } else {
+        "it"
+    }
 }
 
 /// A part's state as the daemon words it, then what it is doing or why it
@@ -210,6 +243,7 @@ mod tests {
             pid: 4242,
             say,
             listen,
+            grants: None,
         }
     }
 
@@ -265,6 +299,29 @@ mod tests {
              \x20\x20last error  the key is not watched"
         );
         assert_eq!(listen_lines(&PartStatus::default()), Vec::<String>::new());
+    }
+
+    /// listen waiting for a grant is on, as saved, and says which grant,
+    /// and how to give it.
+    #[test]
+    fn a_listen_waiting_for_a_grant_says_which() {
+        let waiting = |detail| {
+            running(
+                part(PartState::On, None),
+                part(PartState::Waiting, Some(detail)),
+            )
+        };
+        assert_eq!(
+            summary(Some(&waiting("waiting for Accessibility")), &Probe::Free),
+            "voice: running, v0.1.0, pid 4242\n\
+             listen: on, waiting for Accessibility; `voice start listen` asks for it"
+        );
+        let both = waiting("waiting for the Microphone and Accessibility");
+        assert_eq!(
+            listen_word(&both.listen),
+            "on, waiting for the Microphone and Accessibility; `voice start listen` asks for them"
+        );
+        assert_eq!(listen_word(&part(PartState::Off, None)), "off");
     }
 
     #[test]

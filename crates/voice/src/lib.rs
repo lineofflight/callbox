@@ -9,6 +9,7 @@
 //! every OS tests them, and only the calls into Task Scheduler are
 //! `cfg(windows)`.
 
+pub mod checklist;
 pub mod daemon;
 pub mod logging;
 pub mod part;

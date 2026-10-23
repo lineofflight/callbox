@@ -2,16 +2,24 @@
 //! long as it runs, turns listen on and off as asked and remembers which
 //! in `parts.toml`, starts listen again when its settings change, keeps a
 //! part that failed as failed, with why, and ends when asked to stop.
+//!
+//! On a Mac listen turns on only once macOS has granted it what it needs,
+//! Accessibility and the Microphone, which the daemon checks without
+//! prompting; until then listen waits, saying which is missing, and the
+//! daemon asks only when `voice start listen` tells it to. Accessibility
+//! granted after voice started has voice start itself again, since a key
+//! tap sees keys only in a process started after the grant.
 
 pub mod parts;
 pub mod protocol;
 
 use crate::part::Part;
 use common::ipc::{self, Connection};
+use listen::grants::{Granter, Grants, Needs};
 use listen::keys::KeyEvent;
 use listen::part::Listen;
 use parts::Parts;
-use protocol::{DaemonStatus, PartState, PartStatus, Request, Verb, error, refused};
+use protocol::{DaemonStatus, Grant, PartState, PartStatus, Request, Verb, error, refused};
 use say::part::{Say, State};
 use say::speech::Speech;
 use std::io::Write;
@@ -43,6 +51,8 @@ pub enum Forced {
 pub struct Options {
     /// The one part to run, leaving the saved choice as it was.
     pub forced: Option<Forced>,
+    /// Checks listen's grants, and asks for one when told to.
+    pub granter: Box<dyn Granter>,
 }
 
 /// What a dictation hushes: say's speech, in this process, once say is
@@ -73,6 +83,8 @@ enum SayPart {
 
 enum ListenPart {
     Off,
+    /// On, as saved, but for a grant macOS has yet to give: which.
+    Waiting(String),
     /// Loading on a blocking thread, which says what it is doing.
     Starting {
         generation: u64,
@@ -90,7 +102,8 @@ enum ListenPart {
 /// SIGTERM, which turn listen off, then say. say runs from the start, and
 /// listen too when it is saved on; a part that fails is kept as failed,
 /// and the daemon runs on. With a part forced, that part alone runs, and
-/// the run lasts as long as it does (`forced_outcome`).
+/// the run lasts as long as it does (`forced_outcome`). Accessibility
+/// granted since it started ends it the same way, then runs it again.
 pub async fn run(options: Options) -> anyhow::Result<()> {
     let (messages, mut received) = mpsc::channel(16);
     let handler = messages.clone();
@@ -98,12 +111,16 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
         let _ = handler.blocking_send(Message::Client { line, connection });
     })?;
     info!("voice running, pid {}", std::process::id());
-    let mut daemon = Daemon::new(options.forced, messages);
+    let mut daemon = Daemon::new(options, messages);
     let ended = daemon.serve(&mut received).await;
     // A client that asks while voice ends is let go at once, not kept.
     drop(received);
     daemon.listen_off().await;
     daemon.say_off().await;
+    #[cfg(unix)]
+    if daemon.restarting {
+        restart();
+    }
     ended
 }
 
@@ -112,6 +129,42 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
 /// out.
 pub(crate) fn reload_due(changed: bool, listen_on: bool, recording: bool) -> bool {
     changed && listen_on && !recording
+}
+
+/// What turning listen on comes to.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum ListenPlan {
+    /// A grant it needs is missing: which.
+    Wait(String),
+    /// Accessibility came after voice started, whose key tap would see
+    /// no keys: voice starts again.
+    Restart,
+    Start,
+}
+
+/// What turning listen on comes to, from the `grants` as they are, what
+/// this run `needs`, and whether voice had Accessibility when it started.
+pub(crate) fn plan_listen(grants: Grants, needs: Needs, trusted_at_start: bool) -> ListenPlan {
+    if let Some(missing) = grants.missing_for(needs) {
+        return ListenPlan::Wait(missing);
+    }
+    if needs.accessibility && grants.accessibility && !trusted_at_start {
+        return ListenPlan::Restart;
+    }
+    ListenPlan::Start
+}
+
+/// The reply to `grant`: macOS asked, on a Mac; nothing to grant
+/// elsewhere.
+fn grant(granter: &dyn Granter, grant: Grant) -> String {
+    if !cfg!(target_os = "macos") {
+        return error("nothing to grant on this system");
+    }
+    match grant {
+        Grant::Microphone => granter.ask_microphone(),
+        Grant::Accessibility => granter.ask_accessibility(),
+    }
+    "ok".to_string()
 }
 
 /// What becomes of a developer run, given its part: it ends cleanly once
@@ -149,6 +202,10 @@ struct Daemon {
     hush: Hush,
     /// listen's options: a developer run's, else the defaults.
     options: Arc<listen::part::Options>,
+    granter: Box<dyn Granter>,
+    /// Whether voice had Accessibility as it started: a key tap made
+    /// without it sees no keys, even once it is granted.
+    trusted_at_start: bool,
     /// `config.toml` as last read, and listen's settings in it.
     config_text: Option<String>,
     listen_config: listen::config::Config,
@@ -157,10 +214,14 @@ struct Daemon {
     messages: mpsc::Sender<Message>,
     /// Asked to end: by a `stop`, or a `/shutdown` to say.
     stopping: bool,
+    /// To end, then run again: Accessibility came after voice started.
+    restarting: bool,
 }
 
 impl Daemon {
-    fn new(forced: Option<Forced>, messages: mpsc::Sender<Message>) -> Daemon {
+    fn new(options: Options, messages: mpsc::Sender<Message>) -> Daemon {
+        let Options { forced, granter } = options;
+        let trusted_at_start = granter.check().accessibility;
         let (forced, options) = match forced {
             None => (None, listen::part::Options::default()),
             Some(Forced::Say) => (Some(Part::Say), listen::part::Options::default()),
@@ -173,11 +234,14 @@ impl Daemon {
             listen: ListenPart::Off,
             hush: Hush::default(),
             options: Arc::new(options),
+            granter,
+            trusted_at_start,
             config_text: None,
             listen_config: listen::config::Config::default(),
             generation: 0,
             messages,
             stopping: false,
+            restarting: false,
         };
         daemon.read_config();
         daemon
@@ -191,7 +255,7 @@ impl Daemon {
         let stopped = stopped();
         tokio::pin!(stopped);
         loop {
-            if self.stopping {
+            if self.stopping || self.restarting {
                 return Ok(());
             }
             let forced = self.forced.map(|part| self.part_status(part));
@@ -241,8 +305,11 @@ impl Daemon {
 
     async fn reply(&mut self, request: Request) -> String {
         match request {
-            Request::Status => serde_json::to_string(&self.status())
-                .unwrap_or_else(|e| error(&format!("status: {e}"))),
+            Request::Status => {
+                self.check_grants();
+                serde_json::to_string(&self.status())
+                    .unwrap_or_else(|e| error(&format!("status: {e}")))
+            }
             Request::On => {
                 self.listen_on();
                 self.choose(true);
@@ -260,6 +327,7 @@ impl Daemon {
             }
             Request::Key(verb) => self.key(verb),
             Request::Hear => error("not yet"),
+            Request::Grant(which) => grant(self.granter.as_ref(), which),
         }
     }
 
@@ -306,9 +374,10 @@ impl Daemon {
         }
     }
 
-    /// Starts loading listen on a blocking thread, unless it is on or
-    /// starting: its model first if missing, then the recogniser. What
-    /// came of it comes back as a message.
+    /// Turns listen on, unless it is on or starting, as its grants allow:
+    /// it waits for one that is missing, saying which; once they are
+    /// there, it starts loading, or, Accessibility having come since voice
+    /// started, voice is to start again.
     fn listen_on(&mut self) {
         if matches!(
             self.listen,
@@ -316,6 +385,34 @@ impl Daemon {
         ) {
             return;
         }
+        let grants = self.granter.check();
+        match plan_listen(grants, Needs::of(&self.options), self.trusted_at_start) {
+            ListenPlan::Wait(missing) => {
+                if !matches!(&self.listen, ListenPart::Waiting(was) if *was == missing) {
+                    info!("listen is waiting for {missing}");
+                }
+                self.listen = ListenPart::Waiting(missing);
+            }
+            ListenPlan::Restart => {
+                info!("Accessibility granted; starting again to watch the key");
+                self.restarting = true;
+            }
+            ListenPlan::Start => self.load_listen(),
+        }
+    }
+
+    /// listen waiting for a grant, planned again: it starts, or voice
+    /// starts again, once the grants are there.
+    fn check_grants(&mut self) {
+        if matches!(self.listen, ListenPart::Waiting(_)) {
+            self.listen_on();
+        }
+    }
+
+    /// Starts loading listen on a blocking thread: its model first if
+    /// missing, then the recogniser. What came of it comes back as a
+    /// message.
+    fn load_listen(&mut self) {
         self.generation += 1;
         let generation = self.generation;
         let config = self.listen_config.clone();
@@ -375,7 +472,7 @@ impl Daemon {
                 off(listen).await;
                 true
             }
-            ListenPart::Starting { .. } | ListenPart::Failed(_) => true,
+            ListenPart::Starting { .. } | ListenPart::Waiting(_) | ListenPart::Failed(_) => true,
             ListenPart::Off => false,
         }
     }
@@ -393,15 +490,18 @@ impl Daemon {
                 }
             }
             ListenPart::Starting { .. } => error("listen is starting"),
+            ListenPart::Waiting(missing) => error(&format!("listen is waiting for {missing}")),
             ListenPart::Off | ListenPart::Failed(_) => {
                 error("listen is off; `voice start listen` turns it on")
             }
         }
     }
 
-    /// Every 2 s: a part that ended on its own, and listen's settings.
+    /// Every 2 s: a part that ended on its own, listen's grants while it
+    /// waits for one, and listen's settings.
     async fn tick(&mut self) {
         self.check_parts().await;
+        self.check_grants();
         self.read_config();
         let (on, changed, recording) = match &self.listen {
             ListenPart::On { listen, config } => (
@@ -484,6 +584,7 @@ impl Daemon {
             pid: std::process::id(),
             say: self.say_status(),
             listen: self.listen_status(),
+            grants: cfg!(target_os = "macos").then(|| self.granter.check()),
         }
     }
 
@@ -503,6 +604,9 @@ impl Daemon {
     fn listen_status(&self) -> PartStatus {
         match &self.listen {
             ListenPart::Off => PartStatus::default(),
+            ListenPart::Waiting(missing) => {
+                part(PartState::Waiting, Some(format!("waiting for {missing}")))
+            }
             ListenPart::Starting { doing, .. } => {
                 let doing = *doing.lock().unwrap_or_else(PoisonError::into_inner);
                 part(PartState::Starting, Some(doing.to_string()))
@@ -558,6 +662,22 @@ fn fetched(models: &Path) -> anyhow::Result<()> {
     listen::models::ensure(models)
 }
 
+/// Runs this program again in this process, as it was started: a key tap
+/// sees keys only in a process started after Accessibility was granted.
+/// If that fails, exits, and launchd starts it again.
+#[cfg(unix)]
+fn restart() -> ! {
+    use std::os::unix::process::CommandExt;
+    let err = match std::env::current_exe() {
+        Ok(exe) => std::process::Command::new(exe)
+            .args(std::env::args_os().skip(1))
+            .exec(),
+        Err(err) => err,
+    };
+    tracing::error!("cannot start again: {err}");
+    std::process::exit(1);
+}
+
 /// Waits, off the async threads, for listen to stop.
 async fn off(listen: Listen) {
     if let Err(e) = tokio::task::spawn_blocking(move || listen.off()).await {
@@ -605,6 +725,7 @@ async fn terminated() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use listen::grants::{Fake, Microphone};
     use say::config::Settings;
     use say::engine::{Output, ToneTts};
     use say::language::Language;
@@ -619,6 +740,76 @@ mod tests {
         assert!(!reload_due(true, false, true));
         for (on, recording) in [(true, false), (true, true), (false, false)] {
             assert!(!reload_due(false, on, recording), "nothing changed");
+        }
+    }
+
+    #[test]
+    fn listen_waits_restarts_or_starts_by_the_grants() {
+        let grants = |accessibility, microphone| Grants {
+            accessibility,
+            microphone,
+        };
+        let needs = |accessibility, microphone| Needs {
+            accessibility,
+            microphone,
+        };
+        let wait = |why: &str| ListenPlan::Wait(why.to_string());
+        let both = needs(true, true);
+        for trusted in [false, true] {
+            for (microphone, why) in [
+                (Microphone::NotAsked, "the Microphone"),
+                (Microphone::Denied, "the Microphone"),
+                (Microphone::Restricted, "the Microphone"),
+            ] {
+                let missing = grants(true, microphone);
+                assert_eq!(plan_listen(missing, both, trusted), wait(why));
+            }
+            let missing = grants(false, Microphone::Granted);
+            assert_eq!(plan_listen(missing, both, trusted), wait("Accessibility"));
+            let neither = grants(false, Microphone::NotAsked);
+            assert_eq!(
+                plan_listen(neither, both, trusted),
+                wait("the Microphone and Accessibility")
+            );
+        }
+        // A key tap sees keys only in a process started after the grant.
+        assert_eq!(plan_listen(Grants::BOTH, both, false), ListenPlan::Restart);
+        assert_eq!(plan_listen(Grants::BOTH, both, true), ListenPlan::Start);
+        // The Microphone alone needed: no key tap, so no start again.
+        let microphone = needs(false, true);
+        let heard = grants(false, Microphone::Granted);
+        assert_eq!(plan_listen(heard, microphone, false), ListenPlan::Start);
+        // `--no-keys --input --output` needs nothing.
+        for given in [Grants::BOTH, grants(false, Microphone::Restricted)] {
+            for trusted in [false, true] {
+                assert_eq!(
+                    plan_listen(given, needs(false, false), trusted),
+                    ListenPlan::Start,
+                    "{given:?}"
+                );
+            }
+        }
+    }
+
+    /// The daemon asks for a grant when `voice start listen` tells it to,
+    /// so the grant is its own; only a Mac has any to ask for.
+    #[test]
+    fn a_grant_is_asked_of_macos_on_a_mac_alone() {
+        let fake = Fake::new(Grants {
+            accessibility: false,
+            microphone: Microphone::NotAsked,
+        });
+        let replies = [
+            grant(&fake, Grant::Microphone),
+            grant(&fake, Grant::Accessibility),
+        ];
+        if cfg!(target_os = "macos") {
+            assert_eq!(replies, ["ok", "ok"]);
+            assert_eq!(fake.asked(), ["microphone", "accessibility"]);
+        } else {
+            let none = "error: nothing to grant on this system";
+            assert_eq!(replies, [none, none]);
+            assert!(fake.asked().is_empty());
         }
     }
 

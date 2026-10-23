@@ -655,7 +655,7 @@ fn daemon_lines(app: &App) -> Vec<Line<'static>> {
             if daemon.say.state == PartState::Failed {
                 rows.push(("say", crate::status::part_word(&daemon.say)));
             }
-            crate::status::part_word(&daemon.listen)
+            crate::status::listen_word(&daemon.listen)
         }
         None => "off".to_string(),
     };
@@ -2129,6 +2129,7 @@ mod tests {
             pid: 4242,
             say,
             listen,
+            grants: None,
         })
     }
 
@@ -2292,6 +2293,16 @@ mod tests {
             ["    Running   pid 4242, v0.1.0", "    listen    on"]
         );
 
+        // listen waiting for a grant: on, as saved, and which it waits for.
+        app.polled_daemon(answering(
+            part(PartState::On, None),
+            part(PartState::Waiting, Some("waiting for Accessibility")),
+        ));
+        assert_eq!(
+            daemon_rows(&app)[1],
+            "    listen    on, waiting for Accessibility; `voice start listen` asks for it"
+        );
+
         // A `voice run listen` developer run, with no say.
         app.polled_daemon(answering(
             part(PartState::Off, None),
@@ -2326,7 +2337,7 @@ mod tests {
         assert_eq!(
             rows[daemon..daemon + 6],
             [
-                "  Daemon      running",
+                "  Daemon      on",
                 "              recogniser  Core ML",
                 "              key         right-command",
                 "              now         idle",
@@ -2346,11 +2357,33 @@ mod tests {
         });
         row_with(&trimmed(&app, 100, 30), "recogniser  Core ML");
 
-        // listen off: nothing of it runs.
+        // listen off, with voice running.
         app.polled_daemon(answering(
             part(PartState::Off, None),
             part(PartState::Off, None),
         ));
+        let rows = trimmed(&app, 100, 30);
+        let daemon = row_with(&rows, "Daemon");
+        assert_eq!(
+            rows[daemon..daemon + 2],
+            [
+                "  Daemon      off",
+                "  Config      ~/.config/voice/config.toml"
+            ]
+        );
+
+        // listen failed: why, in the row.
+        app.polled_daemon(answering(
+            part(PartState::On, None),
+            part(PartState::Failed, Some("listen panicked: boom")),
+        ));
+        row_with(
+            &trimmed(&app, 100, 30),
+            "  Daemon      failed: listen panicked: boom",
+        );
+
+        // No daemon answering.
+        app.polled_daemon(None);
         row_with(&trimmed(&app, 100, 30), "  Daemon      not running");
     }
 

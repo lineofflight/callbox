@@ -79,12 +79,12 @@ pub fn draw_in(frame: &mut Frame, area: Rect, app: &App, status: &Status) {
     );
 
     let mut lines = vec![Line::from(Span::styled("Status", dim))];
-    match &status.daemon {
-        Some(reply) => {
-            lines.push(Line::from("Daemon      running"));
-            lines.extend(reply.iter().map(|l| Line::from(format!("            {l}"))));
+    match status.daemon.as_deref() {
+        Some([state, rows @ ..]) => {
+            lines.push(Line::from(format!("Daemon      {state}")));
+            lines.extend(rows.iter().map(|l| Line::from(format!("            {l}"))));
         }
-        None => lines.push(Line::from("Daemon      not running")),
+        _ => lines.push(Line::from("Daemon      not running")),
     }
     lines.push(Line::from(format!("Config      {}", status.config_file)));
     lines.push(Line::from(format!(
@@ -135,7 +135,11 @@ mod tests {
 
     fn status() -> Status {
         Status {
-            daemon: Some(vec!["recogniser  Core ML".into(), "dictations  3".into()]),
+            daemon: Some(vec![
+                "on".into(),
+                "recogniser  Core ML".into(),
+                "dictations  3".into(),
+            ]),
             config_file: "/c/config.toml".into(),
             vocabulary_file: "/c/vocabulary.txt".into(),
             terms: 2,
@@ -171,8 +175,8 @@ mod tests {
             "20%",
             "On start",
             "none",
-            "running",
-            "Core ML",
+            "Daemon      on",
+            "            recogniser  Core ML",
             "/c/config.toml",
             "2 terms",
             "present",

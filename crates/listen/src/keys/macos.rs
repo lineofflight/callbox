@@ -1,16 +1,14 @@
 //! macOS: a Core Graphics event tap on its own thread. The tap needs
-//! Accessibility; until it is granted the thread asks and polls, and
-//! installs the tap once it is, with no restart.
+//! Accessibility, which the daemon sees to before listen turns on: a tap
+//! sees keys only in a process started after the grant. Until the tap can
+//! be made, the thread tries again every 2 s, never prompting.
 
 use super::KeyEvent;
 use crate::config::Key;
 use anyhow::Result;
-use core_foundation::base::{Boolean, TCFType};
-use core_foundation::boolean::CFBoolean;
-use core_foundation::dictionary::{CFDictionary, CFDictionaryRef};
+use core_foundation::base::TCFType;
 use core_foundation::mach_port::CFMachPortRef;
 use core_foundation::runloop::{CFRunLoop, kCFRunLoopCommonModes, kCFRunLoopDefaultMode};
-use core_foundation::string::{CFString, CFStringRef};
 use core_graphics::event::{
     CGEventTap, CGEventTapLocation, CGEventTapOptions, CGEventTapPlacement, CGEventType,
     CallbackResult, EventField,
@@ -30,13 +28,6 @@ unsafe extern "C" {
 
 /// `kCGEventSourceStateHIDSystemState`: what the hardware says is held.
 const HID_SYSTEM_STATE: i32 = 1;
-
-#[link(name = "ApplicationServices", kind = "framework")]
-unsafe extern "C" {
-    fn AXIsProcessTrusted() -> Boolean;
-    fn AXIsProcessTrustedWithOptions(options: CFDictionaryRef) -> Boolean;
-    static kAXTrustedCheckOptionPrompt: CFStringRef;
-}
 
 const ESCAPE: u16 = 53;
 
@@ -210,35 +201,6 @@ pub fn listen(
     Ok(Tap { stop })
 }
 
-/// Whether this process has Accessibility. With `prompt`, macOS shows its
-/// dialog when it does not.
-fn trusted(prompt: bool) -> bool {
-    // SAFETY: the option key is an immutable constant and `options` outlives
-    // the call.
-    unsafe {
-        if !prompt {
-            return AXIsProcessTrusted() != 0;
-        }
-        let key = CFString::wrap_under_get_rule(kAXTrustedCheckOptionPrompt);
-        let options = CFDictionary::from_CFType_pairs(&[(key, CFBoolean::true_value())]);
-        AXIsProcessTrustedWithOptions(options.as_concrete_TypeRef()) != 0
-    }
-}
-
-/// Run this program again in this process, as it was started. If that
-/// fails, exit, and launchd starts it again.
-fn restart() -> ! {
-    use std::os::unix::process::CommandExt;
-    let err = match std::env::current_exe() {
-        Ok(exe) => std::process::Command::new(exe)
-            .args(std::env::args_os().skip(1))
-            .exec(),
-        Err(err) => err,
-    };
-    tracing::error!("cannot start again: {err}");
-    std::process::exit(1);
-}
-
 fn install(
     watched: Watched,
     recording: Arc<AtomicBool>,
@@ -333,8 +295,8 @@ fn install(
     Some(tap)
 }
 
-/// The tap's thread: install the tap once Accessibility is there, then run
-/// the loop in short turns so a dropped `Tap` is noticed.
+/// The tap's thread: install the tap, trying again every 2 s until it can
+/// be, then run the loop in short turns so a dropped `Tap` is noticed.
 fn run(
     watched: Watched,
     recording: Arc<AtomicBool>,
@@ -342,31 +304,15 @@ fn run(
     stop: Arc<AtomicBool>,
 ) {
     let mut tap = None;
-    let mut asked = false;
-    let mut waited = false;
     let mut warned = false;
     while !stop.load(Ordering::Acquire) {
         if tap.is_none() {
-            let ok = trusted(!asked);
-            asked = true;
-            if ok && waited {
-                // A process that started without Accessibility still sees
-                // no keys once it is granted; a fresh one does.
-                tracing::info!("Accessibility granted; starting again to watch the key");
-                restart();
-            } else if ok {
-                tap = install(watched, recording.clone(), tx.clone());
-                if tap.is_some() {
-                    tracing::info!("watching the key");
-                } else if !warned {
-                    warned = true;
-                    tracing::warn!("cannot create the key tap; trying again every 2 s");
-                }
-            } else if !waited {
-                waited = true;
-                tracing::warn!(
-                    "the key is not watched until Accessibility is granted in System Settings > Privacy & Security"
-                );
+            tap = install(watched, recording.clone(), tx.clone());
+            if tap.is_some() {
+                tracing::info!("watching the key");
+            } else if !warned {
+                warned = true;
+                tracing::warn!("cannot create the key tap; trying again every 2 s");
             }
         }
         if tap.is_some() {
