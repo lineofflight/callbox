@@ -1,6 +1,8 @@
 //! Pocket through Core ML: FluidInference's conversion of each pack into
-//! four models (`FluidInference/pocket-tts-coreml`, CC BY 4.0), run as
-//! FluidAudio's `PocketTtsSynthesizer` runs its `.ane` models
+//! four models (`FluidInference/pocket-tts-coreml`, CC BY 4.0), or
+//! lineofflight's, by FluidInference's recipe, of the same four
+//! (`lineofflight/pocket-tts-coreml`), run as FluidAudio's
+//! `PocketTtsSynthesizer` runs its `.ane` models
 //! (<https://github.com/FluidInference/FluidAudio>, Apache-2.0).
 //!
 //! `cond_prefill_ane` writes the voice's and text's K and V into the
@@ -579,9 +581,10 @@ impl Session for CoreMlSession<'_> {
 mod tests {
     use super::*;
     use crate::language::Language;
-    use crate::tts::pocket::clips::{ENGLISH, level, middle, out, peak, pinned, write};
+    use crate::tts::pocket::clips::{
+        DUTCH, ENGLISH, FRENCH, level, linked, middle, out, peak, pinned, write,
+    };
     use crate::tts::pocket::{Pocket, SAMPLE_RATE};
-    use std::path::PathBuf;
 
     const GERMAN: &str = "Ich habe den Fehler gefunden, und die Tests laufen wieder durch.";
 
@@ -749,20 +752,21 @@ mod tests {
         assert!(e.to_string().contains("token 3"), "{e}");
     }
 
-    fn cache() -> PathBuf {
-        crate::models::cache_dir().unwrap()
-    }
-
-    /// Pocket over the real cache, never fetching.
-    fn pocket() -> Pocket {
-        Pocket::load(&cache(), pinned(cache())).unwrap()
+    /// Pocket over a cache of links to the packs (`clips::linked`), never
+    /// fetching.
+    fn pocket() -> (tempfile::TempDir, Pocket) {
+        let cache = linked();
+        let pocket = Pocket::load(cache.path(), pinned(cache.path().to_path_buf())).unwrap();
+        (cache, pocket)
     }
 
     #[test]
-    #[ignore = "needs the Pocket packs"]
-    fn english_says_the_bakeoff_sentences() {
-        let pocket = pocket();
+    #[ignore = "needs the Pocket packs, lineofflight's in target/pocket-packs"]
+    fn english_2026_10_says_the_bakeoff_sentences() {
+        let (cache, pocket) = pocket();
         assert_eq!(pocket.engine(), "Core ML");
+        let english = crate::tts::pocket::packs::dir(cache.path(), Language::English).unwrap();
+        assert!(english.ends_with("pocket-tts-coreml-lineofflight/v2.1/english_2026-10"));
         let dir = out("coreml");
         for (i, sentence) in ENGLISH.iter().enumerate() {
             let pcm = pocket
@@ -776,14 +780,17 @@ mod tests {
                 i + 1
             );
             assert!((peak(&pcm.samples) - 0.95).abs() < 1e-3);
-            write(&dir.join(format!("en-charles-{}.wav", i + 1)), &pcm.samples);
+            write(
+                &dir.join(format!("en10-charles-{}.wav", i + 1)),
+                &pcm.samples,
+            );
         }
     }
 
     #[test]
     #[ignore = "needs the Pocket packs"]
     fn german_loads_on_demand_and_speaks() {
-        let pocket = pocket();
+        let (_cache, pocket) = pocket();
         assert_eq!(pocket.loaded(), [Language::English]);
         let pcm = pocket
             .synthesize_text(GERMAN, Language::German, "juergen")
@@ -797,13 +804,62 @@ mod tests {
         write(&out("coreml").join("de-juergen-1.wav"), &pcm.samples);
     }
 
+    /// The third sentence's "12 seconden" now and then comes out as
+    /// babble a few seconds long, from Kyutai's PyTorch too.
+    #[test]
+    #[ignore = "needs the Pocket packs, lineofflight's in target/pocket-packs"]
+    fn dutch_says_its_sentences() {
+        let (_cache, pocket) = pocket();
+        let dir = out("coreml");
+        for (i, sentence) in DUTCH.iter().enumerate() {
+            let pcm = pocket
+                .synthesize_text(sentence, Language::Dutch, "daan")
+                .unwrap();
+            let seconds = pcm.duration_secs();
+            assert!(
+                (1.0..16.0).contains(&seconds),
+                "sentence {}: {seconds} s",
+                i + 1
+            );
+            assert!((peak(&pcm.samples) - 0.95).abs() < 1e-3);
+            write(&dir.join(format!("nl-daan-{}.wav", i + 1)), &pcm.samples);
+        }
+        assert_eq!(pocket.loaded(), [Language::English, Language::Dutch]);
+    }
+
+    /// The 6-layer French, which the 24-layer pack before it made
+    /// silence of the fifth sentence in.
+    #[test]
+    #[ignore = "needs the Pocket packs, lineofflight's in target/pocket-packs"]
+    fn french_6_layer_says_its_sentences() {
+        let (cache, pocket) = pocket();
+        let french = crate::tts::pocket::packs::dir(cache.path(), Language::French).unwrap();
+        assert!(french.ends_with("pocket-tts-coreml-lineofflight/v2.1/french"));
+        let dir = out("coreml");
+        for (i, sentence) in FRENCH.iter().enumerate() {
+            let pcm = pocket
+                .synthesize_text(sentence, Language::French, "estelle")
+                .unwrap();
+            let seconds = pcm.duration_secs();
+            assert!(
+                (1.0..12.0).contains(&seconds),
+                "sentence {}: {seconds} s",
+                i + 1
+            );
+            assert!((peak(&pcm.samples) - 0.95).abs() < 1e-3);
+            write(&dir.join(format!("fr-estelle-{}.wav", i + 1)), &pcm.samples);
+        }
+        assert_eq!(pocket.loaded(), [Language::English, Language::French]);
+    }
+
     /// The flow on the Neural Engine, the FlowLM on the CPU: on the Neural
     /// Engine the FlowLM puts words that were never written before a short
     /// text ("Come on. The tests pass."), where the CPU and the GPU do not.
     #[test]
     #[ignore = "needs the Pocket packs"]
     fn the_flow_runs_on_the_neural_engine_and_the_flowlm_on_the_cpu() {
-        let dir = crate::tts::pocket::packs::dir(&cache(), Language::English).unwrap();
+        let cache = linked();
+        let dir = crate::tts::pocket::packs::dir(cache.path(), Language::English).unwrap();
         let placements = CoreMl::placements(&dir).unwrap();
         for (model, p) in &placements {
             println!(
@@ -839,27 +895,27 @@ mod tests {
     }
 
     /// Kyutai's PyTorch (`scripts/pocket-reference.sh`) on the 5 English
-    /// sentences in charles and the German one in juergen, beside ours, as
-    /// the model makes them, before say brings them to its peak: the middle
-    /// level and length of 5 of ours against the middle of PyTorch's from
-    /// seeds 0 to 4, since one draw of the noise can be 3 dB off on its own.
+    /// sentences in charles, the German one in juergen, and the Dutch and
+    /// French ones in daan and estelle (but Dutch's third, whose number
+    /// PyTorch too now and then makes babble of), beside ours, as the model
+    /// makes them, before say brings them to its peak: the middle level and
+    /// length of 5 of ours against the middle of PyTorch's from seeds 0 to
+    /// 4, since one draw of the noise can be 3 dB off on its own.
     #[test]
     #[ignore = "needs the Pocket packs and scripts/pocket-reference.sh's clips"]
     fn the_reference_audio_matches_by_level() {
-        let pocket = pocket();
+        let (_cache, pocket) = pocket();
         let reference = out("reference");
-        let clips = ENGLISH
-            .iter()
-            .enumerate()
-            .map(|(i, &s)| {
-                (
-                    Language::English,
-                    "charles",
-                    s,
-                    format!("en-charles-{}", i + 1),
-                )
-            })
-            .chain([(Language::German, "juergen", GERMAN, "de-juergen-1".into())]);
+        let speak = |language, voice, plan, sentences: &'static [&'static str]| {
+            sentences
+                .iter()
+                .enumerate()
+                .map(move |(i, &s)| (language, voice, s, format!("{plan}-{voice}-{}", i + 1)))
+        };
+        let clips = speak(Language::English, "charles", "en10", &ENGLISH)
+            .chain([(Language::German, "juergen", GERMAN, "de-juergen-1".into())])
+            .chain(speak(Language::Dutch, "daan", "nl", &DUTCH).filter(|c| c.3 != "nl-daan-3"))
+            .chain(speak(Language::French, "estelle", "fr", &FRENCH));
         for (language, voice, sentence, clip) in clips {
             let ours: Vec<Vec<f32>> = (0..5)
                 .map(|_| {

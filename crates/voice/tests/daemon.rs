@@ -356,20 +356,29 @@ fn link(model: &Path, at: &Path) {
     }
 }
 
-/// say's models in `home`'s cache, as a link to the real cache's Pocket
-/// packs, read and checked against their pins, never written: say starts
-/// with English and its default voice, which are there. A Mac's are Core
-/// ML's, and every other system's ONNX's, their voices among them.
+/// say's models in `home`'s cache, as links to the real cache's
+/// directories of the files say starts with, English's pack and its
+/// default voice, read and checked against their pins, never written.
+/// Until lineofflight's packs are uploaded and fetched, a Mac's come from
+/// `target/pocket-packs/coreml`, where they were converted.
 fn link_say_s_models(home: &Path) {
     let cache = paths(home).cache;
     std::fs::create_dir_all(&cache).unwrap();
     let real = Paths::here().cache;
-    let packs = if cfg!(target_os = "macos") {
-        say::models::POCKET_DIR
-    } else {
-        say::models::POCKET_ONNX_DIR
-    };
-    link(&real.join(packs), &cache.join(packs));
+    let files =
+        say::models::required(say::language::Language::English, say::voices::DEFAULT).unwrap();
+    let mut dirs: Vec<String> = files
+        .iter()
+        .filter_map(|f| f.file.split('/').next().map(str::to_string))
+        .collect();
+    dirs.dedup();
+    for dir in dirs {
+        let mut from = real.join(&dir);
+        if !from.exists() && dir == say::models::POCKET_LINEOFFLIGHT_DIR {
+            from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/pocket-packs/coreml");
+        }
+        link(&from, &cache.join(&dir));
+    }
 }
 
 /// `POST /shutdown` to say on `port`, as `psst stop` sent it.

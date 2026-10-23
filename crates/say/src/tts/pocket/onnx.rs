@@ -1,5 +1,6 @@
 //! Pocket through ONNX Runtime, everywhere but the Mac: KevinAHM's export
-//! of each pack (`KevinAHM/pocket-tts-onnx`, CC BY 4.0), run as its
+//! of each pack (`KevinAHM/pocket-tts-onnx`, CC BY 4.0), or lineofflight's,
+//! by the same exporter (`lineofflight/pocket-tts-onnx`), run as KevinAHM's
 //! wrapper, `pocket_tts_onnx.py`, runs it. `text_conditioner` looks up each
 //! token's embedding; `flow_lm_main`, the transformer, takes the voice's
 //! state and the text into its cache with an empty sequence, then steps a
@@ -481,7 +482,7 @@ impl Session for OnnxSession<'_> {
 mod tests {
     use super::*;
     use crate::language::Language;
-    use crate::tts::pocket::clips::{ENGLISH, out, peak, pinned, write};
+    use crate::tts::pocket::clips::{DUTCH, ENGLISH, FRENCH, linked, out, peak, pinned, write};
     use crate::tts::pocket::packs::Format;
     use crate::tts::pocket::{Backend, DIM, Pocket, SAMPLE_RATE, safetensors};
 
@@ -665,21 +666,34 @@ mod tests {
         );
     }
 
-    /// Pocket over the real cache through ONNX Runtime, never fetching.
-    fn pocket() -> Pocket {
-        let cache = crate::models::cache_dir().unwrap();
-        Pocket::with_loader(&cache, pinned(cache.clone()), Format::Onnx, |bundle| {
-            let environment = crate::tts::environment()?;
-            Ok(Box::new(Onnx::load(bundle, &environment)?) as Box<dyn Backend>)
-        })
-        .unwrap()
+    /// Pocket through ONNX Runtime over a cache of links to the packs
+    /// (`clips::linked`), never fetching.
+    fn pocket() -> (tempfile::TempDir, Pocket) {
+        let cache = linked();
+        let pocket = Pocket::with_loader(
+            cache.path(),
+            pinned(cache.path().to_path_buf()),
+            Format::Onnx,
+            |bundle| {
+                let environment = crate::tts::environment()?;
+                Ok(Box::new(Onnx::load(bundle, &environment)?) as Box<dyn Backend>)
+            },
+        )
+        .unwrap();
+        (cache, pocket)
     }
 
     #[test]
-    #[ignore = "needs Pocket's English ONNX bundle and charles"]
-    fn english_says_the_bakeoff_sentences_through_onnx() {
-        let pocket = pocket();
+    #[ignore = "needs lineofflight's ONNX bundles in target/pocket-packs"]
+    fn english_2026_10_says_the_bakeoff_sentences_through_onnx() {
+        let (cache, pocket) = pocket();
         assert_eq!(pocket.engine(), "ONNX Runtime");
+        assert_eq!(
+            Format::Onnx.dir(cache.path(), Language::English).unwrap(),
+            cache
+                .path()
+                .join("pocket-tts-onnx-lineofflight/onnx/english_2026-10")
+        );
         let dir = out("onnx");
         for (i, sentence) in ENGLISH.iter().enumerate() {
             let pcm = pocket
@@ -693,30 +707,83 @@ mod tests {
                 i + 1
             );
             assert!((peak(&pcm.samples) - 0.95).abs() < 1e-3);
-            write(&dir.join(format!("en-charles-{}.wav", i + 1)), &pcm.samples);
+            write(
+                &dir.join(format!("en10-charles-{}.wav", i + 1)),
+                &pcm.samples,
+            );
         }
     }
 
-    /// The bake-off's sentences in charles through ONNX and through Core ML,
-    /// as say plays them, each brought to its peak: the middle level and
+    /// As Core ML's: the third sentence's number now and then comes out as
+    /// babble a few seconds long.
+    #[test]
+    #[ignore = "needs lineofflight's ONNX bundles in target/pocket-packs"]
+    fn dutch_says_its_sentences_through_onnx() {
+        let (_cache, pocket) = pocket();
+        let dir = out("onnx");
+        for (i, sentence) in DUTCH.iter().enumerate() {
+            let pcm = pocket
+                .synthesize_text(sentence, Language::Dutch, "daan")
+                .unwrap();
+            let seconds = pcm.duration_secs();
+            assert!(
+                (1.0..16.0).contains(&seconds),
+                "sentence {}: {seconds} s",
+                i + 1
+            );
+            assert!((peak(&pcm.samples) - 0.95).abs() < 1e-3);
+            write(&dir.join(format!("nl-daan-{}.wav", i + 1)), &pcm.samples);
+        }
+        assert_eq!(pocket.loaded(), [Language::English, Language::Dutch]);
+    }
+
+    #[test]
+    #[ignore = "needs lineofflight's ONNX bundles in target/pocket-packs"]
+    fn french_6_layer_says_its_sentences_through_onnx() {
+        let (cache, pocket) = pocket();
+        assert_eq!(
+            Format::Onnx.dir(cache.path(), Language::French).unwrap(),
+            cache
+                .path()
+                .join("pocket-tts-onnx-lineofflight/onnx/french")
+        );
+        let dir = out("onnx");
+        for (i, sentence) in FRENCH.iter().enumerate() {
+            let pcm = pocket
+                .synthesize_text(sentence, Language::French, "estelle")
+                .unwrap();
+            let seconds = pcm.duration_secs();
+            assert!(
+                (1.0..12.0).contains(&seconds),
+                "sentence {}: {seconds} s",
+                i + 1
+            );
+            assert!((peak(&pcm.samples) - 0.95).abs() < 1e-3);
+            write(&dir.join(format!("fr-estelle-{}.wav", i + 1)), &pcm.samples);
+        }
+        assert_eq!(pocket.loaded(), [Language::English, Language::French]);
+    }
+
+    /// The bake-off's English sentences in charles, and the Dutch and
+    /// French ones in daan and estelle (but Dutch's third, whose number now
+    /// and then comes out as babble), through ONNX and through Core ML, as
+    /// say plays them, each brought to its peak: the middle level and
     /// length of 5 of each, since one draw of the noise can be 3 dB or a
-    /// second off on its own (Core ML's clip of the fifth in
-    /// `target/pocket-parakeet/coreml/` is 4.4 s, its middle 3.6). Before
-    /// the peak, int8's FlowLM makes the short first sentence about 2 dB
-    /// louder than Core ML does, which say's peak takes away.
+    /// second off on its own. Before the peak, int8's FlowLM makes the
+    /// short first English sentence about 2 dB louder than Core ML does,
+    /// which say's peak takes away.
     #[cfg(target_os = "macos")]
     #[test]
-    #[ignore = "needs Pocket's English ONNX bundle and charles, and the Core ML pack"]
+    #[ignore = "needs the Pocket packs, lineofflight's in target/pocket-packs"]
     fn the_onnx_and_coreml_clips_agree_by_level() {
         use crate::tts::pocket::clips::{level, middle};
-        let onnx = pocket();
-        let cache = crate::models::cache_dir().unwrap();
-        let coreml = Pocket::load(&cache, pinned(cache.clone())).unwrap();
-        let five = |pocket: &Pocket, sentence| -> (f32, f32) {
+        let (cache, onnx) = pocket();
+        let coreml = Pocket::load(cache.path(), pinned(cache.path().to_path_buf())).unwrap();
+        let five = |pocket: &Pocket, sentence, language, voice| -> (f32, f32) {
             let clips: Vec<Vec<f32>> = (0..5)
                 .map(|_| {
                     pocket
-                        .synthesize_text(sentence, Language::English, "charles")
+                        .synthesize_text(sentence, language, voice)
                         .unwrap()
                         .samples
                 })
@@ -726,10 +793,22 @@ mod tests {
                 middle(clips.iter().map(|s| s.len() as f32).collect()),
             )
         };
-        for (i, sentence) in ENGLISH.iter().enumerate() {
-            let clip = format!("en-charles-{}", i + 1);
-            let (a, m) = five(&onnx, sentence);
-            let (b, n) = five(&coreml, sentence);
+        let clips = [
+            (Language::English, "charles", &ENGLISH[..]),
+            (Language::Dutch, "daan", &DUTCH[..]),
+            (Language::French, "estelle", &FRENCH[..]),
+        ]
+        .into_iter()
+        .flat_map(|(language, voice, sentences)| {
+            sentences.iter().enumerate().map(move |(i, &sentence)| {
+                let clip = format!("{}-{voice}-{}", language.code(), i + 1);
+                (language, voice, sentence, clip)
+            })
+        })
+        .filter(|(.., clip)| clip != "nl-daan-3");
+        for (language, voice, sentence, clip) in clips {
+            let (a, m) = five(&onnx, sentence, language, voice);
+            let (b, n) = five(&coreml, sentence, language, voice);
             println!(
                 "{clip}: {:.2} s against {:.2} s, {a:.1} dB against {b:.1} dB",
                 m / SAMPLE_RATE as f32,

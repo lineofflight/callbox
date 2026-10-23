@@ -1007,9 +1007,9 @@ mod tests {
     #[test]
     fn voices_are_the_cursor_rows_in_accent_order() {
         let app = app();
-        assert_eq!(app.voices.len(), 19, "no header rows among them");
+        assert_eq!(app.voices.len(), 20, "no header rows among them");
         assert_eq!(app.voices[0].accent, Accent::British);
-        assert_eq!(app.voices[18].accent, Accent::Other);
+        assert_eq!(app.voices[19].accent, Accent::Other);
     }
 
     #[test]

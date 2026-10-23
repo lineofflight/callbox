@@ -1,7 +1,9 @@
-//! Pocket TTS's voices: the 19 of Kyutai's `pocket-tts-without-voice-cloning`
+//! Pocket TTS's voices: the 20 of Kyutai's `pocket-tts-without-voice-cloning`
 //! under CC BY 4.0 or CC0, each a state the model is put in before it
-//! reads (see `tts::pocket`). Every pack holds every voice, so any voice
-//! speaks any language say speaks, in its own accent. The VCTK speakers'
+//! reads (see `tts::pocket`). Every pack has a state of every voice, so any
+//! voice speaks any language say speaks, in its own accent; but daan, whom
+//! Kyutai made states of for its newer models alone, so that a pack of an
+//! older model speaks in the default voice for him. The VCTK speakers'
 //! accents and genders are VCTK's `speaker-info.txt`'s, England's English
 //! as British; the others' are Kyutai's model card's.
 
@@ -14,6 +16,7 @@ pub enum Accent {
     Canadian,
     French,
     German,
+    Dutch,
     Spanish,
     Italian,
     /// Not said: Kyutai's voice donations.
@@ -22,13 +25,14 @@ pub enum Accent {
 
 impl Accent {
     /// Every accent, in the order `voice config` lists them.
-    pub const ALL: [Accent; 9] = [
+    pub const ALL: [Accent; 10] = [
         Accent::British,
         Accent::Scottish,
         Accent::American,
         Accent::Canadian,
         Accent::French,
         Accent::German,
+        Accent::Dutch,
         Accent::Spanish,
         Accent::Italian,
         Accent::Other,
@@ -43,6 +47,7 @@ impl Accent {
             Accent::Canadian => "Canadian",
             Accent::French => "French",
             Accent::German => "German",
+            Accent::Dutch => "Dutch",
             Accent::Spanish => "Spanish",
             Accent::Italian => "Italian",
             Accent::Other => "Other",
@@ -100,7 +105,7 @@ const fn v(
 }
 
 #[rustfmt::skip]
-pub const VOICES: [Voice; 19] = {
+pub const VOICES: [Voice; 20] = {
     use Accent::*;
     use Gender::*;
     [
@@ -123,6 +128,7 @@ pub const VOICES: [Voice; 19] = {
         v("lola", "Lola", Spanish, Female, "Common Voice", "CC0"),
         v("giovanni", "Giovanni", Italian, Male, "Common Voice", "CC0"),
         v("juergen", "Jürgen", German, Male, "Kyutai (source not stated)", "CC BY 4.0 (Kyutai's)"),
+        v("daan", "Daan", Dutch, Male, "CML-TTS", "CC BY 4.0"),
     ]
 };
 
@@ -210,7 +216,23 @@ mod tests {
         );
         assert_eq!(names(Accent::Scottish), ["Alba", "Eponine"]);
         assert_eq!(names(Accent::Other), ["Javert", "Marius"]);
+        assert_eq!(names(Accent::Dutch), ["Daan"]);
         assert_eq!(ordered[0].id, "anna");
+    }
+
+    #[test]
+    fn daan_is_a_dutch_man_from_cml_tts() {
+        let daan = find("daan").unwrap();
+        assert_eq!(
+            (
+                daan.name,
+                daan.accent,
+                daan.gender,
+                daan.origin,
+                daan.license
+            ),
+            ("Daan", Accent::Dutch, Gender::Male, "CML-TTS", "CC BY 4.0")
+        );
     }
 
     #[test]
@@ -219,8 +241,8 @@ mod tests {
         assert_eq!(
             names,
             [
-                "British", "Scottish", "American", "Canadian", "French", "German", "Spanish",
-                "Italian", "Other",
+                "British", "Scottish", "American", "Canadian", "French", "German", "Dutch",
+                "Spanish", "Italian", "Other",
             ]
         );
         for accent in Accent::ALL {
@@ -228,16 +250,22 @@ mod tests {
         }
     }
 
+    /// But daan, whom Kyutai made states of for its newer models alone:
+    /// a language whose pack has none is spoken in the default voice.
     #[test]
     fn every_voice_speaks_every_language() {
-        for language in crate::language::Language::offered() {
-            for v in &VOICES {
+        use crate::language::Language;
+        for language in Language::offered() {
+            for v in VOICES.iter().filter(|v| v.id != "daan") {
                 assert!(
                     crate::tts::pocket::packs::voice_file(language, v.id).is_ok(),
                     "{} in {language:?}",
                     v.id
                 );
             }
+        }
+        for language in [Language::English, Language::French, Language::Dutch] {
+            assert!(crate::tts::pocket::packs::voice_file(language, "daan").is_ok());
         }
     }
 

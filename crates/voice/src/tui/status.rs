@@ -327,6 +327,7 @@ mod tests {
                 "Pocket TTS, Spanish",
                 "Pocket TTS, Portuguese",
                 "Pocket TTS, Italian",
+                "Pocket TTS, Dutch",
                 "Voice (Eve)",
             ]
         );

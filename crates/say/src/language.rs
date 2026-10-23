@@ -1,6 +1,6 @@
 //! The languages say speaks: those Pocket TTS has a pack for (see
-//! `tts::pocket::packs`). Hindi and Japanese, which it has none for, are
-//! never offered.
+//! `tts::pocket::packs`, whose table has one for each language ready).
+//! Hindi and Japanese, which it has none for, are never offered.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Language {
@@ -11,19 +11,21 @@ pub enum Language {
     /// Brazilian Portuguese.
     Portuguese,
     Italian,
+    Dutch,
     Hindi,
     Japanese,
 }
 
 impl Language {
     /// Every language, in the order they are listed.
-    pub const ALL: [Language; 8] = [
+    pub const ALL: [Language; 9] = [
         Language::English,
         Language::French,
         Language::German,
         Language::Spanish,
         Language::Portuguese,
         Language::Italian,
+        Language::Dutch,
         Language::Hindi,
         Language::Japanese,
     ];
@@ -37,6 +39,7 @@ impl Language {
             Language::Spanish => "es",
             Language::Portuguese => "pt",
             Language::Italian => "it",
+            Language::Dutch => "nl",
             Language::Hindi => "hi",
             Language::Japanese => "ja",
         }
@@ -49,9 +52,10 @@ impl Language {
 
     /// Whether Pocket speaks it, so say offers it. The one place a
     /// language is switched on: the speak rule and what `say` and `/say`
-    /// take follow it. Text in a language not ready is spoken as English.
+    /// take follow it, and the pack table must have its pack. Text in a
+    /// language not ready is spoken as English.
     pub fn ready(self) -> bool {
-        self.pack().is_some()
+        !matches!(self, Language::Hindi | Language::Japanese)
     }
 
     /// The languages say offers, in `ALL` order: English, then the rest
@@ -69,23 +73,9 @@ impl Language {
             Language::Spanish => "Spanish",
             Language::Portuguese => "Portuguese",
             Language::Italian => "Italian",
+            Language::Dutch => "Dutch",
             Language::Hindi => "Hindi",
             Language::Japanese => "Japanese",
-        }
-    }
-
-    /// The Pocket TTS pack that speaks it, as FluidInference's repository
-    /// names its directory: French has only the 24-layer model. None for
-    /// the languages Pocket does not speak.
-    pub fn pack(self) -> Option<&'static str> {
-        match self {
-            Language::English => Some("english"),
-            Language::French => Some("french_24l"),
-            Language::German => Some("german"),
-            Language::Spanish => Some("spanish"),
-            Language::Portuguese => Some("portuguese"),
-            Language::Italian => Some("italian"),
-            Language::Hindi | Language::Japanese => None,
         }
     }
 }
@@ -106,6 +96,7 @@ mod tests {
                 ("es", "Spanish"),
                 ("pt", "Portuguese"),
                 ("it", "Italian"),
+                ("nl", "Dutch"),
                 ("hi", "Hindi"),
                 ("ja", "Japanese"),
             ]
@@ -117,7 +108,7 @@ mod tests {
         for language in Language::ALL {
             assert_eq!(Language::from_code(language.code()), Some(language));
         }
-        for code in ["", "EN", "JA", "zh", "auto", "spa", "pt-br"] {
+        for code in ["", "EN", "JA", "zh", "auto", "spa", "pt-br", "nl-BE"] {
             assert_eq!(Language::from_code(code), None, "{code}");
         }
     }
@@ -130,24 +121,6 @@ mod tests {
             waiting,
             [Language::Hindi, Language::Japanese],
             "Pocket has no pack for them"
-        );
-    }
-
-    #[test]
-    fn every_language_pocket_speaks_has_its_pack() {
-        let packs: Vec<_> = Language::ALL.iter().map(|l| l.pack()).collect();
-        assert_eq!(
-            packs,
-            [
-                Some("english"),
-                Some("french_24l"),
-                Some("german"),
-                Some("spanish"),
-                Some("portuguese"),
-                Some("italian"),
-                None,
-                None,
-            ]
         );
     }
 

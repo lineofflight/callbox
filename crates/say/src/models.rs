@@ -17,8 +17,12 @@ use std::time::Duration;
 
 /// Pocket's pins, beside the download that fetches them.
 pub use crate::tts::pocket::packs::{
-    DIR as POCKET_DIR, ONNX_DIR as POCKET_ONNX_DIR, ONNX_REVISION as POCKET_ONNX_REVISION,
-    REVISION as POCKET_REVISION, pack, present, required, voice_file,
+    DIR as POCKET_DIR, LINEOFFLIGHT_DIR as POCKET_LINEOFFLIGHT_DIR,
+    LINEOFFLIGHT_ONNX_DIR as POCKET_LINEOFFLIGHT_ONNX_DIR,
+    LINEOFFLIGHT_ONNX_REVISION as POCKET_LINEOFFLIGHT_ONNX_REVISION,
+    LINEOFFLIGHT_REVISION as POCKET_LINEOFFLIGHT_REVISION, ONNX_DIR as POCKET_ONNX_DIR,
+    ONNX_REVISION as POCKET_ONNX_REVISION, REVISION as POCKET_REVISION, pack, present, required,
+    voice_file,
 };
 
 #[derive(Debug, Clone)]
@@ -588,6 +592,7 @@ mod tests {
                 "Pocket TTS, Spanish",
                 "Pocket TTS, Portuguese",
                 "Pocket TTS, Italian",
+                "Pocket TTS, Dutch",
                 "voice",
             ]
         );
@@ -599,7 +604,7 @@ mod tests {
             "a pack by its directory"
         );
         assert_eq!(
-            rows[6].1,
+            rows[7].1,
             dir.path().join(charles),
             "the voice by its English state"
         );
@@ -613,7 +618,10 @@ mod tests {
             .into_iter()
             .map(|(.., present)| present)
             .collect();
-        assert_eq!(present, [false, false, true, false, false, false, false]);
+        assert_eq!(
+            present,
+            [false, false, true, false, false, false, false, false]
+        );
     }
 
     /// German's pack and charles's English state, as this system caches
@@ -622,12 +630,12 @@ mod tests {
         if cfg!(target_os = "macos") {
             (
                 "pocket-tts-coreml/v2.1/german",
-                "pocket-tts-coreml/v2.1/english/constants_bin/charles.safetensors",
+                "pocket-tts-coreml-lineofflight/v2.1/english_2026-10/constants_bin/charles.safetensors",
             )
         } else {
             (
                 "pocket-tts-onnx/onnx/german",
-                "pocket-tts-onnx/voices/english_2026-04/charles.safetensors",
+                "pocket-tts-onnx-lineofflight/voices/english_2026-10/charles.safetensors",
             )
         }
     }

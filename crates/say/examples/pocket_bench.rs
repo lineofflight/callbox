@@ -3,22 +3,29 @@
 //!
 //! cargo run --release -p say --example pocket_bench -- [--temperature 0.3] [--runs 5]
 //!     [--flowlm cpu|gpu|ane] [--onnx] [--label <dir>] [--all-languages]
+//!     [--cache <dir>] [--only en,de,nl,fr] [--more]
 //!
-//! Speaks the bake-off's 5 English sentences in charles and alba and its
-//! German one in juergen, a piece at a time as say does (`sentences::pieces`),
-//! a warm-up and then `--runs` times each. For each: the audio made; the
-//! wall time for all of it; until the first frame was decoded, which a
-//! player taking frames could start on; until the first piece was done,
-//! which say starts on; the process's CPU time per second of audio; the
-//! level of the audio before say brings it to its peak; and the time
-//! spent in each model a frame. Each run's audio, as say plays it, its
-//! pieces 0.3 s apart, goes to `target/pocket-parakeet/bench/<label>/`,
-//! `t<temperature>` unless given, for the ear: listen's v3 makes words up
-//! across pieces joined with no pause. `--flowlm` puts Core ML's FlowLM
-//! elsewhere than say does. Then the resident set with English loaded and,
-//! with `--all-languages`, with every pack loaded, each from the cache:
-//! fetch them first. Through ONNX, the cache holds English alone unless
-//! fetched, so `--onnx` speaks English alone.
+//! Speaks the bake-off's 5 English sentences in charles and alba (with
+//! `--more`, 10 more, with numbers, acronyms and numbers that end a
+//! sentence), its German one in juergen, and its Dutch and French ones and
+//! 4 more of each in daan and estelle, or the languages `--only` names, a
+//! piece at a time as say does (`sentences::pieces`), a warm-up and then
+//! `--runs` times each. For each: the audio made; the wall time for all of
+//! it; until the first frame was decoded, which a player taking frames
+//! could start on; until the first piece was done, which say starts on;
+//! the process's CPU time per second of audio; the level of the audio
+//! before say brings it to its peak; and the time spent in each model a
+//! frame. Each run's audio, as say plays it, its pieces 0.3 s apart, goes
+//! to `target/pocket-parakeet/bench/<label>/`, `t<temperature>` unless
+//! given, for the ear: listen's v3 makes words up across pieces joined with
+//! no pause. `--flowlm` puts Core ML's FlowLM elsewhere than say does. Then
+//! the resident set once each language is loaded and, with
+//! `--all-languages`, with every pack loaded. Every file is read from the
+//! cache, say's or `--cache`'s (until lineofflight's packs are uploaded, a
+//! cache of links like the tests' `clips::linked`), and fetched from
+//! nowhere: fetch them first. Each language is spoken from the pack the
+//! table in `tts::pocket::packs` names; to measure another, change its
+//! line there.
 
 #[cfg(target_os = "macos")]
 mod mac {
@@ -34,8 +41,9 @@ mod mac {
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
-    /// The bake-off's sentences (`target/tts-bakeoff/sentences.json`).
-    const SENTENCES: [(&str, Language, &str); 6] = [
+    /// The bake-off's sentences (`target/tts-bakeoff/sentences.json`), each
+    /// language's first, and the others `scripts/pocket-reference.sh` has.
+    const SENTENCES: [(&str, Language, &str); 26] = [
         ("1", Language::English, "Done. The tests pass."),
         (
             "2",
@@ -58,10 +66,119 @@ mod mac {
             "Well, that's one way to find out the config file was empty.",
         ),
         (
+            "6",
+            Language::English,
+            "The build took 14 minutes, so I've split the integration tests across 4 runners.",
+        ),
+        (
+            "7",
+            Language::English,
+            "I've updated the API client, and the JSON parser now handles empty arrays.",
+        ),
+        (
+            "8",
+            Language::English,
+            "The SSH key on the CI server had expired, so every deploy failed.",
+        ),
+        (
+            "9",
+            Language::English,
+            "I've bumped the timeout to 30 seconds, and the flaky test hasn't failed since.",
+        ),
+        (
+            "10",
+            Language::English,
+            "There are 3 open pull requests, and the oldest one has been waiting for 12 days.",
+        ),
+        (
+            "11",
+            Language::English,
+            "The error count dropped from 90 to 7.",
+        ),
+        (
+            "12",
+            Language::English,
+            "Of the 40 tests in that file, the one that fails is number 17.",
+        ),
+        (
+            "13",
+            Language::English,
+            "The queue was backed up all morning, but it's now down to 3.",
+        ),
+        (
+            "14",
+            Language::English,
+            "I've raised the retry limit from 5 to 8.",
+        ),
+        (
+            "15",
+            Language::English,
+            "The URL in the README still pointed at the old docs, so I've fixed it.",
+        ),
+        (
             "1",
             Language::German,
             "Ich habe den Fehler gefunden, und die Tests laufen wieder durch.",
         ),
+        (
+            "1",
+            Language::Dutch,
+            "Ik heb de bug gevonden en de tests slagen weer.",
+        ),
+        (
+            "2",
+            Language::Dutch,
+            "De nieuwe versie staat klaar, maar ik wil eerst de documentatie nog even bijwerken.",
+        ),
+        (
+            "3",
+            Language::Dutch,
+            "Het script draait nu in 12 seconden in plaats van bijna een volle minuut.",
+        ),
+        (
+            "4",
+            Language::Dutch,
+            "Er zat een fout in de configuratie, waardoor de server bij het opstarten steeds vastliep.",
+        ),
+        (
+            "5",
+            Language::Dutch,
+            "Zal ik de wijzigingen samenvoegen met de hoofdtak, of wil je ze eerst zelf bekijken?",
+        ),
+        (
+            "1",
+            Language::French,
+            "J'ai trouvé le bug et les tests passent à nouveau.",
+        ),
+        (
+            "2",
+            Language::French,
+            "La nouvelle version est prête, mais je voudrais d'abord mettre à jour la documentation.",
+        ),
+        (
+            "3",
+            Language::French,
+            "Le script tourne maintenant en 12 secondes au lieu d'une minute entière.",
+        ),
+        (
+            "4",
+            Language::French,
+            "Il y avait une erreur dans la configuration, et le serveur se bloquait à chaque démarrage.",
+        ),
+        (
+            "5",
+            Language::French,
+            "Veux-tu que je fusionne les modifications dans la branche principale, ou préfères-tu les relire d'abord ?",
+        ),
+    ];
+
+    /// Who speaks each language, in the order they are measured.
+    const SPEAKERS: [(Language, &str); 5] = [
+        (Language::English, "charles"),
+        (Language::English, "alba"),
+        (Language::German, "juergen"),
+        (Language::Dutch, "daan"),
+        (Language::French, "estelle"),
     ];
 
     /// Time spent in each stage since the last `take`, and when the first
@@ -254,6 +371,18 @@ mod mac {
         let runs: usize = value("--runs").map_or(Ok(5), |n| n.parse())?;
         let all = args.iter().any(|a| a == "--all-languages");
         let onnx = args.iter().any(|a| a == "--onnx");
+        let more = args.iter().any(|a| a == "--more");
+        let only: Vec<Language> = match value("--only") {
+            None => SPEAKERS.iter().map(|(l, _)| *l).collect(),
+            Some(codes) => codes
+                .split(',')
+                .map(|c| Language::from_code(c).with_context(|| format!("--only {c}")))
+                .collect::<Result<_>>()?,
+        };
+        let cache = match value("--cache") {
+            Some(dir) => PathBuf::from(dir),
+            None => say::models::cache_dir()?,
+        };
         let flowlm = match value("--flowlm").as_deref() {
             None | Some("cpu") => MLComputeUnits::CPUOnly,
             Some("gpu") => MLComputeUnits::CPUAndGPU,
@@ -268,12 +397,13 @@ mod mac {
         let clock = Arc::new(Mutex::new(Clock::default()));
         let timed = clock.clone();
         let (cpu0, wall0) = (cpu(), Instant::now());
+        let pinned = cache.clone();
         let pocket = Pocket::with_loader(
-            &say::models::cache_dir()?,
-            |files| {
+            &cache,
+            move |files| {
                 // Nothing is fetched: each file is checked against its pin.
                 for file in files {
-                    let path = say::models::cache_dir()?.join(file.file.as_ref());
+                    let path = pinned.join(file.file.as_ref());
                     common::verify::verify(&path, file.sha256, file.min_bytes)
                         .context("the bench fetches nothing: fetch the packs first")?;
                 }
@@ -305,23 +435,11 @@ mod mac {
         );
         println!("|---|---|---|---|---|---|---|---|---|---|---|---|");
         let mut warmed = Vec::new();
-        let voices: &[&str] = if onnx {
-            &["charles"]
-        } else {
-            &["charles", "alba", "juergen"]
-        };
-        for &voice in voices {
-            if voice == "juergen" {
-                println!(
-                    "RSS with English loaded, after speaking: {:.0} MB",
-                    rss_mb()
-                );
-            }
-            for &(n, language, text) in &SENTENCES {
-                let english = language == Language::English;
-                if english != (voice != "juergen") {
-                    continue;
-                }
+        let speakers: Vec<_> = SPEAKERS.iter().filter(|(l, _)| only.contains(l)).collect();
+        for (k, &&(language, voice)) in speakers.iter().enumerate() {
+            for &(n, _, text) in SENTENCES.iter().filter(|(n, l, _)| {
+                *l == language && (more || n.parse::<usize>().is_ok_and(|n| n <= 5))
+            }) {
                 if !warmed.contains(&(language, voice)) {
                     speak(&pocket, &clock, "Hello there, one moment.", language, voice)?;
                     warmed.push((language, voice));
@@ -357,19 +475,19 @@ mod mac {
                     ms(c.decode) / frames,
                 );
             }
+            if speakers
+                .get(k + 1)
+                .is_none_or(|(next, _)| *next != language)
+            {
+                println!(
+                    "RSS with {:?} loaded, after speaking: {:.0} MB",
+                    pocket.loaded(),
+                    rss_mb()
+                );
+            }
         }
-        println!(
-            "RSS with {:?} loaded, after speaking: {:.0} MB",
-            pocket.loaded(),
-            rss_mb()
-        );
         if all {
-            for language in [
-                Language::French,
-                Language::Spanish,
-                Language::Portuguese,
-                Language::Italian,
-            ] {
+            for language in Language::offered() {
                 let started = Instant::now();
                 speak(&pocket, &clock, "Ok.", language, "charles")?;
                 println!(
@@ -379,7 +497,7 @@ mod mac {
                 );
             }
             println!("loaded: {:?}", pocket.loaded());
-            println!("RSS with all six packs loaded: {:.0} MB", rss_mb());
+            println!("RSS with every pack loaded: {:.0} MB", rss_mb());
         }
         Ok(())
     }

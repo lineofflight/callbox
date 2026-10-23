@@ -17,6 +17,7 @@ mod clips;
 #[cfg(target_os = "macos")]
 pub mod coreml;
 pub mod files;
+pub mod lineofflight_files;
 pub mod onnx;
 pub mod onnx_files;
 pub mod packs;
@@ -318,13 +319,16 @@ impl Pocket {
             .collect()
     }
 
-    /// Reads `voice` for every pack loaded, fetching it first where it is
-    /// missing.
+    /// Reads `voice` for every pack loaded that has a state of it,
+    /// fetching it first where it is missing.
     pub fn prepare_voice(&self, voice: &str) -> Result<()> {
+        let format = self.shared.format;
         let ready: Vec<(Language, Arc<Pack>)> = lock(&self.shared.packs)
             .iter()
             .filter_map(|(&language, slot)| match slot {
-                Slot::Ready(pack) => Some((language, pack.clone())),
+                Slot::Ready(pack) if format.voice_file(language, voice).is_ok() => {
+                    Some((language, pack.clone()))
+                }
                 _ => None,
             })
             .collect();
@@ -340,7 +344,7 @@ impl Pocket {
     /// fetch or a load that failed is tried again after `RETRY_AFTER`.
     fn pack(&self, language: Language, voice: &str) -> Result<Arc<Pack>> {
         ensure!(
-            language.pack().is_some(),
+            language.ready(),
             "Pocket does not speak {}",
             language.name()
         );
@@ -453,6 +457,21 @@ impl Pocket {
         read
     }
 
+    /// `voice`, or the default voice where it is one of say's but
+    /// `language`'s pack has no state of it.
+    fn speaking<'a>(&self, language: Language, voice: &'a str) -> &'a str {
+        let format = self.shared.format;
+        if crate::voices::find(voice).is_none() || format.voice_file(language, voice).is_ok() {
+            return voice;
+        }
+        tracing::debug!(
+            "the {} pack has no state of {voice}; speaking in {}",
+            language.name(),
+            crate::voices::DEFAULT
+        );
+        crate::voices::DEFAULT
+    }
+
     /// The vocabulary's respellings, as of now; a term said in phonemes is
     /// left to be read as written.
     fn respellings(&self) -> Vec<(String, String)> {
@@ -478,6 +497,7 @@ impl Pocket {
     /// As `synthesize_text`, at the level the model makes it: for
     /// measuring it against Kyutai's own.
     pub fn synthesize_raw(&self, text: &str, language: Language, voice: &str) -> Result<Pcm> {
+        let voice = self.speaking(language, voice);
         let pack = self.pack(language, voice)?;
         let snapshot = self.voice(&pack, language, voice)?;
         let prepared = text::prepare(text, language, &self.respellings());
@@ -1030,7 +1050,7 @@ mod tests {
             Some(
                 cache
                     .path()
-                    .join("pocket-tts-onnx/onnx/english_2026-04")
+                    .join("pocket-tts-onnx-lineofflight/onnx/english_2026-10")
                     .as_path()
             )
         );
@@ -1078,6 +1098,44 @@ mod tests {
             "a failure is remembered"
         );
         assert_eq!(fetched.lock().unwrap().len(), 2);
+    }
+
+    /// Kyutai made daan's states for its newer models alone, English of
+    /// April 2026 among them and German of then not: German's pack is not
+    /// asked for him, and speaks in the default voice.
+    #[test]
+    fn a_voice_a_pack_has_no_state_of_is_not_read_there_and_the_default_speaks() {
+        let cache = tempfile::tempdir().unwrap();
+        let pocket = with_german(cache.path(), || Ok(()));
+        pocket
+            .synthesize_text("Ich habe es.", Language::German, "charles")
+            .unwrap();
+        assert_eq!(pocket.loaded(), [Language::English, Language::German]);
+        assert!(
+            pocket.prepare_voice("daan").is_err(),
+            "English has a state of him, not in the cache, and offline"
+        );
+        let daan = Format::CoreMl
+            .voice_file(Language::English, "daan")
+            .unwrap();
+        let path = cache.path().join(daan.file.as_ref());
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, safetensors::fake::voice(1, 126)).unwrap();
+        let pocket = with_german(cache.path(), || Ok(()));
+        pocket
+            .synthesize_text("Ich habe es.", Language::German, "daan")
+            .unwrap();
+        assert_eq!(pocket.loaded(), [Language::English, Language::German]);
+        pocket.prepare_voice("daan").unwrap();
+        pocket
+            .synthesize_text("done the tests", Language::English, "daan")
+            .unwrap();
+        assert!(
+            pocket
+                .synthesize_text("done the tests", Language::English, "nobody")
+                .is_err(),
+            "a voice say has not, in no language"
+        );
     }
 
     #[test]

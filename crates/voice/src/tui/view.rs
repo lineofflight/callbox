@@ -1451,8 +1451,8 @@ mod tests {
         assert_eq!(
             headings,
             [
-                "British", "Scottish", "American", "Canadian", "French", "German", "Spanish",
-                "Italian", "Other",
+                "British", "Scottish", "American", "Canadian", "French", "German", "Dutch",
+                "Spanish", "Italian", "Other",
             ]
         );
     }
@@ -2130,7 +2130,7 @@ mod tests {
     fn the_status_tab_reads_not_running_without_a_daemon() {
         let rows = trimmed(&status_tab(), 100, 30);
         assert_eq!(
-            rows[2..22],
+            rows[2..23],
             [
                 "",
                 "  Daemon",
@@ -2151,6 +2151,7 @@ mod tests {
                 "    Pocket TTS, Spanish     missing",
                 "    Pocket TTS, Portuguese  missing",
                 "    Pocket TTS, Italian     missing",
+                "    Pocket TTS, Dutch       missing",
                 "    Voice (Charles)         missing",
             ]
         );

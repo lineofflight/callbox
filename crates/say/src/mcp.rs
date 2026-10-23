@@ -977,7 +977,7 @@ mod tests {
         );
         assert_eq!(
             rule(&Language::ALL),
-            "Speak in the user's language when it is English, French, German, Spanish, Portuguese, Italian, Hindi or Japanese, passing its code (en, fr, de, es, pt, it, hi or ja) as `language`; otherwise speak English. Write in the conversation's language."
+            "Speak in the user's language when it is English, French, German, Spanish, Portuguese, Italian, Dutch, Hindi or Japanese, passing its code (en, fr, de, es, pt, it, nl, hi or ja) as `language`; otherwise speak English. Write in the conversation's language."
         );
     }
 
@@ -1011,6 +1011,8 @@ mod tests {
             (Some("zh"), Language::English),
             (Some("de"), Language::German),
             (Some("ja"), Language::English),
+            (Some("nl"), Language::Dutch),
+            (Some("nl-BE"), Language::Dutch),
             (Some("Spanish"), Language::English),
             (Some(""), Language::English),
         ] {
@@ -1084,11 +1086,13 @@ mod tests {
     }
 
     #[test]
-    fn the_instructions_carry_one_persona_and_six_languages() {
+    fn the_instructions_carry_one_persona_and_seven_languages() {
         let instructions = instructions();
         assert!(instructions.contains(PERSONA), "{instructions}");
         assert!(
-            instructions.contains("(en, fr, de, es, pt or it)"),
+            instructions.contains(
+                "when it is English, French, German, Spanish, Portuguese, Italian or Dutch, passing its code (en, fr, de, es, pt, it or nl)"
+            ),
             "{instructions}"
         );
         for gone in ["British", "chose this voice", "Hindi", "Japanese"] {
