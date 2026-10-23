@@ -2,19 +2,23 @@
 //! through it: one pack a language (see `packs`), each its own model and
 //! tokenizer, and a voice a state the model is put in before it reads.
 //!
-//! A piece of text is made plain and cut into chunks (see `text`); each
-//! chunk's tokens are looked up in the pack's embedding table, and the
-//! backend's session takes the voice and those embeddings into a fresh KV
-//! cache. Then a frame of 80 ms at a time: the transformer steps on the
-//! last latent, the BOS latent first, and says whether it is done; the
-//! flow turns its output and some noise into the next latent; Mimi decodes
-//! that into audio. A few frames more once it is done, and the chunk ends.
-//! FluidAudio's `PocketTtsSynthesizer` (Apache-2.0) is the port this
-//! follows; `coreml` is the backend on a Mac.
+//! A piece of text is made plain and cut into chunks (see `text`); the
+//! backend embeds each chunk's tokens, and its session takes the voice and
+//! those embeddings into a fresh KV cache. Then a frame of 80 ms at a
+//! time: the transformer steps on the last latent, the BOS latent first,
+//! and says whether it is done; the flow turns its output and some noise
+//! into the next latent; Mimi decodes that into audio. A few frames more
+//! once it is done, and the chunk ends. FluidAudio's
+//! `PocketTtsSynthesizer` (Apache-2.0) is the port this follows; `coreml`
+//! is the backend on a Mac, `onnx` everywhere else.
 
+#[cfg(test)]
+mod clips;
 #[cfg(target_os = "macos")]
 pub mod coreml;
 pub mod files;
+pub mod onnx;
+pub mod onnx_files;
 pub mod packs;
 pub mod safetensors;
 pub mod text;
@@ -26,6 +30,7 @@ use crate::models::ModelFile;
 use crate::vocabulary::{Pronunciation, Vocabulary};
 use crate::voices::Voice;
 use anyhow::{Context, Result, anyhow, bail, ensure};
+use packs::Format;
 use std::collections::HashMap;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
@@ -83,6 +88,11 @@ pub trait Session {
 
 /// What runs a pack's models.
 pub trait Backend: Send + Sync {
+    /// The embedding of each of `ids`, rows of `DIM`: what the text is to
+    /// the model.
+    fn embed(&self, ids: &[u32]) -> Result<Vec<f32>>;
+    /// The latent the first step reads, `LATENT` wide.
+    fn bos(&self) -> &[f32];
     /// A session whose KV cache holds `voice`, then `text`'s embeddings,
     /// rows of `DIM`, and whose Mimi starts afresh.
     fn session(&self, voice: &Snapshot, text: &[f32]) -> Result<Box<dyn Session + '_>>;
@@ -169,16 +179,13 @@ enum Slot<T> {
 struct Pack {
     backend: Box<dyn Backend>,
     tokenizer: Tokenizer,
-    /// Each token's embedding, rows of `DIM`.
-    table: Vec<f32>,
-    /// The latent the first step reads.
-    bos: Vec<f32>,
     voices: Mutex<HashMap<String, Slot<Arc<Snapshot>>>>,
 }
 
 /// What a fetch on a thread of its own shares with `Pocket`.
 struct Shared {
     cache: PathBuf,
+    format: Format,
     fetch: Box<Fetch>,
     loader: Box<Loader>,
     packs: Mutex<HashMap<Language, Slot<Arc<Pack>>>>,
@@ -188,49 +195,38 @@ struct Shared {
 /// the others fetched the first time they are spoken.
 pub struct Pocket {
     shared: Arc<Shared>,
-    engine: &'static str,
     vocabulary: Vocabulary,
     temperature: f32,
     rng: Mutex<Rng>,
 }
 
-/// `count` little-endian f32 from the file at `path`, or as many as there
-/// are when `count` is None.
-fn floats(path: &Path, count: Option<usize>) -> Result<Vec<f32>> {
-    let bytes = std::fs::read(path).with_context(|| format!("read {}", path.display()))?;
-    ensure!(
-        count.is_none_or(|n| bytes.len() == 4 * n),
-        "{} is {} bytes, not {} floats",
-        path.display(),
-        bytes.len(),
-        count.unwrap_or_default()
-    );
-    Ok(bytes
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .map(|b| f32::from_le_bytes(*b))
-        .collect())
-}
-
 impl Shared {
     /// `language`'s pack, from the cache, through `loader`.
     fn load(&self, language: Language) -> Result<Pack> {
-        let dir = packs::dir(&self.cache, language)
-            .with_context(|| format!("Pocket does not speak {}", language.name()))?;
+        let name = language.name();
+        let dir = self
+            .format
+            .dir(&self.cache, language)
+            .with_context(|| format!("Pocket does not speak {name}"))?;
         let started = Instant::now();
-        let constants = dir.join("constants_bin");
-        let tokenizer = Tokenizer::from_model(&std::fs::read(constants.join("tokenizer.model"))?)?;
-        let table = floats(&constants.join("text_embed_table.bin"), None)?;
-        ensure!(
-            table.len() % DIM == 0 && tokenizer.size() <= table.len() / DIM,
-            "the {} embedding table has {} values, not {DIM} for each of its tokenizer's {} pieces: too few rows",
-            language.name(),
-            table.len(),
-            tokenizer.size()
-        );
-        let bos = floats(&constants.join("bos_emb.bin"), Some(LATENT))?;
+        let tokenizer = dir.join(self.format.tokenizer());
+        let tokenizer = Tokenizer::from_model(
+            &std::fs::read(&tokenizer).with_context(|| format!("read {}", tokenizer.display()))?,
+        )?;
         let backend = (self.loader)(&dir)?;
+        // Every piece the tokenizer gives must have its embedding.
+        let last = tokenizer.size().saturating_sub(1) as u32;
+        backend.embed(&[last]).with_context(|| {
+            format!(
+                "the {name} pack cannot embed every one of its tokenizer's {} pieces",
+                tokenizer.size()
+            )
+        })?;
+        ensure!(
+            backend.bos().len() == LATENT,
+            "the {name} pack's BOS latent is {} wide, not {LATENT}",
+            backend.bos().len()
+        );
         tracing::info!(
             "Pocket's {} pack loaded in {:.2} s",
             language.name(),
@@ -239,47 +235,48 @@ impl Shared {
         Ok(Pack {
             backend,
             tokenizer,
-            table,
-            bos,
             voices: Mutex::default(),
         })
     }
 }
 
 impl Pocket {
-    /// Loads English from `cache` through Core ML, failing if it is not
-    /// there. Another language's pack, and a voice not in the cache, are
-    /// fetched with `fetch` the first time they are spoken.
+    /// Loads English from `cache`, through Core ML on a Mac and ONNX
+    /// Runtime elsewhere, failing if it is not there. Another language's
+    /// pack, and a voice not in the cache, are fetched with `fetch` the
+    /// first time they are spoken.
     pub fn load(
         cache: &Path,
         fetch: impl Fn(&[ModelFile]) -> Result<()> + Send + Sync + 'static,
     ) -> Result<Pocket> {
         #[cfg(target_os = "macos")]
-        return Self::with_loader(cache, fetch, "Core ML", |dir| {
+        return Self::with_loader(cache, fetch, Format::CoreMl, |dir| {
             Ok(Box::new(coreml::CoreMl::load(dir)?) as Box<dyn Backend>)
         });
         #[cfg(not(target_os = "macos"))]
-        {
-            let _ = (cache, fetch);
-            bail!("Pocket speaks through Core ML alone so far")
-        }
+        Self::with_loader(cache, fetch, Format::Onnx, |dir| {
+            let environment = crate::tts::environment()?;
+            Ok(Box::new(onnx::Onnx::load(dir, &environment)?) as Box<dyn Backend>)
+        })
     }
 
-    /// As `load`, each pack's backend loaded by `loader` from the pack's
-    /// directory, and `engine` what the backend is called.
+    /// As `load`, from the packs of `format`, each pack's backend loaded by
+    /// `loader` from the pack's directory.
     pub fn with_loader(
         cache: &Path,
         fetch: impl Fn(&[ModelFile]) -> Result<()> + Send + Sync + 'static,
-        engine: &'static str,
+        format: Format,
         loader: impl Fn(&Path) -> Result<Box<dyn Backend>> + Send + Sync + 'static,
     ) -> Result<Pocket> {
+        let english = format.dir(cache, Language::English).unwrap_or_default();
         ensure!(
-            packs::all_in(cache, &packs::pack(Language::English)),
+            packs::all_in(cache, &format.pack(Language::English)),
             "Pocket's English pack is not whole in {}; run `voice models say --fetch`",
-            cache.join(packs::DIR).display()
+            english.display()
         );
         let shared = Shared {
             cache: cache.to_path_buf(),
+            format,
             fetch: Box::new(fetch),
             loader: Box::new(loader),
             packs: Mutex::default(),
@@ -288,7 +285,6 @@ impl Pocket {
         lock(&shared.packs).insert(Language::English, Slot::Ready(Arc::new(english)));
         Ok(Pocket {
             shared: Arc::new(shared),
-            engine,
             vocabulary: Vocabulary::default(),
             temperature: TEMPERATURE,
             rng: Mutex::new(Rng::from_clock()),
@@ -308,9 +304,9 @@ impl Pocket {
         self
     }
 
-    /// What speaks: "Core ML".
+    /// What speaks: "Core ML" or "ONNX Runtime".
     pub fn engine(&self) -> &'static str {
-        self.engine
+        self.shared.format.engine()
     }
 
     /// The languages whose packs are loaded, in `Language::ALL` order.
@@ -349,6 +345,7 @@ impl Pocket {
             language.name()
         );
         let name = language.name();
+        let format = self.shared.format;
         let mut slots = lock(&self.shared.packs);
         match slots.get(&language) {
             Some(Slot::Ready(pack)) => return Ok(pack.clone()),
@@ -357,9 +354,8 @@ impl Pocket {
             Some(Slot::Failed(at, e)) if at.elapsed() < RETRY_AFTER => bail!("{e}"),
             _ => {}
         }
-        if !packs::all_in(&self.shared.cache, &packs::pack(language)) {
-            let mut files = packs::pack(language);
-            files.push(packs::voice_file(language, voice)?);
+        if !packs::all_in(&self.shared.cache, &format.pack(language)) {
+            let files = format.required(language, voice)?;
             if let Err(e) = self.fetch_in_background(language, files) {
                 let e = format!("Pocket's {name} pack could not be fetched: {e}");
                 slots.insert(language, Slot::Failed(Instant::now(), e.clone()));
@@ -374,7 +370,7 @@ impl Pocket {
         slots.insert(language, Slot::Loading);
         drop(slots);
         let loaded = catch_unwind(AssertUnwindSafe(|| {
-            (self.shared.fetch)(&packs::pack(language))?;
+            (self.shared.fetch)(&format.pack(language))?;
             self.shared.load(language)
         }))
         .unwrap_or_else(|_| Err(anyhow!("panicked")));
@@ -432,7 +428,7 @@ impl Pocket {
             _ => {}
         }
         let read = (|| {
-            let file = packs::voice_file(language, voice)?;
+            let file = self.shared.format.voice_file(language, voice)?;
             let path = self.shared.cache.join(file.file.as_ref());
             // Fetching checks the file against its pin, and fetches it
             // again only when it fails: missing, cut short or changed.
@@ -525,14 +521,7 @@ impl Pocket {
         words: usize,
         after: usize,
     ) -> Result<Vec<f32>> {
-        // Every id has its row: `Shared::load` holds the table to it.
-        let embeddings: Vec<f32> = ids
-            .iter()
-            .flat_map(|&id| {
-                let row = id as usize;
-                pack.table[row * DIM..(row + 1) * DIM].iter().copied()
-            })
-            .collect();
+        let embeddings = pack.backend.embed(ids)?;
         let filled = voice.positions + ids.len();
         ensure!(
             filled < KV_LEN,
@@ -544,7 +533,7 @@ impl Pocket {
         let limit = budget.min(KV_LEN - filled);
         let mut session = pack.backend.session(voice, &embeddings)?;
         let scale = self.temperature.sqrt();
-        let mut latent = pack.bos.clone();
+        let mut latent = pack.backend.bos().to_vec();
         let mut done = None;
         let mut audio = Vec::with_capacity(limit * FRAME);
         for step in 0..limit {
@@ -605,11 +594,23 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    /// A backend of one layer whose transformer says it is done at the
-    /// steps of `eos`, and whose Mimi makes frames of 0.5.
+    /// A backend of one layer that embeds the first `pieces` tokens, whose
+    /// transformer says it is done at the steps of `eos`, and whose Mimi
+    /// makes frames of 0.5.
     struct Fake {
         eos: Vec<usize>,
         frames: Arc<AtomicUsize>,
+        pieces: usize,
+    }
+
+    impl Fake {
+        fn new(eos: Vec<usize>, frames: Arc<AtomicUsize>) -> Fake {
+            Fake {
+                eos,
+                frames,
+                pieces: 1000,
+            }
+        }
     }
 
     struct FakeSession<'a> {
@@ -619,6 +620,19 @@ mod tests {
     }
 
     impl Backend for Fake {
+        fn embed(&self, ids: &[u32]) -> Result<Vec<f32>> {
+            ensure!(
+                ids.iter().all(|&id| (id as usize) < self.pieces),
+                "a token past the {} embedded",
+                self.pieces
+            );
+            Ok(ids.iter().flat_map(|&id| [id as f32; DIM]).collect())
+        }
+
+        fn bos(&self) -> &[f32] {
+            &[0.0; LATENT]
+        }
+
         fn session(&self, voice: &Snapshot, text: &[f32]) -> Result<Box<dyn Session + '_>> {
             let position = voice.positions + text.len() / DIM;
             ensure!(
@@ -664,16 +678,16 @@ mod tests {
         "Ich", "habe", "es", "One", "two", "three", "four", "five", "six", "seven",
     ];
 
-    /// Writes `language`'s pack into `cache`: every pinned file there, the
-    /// models empty, a tokenizer of `WORDS`, a table of their embeddings, a
-    /// BOS latent and a voice, `charles`, of `positions`.
-    fn write_pack(cache: &Path, language: Language, positions: usize) {
-        for file in packs::required(language, "charles").unwrap() {
+    /// Writes `language`'s pack of `format` into `cache`: every pinned file
+    /// there, the models empty, a tokenizer of `WORDS` and a voice,
+    /// `charles`, of `positions`.
+    fn write_pack(cache: &Path, format: Format, language: Language, positions: usize) {
+        for file in format.required(language, "charles").unwrap() {
             let path = cache.join(file.file.as_ref());
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(&path, b"").unwrap();
         }
-        let dir = packs::dir(cache, language).unwrap().join("constants_bin");
+        let dir = format.dir(cache, language).unwrap();
         let mut pieces = vec![
             (".".to_string(), -1.0, 1),
             ("\u{2581}".to_string(), -5.0, 1),
@@ -683,14 +697,14 @@ mod tests {
             .iter()
             .map(|(p, s, k)| (p.as_str(), *s, *k))
             .collect();
-        std::fs::write(dir.join("tokenizer.model"), tokenizer::fake::model(&pieces)).unwrap();
-        let table: Vec<u8> = (0..pieces.len() * DIM)
-            .flat_map(|i| (i as f32).to_le_bytes())
-            .collect();
-        std::fs::write(dir.join("text_embed_table.bin"), table).unwrap();
-        std::fs::write(dir.join("bos_emb.bin"), [0u8; LATENT * 4]).unwrap();
         std::fs::write(
-            dir.join("charles.safetensors"),
+            dir.join(format.tokenizer()),
+            tokenizer::fake::model(&pieces),
+        )
+        .unwrap();
+        let voice = format.voice_file(language, "charles").unwrap();
+        std::fs::write(
+            cache.join(voice.file.as_ref()),
             safetensors::fake::voice(1, positions),
         )
         .unwrap();
@@ -717,14 +731,11 @@ mod tests {
         eos: Vec<usize>,
         fetch: impl Fn(&[ModelFile]) -> Result<()> + Send + Sync + 'static,
     ) -> (Pocket, Arc<AtomicUsize>) {
-        write_pack(cache, Language::English, positions);
+        write_pack(cache, Format::CoreMl, Language::English, positions);
         let frames = Arc::new(AtomicUsize::new(0));
         let counted = frames.clone();
-        let pocket = Pocket::with_loader(cache, fetch, "a test's", move |_| {
-            Ok(Box::new(Fake {
-                eos: eos.clone(),
-                frames: counted.clone(),
-            }) as Box<dyn Backend>)
+        let pocket = Pocket::with_loader(cache, fetch, Format::CoreMl, move |_| {
+            Ok(Box::new(Fake::new(eos.clone(), counted.clone())) as Box<dyn Backend>)
         })
         .unwrap();
         (pocket, frames)
@@ -860,7 +871,7 @@ mod tests {
         let cache = tempfile::tempdir().unwrap();
         let into = cache.path().to_path_buf();
         let fetch = ensuring(cache.path(), move |_| {
-            write_pack(&into, Language::German, 127);
+            write_pack(&into, Format::CoreMl, Language::German, 127);
             Ok(())
         });
         let (pocket, _) = pocket_in(cache.path(), 126, vec![2], fetch);
@@ -886,18 +897,20 @@ mod tests {
         cache: &Path,
         german: impl Fn() -> Result<()> + Send + Sync + 'static,
     ) -> Pocket {
-        write_pack(cache, Language::English, 126);
-        write_pack(cache, Language::German, 127);
+        write_pack(cache, Format::CoreMl, Language::English, 126);
+        write_pack(cache, Format::CoreMl, Language::German, 127);
         let frames = Arc::new(AtomicUsize::new(0));
-        Pocket::with_loader(cache, ensuring(cache, offline), "a test's", move |dir| {
-            if dir.ends_with("german") {
-                german()?;
-            }
-            Ok(Box::new(Fake {
-                eos: vec![2],
-                frames: frames.clone(),
-            }) as Box<dyn Backend>)
-        })
+        Pocket::with_loader(
+            cache,
+            ensuring(cache, offline),
+            Format::CoreMl,
+            move |dir| {
+                if dir.ends_with("german") {
+                    german()?;
+                }
+                Ok(Box::new(Fake::new(vec![2], frames.clone())) as Box<dyn Backend>)
+            },
+        )
         .unwrap()
     }
 
@@ -923,7 +936,7 @@ mod tests {
     #[test]
     fn a_pack_in_the_cache_is_checked_against_its_pins_before_it_loads() {
         let cache = tempfile::tempdir().unwrap();
-        write_pack(cache.path(), Language::German, 127);
+        write_pack(cache.path(), Format::CoreMl, Language::German, 127);
         let fetched = Arc::new(Mutex::new(Vec::new()));
         let noted = fetched.clone();
         let (pocket, _) = pocket_in(cache.path(), 126, vec![2], move |files: &[ModelFile]| {
@@ -936,7 +949,8 @@ mod tests {
                 .synthesize_text("Ich habe es.", Language::German, "charles")
                 .is_ok()
         );
-        let pack: Vec<_> = packs::pack(Language::German)
+        let pack: Vec<_> = Format::CoreMl
+            .pack(Language::German)
             .iter()
             .map(|f| f.file.to_string())
             .collect();
@@ -975,20 +989,55 @@ mod tests {
     }
 
     #[test]
-    fn a_tokenizer_with_more_pieces_than_its_table_has_rows_is_refused() {
+    fn a_pack_that_cannot_embed_every_piece_of_its_tokenizer_is_refused() {
         let cache = tempfile::tempdir().unwrap();
-        write_pack(cache.path(), Language::English, 126);
-        let table = packs::dir(cache.path(), Language::English)
-            .unwrap()
-            .join("constants_bin/text_embed_table.bin");
-        std::fs::write(&table, vec![0u8; 4 * DIM * 3]).unwrap();
-        let e = match Pocket::with_loader(cache.path(), offline, "a test's", |_| {
-            bail!("not reached")
+        write_pack(cache.path(), Format::CoreMl, Language::English, 126);
+        let frames = Arc::new(AtomicUsize::new(0));
+        let e = match Pocket::with_loader(cache.path(), offline, Format::CoreMl, move |_| {
+            Ok(Box::new(Fake {
+                pieces: 3,
+                ..Fake::new(vec![2], frames.clone())
+            }) as Box<dyn Backend>)
         }) {
             Ok(_) => panic!("loaded"),
             Err(e) => e,
         };
-        assert!(e.to_string().contains("rows"), "{e:#}");
+        assert!(e.to_string().contains("26 pieces"), "{e:#}");
+    }
+
+    /// An ONNX bundle keeps its tokenizer at its root, and its voices are
+    /// Kyutai's, in a directory of their own.
+    #[test]
+    fn an_onnx_pack_speaks_from_its_bundle_and_kyutai_s_voices() {
+        let cache = tempfile::tempdir().unwrap();
+        write_pack(cache.path(), Format::Onnx, Language::English, 126);
+        let frames = Arc::new(AtomicUsize::new(0));
+        let loaded = Arc::new(Mutex::new(None));
+        let noted = loaded.clone();
+        let pocket = Pocket::with_loader(
+            cache.path(),
+            ensuring(cache.path(), offline),
+            Format::Onnx,
+            move |dir| {
+                *noted.lock().unwrap() = Some(dir.to_path_buf());
+                Ok(Box::new(Fake::new(vec![2], frames.clone())) as Box<dyn Backend>)
+            },
+        )
+        .unwrap();
+        assert_eq!(pocket.engine(), "ONNX Runtime");
+        assert_eq!(
+            loaded.lock().unwrap().as_deref(),
+            Some(
+                cache
+                    .path()
+                    .join("pocket-tts-onnx/onnx/english_2026-04")
+                    .as_path()
+            )
+        );
+        let pcm = pocket
+            .synthesize_text("done the tests", Language::English, "charles")
+            .unwrap();
+        assert_eq!(pcm.samples.len(), (2 + 3 + 2) * FRAME);
     }
 
     #[test]
@@ -1006,7 +1055,12 @@ mod tests {
                 .extend(files.iter().map(|f| f.file.to_string()));
             fetch(files)
         });
-        let file = |voice| packs::voice_file(Language::English, voice).unwrap().file;
+        let file = |voice| {
+            Format::CoreMl
+                .voice_file(Language::English, voice)
+                .unwrap()
+                .file
+        };
         pocket.prepare_voice("charles").unwrap();
         assert_eq!(*fetched.lock().unwrap(), [file("charles").to_string()]);
         assert!(
@@ -1039,7 +1093,9 @@ mod tests {
             }
             Ok(())
         });
-        let charles = packs::voice_file(Language::English, "charles").unwrap();
+        let charles = Format::CoreMl
+            .voice_file(Language::English, "charles")
+            .unwrap();
         std::fs::write(cache.path().join(charles.file.as_ref()), b"cut short").unwrap();
         assert!(
             pocket

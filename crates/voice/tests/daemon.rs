@@ -358,15 +358,18 @@ fn link(model: &Path, at: &Path) {
 
 /// say's models in `home`'s cache, as a link to the real cache's Pocket
 /// packs, read and checked against their pins, never written: say starts
-/// with English and its default voice, which are there.
+/// with English and its default voice, which are there. A Mac's are Core
+/// ML's, and every other system's ONNX's, their voices among them.
 fn link_say_s_models(home: &Path) {
     let cache = paths(home).cache;
     std::fs::create_dir_all(&cache).unwrap();
     let real = Paths::here().cache;
-    link(
-        &real.join(say::models::POCKET_DIR),
-        &cache.join(say::models::POCKET_DIR),
-    );
+    let packs = if cfg!(target_os = "macos") {
+        say::models::POCKET_DIR
+    } else {
+        say::models::POCKET_ONNX_DIR
+    };
+    link(&real.join(packs), &cache.join(packs));
 }
 
 /// `POST /shutdown` to say on `port`, as `psst stop` sent it.

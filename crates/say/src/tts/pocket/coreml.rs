@@ -11,7 +11,8 @@
 //! Euler steps in one call on the Neural Engine; and `mimi_decoder` turns a
 //! latent into 80 ms of audio on the CPU, where its state's half precision
 //! does not compound into beeps as it does on the Neural Engine. Every
-//! input and output is single precision.
+//! input and output is single precision. A token's embedding is its row of
+//! the pack's `text_embed_table.bin`, and the BOS latent its `bos_emb.bin`.
 
 use super::packs::{MIMI_STATE, MODELS};
 use super::{Backend, DIM, FRAME, KV_LEN, LATENT, Session, Snapshot};
@@ -158,6 +159,40 @@ fn initial_state<'a>(
         .collect()
 }
 
+/// `count` little-endian f32 from the file at `path`, or as many as there
+/// are when `count` is None.
+fn floats(path: &Path, count: Option<usize>) -> Result<Vec<f32>> {
+    let bytes = std::fs::read(path).with_context(|| format!("read {}", path.display()))?;
+    ensure!(
+        count.is_none_or(|n| bytes.len() == 4 * n),
+        "{} is {} bytes, not {} floats",
+        path.display(),
+        bytes.len(),
+        count.unwrap_or_default()
+    );
+    Ok(bytes
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .map(|b| f32::from_le_bytes(*b))
+        .collect())
+}
+
+/// The rows of `table`, `DIM` wide, of each of `ids`.
+fn lookup(table: &[f32], ids: &[u32]) -> Result<Vec<f32>> {
+    let rows = table.len() / DIM;
+    let mut embeddings = Vec::with_capacity(ids.len() * DIM);
+    for &id in ids {
+        let row = id as usize;
+        ensure!(
+            row < rows,
+            "token {id} is past the embedding table's {rows} rows"
+        );
+        embeddings.extend_from_slice(&table[row * DIM..(row + 1) * DIM]);
+    }
+    Ok(embeddings)
+}
+
 /// Fails unless `features` holds `name`, single precision, of `shape`.
 fn expect(features: &[Feature], name: &str, shape: &[usize], model: &str) -> Result<()> {
     let feature = features
@@ -196,6 +231,10 @@ pub struct CoreMl {
     flow: Retained<MLModel>,
     mimi: Retained<MLModel>,
     names: Names,
+    /// Each token's embedding, rows of `DIM`.
+    table: Vec<f32>,
+    /// The latent the first step reads.
+    bos: Vec<f32>,
     /// Mimi's initial state, per state: its shape and values.
     mimi_start: Vec<(Vec<usize>, Vec<f32>)>,
     /// Held by each session, so one runs at a time.
@@ -209,8 +248,8 @@ unsafe impl Send for CoreMl {}
 unsafe impl Sync for CoreMl {}
 
 impl CoreMl {
-    /// Loads the pack in `pack`, a language's directory in the cache, and
-    /// Mimi's initial state beside it.
+    /// Loads the pack in `pack`, a language's directory in the cache, its
+    /// constants, and Mimi's initial state beside it.
     pub fn load(pack: &Path) -> Result<CoreMl> {
         Self::load_on(pack, UNITS[1])
     }
@@ -218,6 +257,14 @@ impl CoreMl {
     /// As `load`, the FlowLM on `flowlm`: for measuring the others.
     pub fn load_on(pack: &Path, flowlm: MLComputeUnits) -> Result<CoreMl> {
         let started = Instant::now();
+        let constants = pack.join("constants_bin");
+        let table = floats(&constants.join("text_embed_table.bin"), None)?;
+        ensure!(
+            !table.is_empty() && table.len() % DIM == 0,
+            "the embedding table has {} values, not rows of {DIM}",
+            table.len()
+        );
+        let bos = floats(&constants.join("bos_emb.bin"), Some(LATENT))?;
         let mut units = UNITS;
         units[1] = flowlm;
         let models = autoreleasepool(|_| {
@@ -319,6 +366,8 @@ impl CoreMl {
             flow,
             mimi,
             names,
+            table,
+            bos,
             mimi_start,
             turn: Mutex::new(()),
         })
@@ -353,6 +402,14 @@ struct CoreMlSession<'a> {
 }
 
 impl Backend for CoreMl {
+    fn embed(&self, ids: &[u32]) -> Result<Vec<f32>> {
+        lookup(&self.table, ids)
+    }
+
+    fn bos(&self) -> &[f32] {
+        &self.bos
+    }
+
     fn session(&self, voice: &Snapshot, text: &[f32]) -> Result<Box<dyn Session + '_>> {
         let turn = self.turn.lock().unwrap_or_else(PoisonError::into_inner);
         let names = &self.names;
@@ -522,17 +579,10 @@ impl Session for CoreMlSession<'_> {
 mod tests {
     use super::*;
     use crate::language::Language;
+    use crate::tts::pocket::clips::{ENGLISH, level, middle, out, peak, pinned, write};
     use crate::tts::pocket::{Pocket, SAMPLE_RATE};
     use std::path::PathBuf;
 
-    /// The bake-off's English sentences (`target/tts-bakeoff/sentences.json`).
-    const ENGLISH: [&str; 5] = [
-        "Done. The tests pass.",
-        "The suite now runs in 42 seconds, down from 3 minutes, and the last release went out on March 3, 2026.",
-        "I've pushed the fix to the README and bumped Kubernetes to 1.31.",
-        "The failure was a race between the two listeners, not the parser. I've put a lock around the socket, and the test that caught it now passes fifty runs in a row.",
-        "Well, that's one way to find out the config file was empty.",
-    ];
     const GERMAN: &str = "Ich habe den Fehler gefunden, und die Tests laufen wieder durch.";
 
     fn feature(name: &str, shape: &[usize]) -> Feature {
@@ -689,48 +739,23 @@ mod tests {
         assert!(e.to_string().contains("attn0_offset"), "{e:#}");
     }
 
+    #[test]
+    fn the_embedding_table_gives_each_token_its_row_and_none_past_its_last() {
+        let table: Vec<f32> = (0..3 * DIM).map(|i| (i / DIM) as f32).collect();
+        let rows = lookup(&table, &[2, 0]).unwrap();
+        assert_eq!(rows.len(), 2 * DIM);
+        assert_eq!((rows[0], rows[DIM - 1], rows[DIM]), (2.0, 2.0, 0.0));
+        let e = lookup(&table, &[1, 3]).unwrap_err();
+        assert!(e.to_string().contains("token 3"), "{e}");
+    }
+
     fn cache() -> PathBuf {
         crate::models::cache_dir().unwrap()
     }
 
-    /// Pocket over the real cache, never fetching: a test reads the models
-    /// and nothing else, each checked against its pin as a fetch checks it.
+    /// Pocket over the real cache, never fetching.
     fn pocket() -> Pocket {
-        let dir = cache();
-        Pocket::load(&dir.clone(), move |files| {
-            for file in files {
-                common::verify::verify(&dir.join(file.file.as_ref()), file.sha256, file.min_bytes)
-                    .context("a test fetches nothing")?;
-            }
-            Ok(())
-        })
-        .unwrap()
-    }
-
-    fn out(dir: &str) -> PathBuf {
-        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("../../target/pocket-parakeet")
-            .join(dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
-    fn write(path: &std::path::Path, samples: &[f32]) {
-        let spec = hound::WavSpec {
-            channels: 1,
-            sample_rate: SAMPLE_RATE,
-            bits_per_sample: 32,
-            sample_format: hound::SampleFormat::Float,
-        };
-        let mut wav = hound::WavWriter::create(path, spec).unwrap();
-        for &s in samples {
-            wav.write_sample(s).unwrap();
-        }
-        wav.finalize().unwrap();
-    }
-
-    fn peak(samples: &[f32]) -> f32 {
-        samples.iter().fold(0.0f32, |p, s| p.max(s.abs()))
+        Pocket::load(&cache(), pinned(cache())).unwrap()
     }
 
     #[test]
@@ -813,11 +838,6 @@ mod tests {
         }
     }
 
-    /// The RMS of `samples`, in dB.
-    fn level(samples: &[f32]) -> f32 {
-        20.0 * crate::engine::rms(samples).log10()
-    }
-
     /// Kyutai's PyTorch (`scripts/pocket-reference.sh`) on the 5 English
     /// sentences in charles and the German one in juergen, beside ours, as
     /// the model makes them, before say brings them to its peak: the middle
@@ -828,10 +848,6 @@ mod tests {
     fn the_reference_audio_matches_by_level() {
         let pocket = pocket();
         let reference = out("reference");
-        let middle = |mut v: Vec<f32>| {
-            v.sort_by(f32::total_cmp);
-            v[v.len() / 2]
-        };
         let clips = ENGLISH
             .iter()
             .enumerate()

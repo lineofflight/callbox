@@ -3,7 +3,8 @@
 # (Ubuntu 24.04, arm64). Run it from the repository's root. Creates and
 # starts the VM and installs the build tools and Rust, each only the first
 # time. listen's model is the Mac's, from the home Lima mounts, where the
-# Mac has it; else it is fetched, once.
+# Mac has it; else it is fetched, once. say's Pocket bundles and voices,
+# the ONNX ones, come from the Mac's cache the same way, where it has them.
 #   scripts/check-linux.sh
 #
 # Runs clippy and the tests, transcribes a fixture, and drives a run of
@@ -29,10 +30,11 @@ sh_vm 'command -v cmake >/dev/null && command -v cargo >/dev/null || {
 }'
 rsync -a --delete --exclude target/ --exclude dist/ --exclude .worktrees/ --exclude .git/ --exclude .superpowers/ \
   -e "ssh -F $HOME/.lima/$vm/ssh.config" "$root/" "lima-$vm:voice/"
-models="$HOME/Library/Caches/voice/parakeet-tdt-0.6b-v3-onnx"
-if [ -d "$models" ]; then
-  sh_vm "mkdir -p ~/.cache/voice && ln -sfn '$models' ~/.cache/voice/parakeet-tdt-0.6b-v3-onnx"
-fi
+for models in parakeet-tdt-0.6b-v3-onnx pocket-tts-onnx; do
+  if [ -d "$HOME/Library/Caches/voice/$models" ]; then
+    sh_vm "mkdir -p ~/.cache/voice && ln -sfn '$HOME/Library/Caches/voice/$models' ~/.cache/voice/$models"
+  fi
+done
 sh_vm ". ~/.cargo/env; cd ~/voice &&
   sh scripts/fetch-models.sh >/dev/null &&
   cargo clippy --workspace --all-targets -- -D warnings &&

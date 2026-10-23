@@ -17,7 +17,8 @@ use std::time::Duration;
 
 /// Pocket's pins, beside the download that fetches them.
 pub use crate::tts::pocket::packs::{
-    DIR as POCKET_DIR, REVISION as POCKET_REVISION, pack, present, required, voice_file,
+    DIR as POCKET_DIR, ONNX_DIR as POCKET_ONNX_DIR, ONNX_REVISION as POCKET_ONNX_REVISION,
+    REVISION as POCKET_REVISION, pack, present, required, voice_file,
 };
 
 #[derive(Debug, Clone)]
@@ -591,15 +592,15 @@ mod tests {
             ]
         );
         assert!(rows.iter().all(|(.., present)| !present));
+        let (german, charles) = here();
         assert_eq!(
             rows[2].1,
-            dir.path().join("pocket-tts-coreml/v2.1/german"),
+            dir.path().join(german),
             "a pack by its directory"
         );
         assert_eq!(
             rows[6].1,
-            dir.path()
-                .join("pocket-tts-coreml/v2.1/english/constants_bin/charles.safetensors"),
+            dir.path().join(charles),
             "the voice by its English state"
         );
 
@@ -615,6 +616,22 @@ mod tests {
         assert_eq!(present, [false, false, true, false, false, false, false]);
     }
 
+    /// German's pack and charles's English state, as this system caches
+    /// them: Core ML's on a Mac, ONNX's elsewhere.
+    fn here() -> (&'static str, &'static str) {
+        if cfg!(target_os = "macos") {
+            (
+                "pocket-tts-coreml/v2.1/german",
+                "pocket-tts-coreml/v2.1/english/constants_bin/charles.safetensors",
+            )
+        } else {
+            (
+                "pocket-tts-onnx/onnx/german",
+                "pocket-tts-onnx/voices/english_2026-04/charles.safetensors",
+            )
+        }
+    }
+
     #[test]
     fn cache_dir_ends_with_voice() {
         let dir = cache_dir().unwrap();
@@ -626,10 +643,7 @@ mod tests {
         };
         assert!(dir.ends_with(end), "{dir:?}");
         let charles = voice_file(Language::English, "charles").unwrap();
-        assert_eq!(
-            path(&charles).unwrap(),
-            dir.join("pocket-tts-coreml/v2.1/english/constants_bin/charles.safetensors")
-        );
+        assert_eq!(path(&charles).unwrap(), dir.join(here().1));
     }
 
     fn names(dir: &Path) -> Vec<String> {
