@@ -7,6 +7,7 @@ use clap::ValueEnum;
 use listen::keys::KeyEvent;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
+use std::time::Duration;
 
 /// What `voice key` does to listen's key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -152,9 +153,18 @@ pub fn status(socket: &Path) -> Option<DaemonStatus> {
     serde_json::from_str(&reply).ok()
 }
 
-/// The daemon's reply to `request`.
+/// The daemon's reply to `request`, waited for as long as it may take.
 pub fn ask(socket: &Path, request: &Request) -> anyhow::Result<String> {
-    common::ipc::send(socket, &request.line())
+    common::ipc::send_within(socket, &request.line(), reply_within(request))
+}
+
+/// How long the daemon may take over `request`: an off waits for the
+/// part to stop, say up to 12 s and listen up to 5; the rest are at once.
+fn reply_within(request: &Request) -> Duration {
+    match request {
+        Request::Off(_) => Duration::from_secs(15),
+        _ => common::ipc::TIMEOUT,
+    }
 }
 
 #[cfg(test)]
@@ -205,6 +215,21 @@ mod tests {
         assert_eq!(Verb::Release.key_event(), KeyEvent::Up);
         assert_eq!(Verb::Cancel.key_event(), KeyEvent::Escape);
         assert_eq!(Verb::Toggle.key_event(), KeyEvent::Down, "then a release");
+    }
+
+    /// Turning a part off waits for it to stop: say up to 12 s, listen 5.
+    #[test]
+    fn an_off_is_waited_for_longer_than_the_rest() {
+        assert_eq!(
+            reply_within(&Request::Off(Part::Say)),
+            Duration::from_secs(15)
+        );
+        assert_eq!(
+            reply_within(&Request::Off(Part::Listen)),
+            Duration::from_secs(15)
+        );
+        assert_eq!(reply_within(&Request::Status), Duration::from_secs(2));
+        assert_eq!(reply_within(&Request::On(Part::Say)), common::ipc::TIMEOUT);
     }
 
     #[test]

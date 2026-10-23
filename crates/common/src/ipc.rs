@@ -16,8 +16,9 @@ impl Connection for std::os::unix::net::UnixStream {}
 #[cfg(windows)]
 impl Connection for std::net::TcpStream {}
 
-/// How long a client may take to say its piece, and to take the reply.
-const TIMEOUT: Duration = Duration::from_secs(2);
+/// How long a client may take to say its piece, and to take the reply;
+/// and how long a client waits for a reply unless it asks for longer.
+pub const TIMEOUT: Duration = Duration::from_secs(2);
 /// How long a client has in all to say its piece: a client that drips a
 /// byte at a time is cut off here, not held for as long as it likes.
 /// Shorter in tests, which wait it out.
@@ -134,11 +135,23 @@ fn read_reply(mut conn: Box<dyn Connection>) -> Result<String> {
 
 /// Send `line` to the daemon on `path` and return its whole reply.
 pub fn send(path: &Path, line: &str) -> Result<String> {
-    read_reply(connect(path, line)?)
+    send_within(path, line, TIMEOUT)
+}
+
+/// As `send`, waiting up to `reply_within` for the reply, for a request
+/// the daemon takes longer over.
+pub fn send_within(path: &Path, line: &str, reply_within: Duration) -> Result<String> {
+    read_reply(connect_within(path, line, reply_within)?)
+}
+
+/// Connect to the daemon on `path` and write `line`; the reply is to be
+/// read from the connection, within `TIMEOUT`.
+pub fn connect(path: &Path, line: &str) -> Result<Box<dyn Connection>> {
+    connect_within(path, line, TIMEOUT)
 }
 
 #[cfg(unix)]
-pub use unix::{connect, serve};
+pub use unix::{connect_within, serve};
 
 #[cfg(unix)]
 mod unix {
@@ -192,15 +205,19 @@ mod unix {
     }
 
     /// Connect to the daemon on `path` and write `line`; the reply is to be
-    /// read from the connection.
-    pub fn connect(path: &Path, line: &str) -> Result<Box<dyn Connection>> {
+    /// read from the connection, each read waiting up to `reply_within`.
+    pub fn connect_within(
+        path: &Path,
+        line: &str,
+        reply_within: Duration,
+    ) -> Result<Box<dyn Connection>> {
         let mut stream = UnixStream::connect(path).with_context(|| {
             format!(
                 "voice is not running; `voice start` starts it (nothing answers on {})",
                 path.display()
             )
         })?;
-        stream.set_read_timeout(Some(TIMEOUT))?;
+        stream.set_read_timeout(Some(reply_within))?;
         stream.set_write_timeout(Some(TIMEOUT))?;
         writeln!(stream, "{line}")?;
         Ok(Box::new(stream))
@@ -279,7 +296,11 @@ mod tcp {
         Ok(())
     }
 
-    pub fn connect(path: &Path, line: &str) -> Result<Box<dyn Connection>> {
+    pub fn connect_within(
+        path: &Path,
+        line: &str,
+        reply_within: Duration,
+    ) -> Result<Box<dyn Connection>> {
         let not_running = || {
             format!(
                 "voice is not running; `voice start` starts it (nothing answers on {})",
@@ -289,7 +310,7 @@ mod tcp {
         let (port, secret) = contact(path).with_context(not_running)?;
         let mut stream =
             TcpStream::connect((Ipv4Addr::LOCALHOST, port)).with_context(not_running)?;
-        stream.set_read_timeout(Some(TIMEOUT))?;
+        stream.set_read_timeout(Some(reply_within))?;
         stream.set_write_timeout(Some(TIMEOUT))?;
         writeln!(stream, "{secret}\n{line}")?;
         Ok(Box::new(stream))
@@ -297,7 +318,7 @@ mod tcp {
 }
 
 #[cfg(windows)]
-pub use tcp::{connect, serve};
+pub use tcp::{connect_within, serve};
 
 #[cfg(test)]
 mod tests {
@@ -395,6 +416,22 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(2));
         assert!(String::from_utf8_lossy(&reply).starts_with("heard x"));
         assert_eq!(*seen.lock().unwrap(), [512]);
+    }
+
+    #[test]
+    fn a_slow_reply_is_waited_for_as_long_as_asked() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("d.sock");
+        serve(&path, |line, mut conn| {
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(300));
+                let _ = writeln!(conn, "{}", reply(&line));
+            });
+        })
+        .unwrap();
+        let waited = send_within(&path, "off say", Duration::from_secs(2)).unwrap();
+        assert_eq!(waited, "heard off say");
+        assert!(send_within(&path, "off say", Duration::from_millis(100)).is_err());
     }
 
     #[cfg(unix)]
