@@ -399,6 +399,10 @@ const CLAUSE_PAUSE: Duration = Duration::from_millis(150);
 const SILENCE_RMS: f32 = 0.001;
 /// The windows a piece's edges are judged in.
 const WINDOW: Duration = Duration::from_millis(10);
+/// Windows of sound in a row that begin or end a piece's sound, so a click
+/// alone is not its start: Pocket opens a piece with one, then up to half
+/// a second of silence before it speaks.
+const RUN: usize = 3;
 /// Kept either side of a piece's sound when its silence is trimmed.
 const MARGIN: Duration = Duration::from_millis(10);
 /// The ramp at either end of a piece, so no edge clicks.
@@ -420,12 +424,22 @@ fn shaped(pcm: Pcm, pause: Duration, speed: f64, volume: f64) -> Pcm {
     let Pcm { samples, rate } = pcm;
     let window = silence(WINDOW, rate, 1.0).max(1);
     let margin = silence(MARGIN, rate, 1.0);
-    let loud = |w: &[f32]| crate::engine::rms(w) >= SILENCE_RMS;
-    let windows: Vec<&[f32]> = samples.chunks(window).collect();
-    let (start, end) = match (
-        windows.iter().position(|w| loud(w)),
-        windows.iter().rposition(|w| loud(w)),
-    ) {
+    let loud: Vec<bool> = samples
+        .chunks(window)
+        .map(|w| crate::engine::rms(w) >= SILENCE_RMS)
+        .collect();
+    let sounding = |run: &[bool]| run.iter().all(|&l| l);
+    // A sound too short for a run is judged by its loud windows alone.
+    let first = loud
+        .windows(RUN)
+        .position(sounding)
+        .or_else(|| loud.iter().position(|&l| l));
+    let last = loud
+        .windows(RUN)
+        .rposition(sounding)
+        .map(|i| i + RUN - 1)
+        .or_else(|| loud.iter().rposition(|&l| l));
+    let (start, end) = match (first, last) {
         (Some(first), Some(last)) => (
             (first * window).saturating_sub(margin),
             ((last + 1) * window + margin).min(samples.len()),
@@ -1171,6 +1185,39 @@ mod tests {
         let pause = silence(SENTENCE_PAUSE, 24_000, 1.0);
         assert!(
             run.len() <= margin + tone + margin + pause && run.len() >= tone + pause,
+            "{} samples",
+            run.len()
+        );
+    }
+
+    /// Speaks like `Padded`, a click of 4 ms at either end of its silence,
+    /// as Pocket's first frame opens with one.
+    struct Clicked;
+    impl Tts for Clicked {
+        fn synthesize(&self, text: &str, voice: &Voice, speed: f64) -> Result<Pcm> {
+            let mut pcm = Padded.synthesize(text, voice, speed)?;
+            let n = pcm.samples.len();
+            pcm.samples[..96].fill(0.01);
+            pcm.samples[n - 96..].fill(0.01);
+            Ok(pcm)
+        }
+    }
+
+    #[test]
+    fn a_click_is_trimmed_with_the_silence_beside_it() {
+        let output = Arc::new(Kept::default());
+        let s = Speech::new(Arc::new(Clicked), output.clone(), 600, default_voice());
+        say(&s, "Hello.").unwrap();
+        wait_until("the reply to play", || !s.speaking());
+        let run = output.runs.lock().unwrap()[0].clone();
+        let margin = silence(MARGIN, 24_000, 1.0);
+        let window = silence(WINDOW, 24_000, 1.0);
+        let sound = run.iter().position(|s| s.abs() > 0.01).unwrap();
+        assert!(sound < margin + window, "sound starts {sound} samples in");
+        let tone = 6 * PER_CHAR;
+        let pause = silence(SENTENCE_PAUSE, 24_000, 1.0);
+        assert!(
+            run.len() <= margin + tone + margin + window + pause,
             "{} samples",
             run.len()
         );
