@@ -34,13 +34,18 @@ impl Parts {
         })
     }
 
-    /// Writes the choice to `path`, say first, making its directory.
+    /// Writes the choice to `path`, say first, making its directory: to a
+    /// file beside it, then put in its place, so a crash never leaves half
+    /// of one.
     pub fn save(&self, path: &Path) -> anyhow::Result<()> {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
         let text = format!("say = {}\nlisten = {}\n", self.say, self.listen);
-        std::fs::write(path, text).with_context(|| format!("writing {}", path.display()))
+        let written = path.with_extension("toml.part");
+        std::fs::write(&written, text)
+            .and_then(|()| std::fs::rename(&written, path))
+            .with_context(|| format!("writing {}", path.display()))
     }
 
     pub fn is_on(self, part: Part) -> bool {
@@ -92,6 +97,11 @@ mod tests {
             std::fs::read_to_string(&path).unwrap(),
             "say = true\nlisten = false\n"
         );
+        let names: Vec<_> = std::fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert_eq!(names, ["parts.toml"], "written whole, then put in place");
         assert_eq!(
             Parts::load(&path),
             Parts {

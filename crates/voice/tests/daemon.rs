@@ -3,8 +3,8 @@
 //! Each daemon's home is a temporary directory, and say's port one
 //! nothing answers on or a stand-in holds, so no test fetches a model:
 //! none turns listen on, and none turns say on where it could bind but
-//! the one that needs the models, `cargo test --release -p voice --test
-//! daemon -- --ignored`, whose home links to the real cache's Kokoro.
+//! those that need the models, `cargo test --release -p voice --test
+//! daemon -- --ignored`, whose homes link to the real cache's Kokoro.
 
 use common::Os;
 use common::paths::Paths;
@@ -144,9 +144,20 @@ impl<'a> Daemon<'a> {
         cli(self.home, self.port, args)
     }
 
-    /// `line` over the socket, and the daemon's reply.
+    /// `line` over the socket, and the daemon's reply, waited for as long
+    /// as turning say off may take.
     fn send(&self, line: &str) -> String {
-        common::ipc::send(&paths(self.home).socket, line).unwrap()
+        let socket = paths(self.home).socket;
+        common::ipc::send_within(&socket, line, Duration::from_secs(15)).unwrap()
+    }
+
+    /// Waits up to 60 s for say to come on.
+    fn wait_for_say(&self) {
+        let deadline = Instant::now() + Duration::from_secs(60);
+        while !self.cli(&["status"]).stdout.contains("\nsay: on\n") {
+            assert!(Instant::now() < deadline, "say never came on");
+            sleep(Duration::from_millis(250));
+        }
     }
 
     /// How it ended, if it does within `limit`, and what it printed.
@@ -327,6 +338,35 @@ fn link(model: &Path, at: &Path) {
     }
 }
 
+/// say's models in `home`'s cache, as links to the real cache's Kokoro,
+/// its voices and naist-jdic.
+fn link_say_s_models(home: &Path) {
+    let cache = paths(home).cache;
+    std::fs::create_dir_all(&cache).unwrap();
+    let real = Paths::here().cache;
+    for name in names(&real) {
+        if name.starts_with("kokoro-") || name == "naist-jdic-0.15.0" {
+            link(&real.join(&name), &cache.join(&name));
+        }
+    }
+}
+
+/// `POST /shutdown` to say on `port`, as an old `voice stop` sends it.
+fn shut_down(port: u16) {
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(5)))
+        .unwrap();
+    write!(
+        stream,
+        "POST /shutdown HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+    )
+    .unwrap();
+    let mut reply = String::new();
+    let _ = stream.read_to_string(&mut reply);
+    assert!(reply.starts_with("HTTP/1.1 2"), "{reply}");
+}
+
 #[test]
 #[ignore = "needs the models"]
 fn say_turns_on_and_off_in_the_running_daemon() {
@@ -338,21 +378,11 @@ fn say_turns_on_and_off_in_the_running_daemon() {
     let home = tempfile::tempdir().unwrap();
     let port = free_port();
     let paths = paths(home.path());
-    std::fs::create_dir_all(&paths.cache).unwrap();
-    let real = Paths::here().cache;
-    for name in names(&real) {
-        if name.starts_with("kokoro-") || name == "naist-jdic-0.15.0" {
-            link(&real.join(&name), &paths.cache.join(&name));
-        }
-    }
+    link_say_s_models(home.path());
 
     let daemon = Daemon::start(home.path(), port, &[]);
     assert_eq!(daemon.send("on say"), "ok");
-    let deadline = Instant::now() + Duration::from_secs(60);
-    while !daemon.cli(&["status"]).stdout.contains("\nsay: on\n") {
-        assert!(Instant::now() < deadline, "say never came on");
-        sleep(Duration::from_millis(250));
-    }
+    daemon.wait_for_say();
 
     let runtime = tokio::runtime::Runtime::new().unwrap();
     let tools = runtime.block_on(async {
@@ -387,4 +417,34 @@ fn say_turns_on_and_off_in_the_running_daemon() {
         status.starts_with("voice: running"),
         "still answers: {status}"
     );
+
+    // A `/shutdown` is an off too, and saved as one.
+    assert_eq!(daemon.send("on say"), "ok");
+    daemon.wait_for_say();
+    shut_down(port);
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while !daemon.cli(&["status"]).stdout.contains("\nsay: off\n") {
+        assert!(Instant::now() < deadline, "say still on after /shutdown");
+        sleep(Duration::from_millis(250));
+    }
+    assert_eq!(
+        std::fs::read_to_string(paths.data.join("parts.toml")).unwrap(),
+        "say = false\nlisten = false\n"
+    );
+}
+
+/// `voice run say` is a developer run of say alone: it ends, cleanly,
+/// once say does, as on a `/shutdown`.
+#[test]
+#[ignore = "needs the models"]
+fn the_daemon_ends_once_say_is_shut_down() {
+    let home = tempfile::tempdir().unwrap();
+    let port = free_port();
+    link_say_s_models(home.path());
+    let daemon = Daemon::start(home.path(), port, &["say"]);
+    daemon.wait_for_say();
+    shut_down(port);
+    let run = daemon.ended_within(Duration::from_secs(15));
+    assert!(run.ok, "{}", run.stderr);
+    assert!(!paths(home.path()).data.join("parts.toml").exists());
 }

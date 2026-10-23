@@ -29,6 +29,10 @@ const TICK: Duration = Duration::from_secs(2);
 const FETCHING: &str = "fetching the speech model";
 const LOADING: &str = "loading the recogniser";
 
+/// Held while listen's model is fetched: a load started while another
+/// still fetches would write the same files at once.
+static FETCH: Mutex<()> = Mutex::new(());
+
 /// The part a developer run turns on alone, with listen's options.
 pub enum Forced {
     Say,
@@ -81,8 +85,8 @@ enum ListenPart {
 
 /// The daemon, until Ctrl+C or, on unix, SIGTERM, which turn both parts
 /// off first. With a part forced, that part alone is turned on and the
-/// run ends with its error if it fails; otherwise the parts saved on
-/// are, say first, and a part that fails is kept as failed.
+/// run lasts as long as it does (`forced_outcome`); otherwise the parts
+/// saved on are, say first, and a part that fails is kept as failed.
 pub async fn run(options: Options) -> anyhow::Result<()> {
     let (messages, mut received) = mpsc::channel(16);
     let handler = messages.clone();
@@ -102,6 +106,20 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
 /// out.
 pub(crate) fn reload_due(changed: bool, listen_on: bool, recording: bool) -> bool {
     changed && listen_on && !recording
+}
+
+/// What becomes of a developer run, given its part: it ends cleanly once
+/// the part is off, as after a `/shutdown` or an `off`, and with the
+/// error once it has failed; it goes on while the part is starting or on.
+pub(crate) fn forced_outcome(part: &PartStatus) -> Option<anyhow::Result<()>> {
+    match part.state {
+        PartState::Off => Some(Ok(())),
+        PartState::Failed => {
+            let why = part.detail.as_deref().unwrap_or("failed");
+            Some(Err(anyhow::anyhow!("{why}")))
+        }
+        PartState::Starting | PartState::On | PartState::Waiting => None,
+    }
 }
 
 /// listen's hush: whatever say is on in this process stops speaking;
@@ -157,15 +175,16 @@ impl Daemon {
     }
 
     /// Turns on the parts, then answers until stopped, or until a forced
-    /// part fails.
+    /// part is done.
     async fn serve(&mut self, received: &mut mpsc::Receiver<Message>) -> anyhow::Result<()> {
         self.start().await;
         let mut tick = tokio::time::interval(TICK);
         let stopped = stopped();
         tokio::pin!(stopped);
         loop {
-            if let Some(why) = self.forced_failure() {
-                anyhow::bail!("{why}");
+            let forced = self.forced.map(|part| self.part_status(part));
+            if let Some(ended) = forced.as_ref().and_then(forced_outcome) {
+                return ended;
             }
             tokio::select! {
                 () = &mut stopped => return Ok(()),
@@ -261,13 +280,21 @@ impl Daemon {
     }
 
     /// Turns say on, unless it is: it binds its port now and loads its
-    /// models behind the server. Fails, leaving say as it was, when the
-    /// port is taken.
+    /// models behind the server. Fails when the port is taken, leaving
+    /// say off, or failed with this reason.
     async fn say_on(&mut self) -> anyhow::Result<()> {
         if matches!(self.say, SayPart::On(_)) {
             return Ok(());
         }
-        let say = Say::on(say::config::Config::load()).await?;
+        let say = match Say::on(say::config::Config::load()).await {
+            Ok(say) => say,
+            Err(e) => {
+                if let SayPart::Failed(why) = &mut self.say {
+                    *why = format!("{e:#}");
+                }
+                return Err(e);
+            }
+        };
         *self.hush.lock().unwrap_or_else(PoisonError::into_inner) = Some(say.speech());
         self.say = SayPart::On(say);
         Ok(())
@@ -346,7 +373,7 @@ impl Daemon {
                 warn!("listen failed: {why}");
                 self.listen = ListenPart::Failed(why);
             }
-            Err(_) => {}
+            Err(e) => tracing::debug!("a listen no longer wanted did not load: {e:#}"),
         }
     }
 
@@ -402,7 +429,8 @@ impl Daemon {
     }
 
     /// A part that ended on its own since it was last looked at is off;
-    /// one that failed is kept as failed, with why.
+    /// one that failed is kept as failed, with why. A say a `/shutdown`
+    /// stopped is turned off, and saved so, as `off say` would.
     async fn check_parts(&mut self) {
         let say = match &self.say {
             SayPart::On(say) => Some(say.state()),
@@ -417,6 +445,7 @@ impl Daemon {
             Some(State::Stopped) => {
                 info!("say stopped");
                 self.say_off().await;
+                self.choose(Part::Say, false);
             }
             Some(State::Starting(_) | State::On) | None => {}
         }
@@ -454,13 +483,10 @@ impl Daemon {
         self.listen_config = config;
     }
 
-    /// Why the part a developer run is for failed, once it has.
-    fn forced_failure(&self) -> Option<&str> {
-        match (self.forced?, &self.say, &self.listen) {
-            (Part::Say, SayPart::Failed(why), _) | (Part::Listen, _, ListenPart::Failed(why)) => {
-                Some(why)
-            }
-            _ => None,
+    fn part_status(&self, part: Part) -> PartStatus {
+        match part {
+            Part::Say => self.say_status(),
+            Part::Listen => self.listen_status(),
         }
     }
 
@@ -528,13 +554,20 @@ fn load(
     hush: impl Fn() + Send + 'static,
     doing: &Mutex<&'static str>,
 ) -> anyhow::Result<Listen> {
-    listen::models::ensure(models)?;
+    fetched(models)?;
     *doing.lock().unwrap_or_else(PoisonError::into_inner) = LOADING;
     let files = listen::session::Files {
         vocabulary: common::paths::vocabulary_file(),
         history: common::paths::history_file(),
     };
     Listen::on(config, options, models, files, hush)
+}
+
+/// listen's model, fetched if it is missing, by one load at a time: a
+/// second waits for the first, then finds it there.
+fn fetched(models: &Path) -> anyhow::Result<()> {
+    let _fetching = FETCH.lock().unwrap_or_else(PoisonError::into_inner);
+    listen::models::ensure(models)
 }
 
 /// Waits, off the async threads, for listen to stop.
@@ -599,6 +632,47 @@ mod tests {
         for (on, recording) in [(true, false), (true, true), (false, false)] {
             assert!(!reload_due(false, on, recording), "nothing changed");
         }
+    }
+
+    /// A developer run lasts as long as its part: it ends with the part's
+    /// error when that fails, and cleanly when the part is off.
+    #[test]
+    fn a_forced_run_ends_when_its_part_does() {
+        let state = |state, detail: Option<&str>| PartStatus {
+            state,
+            detail: detail.map(str::to_string),
+            ..PartStatus::default()
+        };
+        assert!(matches!(
+            forced_outcome(&state(PartState::Off, None)),
+            Some(Ok(()))
+        ));
+        let failed = forced_outcome(&state(PartState::Failed, Some("port 1 is held")));
+        assert_eq!(failed.unwrap().unwrap_err().to_string(), "port 1 is held");
+        for going in [PartState::Starting, PartState::On, PartState::Waiting] {
+            assert!(forced_outcome(&state(going, None)).is_none(), "{going:?}");
+        }
+    }
+
+    /// Two loads of listen never fetch its model at once: the second
+    /// waits, then finds it there. Here it is there already, so nothing
+    /// is fetched.
+    #[test]
+    fn a_second_fetch_waits_for_the_first() {
+        let models = tempfile::tempdir().unwrap();
+        let (dir, marker) = listen::engine::MODEL;
+        let whole = models.path().join(dir).join(marker);
+        std::fs::create_dir_all(whole.parent().unwrap()).unwrap();
+        std::fs::write(&whole, b"whole").unwrap();
+        assert!(listen::models::present(models.path()), "nothing to fetch");
+
+        let first = FETCH.lock().unwrap();
+        let path = models.path().to_path_buf();
+        let second = std::thread::spawn(move || fetched(&path));
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!second.is_finished(), "fetched beside the first");
+        drop(first);
+        second.join().unwrap().unwrap();
     }
 
     /// Plays each piece until it is interrupted, or for 10 s.
