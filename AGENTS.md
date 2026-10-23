@@ -4,9 +4,11 @@ voice is a Rust workspace, MIT-licensed, macOS first, that builds one
 binary, `voice`, with 2 parts: `say`, an MCP server coding agents speak
 through, and `listen`, a key that types what you say into an agent's
 prompt, Parakeet on the Neural Engine on a Mac and through ONNX Runtime
-elsewhere. It merges PSST, which was say, and dictation, which was
-listen. The README describes what it does; this file is how to change
-it.
+elsewhere. Both run in one daemon, `voice run`, which launchd runs as
+one job: say is on whenever it runs, listen turns on and off inside it,
+and the commands reach it over its socket or say's port. It merges
+PSST, which was say, and dictation, which was listen. The README
+describes what it does; this file is how to change it.
 
 ## Before you finish
 
@@ -20,12 +22,13 @@ it.
   running it.
 - Code for Linux is checked in the Lima VM `voice`:
   `scripts/check-linux.sh` builds and tests there, transcribes a
-  fixture, and drives listen through its socket.
+  fixture, and drives a run of listen alone through voice's socket.
 - Tests that need the models or hardware are `#[ignore]`d. Run them one
   target at a time, never as a bare `cargo test -- --ignored`: for
   example `cargo test --release -p say --test <language> -- --ignored`,
-  `cargo test --release -p listen --test coreml -- --ignored` and
-  `cargo test --release -p voice --test listen -- --ignored`. say also
+  `cargo test --release -p listen --test coreml -- --ignored`, `cargo
+  test --release -p voice --test daemon -- --ignored` and `cargo test
+  --release -p voice --test listen -- --ignored`. say also
   has ignored tests in `tests/mcp.rs`, `speech.rs` and `tagger.rs`, and
   in its lib's `tts::g2p`, `tts::japanese` and `tts::kokoro`. `voice
   models --fetch` gets the models; `scripts/make-fixtures.sh` remakes
@@ -53,16 +56,20 @@ it.
   and `LOCALAPPDATA`) moves every one of them once the `XDG_*`
   variables are removed: `XDG_CONFIG_HOME` and `XDG_DATA_HOME` win over
   it everywhere, and `XDG_CACHE_HOME` and `XDG_RUNTIME_DIR`, which
-  places listen's socket, on Linux. voice reads no variable of its own
+  places voice's socket, on Linux. voice reads no variable of its own
   for a path. The ignored model tests alone read the models, and never
   write there.
 - Log or print what was said, typed or spoken: log that a dictation
   started or stopped and how long it took, or that an agent spoke,
   never the words.
-- Start or stop say or listen, load anything into launchd, run
-  `scripts/install.sh`, run `voice config` interactively, play sound,
-  type into apps, turn the volume down, or run the eval scripts, unless
-  the user asks.
+- Start or stop the user's voice, turn listen on or off in it, load
+  anything into launchd, run `scripts/install.sh`, run `voice config`
+  interactively, play sound, type into apps, turn the volume down, or
+  run the eval scripts, unless the user asks.
+- Prompt for a grant. The daemon checks the Microphone and
+  Accessibility through `listen::grants::Granter`, so a test gives it
+  `grants::Fake`; nor does a test run `voice start` or `voice start
+  listen`, which register a job with the real launchd and fetch a model.
 - Run `ps aux` or `pgrep -fl`: a process listing on this Mac prints a
   live token.
 - Add a GPL, LGPL or AGPL dependency, or link one, unless the user
@@ -96,7 +103,12 @@ What say, listen and voice share, in `crates/common/src/`.
 
 - `lib.rs`: `Os`, and say's port: `VOICE_PORT`, else 8642.
 - `paths.rs`: where every file lives on each system, from `HOME` and the
-  XDG variables, and listen's socket.
+  XDG variables, and the daemon's socket.
+- `ipc.rs`: the socket itself, a Unix socket or on Windows a localhost
+  port with a secret, one request line a connection; what is asked is
+  the caller's.
+- `onnx.rs`: the process's one ONNX Runtime environment, which say's
+  models and, off the Mac, listen's share.
 - `vocabulary.rs`: the vocabulary file's format; what a way of saying a
   term means is each part's to decide.
 - `resample.rs`: resampling, for say's speaker and listen's microphone.
@@ -105,6 +117,9 @@ What say, listen and voice share, in `crates/common/src/`.
 
 PSST's speech, in `crates/say/`.
 
+- `src/part.rs`: say inside the daemon: on, it serves agents at once and
+  loads the models behind the server; off, as voice ends, it lets go of
+  all of it.
 - `src/settings.rs`: every user setting, declared once; parsing, writing
   and `voice config` read it.
 - `src/config.rs`: say's settings from `config.toml`, past the
@@ -142,10 +157,15 @@ PSST's speech, in `crates/say/`.
 
 dictation's key, in `crates/listen/`.
 
+- `src/part.rs`: listen inside the daemon, turned on and off: the
+  recogniser, the key and the microphone, and a dictation for a client.
+- `src/grants.rs`: what macOS grants listen, Accessibility and the
+  Microphone, checked without prompting; `Granter` asks only when told
+  to, and `Fake` stands in for it in tests.
 - `src/session.rs`: a dictation from key to typed text: when it records,
   hushes say and runs `on_start`, types (live, or after the release where
   a held modifier would reach the keys), stops, and what it keeps in
-  history.
+  history; or, for a client, its words sent back instead of typed.
 - `src/trigger.rs`: the key's tap-or-hold state machine.
 - `src/engine/coreml/`: the Mac recognizer, FluidAudio's streaming
   Parakeet Unified ported to Rust; `src/engine/onnx.rs` the one
@@ -159,8 +179,6 @@ dictation's key, in `crates/listen/`.
   turned down while you dictate.
 - `src/config.rs`: the `[listen]` table. `src/models.rs`: Parakeet,
   fetched with `curl`.
-- `src/daemon.rs`, `src/ipc.rs`: the daemon and its control socket (a
-  port with a secret on Windows). `src/hush.rs`: a dictation hushing say.
 - `src/tui/`: listen's tab in `voice config`.
 
 ### voice
@@ -168,18 +186,31 @@ dictation's key, in `crates/listen/`.
 The one binary, in `crates/voice/`.
 
 - `src/main.rs`: the command line.
-- `src/part.rs`: say and listen, as commands name them.
-- `src/service/`: `voice start` and `voice stop`: `macos.rs` for launchd,
-  `windows.rs` for Task Scheduler and the supervisor that starts a
-  crashed part again, as launchd does, and `mod.rs` for what they share
-  and Linux.
-- `src/logging.rs`: where each part logs, and what `RUST_LOG` lets
-  through.
+- `src/part.rs`: say and listen, as commands name them, and `Switch`,
+  listen alone, which `voice start` and `voice stop` take.
+- `src/daemon/`: `voice run`, the one daemon (`mod.rs`): it serves the
+  socket, runs say for as long as it runs, turns listen on and off,
+  holds listen back until its grants are there, starts itself again
+  once for Accessibility, and starts listen again when its settings
+  change. `parts.rs` is `parts.toml`, whether listen is on;
+  `protocol.rs` what is asked and answered over the socket.
+- `src/service/`: `voice start` and `voice stop`, clients of the daemon:
+  `macos.rs` registers its one launchd job, `windows.rs` its one Task
+  Scheduler task and the supervisor that starts a crashed daemon again,
+  as launchd does, and `mod.rs` holds what they share, and Linux, where
+  nothing registers it.
+- `src/checklist.rs`: `voice start listen` in a terminal, walking you
+  through the grants; a pure state machine `service` drives.
+- `src/hear.rs`: `voice listen`, a dictation whose words come back over
+  the socket.
+- `src/logging.rs`: the daemon's one daily `voice.log`, and what
+  `RUST_LOG` lets through.
 - `src/status.rs`: what `voice status` says.
 - `src/tui/`: `voice config`, a pure state machine (`app.rs`) drawn by
   `view.rs` and driven by `mod.rs`.
 - `tests/config_tui.rs` drives `voice config` in a real pseudo-terminal;
-  `tests/listen.rs` runs listen end to end.
+  `tests/daemon.rs` runs the daemon end to end, and `tests/listen.rs`
+  listen; `tests/cli.rs` the commands.
 
 ### Elsewhere
 

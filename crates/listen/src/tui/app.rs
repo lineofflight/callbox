@@ -93,7 +93,7 @@ pub struct App {
     pub history: bool,
     pub cursor: usize,
     pub mode: Mode,
-    /// Whether anything was saved, so quitting restarts the daemon.
+    /// Whether anything was saved.
     pub changed: bool,
 }
 

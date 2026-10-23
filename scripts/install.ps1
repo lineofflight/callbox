@@ -4,8 +4,8 @@
 # Checks that what the build needs is here, and says what is not and how
 # to get it: it installs none of that itself. Then builds the release for
 # this machine, copies voice.exe and the DirectML.dll it loads to
-# %USERPROFILE%\.local\bin, and (unless --no-start) has voice register say
-# and listen with Task Scheduler and start them.
+# %USERPROFILE%\.local\bin, and (unless --no-start) has voice register
+# itself with Task Scheduler and start.
 #
 # Run again, it updates. Windows will not replace the file of a running
 # program, so a running voice is stopped once the new build is ready, and
@@ -156,8 +156,9 @@ $built = Join-Path (Get-Location) 'target\release'
 $voice = Join-Path $built 'voice.exe'
 $installed = Join-Path $bin 'voice.exe'
 
-# say's health names its pid; listen, running, answers with a line.
-$running = "$(& $voice status --json)" -match '"pid"|"listen": "'
+# The daemon, running, answers with its status; `voice stop` then stops it
+# and deletes its task, which `voice start` makes again below.
+$running = "$(& $voice status --json)" -match '"daemon": \{'
 if ($running) {
     'voice is running; stopping it to replace it.'
     & $voice stop
@@ -166,7 +167,7 @@ if ($running) {
 
 New-Item -ItemType Directory -Force $bin | Out-Null
 foreach ($file in 'voice.exe', 'DirectML.dll') {
-    # A part just stopped holds its files a moment longer.
+    # voice, just stopped, holds its files a moment longer.
     for ($try = 1; ; $try++) {
         try {
             Copy-Item -LiteralPath (Join-Path $built $file) -Destination (Join-Path $bin $file) -Force -ErrorAction Stop
@@ -186,7 +187,7 @@ if ($start) {
     & $installed start
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
 } else {
-    '--no-start: installed {0}. Run `voice start` to register say and listen with Task Scheduler and start them.' -f $installed
+    '--no-start: installed {0}. Run `voice start` to register voice with Task Scheduler and start it.' -f $installed
     if ($running) { 'What was running is stopped.' }
 }
 
@@ -199,4 +200,5 @@ if ($paths -notcontains $bin) {
 }
 
 ''
-"Log: $logs"
+'For dictation, run `voice start listen`: it fetches listen''s model, about 0.7 GB.'
+"Logs: $logs"

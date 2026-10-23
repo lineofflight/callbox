@@ -1,5 +1,5 @@
-# Remove a from-source install, on Windows: `voice stop` takes say and
-# listen out of Task Scheduler, then the program goes, and the
+# Remove a from-source install, on Windows: `voice stop` stops voice and
+# takes it out of Task Scheduler, then the program goes, and the
 # DirectML.dll beside it. Config, history, models and logs are left in
 # place, and where they are is printed.
 #
@@ -15,19 +15,25 @@ $installed = Test-Path $voice
 if ($installed) {
     & $voice stop
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
-} else {
-    # No program left to ask: undo what `voice start` did by hand.
-    $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-    foreach ($part in 'say', 'listen') {
-        $task = "voice $part $sid"
-        schtasks /End /TN $task 2>&1 | Out-Null
-        schtasks /Delete /TN $task /F 2>&1 | Out-Null
-        Remove-Item -LiteralPath (Join-Path $env:LOCALAPPDATA "voice\$part.xml") -ErrorAction SilentlyContinue
-    }
+}
+# `voice stop` stops voice and deletes its one task. Then that task and the
+# first build's two, one a part, are taken out by hand all the same, each
+# with the file it was made from: with no program there is none to ask,
+# and an older one knows only its own.
+$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+$tasks = @{
+    "voice $sid"        = 'task.xml'
+    "voice say $sid"    = 'say.xml'
+    "voice listen $sid" = 'listen.xml'
+}
+foreach ($task in $tasks.GetEnumerator()) {
+    schtasks /End /TN $task.Key 2>&1 | Out-Null
+    schtasks /Delete /TN $task.Key /F 2>&1 | Out-Null
+    Remove-Item -LiteralPath (Join-Path $env:LOCALAPPDATA "voice\$($task.Value)") -ErrorAction SilentlyContinue
 }
 
 foreach ($file in $voice, (Join-Path $bin 'DirectML.dll')) {
-    # A part just stopped holds its files a moment longer.
+    # voice, just stopped, holds its files a moment longer.
     for ($try = 1; (Test-Path $file); $try++) {
         try {
             Remove-Item -LiteralPath $file -Force -ErrorAction Stop

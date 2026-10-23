@@ -30,7 +30,8 @@ cask "voice" do
   caveats <<~EOS
     Start voice; the first start downloads say's Kokoro, about 330 MB:
       voice start
-    For dictation, start listen too, which downloads Parakeet, about 1.2 GB:
+    For dictation, turn listen on too: it downloads Parakeet, about 1.2 GB,
+    and walks you through the Microphone and Accessibility:
       voice start listen
   EOS
 end

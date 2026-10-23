@@ -2,7 +2,7 @@
 
 Talk with your agents.
 
-voice has 2 parts, and either runs without the other:
+voice has 2 parts:
 
 - `say` lets coding agents speak: Claude Code, Codex, Grok, Copilot in
   VS Code, Antigravity and Pi. An agent says a sentence or two when it
@@ -17,9 +17,13 @@ Kokoro speaks and Parakeet hears, both on your own machine, and nothing
 said either way leaves it. Each agent and each project can have its own
 voice, so you can tell by ear who is talking.
 
-`voice start say` and `voice start listen` start one part each, and
-`voice stop` stops them the same way. Run both, and starting a dictation
-stops whatever an agent is saying, so it never talks over you.
+voice runs in the background as one process: `voice start` runs it,
+now and at every login, and `voice stop` stops it. say is on whenever
+voice runs.
+
+listen is the part you switch: `voice start listen` turns it on, and
+`voice stop listen` turns it off. With it on, starting a dictation stops
+whatever an agent is saying, so it never talks over you.
 
 voice joins 2 earlier tools: PSST, which gave agents speech, and
 dictation, which typed what you said.
@@ -40,25 +44,44 @@ The script builds voice and wraps it in an app signed with your
 Developer ID. It installs it as `~/Applications/Voice.app`, links the
 `voice` command from `~/.local/bin`, and runs `voice start`.
 
-That registers both parts with launchd, so they start at login, and
-starts them now. If `voice` isn't found afterwards, put `~/.local/bin`
+That registers voice with launchd, so it starts at login, and starts it
+now, with say on. If `voice` isn't found afterwards, put `~/.local/bin`
 on your `PATH`.
 
-The first start downloads the models, about 1.5 GB in all: Kokoro for
-say, about 330 MB, and Parakeet for listen, about 1.2 GB. `voice start`
-says how far it has got:
+The first start downloads say's model, Kokoro, about 330 MB, and `voice
+start` says how far it has got:
 
-    say is starting: downloading the kokoro model, 90 of 310 MB
+    voice is starting: downloading the kokoro model, 90 of 310 MB
     ...
-    say is starting: loading the models
-    say running (pid 4242).
+    voice is starting: loading the models
+    voice running (pid 4242).
+
+listen stays off until you turn it on:
+
+    voice start listen
+
+The first time, that fetches listen's model, Parakeet, about 1.2 GB.
+Then it walks you through what macOS must grant voice for listen: the
+Microphone, to hear you, and Accessibility, to see its key and type.
+
     fetching the speech model first, once: about 1.2 GB on a Mac, 0.7 GB elsewhere
     ...
-    listen started; it starts again at login
+    listen: waiting for the Microphone and Accessibility
+      Microphone     asking macOS: allow it in the dialog
+      Microphone     granted
+      Accessibility  opening System Settings: switch Voice on
+      Accessibility  granted
+    listen ready: hold Right Command to dictate
 
-macOS then asks for Accessibility, so listen can see its key and type,
-and for the Microphone at your first dictation. Allow both; listen picks
-up the grants without a restart. say asks for nothing.
+Once you grant Accessibility, voice starts itself again so it can see
+the key: say goes quiet for a few seconds, that one time. If you denied
+the Microphone before, it opens the Microphone's pane in System Settings
+instead of the dialog.
+
+voice never asks macOS for anything on its own: only `voice start
+listen` has it ask. Ctrl+C leaves listen on, waiting, and it comes on by
+itself once the grants are there. From a script, `voice start listen`
+doesn't wait: it says what is missing and exits 1.
 
 Signed with the same Developer ID, the grants survive reinstalls.
 Without one in your keychain the script signs ad hoc, and macOS asks
@@ -67,10 +90,10 @@ in `VOICE_SIGN_IDENTITY`, in the environment or in a `.env` file at the
 repository root.
 
 To update, pull and run the script again: it stops voice, replaces the
-app and starts it again. With `--no-start` it installs without starting;
-run `voice start` when you're ready. It never touches your agents'
-configuration, so connect them next: see
-[Agent integrations](#agent-integrations).
+app and starts it again, with listen on or off as you left it. With
+`--no-start` it installs without starting; run `voice start` when
+you're ready. It never touches your agents' configuration, so connect
+them next: see [Agent integrations](#agent-integrations).
 
 Once there is a release, a Homebrew cask installs the notarized app
 instead, in `/Applications`:
@@ -118,19 +141,19 @@ setting. If something is missing, the script names it and prints the
 
 The script installs `voice.exe`, and the `DirectML.dll` it loads, to
 `.local\bin` in your profile, and runs `voice start`, which registers
-say and listen with Task Scheduler, so they start when you log on, and
-starts them now, with no window. It never edits your `PATH`: if that
-directory isn't on it, the script prints the line that adds it.
+voice with Task Scheduler, so it starts when you log on, and starts it
+now, with no window. It never edits your `PATH`: if that directory isn't
+on it, the script prints the line that adds it.
 
-To update, pull and run the script again; `--no-start` installs
-without starting. `scripts\uninstall.ps1` removes voice and its tasks,
-and leaves your models, history, stats and config.
+For dictation, `voice start listen` turns listen on, as on a Mac. To
+update, pull and run the script again; `--no-start` installs without
+starting. `scripts\uninstall.ps1` removes voice and its task, and leaves
+your models, history, stats and config.
 
 What differs from the Mac:
 
-- If a part crashes, it starts again within 10 seconds. A second
-  `voice.exe` in Task Manager for each part is the one that watches for
-  that.
+- If voice crashes, it starts again within 10 seconds. A second
+  `voice.exe` in Task Manager is the one that watches for that.
 - Run `voice start`, `voice stop` and the uninstall script from the same
   kind of terminal each time. A task made in one run as administrator
   can only be removed from one.
@@ -150,61 +173,87 @@ in an Ubuntu VM. To build it you need Rust and, on Ubuntu:
     sudo apt-get install build-essential cmake pkg-config libclang-dev libasound2-dev libssl-dev libxkbcommon-dev
     cargo build --release
 
-Nothing starts voice at login on Linux, so `voice start` says how to
-start each part instead. Run say from your session:
+Nothing starts voice at login on Linux, so run it from your
+compositor's session, where Wayland's variables are: `exec voice run`
+in sway's config (see [The key on Linux](#the-key-on-linux)).
 
-    voice run say
+`voice start` and `voice stop` work against that running voice: `voice
+stop` stops it, and `voice start listen` turns listen on in it. With
+none running, `voice start` says how to start it:
 
-and listen from your compositor's, where Wayland's variables are (see
-[The key on Linux](#the-key-on-linux)). `voice stop say` shuts down a
-say you started; `voice stop listen` reminds you to stop the
-`voice run listen` you started.
+    voice: voice is not running; run `voice run` from your session (`exec voice run` in sway's config)
 
 ## Running it
 
-    voice start [say|listen]    start a part in the background, now and at every login
-    voice stop [say|listen]     stop it, and no longer start it at login
-    voice status [--json]       show each part: say's agents and listen's key
+    voice start                 run voice in the background, now and at every login
+    voice start listen          turn listen on, now and at every login
+    voice stop listen           turn listen off, now and at every login
+    voice stop                  stop voice, and no longer start it at login
+    voice status [--json]       show voice and each part: say's agents and listen's key
+    voice listen                hear you once and print what you said
     voice config                change settings
     voice models [say|listen]   show each part's models; --fetch gets what is missing
     voice devices               list audio devices
-    voice run say|listen        run a part in the foreground
+    voice run                   run voice in the foreground
 
-`start`, `stop` and `models` take `say` or `listen`, and both parts when
-you name neither. `voice --help` lists every command, and `voice
-<command> --help` its options.
+`voice start listen` runs voice first if it isn't running. `voice
+models` takes `say` or `listen`, and both parts when you name neither.
+`voice --help` lists every command, and `voice <command> --help` its
+options.
 
-`voice status` shows each part:
+`voice status` shows voice, with say under it, then listen:
 
-    say: running, v0.1.0, pid 4242
+    voice: running, v0.1.0, pid 4242
       State: idle
       Not muted
       Agents:
         none connected
       Config: /Users/you/.config/voice/config.toml
-    listen: running
+    listen: on
       recogniser  Core ML
       key         right-command
       now         idle
       dictations  3
 
-While say is starting, its line says how far it has got. When something
-else answers on say's port, it reads `say: port 8642 is held by another
-service`.
+While voice is starting, its line says how far it has got, as in
+`voice: starting, pid 4242: loading the models`. listen waiting for a
+grant says which, and how to give it:
 
-`voice status --json` prints `{"say": ..., "listen": ...}`: say's raw
-`/health` response and listen's reply, each `null` for a part that isn't
-running. say is `null` too when another service holds its port.
+    listen: on, waiting for Accessibility; `voice start listen` asks for it
 
-`voice stop` takes a part out of launchd, or Task Scheduler, and keeps
-the app and every file: `voice start` brings it back.
+With voice stopped, it reads:
 
-`voice run say` and `voice run listen` run a part in the foreground,
-logging to the terminal; they are what launchd runs. `voice run listen`
-takes `--input <WAV>`, to hear a file from its start at each dictation
-instead of the microphone, `--output <FILE>`, to append what it would
-type to a file instead of typing it, and `--no-keys`, to leave the key
-alone so only `voice key press` and the like start a dictation.
+    voice: not running; `voice start` starts it
+    listen: off
+
+and names what holds say's port meanwhile, if anything, such as `port
+8642 is held by another service; stop it before voice start`. `voice
+start` refuses to start voice over another service on that port.
+
+`voice status --json` prints `{"daemon": ..., "say": ...}`: voice's own
+status, with each part's state, listen's rows and, on a Mac, the grants;
+and say's raw `/health` response. Each is `null` when it doesn't answer,
+and say is `null` too when another service holds its port.
+
+`voice stop listen` turns listen off and lets go of its model, the key
+and the microphone, while say runs on. voice remembers which, so listen
+stays on or off as you left it through a restart or a reboot.
+
+`voice stop` stops voice and takes it out of launchd, or Task
+Scheduler, and keeps the app and every file: `voice start` brings it
+back. say has no switch of its own: `voice mute` silences it (see
+[Commands](#commands)).
+
+`voice run` runs voice in the foreground, logging to the terminal, with
+say on and listen if you turned it on: it is what launchd runs. `voice
+run say` and `voice run listen` run one part alone, for development,
+and leave listen's saved choice as it was.
+
+`voice run listen` takes `--input <WAV>`, to hear a file from its start
+at each dictation instead of the microphone, `--output <FILE>`, to
+append what it would type to a file instead of typing it, and
+`--no-keys`, to leave the key alone so only `voice key press` and the
+like start a dictation. With all 3 it needs no grant.
 
 `voice models` lists each part's models, present or missing, and
 `--fetch` downloads what is missing. Each part also fetches its own the
@@ -215,29 +264,30 @@ first time it starts.
 | What | Mac | Linux | Windows |
 | --- | --- | --- | --- |
 | `config.toml`, `vocabulary.txt` | `~/.config/voice` | `$XDG_CONFIG_HOME/voice` | `.config\voice` in your profile |
-| say's stats, `voice.db`; listen's `history.txt` | `~/.local/share/voice` | `$XDG_DATA_HOME/voice` | `.local\share\voice` in your profile |
+| say's stats, `voice.db`; listen's `history.txt`; `parts.toml`, whether listen is on | `~/.local/share/voice` | `$XDG_DATA_HOME/voice` | `.local\share\voice` in your profile |
 | Models, `agents.json` | `~/Library/Caches/voice` | `$XDG_CACHE_HOME/voice` | `%LOCALAPPDATA%\voice\cache` |
 | Logs | `~/Library/Logs/voice` | `$XDG_CACHE_HOME/voice/logs` | `%LOCALAPPDATA%\voice\logs` |
 
 On Linux the XDG directories fall back to `~/.config`, `~/.local/share`
 and `~/.cache`. On a Mac `$XDG_CONFIG_HOME` and `$XDG_DATA_HOME` are
-honored too. listen's control socket is in the cache directory, or on
-Linux at `$XDG_RUNTIME_DIR/voice.sock`.
+honored too. voice's socket, `voice.sock`, which the commands reach it
+through, is in the cache directory, or on Linux at
+`$XDG_RUNTIME_DIR/voice.sock`.
 
-A part launchd or Task Scheduler runs logs to daily files, `say.log.<date>`
-and `listen.log.<date>`, the last 7 days kept. On a Mac,
-`say.launchd.log` and `listen.launchd.log` beside them only catch a
-panic or anything printed before logging starts, so they stay small.
+voice in the background logs both parts to one daily file,
+`voice.log.<date>`, the last 7 days kept. On a Mac, `voice.launchd.log`
+beside it only catches a panic or anything printed before logging
+starts, so it stays small.
 
 Everything you set is in `config.toml`. voice reads one variable of its
 own, `VOICE_PORT`, which moves say off 8642, along with every command
 that talks to it: a test or a development build uses it to stay clear of
 the say you run.
 
-For a part you run yourself, `RUST_LOG=debug` logs more of every part,
-and `RUST_LOG=say=debug` more of say alone, leaving the rest at info.
-`NO_COLOR` keeps the wordmark in `voice --help` and `voice config` plain
-and still.
+For a `voice run` in a terminal, `RUST_LOG=debug` logs more of every
+part, and `RUST_LOG=say=debug` more of say alone, leaving the rest at
+info. `NO_COLOR` keeps the wordmark in `voice --help` and `voice config`
+plain and still.
 
 ## say
 
@@ -249,7 +299,7 @@ audio and answers on a local port, and that is all it does.
 
 say serves one MCP server, named `voice`, at `http://127.0.0.1:8642/mcp`
 (streamable HTTP), with one tool, `say`. Register it with your agent
-once say is running.
+once voice is running.
 
 An agent can connect while say is still starting. What it says while
 the models load, a few seconds, plays once they have. During the very
@@ -331,10 +381,10 @@ host:
 
 There are 2 cautions. On a shared machine, anyone who can reach its
 `localhost:8642` can use your say while the session is open: make it
-speak, mute or stop it, and read what `voice status` shows. And say
-sees your `ssh` process, not the agent behind it: `voice status` may
-list it as `ssh`, and a project's voice follows the directory you ran
-`ssh` from.
+speak, mute it or stop voice, and read what `voice status` shows. And
+say sees your `ssh` process, not the agent behind it: `voice status`
+may list it as `ssh`, and a project's voice follows the directory you
+ran `ssh` from.
 
 ### Commands
 
@@ -381,15 +431,15 @@ logged and not used: say keeps the settings it had, or the defaults
 when it starts.
 
 `voice status` shows the file say watches as `Config`. If
-`$XDG_CONFIG_HOME` differs between the shell that started say and the
+`$XDG_CONFIG_HOME` differs between the shell that started voice and the
 one running `voice config`, they read different files; `voice
 config` warns when say watches another file than the one on screen.
 
-The Status and Stats tabs are read-only. Status shows say, the
-connected agents, the config file and the cached models. Stats shows a
-heatmap of replies over the last year, and reply, listening and streak
-figures, overall and per agent; `r` cycles All time, Last 7 days and
-Last 30 days.
+The Status and Stats tabs are read-only. Status shows voice and its
+parts, the connected agents, the config file and the cached models.
+Stats shows a heatmap of replies over the last year, and reply,
+listening and streak figures, overall and per agent; `r` cycles All
+time, Last 7 days and Last 30 days.
 
 ### Per project
 
@@ -562,10 +612,10 @@ leave it alone for now.
 
 `on_start` runs without waiting, as each dictation starts.
 
-listen reads its settings as it starts. When `voice config` saves one,
-it restarts listen if launchd or Task Scheduler runs it, and otherwise
-tells you to restart your `voice run listen`. A bad value is logged and
-its default used.
+A change applies in place: voice reads the file again within 2 seconds
+and starts listen again with the new settings, once any dictation in
+progress has ended, while say and your agents carry on. `voice config`
+restarts nothing. A bad value is logged and its default used.
 
 ### History
 
@@ -581,6 +631,22 @@ out. A dictation canceled with Esc is not kept. `history = false`
 keeps none and forgets those kept; `voice history --clear` forgets them
 now.
 
+### Hearing you once
+
+    voice listen
+
+has listen hear you once and prints what you said as you say it,
+instead of typing it. Enter stops it, as a second tap of the key would,
+and so do Ctrl+C and 15 seconds of silence.
+
+Nothing is typed anywhere: the words go only to your terminal, over
+voice's socket, and are never logged. Otherwise it is a dictation like
+any other: it stops what an agent is saying, plays the sounds, and is
+kept in history if history is on.
+
+It needs listen on, and says so when it isn't: `voice start listen`
+turns it on. While another dictation runs, it says listen is busy.
+
 ### Hearing a file
 
     voice transcribe WAV [--latency MS] [--chunk-ms MS]
@@ -594,15 +660,16 @@ at a time, 80 ms as a microphone would deliver it.
 ### The key on Linux
 
 Wayland lets no app see global keys, so bind one in your compositor to
-`voice key`, which reaches listen over its socket:
+`voice key`, which reaches voice over its socket:
 
     voice key press|release|toggle|cancel    press, release, tap or cancel listen's key
 
 `toggle` taps the key, starting a dictation or stopping the one
-running, and `cancel` cancels one, as Esc does. Start listen from the
-compositor's session too. In sway:
+running, and `cancel` cancels one, as Esc does. Run voice from the
+compositor's session, and turn listen on in it once with `voice start
+listen`. In sway:
 
-    exec voice run listen
+    exec voice run
     bindsym --no-repeat F9 exec voice key press
     bindsym --release F9 exec voice key release
 
@@ -667,15 +734,19 @@ a pronunciation say can use, as `vocabulary_pronunciations`.
 Everything runs on your machine. Kokoro speaks and Parakeet hears there,
 and nothing said, typed or spoken leaves it or is written to the logs.
 
-The only network traffic is fetching the models, each once: Kokoro and
-Parakeet from Hugging Face on first start, a voice from there the first
-time it speaks, and the Japanese dictionary from GitHub the first time
-Japanese is spoken.
+The only network traffic is fetching the models, each once: Kokoro from
+Hugging Face on the first start and Parakeet on the first `voice start
+listen`, a voice from there the first time it speaks, and the Japanese
+dictionary from GitHub the first time Japanese is spoken.
 
-say has no microphone access and never asks for it. The fact that an
-agent replied is kept for 7 days and then deleted outright: when, how
-long it played, in what voice and language, and how many characters.
-An agent's own words are never kept as text at all.
+On a Mac, voice holds the Microphone and Accessibility for listen
+alone, and say uses neither. It checks them without asking, and asks
+macOS for them only when `voice start listen` tells it to, never on its
+own.
+
+The fact that an agent replied is kept for 7 days and then deleted
+outright: when, how long it played, in what voice and language, and how
+many characters. An agent's own words are never kept as text at all.
 
 Daily totals, never text, are kept indefinitely, for the Stats tab in
 `voice config`. The replies and the totals live in one SQLite database,
@@ -683,7 +754,7 @@ Daily totals, never text, are kept indefinitely, for the Stats tab in
 default; mode 0600, its directory 0700).
 
 listen keeps your last 10 dictations, unless you turn that off (see
-[History](#history)). Its control socket answers only you.
+[History](#history)). voice's socket answers only you.
 
 say's local server only answers your own processes. It binds to
 127.0.0.1 and checks that the process on the other end of each
@@ -698,17 +769,23 @@ read.
 
     voice stop
 
-stops both parts and takes them out of launchd, so they no longer start
-at login. Running it again just says nothing is running. It keeps the
-app and your files.
+stops voice and takes it out of launchd, so it no longer starts at
+login:
+
+    voice stopped; it no longer starts at login
+
+Running it again just says `voice is not running`. It keeps the app and
+your files.
 
     scripts/uninstall.sh
 
-also removes `~/Applications/Voice.app` and `~/.local/bin/voice`, then
-lists what it kept, with sizes: your config, data, models and logs.
-Delete those directories to remove them too. With Homebrew, `brew
-uninstall --cask voice` removes the app, and `brew uninstall --zap
---cask voice` those directories as well.
+does the same, then removes `~/Applications/Voice.app` and
+`~/.local/bin/voice` and lists what it kept, with sizes: your config,
+data, models and logs. Delete those directories to remove them too.
+
+With Homebrew, `brew uninstall --cask voice` takes voice out of launchd
+and removes the app, and `brew uninstall --zap --cask voice` removes
+those directories as well.
 
 ## Credits
 
@@ -775,7 +852,8 @@ itself is MIT-licensed ([LICENSE](LICENSE)).
     cargo test --workspace                                      # no hardware or models needed
     cargo test --release -p say --test spanish -- --ignored     # a language's round trip, with the models
     cargo test --release -p listen --test coreml -- --ignored   # listen's recognizer on the test recordings
-    cargo test --release -p voice --test listen -- --ignored    # listen end to end, through its socket
+    cargo test --release -p voice --test daemon -- --ignored    # voice end to end, with say's models
+    cargo test --release -p voice --test listen -- --ignored    # listen end to end, through voice's socket
     cargo run -p say --example kokoro_wav                       # writes kokoro.wav
     cargo run -p say --example agent_hosts -- <pid>...          # the apps hosting those agents
     scripts/make-fixtures.sh                                    # remake listen's test recordings (macOS)

@@ -51,8 +51,8 @@ cat <<EOF
 Connect your agents next: their MCP server is voice, at
 http://127.0.0.1:8642/mcp (see "Agent integrations" in the README).
 
-For dictation, run \`voice start listen\`: macOS asks for Accessibility
-then, and for the Microphone at your first dictation.
+For dictation, run \`voice start listen\`: it fetches listen's model, about
+1.2 GB, and walks you through the Microphone and Accessibility.
 
 Logs: $HOME/Library/Logs/voice
 EOF
