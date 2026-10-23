@@ -49,6 +49,10 @@ impl Granter for System {
         })
     }
 
+    fn fresh_accessibility(&self) -> anyhow::Result<bool> {
+        super::fresh()
+    }
+
     fn ask_microphone(&self) {
         let answered = RcBlock::new(|granted: Bool| {
             let answer = if granted.as_bool() {

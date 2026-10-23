@@ -8,7 +8,10 @@
 //! prompting; until then listen waits, saying which is missing, and the
 //! daemon asks only when `voice start listen` tells it to. Accessibility
 //! granted after voice started has voice start itself again, since a key
-//! tap sees keys only in a process started after the grant.
+//! tap sees keys only in a process started after the grant. macOS answers
+//! voice as it did when voice started, so while listen waits for
+//! Accessibility a fresh process, voice run as `voice trusted`, checks it
+//! once a second.
 //!
 //! A client can have listen hear it once, `voice listen`: the words go
 //! back over its connection as they come, never typed, and the daemon
@@ -39,6 +42,8 @@ use tracing::{info, warn};
 /// How often the daemon looks for a part that ended on its own, and at
 /// the config file for listen's settings.
 const TICK: Duration = Duration::from_secs(2);
+/// How often listen's grants are checked while it waits for one.
+const RECHECK: Duration = Duration::from_secs(1);
 /// What listen starting is doing.
 const FETCHING: &str = "fetching the speech model";
 const LOADING: &str = "loading the recogniser";
@@ -216,6 +221,11 @@ struct Daemon {
     /// Whether voice had Accessibility as it started: a key tap made
     /// without it sees no keys, even once it is granted.
     trusted_at_start: bool,
+    /// Accessibility, found granted by a fresh process since voice
+    /// started: this one's own check still answers as it did then.
+    granted_since: bool,
+    /// A fresh check failed, which was logged: once is enough.
+    recheck_failed: bool,
     /// `config.toml` as last read, and listen's settings in it.
     config_text: Option<String>,
     listen_config: listen::config::Config,
@@ -246,6 +256,8 @@ impl Daemon {
             options: Arc::new(options),
             granter,
             trusted_at_start,
+            granted_since: false,
+            recheck_failed: false,
             config_text: None,
             listen_config: listen::config::Config::default(),
             generation: 0,
@@ -262,6 +274,7 @@ impl Daemon {
     async fn serve(&mut self, received: &mut mpsc::Receiver<Message>) -> anyhow::Result<()> {
         self.start().await;
         let mut tick = tokio::time::interval(TICK);
+        let mut recheck = tokio::time::interval(RECHECK);
         let stopped = stopped();
         tokio::pin!(stopped);
         loop {
@@ -281,6 +294,7 @@ impl Daemon {
                     None => return Ok(()),
                 },
                 _ = tick.tick() => self.tick().await,
+                _ = recheck.tick() => self.recheck(),
             }
         }
     }
@@ -397,8 +411,11 @@ impl Daemon {
         ) {
             return;
         }
-        let grants = self.granter.check();
-        match plan_listen(grants, Needs::of(&self.options), self.trusted_at_start) {
+        match plan_listen(
+            self.grants(),
+            Needs::of(&self.options),
+            self.trusted_at_start,
+        ) {
             ListenPlan::Wait(missing) => {
                 if !matches!(&self.listen, ListenPart::Waiting(was) if *was == missing) {
                     info!("listen is waiting for {missing}");
@@ -426,6 +443,33 @@ impl Daemon {
         if matches!(self.listen, ListenPart::Waiting(_)) {
             self.listen_on();
         }
+    }
+
+    /// Every second: listen's grants while it waits for one, Accessibility
+    /// in a fresh process, since this one's own answer stays as it was
+    /// when voice started. A fresh check that fails is logged once, and
+    /// listen waits on.
+    fn recheck(&mut self) {
+        let waiting = matches!(self.listen, ListenPart::Waiting(_));
+        if waiting && Needs::of(&self.options).accessibility && !self.grants().accessibility {
+            match self.granter.fresh_accessibility() {
+                Ok(granted) => self.granted_since = granted,
+                Err(e) if !self.recheck_failed => {
+                    warn!("cannot check Accessibility in a fresh process: {e:#}");
+                    self.recheck_failed = true;
+                }
+                Err(_) => {}
+            }
+        }
+        self.check_grants();
+    }
+
+    /// The grants as this process finds them, but for Accessibility once
+    /// a fresh process has found it.
+    fn grants(&self) -> Grants {
+        let mut grants = self.granter.check();
+        grants.accessibility |= self.granted_since;
+        grants
     }
 
     /// Starts loading listen on a blocking thread: its model first if
@@ -561,11 +605,9 @@ impl Daemon {
         }
     }
 
-    /// Every 2 s: a part that ended on its own, listen's grants while it
-    /// waits for one, and listen's settings.
+    /// Every 2 s: a part that ended on its own, and listen's settings.
     async fn tick(&mut self) {
         self.check_parts().await;
-        self.check_grants();
         self.read_config();
         let (on, changed, recording) = match &self.listen {
             ListenPart::On { listen, config } => (
@@ -648,7 +690,7 @@ impl Daemon {
             pid: std::process::id(),
             say: self.say_status(),
             listen: self.listen_status(),
-            grants: cfg!(target_os = "macos").then(|| self.granter.check()),
+            grants: cfg!(target_os = "macos").then(|| self.grants()),
         }
     }
 
@@ -809,6 +851,8 @@ mod tests {
             options: Arc::new(listen::part::Options::default()),
             granter: Box::new(Fake::new(grants)),
             trusted_at_start,
+            granted_since: false,
+            recheck_failed: false,
             config_text: None,
             listen_config: listen::config::Config::default(),
             generation: 0,
@@ -816,6 +860,70 @@ mod tests {
             stopping: false,
             restarting: false,
         }
+    }
+
+    /// A fake the test keeps hold of, to change under the daemon.
+    #[cfg(target_os = "macos")]
+    struct Shared(Arc<Fake>);
+
+    #[cfg(target_os = "macos")]
+    impl Granter for Shared {
+        fn check(&self) -> Grants {
+            self.0.check()
+        }
+
+        fn fresh_accessibility(&self) -> anyhow::Result<bool> {
+            self.0.fresh_accessibility()
+        }
+
+        fn ask_microphone(&self) {
+            self.0.ask_microphone();
+        }
+
+        fn ask_accessibility(&self) {
+            self.0.ask_accessibility();
+        }
+    }
+
+    /// A daemon with listen off, Accessibility as given at its start, and
+    /// the fake it checks `grants` with, for the test to change.
+    #[cfg(target_os = "macos")]
+    fn granted(grants: Grants, trusted_at_start: bool) -> (Daemon, Arc<Fake>) {
+        let fake = Arc::new(Fake::new(grants));
+        let mut d = daemon(ListenPart::Off, grants, trusted_at_start);
+        d.granter = Box::new(Shared(fake.clone()));
+        (d, fake)
+    }
+
+    /// What `f` logged, a message a line.
+    #[cfg(target_os = "macos")]
+    fn logged(f: impl FnOnce()) -> Vec<String> {
+        #[derive(Clone, Default)]
+        struct Captured(Arc<Mutex<Vec<u8>>>);
+
+        impl Write for Captured {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().extend_from_slice(buf);
+                Ok(buf.len())
+            }
+
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let captured = Captured::default();
+        let writer = captured.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(move || writer.clone())
+            .with_ansi(false)
+            .without_time()
+            .with_level(false)
+            .with_target(false)
+            .finish();
+        tracing::subscriber::with_default(subscriber, f);
+        let text = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
+        text.lines().map(str::to_string).collect()
     }
 
     /// A client that sends and takes nothing.
@@ -890,6 +998,149 @@ mod tests {
                 Some("starting again to watch the key".into())
             )
         );
+    }
+
+    /// macOS answers voice as it did when voice started, so Accessibility
+    /// granted since shows only in a fresh process, asked while listen
+    /// waits for it: once there, voice starts again, once, and says it
+    /// has the grant.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn accessibility_granted_while_voice_runs_is_seen_and_has_it_start_again_once() {
+        let (mut d, fake) = granted(
+            Grants {
+                accessibility: false,
+                microphone: Microphone::Granted,
+            },
+            false,
+        );
+        let log = logged(|| {
+            d.listen_on();
+            d.recheck();
+            assert!(!d.restarting, "not granted yet");
+            fake.set_fresh(Some(true));
+            d.recheck();
+            assert!(d.restarting, "granted at the second check");
+            d.recheck();
+            d.check_grants();
+        });
+        assert_eq!(
+            log,
+            [
+                "listen is waiting for Accessibility",
+                "Accessibility granted; starting again to watch the key",
+            ]
+        );
+        assert_eq!(fake.fresh_checks(), 2, "none once voice is to start again");
+        assert!(!fake.check().accessibility, "this process's own answer");
+        assert_eq!(d.status().grants.map(|g| g.accessibility), Some(true));
+        assert_eq!(
+            d.listen_status(),
+            part(PartState::Starting, Some(RESTARTING.into()))
+        );
+    }
+
+    /// A fresh process that cannot answer leaves listen waiting, and is
+    /// logged once however often it is asked; one that answers later
+    /// still counts.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_fresh_check_that_fails_is_logged_once_and_listen_waits_on() {
+        let (mut d, fake) = granted(
+            Grants {
+                accessibility: false,
+                microphone: Microphone::Granted,
+            },
+            false,
+        );
+        fake.set_fresh(None);
+        let log = logged(|| {
+            d.listen_on();
+            for _ in 0..3 {
+                d.recheck();
+            }
+        });
+        assert_eq!(
+            log,
+            [
+                "listen is waiting for Accessibility",
+                "cannot check Accessibility in a fresh process: no fresh process",
+            ]
+        );
+        assert_eq!(fake.fresh_checks(), 3, "asked again each time");
+        assert!(!d.restarting);
+        assert_eq!(
+            d.listen_status(),
+            part(PartState::Waiting, Some("waiting for Accessibility".into()))
+        );
+        fake.set_fresh(Some(true));
+        d.recheck();
+        assert!(d.restarting);
+    }
+
+    /// Accessibility there from the start is never checked anew, and
+    /// voice never starts again for it: listen waits for the Microphone
+    /// alone.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn accessibility_there_from_the_start_is_never_checked_anew() {
+        let (mut d, fake) = granted(
+            Grants {
+                accessibility: true,
+                microphone: Microphone::NotAsked,
+            },
+            true,
+        );
+        d.listen_on();
+        for _ in 0..3 {
+            d.recheck();
+        }
+        assert_eq!(fake.fresh_checks(), 0);
+        assert!(!d.restarting);
+        assert_eq!(
+            d.listen_status(),
+            part(
+                PartState::Waiting,
+                Some("waiting for the Microphone".into())
+            )
+        );
+    }
+
+    /// Accessibility seen in a fresh process holds while listen waits on
+    /// for the Microphone, which then has voice start again.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn accessibility_seen_anew_holds_while_the_microphone_is_awaited() {
+        let (mut d, fake) = granted(
+            Grants {
+                accessibility: false,
+                microphone: Microphone::NotAsked,
+            },
+            false,
+        );
+        let log = logged(|| {
+            d.listen_on();
+            fake.set_fresh(Some(true));
+            d.recheck();
+            d.recheck();
+            d.check_grants();
+            assert!(!d.restarting, "the Microphone is still missing");
+            fake.set(Grants {
+                accessibility: false,
+                microphone: Microphone::Granted,
+            });
+            d.recheck();
+        });
+        assert_eq!(
+            log,
+            [
+                "listen is waiting for the Microphone and Accessibility",
+                "listen is waiting for the Microphone",
+                "Accessibility granted; starting again to watch the key",
+            ]
+        );
+        assert_eq!(fake.fresh_checks(), 1);
+        assert!(d.restarting);
     }
 
     #[test]

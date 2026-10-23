@@ -2,6 +2,10 @@
 //! the key and to type, and the Microphone. The daemon checks both
 //! without asking whenever listen is to turn on, and asks only when `voice
 //! start listen` tells it to; elsewhere there is nothing to grant.
+//!
+//! A process keeps the Accessibility it had when it started, so one given
+//! since shows only in a fresh process: voice's own binary, run with
+//! `TRUSTED`, which exits 0 when it is granted.
 
 #[cfg(target_os = "macos")]
 mod macos;
@@ -9,6 +13,10 @@ mod macos;
 use crate::part;
 use serde::{Deserialize, Serialize};
 use std::sync::{Mutex, PoisonError};
+
+/// The hidden command voice checks Accessibility with in a fresh
+/// process: run with it, voice exits 0 when it is granted, 1 when not.
+pub const TRUSTED: &str = "trusted";
 
 /// The Microphone's grant, as AVFoundation reports it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -91,6 +99,10 @@ const ALL: Needs = Needs {
 pub trait Granter: Send + Sync {
     /// The grants as they are, never prompting.
     fn check(&self) -> Grants;
+    /// Accessibility as a fresh process finds it, never prompting: on
+    /// macOS `check` answers as it did when this process started. An
+    /// error when no such process answers.
+    fn fresh_accessibility(&self) -> anyhow::Result<bool>;
     /// Shows macOS's Microphone dialog, if it has not been answered.
     fn ask_microphone(&self);
     /// Shows macOS's Accessibility prompt, which leads to System Settings.
@@ -116,22 +128,80 @@ impl Granter for Granted {
         Grants::BOTH
     }
 
+    fn fresh_accessibility(&self) -> anyhow::Result<bool> {
+        Ok(true)
+    }
+
     fn ask_microphone(&self) {}
 
     fn ask_accessibility(&self) {}
+}
+
+/// How long the fresh process has to answer, which it does in tens of
+/// milliseconds.
+#[cfg(target_os = "macos")]
+const FRESH: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Accessibility as this program, started again with `TRUSTED`, finds
+/// it: a child of voice answers for voice, as macOS counts the app that
+/// started it.
+#[cfg(target_os = "macos")]
+fn fresh() -> anyhow::Result<bool> {
+    let mut command = std::process::Command::new(std::env::current_exe()?);
+    command.arg(TRUSTED);
+    answered(command, FRESH)
+}
+
+/// Whether `command` exits 0, or 1, within `limit`: any other end, no
+/// start, or no end in time, when it is killed, is an error.
+#[cfg(any(target_os = "macos", all(unix, test)))]
+fn answered(
+    mut command: std::process::Command,
+    limit: std::time::Duration,
+) -> anyhow::Result<bool> {
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let deadline = Instant::now() + limit;
+    loop {
+        if let Some(status) = child.try_wait()? {
+            return match status.code() {
+                Some(0) => Ok(true),
+                Some(1) => Ok(false),
+                _ => Err(anyhow::anyhow!("it ended with {status}")),
+            };
+        }
+        if Instant::now() >= deadline {
+            let _ = child.kill();
+            let _ = child.wait();
+            anyhow::bail!("no answer within {} ms", limit.as_millis());
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 /// Grants as a test sets them, which remembers what it was asked for:
 /// for tests, this crate's and the daemon's. It never prompts.
 pub struct Fake {
     grants: Mutex<Grants>,
+    /// What a fresh process finds of Accessibility; `None` as when none
+    /// can be run.
+    fresh: Mutex<Option<bool>>,
+    fresh_checks: Mutex<usize>,
     asked: Mutex<Vec<&'static str>>,
 }
 
 impl Fake {
+    /// `grants`, which a fresh process finds too until `set_fresh`.
     pub fn new(grants: Grants) -> Fake {
         Fake {
             grants: Mutex::new(grants),
+            fresh: Mutex::new(Some(grants.accessibility)),
+            fresh_checks: Mutex::default(),
             asked: Mutex::default(),
         }
     }
@@ -139,6 +209,19 @@ impl Fake {
     /// The grants `check` answers from now on.
     pub fn set(&self, grants: Grants) {
         *self.grants.lock().unwrap_or_else(PoisonError::into_inner) = grants;
+    }
+
+    /// What `fresh_accessibility` answers from now on: `None`, an error.
+    pub fn set_fresh(&self, fresh: Option<bool>) {
+        *self.fresh.lock().unwrap_or_else(PoisonError::into_inner) = fresh;
+    }
+
+    /// How many times a fresh process was asked.
+    pub fn fresh_checks(&self) -> usize {
+        *self
+            .fresh_checks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     /// What it was asked for, in order: `microphone`, `accessibility`.
@@ -160,6 +243,15 @@ impl Fake {
 impl Granter for Fake {
     fn check(&self) -> Grants {
         *self.grants.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn fresh_accessibility(&self) -> anyhow::Result<bool> {
+        *self
+            .fresh_checks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) += 1;
+        let fresh = *self.fresh.lock().unwrap_or_else(PoisonError::into_inner);
+        fresh.ok_or_else(|| anyhow::anyhow!("no fresh process"))
     }
 
     fn ask_microphone(&self) {
@@ -262,5 +354,47 @@ mod tests {
         );
         fake.set(Grants::BOTH);
         assert_eq!(fake.check(), Grants::BOTH);
+    }
+
+    /// A fresh process's answer is set apart from this one's, which macOS
+    /// keeps as it was when the process started.
+    #[test]
+    fn a_fake_answers_a_fresh_check_as_set_and_counts_them() {
+        let fake = Fake::new(Grants {
+            accessibility: false,
+            microphone: Microphone::Granted,
+        });
+        assert!(!fake.fresh_accessibility().unwrap(), "as at the start");
+        fake.set_fresh(Some(true));
+        assert!(fake.fresh_accessibility().unwrap());
+        assert!(!fake.check().accessibility, "this process's own answer");
+        fake.set_fresh(None);
+        assert!(fake.fresh_accessibility().is_err(), "none could be run");
+        assert_eq!(fake.fresh_checks(), 3);
+    }
+
+    /// The answer is the child's exit status, 0 or 1; anything else, as
+    /// a child that cannot be run or one that takes too long, which is
+    /// killed, is an error.
+    #[cfg(unix)]
+    #[test]
+    fn a_fresh_process_answers_by_its_exit_status_in_time() {
+        use std::time::{Duration, Instant};
+        let run = |program: &str, args: &[&str], limit: Duration| {
+            let mut command = std::process::Command::new(program);
+            command.args(args);
+            answered(command, limit)
+        };
+        let limit = Duration::from_secs(10);
+        assert!(run("true", &[], limit).unwrap());
+        assert!(!run("false", &[], limit).unwrap());
+        let other = run("sh", &["-c", "exit 2"], limit).unwrap_err();
+        assert!(other.to_string().contains("exit status: 2"), "{other}");
+        assert!(run("/nonexistent/voice", &[], limit).is_err());
+
+        let started = Instant::now();
+        let slow = run("sleep", &["10"], Duration::from_millis(200)).unwrap_err();
+        assert_eq!(slow.to_string(), "no answer within 200 ms");
+        assert!(started.elapsed() < Duration::from_secs(5), "killed");
     }
 }

@@ -107,6 +107,25 @@ fn config_needs_a_terminal() {
     );
 }
 
+/// The daemon's fresh check of Accessibility: 0 granted, 1 not, as this
+/// test's own process has it on a Mac, which it never prompts for; 0
+/// elsewhere, with nothing to grant. Nothing is printed to stdout.
+#[test]
+fn trusted_exits_0_or_1_by_accessibility() {
+    let home = tempfile::tempdir().unwrap();
+    let output = voice(home.path(), free_port())
+        .arg(listen::grants::TRUSTED)
+        .output()
+        .unwrap();
+    let code = output.status.code();
+    if cfg!(target_os = "macos") {
+        assert!(matches!(code, Some(0 | 1)), "{:?}", output.status);
+    } else {
+        assert_eq!(code, Some(0));
+    }
+    assert!(output.stdout.is_empty());
+}
+
 /// Refused before the daemon is asked, so nothing is spoken.
 #[test]
 fn say_refuses_an_unknown_voice() {

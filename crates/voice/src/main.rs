@@ -141,6 +141,11 @@ enum Command {
     /// Print the prompt say gives agents, for clients that drop it.
     #[command(hide = true)]
     Prompt,
+    /// Exit 0 when Accessibility is granted, 1 when not: what the daemon
+    /// runs while listen waits for it, since macOS answers a process as
+    /// it did when that process started.
+    #[command(hide = true)]
+    Trusted,
 }
 
 /// The part `voice run` runs alone, with its own options. Whether listen
@@ -642,6 +647,13 @@ fn dispatch(command: Command) -> anyhow::Result<()> {
             println!("{}", mcp::instructions());
             Ok(())
         }
+        Command::Trusted => {
+            if listen::grants::system().check().accessibility {
+                Ok(())
+            } else {
+                anyhow::bail!("Accessibility is not granted")
+            }
+        }
     }
 }
 
@@ -914,6 +926,22 @@ mod tests {
         Cli::command().write_long_help(&mut help).unwrap();
         let help = String::from_utf8(help).unwrap();
         assert!(!help.contains("supervise"), "hidden: {help}");
+    }
+
+    /// What the daemon runs to see Accessibility as a fresh process does,
+    /// under the name `listen::grants` runs it by, and never in the help.
+    #[test]
+    fn a_hidden_command_checks_accessibility_in_a_fresh_process() {
+        let trusted = listen::grants::TRUSTED;
+        assert!(matches!(
+            Cli::try_parse_from(["voice", trusted]).unwrap().command,
+            Command::Trusted
+        ));
+        assert!(Cli::try_parse_from(["voice", trusted, "now"]).is_err());
+        let mut help = Vec::new();
+        Cli::command().write_long_help(&mut help).unwrap();
+        let help = String::from_utf8(help).unwrap();
+        assert!(!help.contains(trusted), "hidden: {help}");
     }
 
     #[test]

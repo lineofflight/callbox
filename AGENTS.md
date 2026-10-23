@@ -176,7 +176,9 @@ dictation's key, in `crates/listen/`.
   recogniser, the key and the microphone, and a dictation for a client.
 - `src/grants.rs`: what macOS grants listen, Accessibility and the
   Microphone, checked without prompting; `Granter` asks only when told
-  to, and `Fake` stands in for it in tests.
+  to, and `Fake` stands in for it in tests. macOS answers a process's
+  Accessibility as it was when the process started, so a grant given
+  since is checked in a fresh one, `voice trusted`.
 - `src/session.rs`: a dictation from key to typed text: when it records,
   hushes say and runs `on_start`, types (live, or after the release where
   a held modifier would reach the keys), stops, and what it keeps in
