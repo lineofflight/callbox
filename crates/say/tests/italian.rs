@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{assert_no_worse, round_trip};
+use common::{Held, assert_no_worse, round_trip};
 use say::language::Language;
 use say::tts::italian::read_numbers;
 
@@ -26,9 +26,13 @@ const HARD: [&str; 5] = [
 ];
 
 /// The rates measured with Italian's mapping, against espeak's 1.7% and
-/// 1.3%: no word missed.
-const MAIN: f64 = 0.0;
-const HARD_NOW: f64 = 0.0;
+/// 1.3%: no word missed through ONNX Runtime. Through Core ML, one in the
+/// first sentence's 12: ho, heard as o.
+const MAIN: Held = Held {
+    onnx: 0.0,
+    coreml: 1.0 / 12.0 / 5.0,
+};
+const HARD_NOW: Held = Held::same(0.0);
 
 #[test]
 #[ignore = "needs the Kokoro and Whisper models and the if_sara voice"]

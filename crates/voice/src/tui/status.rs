@@ -109,12 +109,11 @@ pub fn model_rows(voice: &Voice, dir: Option<&Path>) -> Vec<ModelRow> {
         .collect()
 }
 
-/// `kokoro` by its own name, capitalised, and its Core ML chain beside
-/// it; the voice file named for the voice it is.
+/// `kokoro` by its own name, capitalised; the voice file named for the
+/// voice it is.
 fn model_label(name: &str, voice: &Voice) -> String {
     match name {
         "voice" => format!("Voice ({})", voice.name()),
-        models::COREML => "Kokoro (Core ML)".to_string(),
         name => {
             let mut chars = name.chars();
             match chars.next() {
@@ -324,26 +323,37 @@ mod tests {
     #[test]
     fn without_a_cache_directory_every_model_reads_missing() {
         let rows = model_rows(heart(), None);
-        let mut labels = vec!["Kokoro"];
-        if models::COREML_HERE {
-            labels.push("Kokoro (Core ML)");
-        }
-        labels.push("Voice (Heart)");
+        assert_eq!(rows.len(), 2, "kokoro, voice");
         assert!(rows.iter().all(|r| !r.present), "{rows:?}");
-        assert_eq!(
-            rows.iter().map(|r| r.label.as_str()).collect::<Vec<_>>(),
-            labels
-        );
+        assert_eq!(rows[0].label, "Kokoro");
+        assert_eq!(rows[1].label, "Voice (Heart)");
     }
 
+    /// Kokoro is one row, present once every file of it is there: the ONNX
+    /// model's one, or the Core ML chain's 28 on a Mac.
     #[test]
-    fn a_model_reads_present_once_its_file_is_in_the_cache() {
+    fn a_model_reads_present_once_its_files_are_in_the_cache() {
         let dir = tempfile::tempdir().unwrap();
-        let required = models::required(heart());
-        std::fs::write(dir.path().join(required[0].file.as_ref()), b"x").unwrap();
-
+        let kokoro: Vec<_> = models::required(heart())
+            .into_iter()
+            .filter(|m| m.name == "kokoro")
+            .collect();
+        for file in &kokoro[1..] {
+            let path = dir.path().join(file.file.as_ref());
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"x").unwrap();
+        }
+        let rows = model_rows(heart(), Some(dir.path()));
+        assert_eq!(
+            rows[0].present,
+            kokoro.len() == 1,
+            "short of its first file"
+        );
+        let first = dir.path().join(kokoro[0].file.as_ref());
+        std::fs::create_dir_all(first.parent().unwrap()).unwrap();
+        std::fs::write(first, b"x").unwrap();
         let rows = model_rows(heart(), Some(dir.path()));
         assert!(rows[0].present, "kokoro is there");
-        assert!(rows[1..].iter().all(|r| !r.present), "the rest are not");
+        assert!(!rows[1].present, "the voice is not");
     }
 }

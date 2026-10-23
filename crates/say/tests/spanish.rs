@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{assert_no_worse, round_trip, wer};
+use common::{Held, assert_no_worse, round_trip, wer};
 use say::language::Language;
 use say::tts::spanish::read_numbers;
 
@@ -24,12 +24,16 @@ const HARD: [&str; 5] = [
     "He dejado los cambios en el archivo de configuración; échale un vistazo cuando puedas.",
 ];
 
-/// The spike's rates with its fixes. One word missed in the first
-/// sentence's 14: staging, heard as stagging.
-const SPIKE: f64 = 1.0 / 14.0 / 5.0;
+/// The spike's rates with its fixes, the same through Core ML. One word
+/// missed in the first sentence's 14: staging, heard as stagging.
+const SPIKE: Held = Held::same(1.0 / 14.0 / 5.0);
 /// The harder set as the Rust path first measured it, better than the
 /// spike's 3%: only JSON, heard as son, of the fourth sentence's 15.
-const HARD_NOW: f64 = 1.0 / 15.0 / 5.0;
+/// Through Core ML, no word missed.
+const HARD_NOW: Held = Held {
+    onnx: 1.0 / 15.0 / 5.0,
+    coreml: 0.0,
+};
 
 #[test]
 fn word_error_rate_counts_edits_per_word_said() {

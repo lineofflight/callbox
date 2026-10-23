@@ -13,8 +13,7 @@ start=1
 [ "${1:-}" = "--no-start" ] && start=0
 
 cd "$root"
-# VOICE_FEATURES names cargo features to build with, such as `coreml`.
-cargo build --release ${VOICE_FEATURES:+--features "$VOICE_FEATURES"}
+cargo build --release
 stage=$(mktemp -d)
 scripts/bundle.sh "$stage"
 

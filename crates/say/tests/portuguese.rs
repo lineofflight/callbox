@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{assert_no_worse, round_trip, wer};
+use common::{Held, assert_no_worse, round_trip, wer};
 use say::language::Language;
 use say::tts::portuguese::read_numbers;
 
@@ -27,8 +27,13 @@ const HARD: [&str; 5] = [
 /// The rates measured with Portuguese's mapping, espeak's own. Two words
 /// missed in the harder set: contêiner, written container, of the
 /// second sentence's 11, and JSON, heard as GSON, of the third's 15.
-const MAIN: f64 = 0.0;
-const HARD_NOW: f64 = (1.0 / 11.0 + 1.0 / 15.0) / 5.0;
+/// Through Core ML one more, in the main set: os, heard as OSH, of the
+/// second sentence's 13.
+const MAIN: Held = Held {
+    onnx: 0.0,
+    coreml: 1.0 / 13.0 / 5.0,
+};
+const HARD_NOW: Held = Held::same((1.0 / 11.0 + 1.0 / 15.0) / 5.0);
 
 #[test]
 fn numbers_count_as_the_speech_said_them() {

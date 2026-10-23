@@ -43,11 +43,14 @@ const HARD: [&str; 10] = [
 /// The rate measured on `SENTENCES`, the spike's: とき heard as 時, 2 of
 /// the third's 20 characters.
 const MEASURED: f64 = 2.0 / 20.0 / 5.0;
-/// The rate measured on `HARD`, as the spike's English-routed variant
-/// scored it. Mostly English heard as English but written otherwise:
-/// GitHub as GizHub and Pull as Pool, install as インストール, main as
-/// メイン; then 型 as 片 and か所 as 箇所, and 1本 as 一本.
-const HARD_MEASURED: f64 = (3.0 / 25.0 + 7.0 / 28.0 + 2.0 / 23.0 + 4.0 / 24.0 + 1.0 / 31.0) / 10.0;
+/// The rate measured on `HARD` on 2026-10-23, the same through Core ML
+/// and ONNX Runtime. The spike's English-routed variant had scored 6.56%,
+/// and PSST's own speech-only checkout (ece3c88), where that was held,
+/// now measures these 9.76% too, so the code did not regress: Whisper
+/// changed its mind. Most misses are its spelling choices, 12か所 heard
+/// as 12箇所, npm install as NPMインストール, 型 as the homophone 片, main
+/// as メイン, 1本 as 一本; then Pull Request heard as ポールクエスト.
+const HARD_MEASURED: f64 = (11.0 / 25.0 + 7.0 / 28.0 + 2.0 / 23.0 + 4.0 / 24.0 + 1.0 / 31.0) / 10.0;
 
 /// The characters of `text` that count, as the spike scored them:
 /// punctuation and spaces gone, full-width letters and digits as ASCII,

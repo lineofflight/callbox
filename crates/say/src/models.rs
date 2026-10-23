@@ -22,9 +22,11 @@ pub struct ModelFile {
     pub min_bytes: u64,
 }
 
-/// The models every voice shares. The voice itself is `voice_model`. Each
-/// link names the revision its hash was taken from, so a file replaced
-/// upstream can't break a first start; a newer model is a new release.
+/// The models every voice shares on Linux and Windows, where ONNX Runtime
+/// speaks; a Mac fetches the Core ML chain instead (`coreml_files`). The
+/// voice itself is `voice_model`. Each link names the revision its hash
+/// was taken from, so a file replaced upstream can't break a first start;
+/// a newer model is a new release.
 pub const MODELS: [ModelFile; 1] = [ModelFile {
     // fp16 emits NaN for ordinary text (e.g. "Testing psst.", "Sure, I
     // can help with that.") often enough to be a real hazard, not a
@@ -54,12 +56,10 @@ pub fn voice_model(voice: &Voice) -> ModelFile {
 }
 
 /// Whether say speaks through Core ML here, on the Neural Engine, and so
-/// fetches its chain too: on a Mac built with the `coreml` feature. The
-/// ONNX model stays, for the chain failing to load.
-pub const COREML_HERE: bool = cfg!(all(target_os = "macos", feature = "coreml"));
-
-/// The Core ML chain's name in the list of models.
-pub const COREML: &str = "kokoro-coreml";
+/// fetches its chain instead of the ONNX model: on a Mac. The ONNX engine
+/// is still built there, for the round trips to hold it to its rates
+/// when its model is in the cache.
+pub const COREML_HERE: bool = cfg!(target_os = "macos");
 
 /// The directory in the cache that holds the Core ML chain, named for the
 /// Hugging Face repository it comes from.
@@ -118,12 +118,13 @@ const COREML_FILES: [(&str, &str, u64); 28] = [
     ("KokoroTail_v2.mlmodelc/weights/weight.bin", "8ede31ec20df7d86a124287ac12d13507651e2a693e9d4f35f0e7f92cba422c7", 81_088),
 ];
 
-/// The Core ML chain, file by file, fetched and verified like every model.
+/// The Core ML chain, file by file, fetched and verified like every model:
+/// Kokoro, as a Mac has it.
 pub fn coreml_files() -> Vec<ModelFile> {
     COREML_FILES
         .iter()
         .map(|&(path, sha256, bytes)| ModelFile {
-            name: COREML,
+            name: "kokoro",
             file: format!("{COREML_DIR}/{path}").into(),
             url: format!(
                 "https://huggingface.co/FluidInference/kokoro-82m-coreml/resolve/{COREML_REVISION}/ANE/{path}"
@@ -143,12 +144,14 @@ pub fn coreml_present(dir: &Path) -> bool {
         .all(|f| dir.join(f.file.as_ref()).is_file())
 }
 
-/// Every file say needs to speak with `voice`.
+/// Every file say needs to speak with `voice`: Kokoro as this system runs
+/// it, and the voice.
 pub fn required(voice: &Voice) -> Vec<ModelFile> {
-    let mut files = MODELS.to_vec();
-    if COREML_HERE {
-        files.extend(coreml_files());
-    }
+    let mut files = if COREML_HERE {
+        coreml_files()
+    } else {
+        MODELS.to_vec()
+    };
     files.push(voice_model(voice));
     files
 }
@@ -191,7 +194,9 @@ pub fn cache_dir() -> anyhow::Result<PathBuf> {
     Ok(common::paths::cache_dir())
 }
 
-/// Where a shared model (`kokoro`) is cached.
+/// Where the ONNX model `name` (`kokoro`) is cached. On a Mac nothing
+/// fetches it; the round trips run on it there with `SAY_ENGINE=onnx`
+/// when it has been put there.
 pub fn path(name: &str) -> anyhow::Result<PathBuf> {
     let model = MODELS
         .iter()
@@ -950,7 +955,7 @@ mod tests {
         assert_eq!(files.len(), 7 * 4, "7 models of 4 files");
         let mut seen = std::collections::HashSet::new();
         for f in &files {
-            assert_eq!(f.name, COREML);
+            assert_eq!(f.name, "kokoro", "Kokoro, as a Mac has it");
             let inside = f
                 .file
                 .strip_prefix("kokoro-82m-coreml/")
@@ -991,29 +996,37 @@ mod tests {
     #[test]
     fn listed_names_each_model_once_and_a_chain_by_its_directory() {
         let dir = tempfile::tempdir().unwrap();
-        let mut files = MODELS.to_vec();
-        files.extend(coreml_files());
-        let rows = listed_from(&files, dir.path());
+        let onnx = MODELS.to_vec();
         assert_eq!(
-            rows,
-            vec![
-                ("kokoro", dir.path().join("kokoro-v1.0-fp32.onnx"), false),
-                (COREML, dir.path().join("kokoro-82m-coreml"), false),
-            ]
+            listed_from(&onnx, dir.path()),
+            vec![("kokoro", dir.path().join("kokoro-v1.0-fp32.onnx"), false)]
         );
         std::fs::write(dir.path().join("kokoro-v1.0-fp32.onnx"), b"x").unwrap();
-        for f in coreml_files().iter().skip(1) {
+        assert!(
+            listed_from(&onnx, dir.path())[0].2,
+            "the ONNX model is there"
+        );
+
+        let chain = coreml_files();
+        assert_eq!(
+            listed_from(&chain, dir.path()),
+            vec![("kokoro", dir.path().join("kokoro-82m-coreml"), false)],
+            "28 files, one row, by its directory"
+        );
+        for f in chain.iter().skip(1) {
             let path = dir.path().join(f.file.as_ref());
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
             std::fs::write(path, b"x").unwrap();
         }
-        let rows = listed_from(&files, dir.path());
-        assert!(rows[0].2, "the ONNX model is there");
-        assert!(!rows[1].2, "a chain short of a file is not");
-        let first = dir.path().join(coreml_files()[0].file.as_ref());
+        assert!(
+            !listed_from(&chain, dir.path())[0].2,
+            "a chain short of a file is not there"
+        );
+        assert!(!coreml_present(dir.path()));
+        let first = dir.path().join(chain[0].file.as_ref());
         std::fs::create_dir_all(first.parent().unwrap()).unwrap();
         std::fs::write(first, b"x").unwrap();
-        assert!(listed_from(&files, dir.path())[1].2, "whole now");
+        assert!(listed_from(&chain, dir.path())[0].2, "whole now");
         assert!(coreml_present(dir.path()));
     }
 
@@ -1072,12 +1085,18 @@ mod tests {
         );
         let mut names: Vec<_> = required(heart).iter().map(|m| m.name).collect();
         names.dedup();
-        let mut expected = vec!["kokoro"];
+        assert_eq!(names, ["kokoro", "voice"]);
+        let kokoro: Vec<_> = required(heart)
+            .iter()
+            .filter(|m| m.name == "kokoro")
+            .map(|m| m.file.to_string())
+            .collect();
         if COREML_HERE {
-            expected.push(COREML);
+            assert_eq!(kokoro.len(), 28, "the Core ML chain, not the ONNX model");
+            assert!(kokoro.iter().all(|f| f.starts_with("kokoro-82m-coreml/")));
+        } else {
+            assert_eq!(kokoro, ["kokoro-v1.0-fp32.onnx"]);
         }
-        expected.push("voice");
-        assert_eq!(names, expected);
     }
 
     #[test]

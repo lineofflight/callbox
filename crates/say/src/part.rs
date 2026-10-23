@@ -12,7 +12,9 @@ use crate::project::Projects;
 use crate::speech::Speech;
 use crate::store::{self, Recorder};
 use crate::tts::kokoro::Kokoro;
+use crate::voices::Voice;
 use crate::{db, models};
+use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 use tokio::net::TcpListener;
@@ -295,21 +297,31 @@ async fn kokoro(config: &Config, startup: &Startup) -> anyhow::Result<Kokoro> {
     let kokoro = tokio::task::spawn_blocking(move || {
         // Other voices, such as a project's, are fetched by the speech
         // worker the first time they speak.
-        let kokoro = Kokoro::load(&models::path("kokoro")?, move |voice| {
-            runtime.block_on(models::ensure_voice(voice))
-        })?
-        .saying(vocabulary);
+        let kokoro = load_kokoro(move |voice| runtime.block_on(models::ensure_voice(voice)))?
+            .saying(vocabulary);
         kokoro.prepare(voice)?;
         anyhow::Ok(kokoro)
     })
     .await??;
     info!(
-        "models loaded in {:?}; voice {} at speed {}",
+        "models loaded in {:?} through {}; voice {} at speed {}",
         started.elapsed(),
+        kokoro.engine(),
         voice.id,
         config.speed
     );
     Ok(kokoro)
+}
+
+/// Kokoro as this system runs it: through Core ML on a Mac, through ONNX
+/// Runtime elsewhere.
+fn load_kokoro(
+    fetch: impl Fn(&Voice) -> anyhow::Result<PathBuf> + Send + Sync + 'static,
+) -> anyhow::Result<Kokoro> {
+    #[cfg(target_os = "macos")]
+    return Kokoro::load_coreml(&models::cache_dir()?, fetch);
+    #[cfg(not(target_os = "macos"))]
+    return Kokoro::load(&models::path("kokoro")?, fetch);
 }
 
 #[cfg(test)]

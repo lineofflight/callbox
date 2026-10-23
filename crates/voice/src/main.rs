@@ -401,9 +401,9 @@ async fn say_models(config: &Config, fetch: bool) -> anyhow::Result<()> {
     rows.push((say::models::DICTIONARY.name, dictionary, unpacked));
     for (name, path, present) in rows {
         if present {
-            println!("{name:<13} {}", path.display());
+            println!("{name:<10} {}", path.display());
         } else {
-            println!("{name:<13} missing: run `voice models say --fetch`");
+            println!("{name:<10} missing: run `voice models say --fetch`");
         }
     }
     Ok(())

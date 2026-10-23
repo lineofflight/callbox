@@ -146,20 +146,67 @@ fn write_wav(path: &std::path::Path, samples: &[f32]) {
     writer.finalize().unwrap();
 }
 
-/// Kokoro as the round trips speak through it: ONNX Runtime, as every
-/// system has it, or with `SAY_ENGINE=coreml` the Core ML chain, to hold
-/// the Mac's engine to the same rates.
-pub fn kokoro() -> Kokoro {
-    let engine = std::env::var("SAY_ENGINE").unwrap_or_default();
-    #[cfg(target_os = "macos")]
-    if engine == "coreml" {
-        return Kokoro::load_coreml(&say::models::cache_dir().unwrap(), voice_path).unwrap();
+/// The engine a round trip speaks through, each held to its own rates.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Engine {
+    Onnx,
+    CoreMl,
+}
+
+/// The engine this system speaks through, Core ML on a Mac and ONNX
+/// Runtime elsewhere; `SAY_ENGINE=onnx` runs a Mac's round trip through
+/// ONNX Runtime instead, its model put in the cache by hand (see
+/// `say::models::path`).
+pub fn engine() -> Engine {
+    match std::env::var("SAY_ENGINE").as_deref() {
+        Ok("onnx") => Engine::Onnx,
+        #[cfg(target_os = "macos")]
+        Ok("coreml") | Ok("") | Err(_) => Engine::CoreMl,
+        #[cfg(not(target_os = "macos"))]
+        Ok("coreml") => panic!("Core ML speaks on a Mac alone"),
+        #[cfg(not(target_os = "macos"))]
+        Ok("") | Err(_) => Engine::Onnx,
+        Ok(other) => panic!("SAY_ENGINE is onnx or coreml, not {other:?}"),
     }
-    assert!(
-        engine.is_empty() || engine == "onnx",
-        "SAY_ENGINE is onnx, or coreml on a Mac"
-    );
-    Kokoro::load(&path("kokoro").unwrap(), voice_path).unwrap()
+}
+
+/// Kokoro through `engine()`.
+pub fn kokoro() -> Kokoro {
+    match engine() {
+        Engine::Onnx => Kokoro::load(&path("kokoro").unwrap(), voice_path).unwrap(),
+        #[cfg(target_os = "macos")]
+        Engine::CoreMl => {
+            Kokoro::load_coreml(&say::models::cache_dir().unwrap(), voice_path).unwrap()
+        }
+        #[cfg(not(target_os = "macos"))]
+        Engine::CoreMl => unreachable!("Core ML speaks on a Mac alone"),
+    }
+}
+
+/// The rate a round trip is held to on each engine, as each last measured
+/// it; never loosened.
+#[derive(Debug, Clone, Copy)]
+pub struct Held {
+    pub onnx: f64,
+    pub coreml: f64,
+}
+
+impl Held {
+    /// The same rate on both engines.
+    pub const fn same(rate: f64) -> Self {
+        Self {
+            onnx: rate,
+            coreml: rate,
+        }
+    }
+
+    /// The rate for the engine the round trip runs on.
+    pub fn here(self) -> f64 {
+        match engine() {
+            Engine::Onnx => self.onnx,
+            Engine::CoreMl => self.coreml,
+        }
+    }
 }
 
 /// The voice each language's round trip is measured in: one of its own,
@@ -219,12 +266,15 @@ pub fn round_trip(language: Language, name: &str, sentences: &[&str], read: Read
     mean
 }
 
-/// Fails unless `rate` is no worse than `measured`.
-pub fn assert_no_worse(rate: f64, measured: f64) {
+/// Fails unless `rate` is no worse than what `held` measured on this
+/// engine.
+pub fn assert_no_worse(rate: f64, held: Held) {
+    let measured = held.here();
     assert!(
         rate <= measured + 1e-9,
-        "{:.2}% against {:.2}%",
+        "{:.2}% against {:.2}% through {:?}",
         rate * 100.0,
-        measured * 100.0
+        measured * 100.0,
+        engine()
     );
 }

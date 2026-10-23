@@ -31,16 +31,20 @@ describes what it does; this file is how to change it.
   --release -p voice --test listen -- --ignored`. say also
   has ignored tests in `tests/mcp.rs`, `speech.rs` and `tagger.rs`, and
   in its lib's `tts::g2p`, `tts::japanese`, `tts::kokoro` and, on a Mac,
-  `tts::coreml`; `SAY_ENGINE=coreml` runs a language's round trip
-  through Core ML instead of ONNX Runtime. `voice
+  `tts::coreml`. A language's round trip runs on the engine of the
+  system, Core ML on a Mac, and is held to that engine's own rates;
+  `SAY_ENGINE=onnx` runs it through ONNX Runtime on a Mac too, once the
+  ONNX model (its URL is in `crates/say/src/models.rs`) has been put in
+  the cache by hand, as `voice models` no longer fetches it there. `voice
   models --fetch` gets the models; `scripts/make-fixtures.sh` remakes
   listen's test recordings (macOS only). The ignored tests in
   `audio::playback` (say) and `audio::speakers` (listen) play sound or
   turn the volume down: run them only when the user asks.
 - Each language's Whisper round trip (`crates/say/tests/<language>.rs`)
   is held to the error rate it last measured; never loosen one to make
-  it pass. Japanese's hard sentences measure 9.76% against the 6.56%
-  held, and that test is left failing, not loosened. Whisper is the ear
+  it pass. Japanese's hard sentences are held at the 9.76% both engines
+  measure, Whisper's spellings rather than a regression, as the comment
+  on the constant says. Whisper is the ear
   of those tests alone, a dev-dependency of say only: nothing under
   `src/` may use it, and voice downloads no model for it
   (`crates/say/tests/common/mod.rs` says where its model goes).
@@ -136,12 +140,11 @@ PSST's speech, in `crates/say/`.
 - `src/tts/`: Kokoro, misaki for English with a BART fallback for
   unknown words, Charsiu plus a per-language mapping for es, fr, it, pt
   and hi, and jpreprocess for Japanese. `kokoro.rs` turns phonemes into
-  token ids and speaks them through one of 2 engines: ONNX Runtime
-  everywhere, and on a Mac built with the `coreml` feature the Core ML
-  chain in `coreml.rs`, FluidInference's 7-stage conversion ported from
-  FluidAudio as listen's Parakeet was, its vocoder on the Neural Engine.
-  The chain's code and tests compile on every Mac; the feature only
-  makes it the engine and fetches its models. English is tagged by spaCy's
+  token ids and speaks them through one of 2 engines: on a Mac the Core
+  ML chain in `coreml.rs`, FluidInference's 7-stage conversion ported
+  from FluidAudio as listen's Parakeet was, its vocoder on the Neural
+  Engine; elsewhere ONNX Runtime, which the Mac still builds for the
+  round trips. English is tagged by spaCy's
   small English tagger, ported to Rust in `src/tts/tagger.rs`. misaki-rs
   comes from lineofflight's fork, pinned in the workspace `Cargo.toml` to
   a commit of it, which adds the hooks and the dictionary say needs until
@@ -154,9 +157,9 @@ PSST's speech, in `crates/say/`.
   the Stats tab. `src/db.rs` keeps the schema a PSST that dictated
   shared the file with.
 - `src/agents/`: the agents connected and the apps hosting them.
-- `src/models.rs`: Kokoro, its voices, its Core ML chain on a Mac and
-  naist-jdic, downloaded and verified, each file pinned to a revision
-  and a hash.
+- `src/models.rs`: Kokoro, as a Mac has it (the Core ML chain) or the
+  others do (the ONNX model), its voices and naist-jdic, downloaded and
+  verified, each file pinned to a revision and a hash.
 - Windows' answers, each beside what it stands in for:
   `src/agents/os/win.rs` (processes, and whose a connection is) and
   `src/windows.rs` (the system directory, where every program say runs

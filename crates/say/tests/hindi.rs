@@ -4,7 +4,7 @@
 
 mod common;
 
-use common::{assert_no_worse, round_trip, wer};
+use common::{Held, assert_no_worse, round_trip, wer};
 use say::language::Language;
 use say::tts::hindi::read_numbers;
 
@@ -30,9 +30,16 @@ const HARD: [&str; 5] = [
 /// 18.6%. Most words missed are English ones written in Latin letters,
 /// Pull request and JSON, or spelt another way, डेटा बेस and उप्योग करता;
 /// per sentence, 0, 0, 1 of 16, 3 of 15 and 2 of 15, then 0, 0, 6 of 13,
-/// 1 of 12 and 4 of 16.
-const MAIN: f64 = (1.0 / 16.0 + 3.0 / 15.0 + 2.0 / 15.0) / 5.0;
-const HARD_NOW: f64 = (6.0 / 13.0 + 1.0 / 12.0 + 4.0 / 16.0) / 5.0;
+/// 1 of 12 and 4 of 16. Through Core ML, 3 words more: फ़ंक्शन and गलती of
+/// the second sentence's 16, and के of the harder set's second's 15.
+const MAIN: Held = Held {
+    onnx: (1.0 / 16.0 + 3.0 / 15.0 + 2.0 / 15.0) / 5.0,
+    coreml: (2.0 / 16.0 + 1.0 / 16.0 + 3.0 / 15.0 + 2.0 / 15.0) / 5.0,
+};
+const HARD_NOW: Held = Held {
+    onnx: (6.0 / 13.0 + 1.0 / 12.0 + 4.0 / 16.0) / 5.0,
+    coreml: (1.0 / 15.0 + 6.0 / 13.0 + 1.0 / 12.0 + 4.0 / 16.0) / 5.0,
+};
 
 #[test]
 fn nukta_and_chandrabindu_are_spelling_not_speech() {

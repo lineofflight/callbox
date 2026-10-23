@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{assert_no_worse, round_trip};
+use common::{Held, assert_no_worse, round_trip};
 use say::language::Language;
 use say::tts::french::read_numbers;
 
@@ -26,9 +26,12 @@ const HARD: [&str; 5] = [
 
 /// The rates measured with French's mapping, against espeak's 0% and
 /// 1.2%. One word missed in the fourth sentence's 16: mette, heard as
-/// its homophone mets.
-const MAIN: f64 = 1.0 / 16.0 / 5.0;
-const HARD_NOW: f64 = 0.0;
+/// its homophone mets; none through Core ML.
+const MAIN: Held = Held {
+    onnx: 1.0 / 16.0 / 5.0,
+    coreml: 0.0,
+};
+const HARD_NOW: Held = Held::same(0.0);
 
 #[test]
 #[ignore = "needs the Kokoro and Whisper models and the ff_siwis voice"]

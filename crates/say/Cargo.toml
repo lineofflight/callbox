@@ -7,13 +7,6 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
-[features]
-# Speak through Core ML on a Mac, Kokoro's vocoder on the Neural Engine
-# (see `tts::coreml`): a tenth of the CPU time of ONNX Runtime and 3
-# times its speed, but 3 of the 6 languages' Whisper round trips mishear
-# a few more words, so it waits here, off by default.
-coreml = []
-
 [dependencies]
 anyhow.workspace = true
 axum = "0.8"

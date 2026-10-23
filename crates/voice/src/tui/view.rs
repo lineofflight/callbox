@@ -2144,31 +2144,26 @@ mod tests {
     #[test]
     fn the_status_tab_reads_not_running_without_a_daemon() {
         let rows = trimmed(&status_tab(), 100, 30);
-        let mut expected = vec![
-            "",
-            "  Daemon",
-            "    Not running   voice start",
-            "    listen        off",
-            "",
-            "  Agents",
-            "    none connected",
-            "",
-            "  Config",
-            "    File        ~/.config/voice/config.toml",
-            "    Vocabulary  0 pronunciations",
-            "",
-            "  Models",
-        ];
-        if say::models::COREML_HERE {
-            expected.extend([
-                "    Kokoro            missing",
-                "    Kokoro (Core ML)  missing",
-                "    Voice (Emma)      missing",
-            ]);
-        } else {
-            expected.extend(["    Kokoro        missing", "    Voice (Emma)  missing"]);
-        }
-        assert_eq!(rows[2..2 + expected.len()], expected[..]);
+        assert_eq!(
+            rows[2..17],
+            [
+                "",
+                "  Daemon",
+                "    Not running   voice start",
+                "    listen        off",
+                "",
+                "  Agents",
+                "    none connected",
+                "",
+                "  Config",
+                "    File        ~/.config/voice/config.toml",
+                "    Vocabulary  0 pronunciations",
+                "",
+                "  Models",
+                "    Kokoro        missing",
+                "    Voice (Emma)  missing",
+            ]
+        );
     }
 
     /// Another service on the port, a PSST: not say, and named as what
@@ -2507,8 +2502,14 @@ mod tests {
     fn the_status_tab_shows_cached_models_as_present() {
         let dir = tempfile::tempdir().unwrap();
         let voice = voices::default_voice();
-        let required = say::models::required(voice);
-        std::fs::write(dir.path().join(required[0].file.as_ref()), b"x").unwrap();
+        // Every file of Kokoro: the ONNX model's one, or the chain's 28.
+        for model in say::models::required(voice) {
+            if model.name == "kokoro" {
+                let path = dir.path().join(model.file.as_ref());
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, b"x").unwrap();
+            }
+        }
         let mut app = status_tab();
         app.cache_dir = Some(dir.path().to_path_buf());
         let rows = screen(&app, 100, 30);

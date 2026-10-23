@@ -48,10 +48,10 @@ That registers voice with launchd, so it starts at login, and starts it
 now, with say on. If `voice` isn't found afterwards, put `~/.local/bin`
 on your `PATH`.
 
-The first start downloads say's model, Kokoro, about 330 MB, and `voice
-start` says how far it has got:
+The first start downloads say's model, Kokoro, about 80 MB on a Mac and
+330 MB elsewhere, and `voice start` says how far it has got:
 
-    voice is starting: downloading the kokoro model, 90 of 310 MB
+    voice is starting: downloading the kokoro model, 30 of 48 MB
     ...
     voice is starting: loading the models
     voice running (pid 4242).
@@ -295,12 +295,10 @@ say is an MCP server agents speak through. Kokoro speaks, in one of its
 voices, each with its own accent. say asks for no permissions: it plays
 audio and answers on a local port, and that is all it does.
 
-Kokoro runs through ONNX Runtime on the CPU. A Mac can run it through
-Core ML instead, its vocoder on the Neural Engine, for a tenth of the
-processor time and 3 times the speed; build with `VOICE_FEATURES=coreml
-scripts/install.sh` to try it. It is off by default because it mishears
-a few more words than ONNX Runtime does in Italian, Portuguese and Hindi
-(see [Other languages](#other-languages)), and fetches 80 MB more.
+On a Mac Kokoro runs through Core ML, its vocoder on the Neural Engine,
+for a tenth of the processor time and 3 times the speed of ONNX Runtime,
+which runs it on the CPU elsewhere. The 2 differ by a word here and
+there in what Whisper hears back (see [Other languages](#other-languages)).
 
 ### Agent integrations
 
@@ -513,16 +511,17 @@ English is spoken in your voice and its accent. Another language is
 phonemized by Charsiu (see [Credits](#credits)) and spoken in that same
 voice: `bf_emma` speaks Spanish in Emma's own, English-accented
 Spanish, just as `em_alex` speaks it in his. The table shows how much
-Whisper mishears when say speaks test sentences in each language:
+Whisper mishears when say speaks test sentences in each language, on a
+Mac through Core ML and elsewhere through ONNX Runtime:
 
-| Language   | Code | Words misheard (Whisper round trip) |
-|------------|------|-------------------------------------|
-| Spanish    | `es` | 1.4%                                |
-| French     | `fr` | 1.3%                                |
-| Italian    | `it` | 0%                                  |
-| Portuguese | `pt` | 0%                                  |
-| Hindi      | `hi` | 7.9% (espeak's own: 10.4%)          |
-| Japanese   | `ja` | 2.0% of characters                  |
+| Language   | Code | Words misheard, Mac | Elsewhere                  |
+|------------|------|---------------------|----------------------------|
+| Spanish    | `es` | 1.4%                | 1.4%                       |
+| French     | `fr` | 0%                  | 1.3%                       |
+| Italian    | `it` | 1.7%                | 0%                         |
+| Portuguese | `pt` | 1.5%                | 0%                         |
+| Hindi      | `hi` | 10.4%               | 7.9% (espeak's own: 10.4%) |
+| Japanese   | `ja` | 2.0% of characters  | 2.0% of characters         |
 
 Portuguese is Brazilian, as Kokoro's `p*` voices speak it. Speed applies
 as set, and the persona still follows the agent's voice.
