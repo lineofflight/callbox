@@ -41,9 +41,11 @@ pub const HIDDEN: usize = 640;
 const FLUSH_BLANKS: usize = 5;
 const FLUSH_STEPS: usize = 10;
 
-/// How far apart, in frames, two decodes may place the same word: twice
-/// FluidAudio's emission jitter between windows.
-const TOLERANCE: usize = 10;
+/// How far, in frames, a word's emission moves between two windows'
+/// decodes, FluidAudio's figure, and twice that, how far apart two decodes
+/// may place the same word.
+const JITTER: usize = 5;
+const TOLERANCE: usize = 2 * JITTER;
 
 /// The encoder's output for one window.
 pub struct Encoded {
@@ -248,33 +250,41 @@ fn seam(
 /// How many of a decode's `words` are typed already: up to the last word
 /// typed, read again within `TOLERANCE` frames of it. The nearest that
 /// says the same behind one that says the word typed before it, when two
-/// are typed; else the nearest that says the same; else the nearest whose
-/// text begins with the other's, the same word cut off or carried on. With
-/// none of those, the words up to the first that begins past the last
-/// word's last frame: one that begins on that frame is more likely the
-/// last word read differently than the next word.
+/// are typed; else the nearest that says the same; else, as FluidAudio's
+/// seam does, the first word that begins within `JITTER` frames of the
+/// last one's, other than the word typed before it, if one's text begins
+/// with the other's: the same word cut off or carried on, not the next
+/// word, which may begin with it too (`in` and `it`). With none of those,
+/// the words up to the first that begins past the last word's last frame:
+/// one that begins on that frame is more likely the last word read
+/// differently than the next word.
 fn already(words: &[Typed], typed: &[Typed]) -> usize {
     let Some(last) = typed.last() else {
         return 0;
     };
+    let before = typed.len().checked_sub(2).map(|i| &typed[i]);
     let near = |k: usize, t: &Typed| words[k].start.abs_diff(t.start) <= TOLERANCE;
     let same = |k: usize, t: &Typed| near(k, t) && words[k].core == t.core;
-    let extends = |k: usize| {
-        let (a, b) = (words[k].core.as_str(), last.core.as_str());
-        near(k, last) && !a.is_empty() && !b.is_empty() && (a.starts_with(b) || b.starts_with(a))
-    };
     let nearest = |found: &dyn Fn(usize) -> bool| {
         (0..words.len())
             .filter(|&k| found(k))
             .min_by_key(|&k| words[k].start.abs_diff(last.start))
     };
-    let paired = match typed {
-        [.., before, _] => nearest(&|k| k > 0 && same(k, last) && same(k - 1, before)),
-        _ => None,
+    let paired = before.and_then(|b| nearest(&|k| k > 0 && same(k, last) && same(k - 1, b)));
+    let extended = || {
+        let overlaps = |k: usize| {
+            words[k].start + JITTER >= last.start
+                && words[k].start <= last.end + JITTER
+                && !before.is_some_and(|b| same(k, b))
+        };
+        (0..words.len()).find(|&k| overlaps(k)).filter(|&k| {
+            let (a, b) = (words[k].core.as_str(), last.core.as_str());
+            !a.is_empty() && !b.is_empty() && (a.starts_with(b) || b.starts_with(a))
+        })
     };
     paired
         .or_else(|| nearest(&|k| same(k, last)))
-        .or_else(|| nearest(&extends))
+        .or_else(extended)
         .map(|k| k + 1)
         .unwrap_or_else(|| {
             words
@@ -620,6 +630,41 @@ mod tests {
         let again = [(1, 10), (3, 21), (4, 31), (5, 40)];
         let (chosen, _) = seam(&again, &pieces, &last, 38, false);
         assert_eq!(typed(&again, chosen), " w4");
+    }
+
+    #[test]
+    fn a_word_beginning_with_the_last_one_typed_is_a_new_word_past_it() {
+        let pieces = vocabulary();
+        let typed_so_far = Typed {
+            core: "w1".into(),
+            start: 14,
+            end: 14,
+        };
+        // w1 is read as w7 now, and w10 follows it: w10 is new.
+        let tokens = [(0, 5), (7, 14), (10, 17), (3, 22), (4, 30)];
+        let (chosen, _) = seam(&tokens, &pieces, &[typed_so_far], 28, false);
+        assert_eq!(typed(&tokens, chosen), " w10 w3");
+    }
+
+    #[test]
+    fn the_word_typed_before_is_not_taken_for_the_last_read_again() {
+        let pieces = vocabulary();
+        let typed_so_far = [
+            Typed {
+                core: "w1".into(),
+                start: 10,
+                end: 10,
+            },
+            Typed {
+                core: "w10".into(),
+                start: 14,
+                end: 14,
+            },
+        ];
+        // w10 is read as w7 now; w1, which w10 begins with, is still w1.
+        let tokens = [(1, 10), (7, 14), (3, 20), (4, 30)];
+        let (chosen, _) = seam(&tokens, &pieces, &typed_so_far, 28, false);
+        assert_eq!(typed(&tokens, chosen), " w3");
     }
 
     #[test]
