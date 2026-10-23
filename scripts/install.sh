@@ -22,6 +22,10 @@ bin="$HOME/.local/bin"
 if [ -x "$dest/Contents/MacOS/voice" ]; then
 	"$dest/Contents/MacOS/voice" stop >/dev/null 2>&1 || true
 fi
+# An older binary's `voice stop` may only have turned its parts off, its
+# daemon still running: its job is booted out, which ends it. `voice
+# start` registers it again below.
+launchctl bootout "gui/$(id -u)/ht.lineofflig.voice" 2>/dev/null || true
 # The first build's two jobs, one a part, which the one job replaces.
 for label in ht.lineofflig.voice.say ht.lineofflig.voice.listen; do
 	plist="$HOME/Library/LaunchAgents/$label.plist"

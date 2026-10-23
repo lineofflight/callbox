@@ -39,25 +39,25 @@ pub struct Info {
     pub agents: Vec<AgentRow>,
 }
 
-/// What `/health` last said, or that the daemon could not be reached.
+/// What `/health` last said, or that no say that has started could be
+/// reached.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub enum Health {
+    /// Nothing answers, or a say still downloading or loading its
+    /// models: how far it has got, the daemon says on its socket.
     #[default]
     Unreachable,
     /// Something that is not say answers on the port, a PSST say: its
     /// `/health` names another service. Shown as not running, with who
     /// holds the port, and previews are kept from playing through it.
     Held,
-    /// The models are still downloading or loading: how far, the daemon
-    /// says on its socket.
-    Starting,
     Reachable(Info),
 }
 
 /// Parses a `/health` response body into `Health`: `Held` for one naming
-/// another service, as `mcp::probe` has it; `Starting` while `Startup`
-/// in `mcp.rs` answers for it, `Reachable` once the full router has
-/// taken over, or `Unreachable` for anything not shaped like either.
+/// another service, as `mcp::probe` has it; `Reachable` once say has
+/// started; `Unreachable` while `Startup` in `mcp.rs` says it is
+/// starting, and for anything not shaped like either.
 pub fn health(body: &str) -> Health {
     let Ok(value) = serde_json::from_str::<serde_json::Value>(body) else {
         return Health::Unreachable;
@@ -68,7 +68,7 @@ pub fn health(body: &str) -> Health {
         None => return Health::Unreachable,
     }
     if value["state"] == "starting" {
-        return Health::Starting;
+        return Health::Unreachable;
     }
     serde_json::from_value(value)
         .map(Health::Reachable)
@@ -215,16 +215,20 @@ mod tests {
         assert_eq!(health(&health_json("")), Health::Reachable(info));
     }
 
-    /// While the models download, and while they load.
+    /// While the models download, and while they load, though the rest
+    /// of `/health` is there.
     #[test]
-    fn health_reads_startup_as_starting() {
+    fn health_reads_a_say_still_starting_as_unreachable() {
         let downloading = r#"{
             "name": "voice", "version": "0.1.0", "pid": 1, "state": "starting",
             "downloading": {"model": "kokoro", "done": 123, "total": 456}
         }"#;
-        assert_eq!(health(downloading), Health::Starting);
-        let loading = r#"{"name": "voice", "version": "0.1.0", "pid": 1, "state": "starting"}"#;
-        assert_eq!(health(loading), Health::Starting);
+        assert_eq!(health(downloading), Health::Unreachable);
+        let loading = r#"{
+            "name": "voice", "version": "0.1.0", "pid": 1, "state": "starting",
+            "speaking": false, "muted": false, "agents": []
+        }"#;
+        assert_eq!(health(loading), Health::Unreachable);
     }
 
     /// A PSST on say's port answers `/health` in say's shape, under its

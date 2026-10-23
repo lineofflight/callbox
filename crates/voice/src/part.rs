@@ -17,14 +17,6 @@ pub enum Part {
 impl Part {
     /// Both parts, say first.
     pub const BOTH: [Part; 2] = [Part::Say, Part::Listen];
-
-    /// The part's name, as the command line and the socket use it.
-    pub fn name(self) -> &'static str {
-        match self {
-            Part::Say => "say",
-            Part::Listen => "listen",
-        }
-    }
 }
 
 /// What `voice start` and `voice stop` switch beside voice itself: listen,
@@ -54,12 +46,6 @@ mod tests {
         assert_eq!(Part::from_str("listen", false), Ok(Part::Listen));
         assert!(Part::from_str("Say", false).is_err());
         assert!(Part::from_str("both", false).is_err());
-    }
-
-    #[test]
-    fn each_part_has_its_name() {
-        assert_eq!(Part::Say.name(), "say");
-        assert_eq!(Part::Listen.name(), "listen");
     }
 
     #[test]

@@ -1,9 +1,11 @@
 //! `voice start` and `voice stop`, clients of the one daemon. `voice
 //! start` has the OS service manager run voice if its socket does not
 //! answer, registering it first if it isn't yet, like `brew services
-//! start`; `voice stop` asks voice to end, then takes it out of the
-//! service manager. With `listen`, each asks the daemon to turn listen on
-//! or off, which it remembers, and never touches the service manager.
+//! start`, and starts it again when its say has failed; `voice stop` asks
+//! voice to end, then takes it out of the service manager. With `listen`,
+//! each asks the daemon to turn listen on or off, which it remembers:
+//! `voice start listen` runs voice first if it does not answer, and
+//! `voice stop listen` with no daemon saves listen off in `parts.toml`.
 //!
 //! macOS registers one LaunchAgent (`macos`) and Windows one logon task
 //! with Task Scheduler (`windows`), each behind its own `cfg`; Linux has
@@ -19,7 +21,7 @@ mod macos;
 mod windows;
 
 use crate::daemon::parts::{self, Parts};
-use crate::daemon::protocol::{self, PartState, Request};
+use crate::daemon::protocol::{self, DaemonStatus, PartState, Request};
 use crate::part::Switch;
 use say::mcp::{self, Probe};
 use std::ffi::OsString;
@@ -51,23 +53,79 @@ pub async fn stop(part: Option<Switch>) -> anyhow::Result<()> {
     }
 }
 
-/// Starts the daemon unless it answers, then waits for say to come on.
-/// Refused at once over a port something else holds, and left as it is
-/// when a say already answers there.
-async fn start_voice() -> anyhow::Result<()> {
-    match mcp::probe(common::port()).await {
-        Probe::Foreign => anyhow::bail!(
-            "port {} is held by another service; stop it first",
-            common::port()
-        ),
-        Probe::Running(v) if mcp::starting(&v).is_none() => {
-            println!("voice running (pid {}).", v["pid"]);
-            return Ok(());
+/// What `voice start` does about voice, as `start_plan` decides it.
+#[derive(Debug, PartialEq, Eq)]
+enum Start {
+    /// Something voice cannot get past holds say's port: why.
+    Refused(String),
+    /// voice runs with say on, as this pid: nothing to do.
+    Running(u32),
+    /// Nothing answers: register voice, start it, and wait for say.
+    Register,
+    /// say failed in the voice that runs, which never tries it again by
+    /// itself, with why: voice is stopped and started again.
+    Restart(String),
+    /// say is starting in the voice that runs, or never will, in a run of
+    /// listen alone: wait for it, as long as `wait_for_health` does.
+    Wait,
+}
+
+/// What `voice start` does, from the `daemon`'s status, if it answers,
+/// and what answers on say's port. Another service there, or a say no
+/// voice of this home's runs, is refused: starting voice again would not
+/// get past it.
+fn start_plan(daemon: Option<&DaemonStatus>, probe: &Probe) -> Start {
+    let port = common::port();
+    let ours = daemon
+        .is_some_and(|daemon| matches!(daemon.say.state, PartState::On | PartState::Starting));
+    match probe {
+        Probe::Foreign => {
+            return Start::Refused(format!(
+                "port {port} is held by another service; stop it first"
+            ));
+        }
+        Probe::Running(health) if !ours => {
+            return Start::Refused(format!(
+                "say answers on port {port} (pid {}) outside voice; stop it first",
+                health["pid"]
+            ));
         }
         Probe::Running(_) | Probe::Free => {}
     }
-    ensure_daemon().await?;
-    wait_for_health(&common::paths::log_dir()).await
+    let Some(daemon) = daemon else {
+        return Start::Register;
+    };
+    match daemon.say.state {
+        PartState::On => Start::Running(daemon.pid),
+        PartState::Failed => {
+            let why = daemon.say.detail.clone();
+            Start::Restart(why.unwrap_or_else(|| "failed".to_string()))
+        }
+        PartState::Starting | PartState::Waiting | PartState::Off => Start::Wait,
+    }
+}
+
+/// Starts the daemon unless it answers, or again when its say failed,
+/// then waits for say to come on.
+async fn start_voice() -> anyhow::Result<()> {
+    let socket = common::paths::socket();
+    let probe = mcp::probe(common::port()).await;
+    match start_plan(protocol::status(&socket).as_ref(), &probe) {
+        Start::Refused(why) => anyhow::bail!("{why}"),
+        Start::Running(pid) => {
+            println!("voice running (pid {pid}).");
+            return Ok(());
+        }
+        Start::Register => ensure_daemon().await?,
+        Start::Restart(why) => {
+            println!("say failed: {why}; starting voice again");
+            stopping(&protocol::ask(&socket, &Request::Stop)?)?;
+            wait_for_end(&socket).await?;
+            ensure_daemon().await?;
+        }
+        Start::Wait => {}
+    }
+    wait_for_health(&socket, &common::paths::log_dir()).await
 }
 
 /// Turns listen on in the daemon, starting the daemon first if it does
@@ -82,25 +140,58 @@ async fn start_listen() -> anyhow::Result<()> {
     wait_for_listen(&socket).await
 }
 
+/// Stops voice, then takes it out of the service manager, if this home
+/// registered it there: even when voice would not stop, or not in time,
+/// since booting its job out ends it.
+async fn stop_voice() -> anyhow::Result<()> {
+    let ended = end_voice().await;
+    let unloaded = unregister(ran(&ended)).map_err(|e| match &ended {
+        Err(stop) => anyhow::anyhow!("{stop:#}; {e:#}"),
+        Ok(_) => e,
+    })?;
+    let (line, outcome) = stop_report(ended, unloaded);
+    if let Some(line) = line {
+        println!("{line}");
+    }
+    outcome
+}
+
 /// Asks the daemon to stop and waits for it to end; with no daemon
 /// answering, a say still on its port, such as a `voice run say
-/// --serve-only`, is asked to shut down as `psst stop` did. Then voice is
-/// taken out of the service manager, if this home registered it there.
-async fn stop_voice() -> anyhow::Result<()> {
+/// --serve-only`, is asked to shut down as `psst stop` did. Whether
+/// anything ran to stop, or why it would not stop.
+async fn end_voice() -> anyhow::Result<bool> {
     let socket = common::paths::socket();
-    let stopped = if protocol::status(&socket).is_some() {
+    if protocol::status(&socket).is_some() {
         stopping(&protocol::ask(&socket, &Request::Stop)?)?;
         wait_for_end(&socket).await?;
-        true
-    } else if matches!(mcp::probe(common::port()).await, Probe::Running(_)) {
+        return Ok(true);
+    }
+    if matches!(mcp::probe(common::port()).await, Probe::Running(_)) {
         stop_say().await?;
-        true
-    } else {
-        false
-    };
-    let unloaded = unregister(stopped)?;
-    println!("{}", said_voice(stopped, unloaded));
-    Ok(())
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+/// Whether voice ran, as `end_voice` found it: it did when it stopped,
+/// and when it answered but would not stop.
+fn ran(ended: &anyhow::Result<bool>) -> bool {
+    !matches!(ended, Ok(false))
+}
+
+/// What `voice stop` prints and how it ends, from how stopping voice
+/// went, `ended`, and whether its job was then taken out, `unloaded`:
+/// the line for what was done, and why voice would not stop, if it would
+/// not.
+fn stop_report(
+    ended: anyhow::Result<bool>,
+    unloaded: bool,
+) -> (Option<String>, anyhow::Result<()>) {
+    match ended {
+        Ok(stopped) => (Some(said_voice(stopped, unloaded)), Ok(())),
+        Err(e) => (unloaded.then(|| said_voice(false, true)), Err(e)),
+    }
 }
 
 /// Turns listen off in the daemon. With no daemon answering, listen is
@@ -316,12 +407,19 @@ impl Progress {
 /// prints the result. While it starts, which the first time means
 /// downloading the models, it says how that is going, and waits as long
 /// as it gets further; it only warns after `PATIENCE` with no answer, or
-/// none of the download moving, pointing at `logs`.
-async fn wait_for_health(logs: &Path) -> anyhow::Result<()> {
+/// none of the download moving, pointing at `logs`. A say the daemon on
+/// `socket` says has failed is an error at once.
+async fn wait_for_health(socket: &Path, logs: &Path) -> anyhow::Result<()> {
     let port = common::port();
     let mut deadline = Instant::now() + PATIENCE;
     let (mut progress, mut download) = (Progress::default(), None);
     while Instant::now() < deadline {
+        if let Some(daemon) = protocol::status(socket)
+            && daemon.say.state == PartState::Failed
+        {
+            let why = daemon.say.detail.as_deref().unwrap_or("failed");
+            anyhow::bail!("say failed: {why}");
+        }
         if let Probe::Running(v) = mcp::probe(port).await {
             if mcp::starting(&v).is_none() {
                 println!("voice running (pid {}).", v["pid"]);
@@ -416,6 +514,7 @@ fn said_voice(stopped: bool, unloaded: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::daemon::protocol::{DaemonStatus, PartStatus};
     use std::collections::HashMap;
 
     /// An environment holding only `vars`.
@@ -484,6 +583,128 @@ mod tests {
         assert_eq!(refused.to_string(), "not now");
         let odd = stopping("ok").unwrap_err();
         assert_eq!(odd.to_string(), "the daemon answered \"ok\"");
+    }
+
+    /// The daemon answering, say in `say`.
+    fn answering(say: PartStatus) -> DaemonStatus {
+        DaemonStatus {
+            version: "0.1.0".into(),
+            pid: 4242,
+            say,
+            listen: PartStatus::default(),
+        }
+    }
+
+    fn say(state: PartState, detail: Option<&str>) -> PartStatus {
+        PartStatus {
+            state,
+            detail: detail.map(str::to_string),
+            ..PartStatus::default()
+        }
+    }
+
+    #[test]
+    fn start_registers_voice_when_nothing_answers() {
+        assert_eq!(start_plan(None, &Probe::Free), Start::Register);
+    }
+
+    #[test]
+    fn start_leaves_a_voice_with_say_on_as_it_is() {
+        let on = answering(say(PartState::On, None));
+        let health = serde_json::json!({ "name": "voice", "pid": 4242, "state": "idle" });
+        assert_eq!(
+            start_plan(Some(&on), &Probe::Running(health)),
+            Start::Running(4242)
+        );
+    }
+
+    /// The daemon never tries a say that failed again by itself: `voice
+    /// start` does, by starting voice again.
+    #[test]
+    fn start_starts_voice_again_when_its_say_failed() {
+        let failed = answering(say(PartState::Failed, Some("the model would not load")));
+        assert_eq!(
+            start_plan(Some(&failed), &Probe::Free),
+            Start::Restart("the model would not load".into())
+        );
+    }
+
+    #[test]
+    fn start_waits_for_a_say_still_starting() {
+        let starting = answering(say(PartState::Starting, Some("loading the models")));
+        let health = serde_json::json!({ "name": "voice", "pid": 4242, "state": "starting" });
+        assert_eq!(
+            start_plan(Some(&starting), &Probe::Running(health)),
+            Start::Wait
+        );
+    }
+
+    /// Starting voice again would not help: what holds say's port has to
+    /// go first.
+    #[test]
+    fn start_is_refused_over_a_port_voice_cannot_have() {
+        let port = common::port();
+        let held = format!("port {port} is held by another service; stop it first");
+        let failed = answering(say(PartState::Failed, Some(&held)));
+        for daemon in [None, Some(&failed)] {
+            assert_eq!(
+                start_plan(daemon, &Probe::Foreign),
+                Start::Refused(held.clone())
+            );
+        }
+        let outside = format!("say answers on port {port} (pid 7) outside voice; stop it first");
+        for state in ["idle", "starting"] {
+            let health = serde_json::json!({ "name": "voice", "pid": 7, "state": state });
+            for daemon in [None, Some(&failed)] {
+                assert_eq!(
+                    start_plan(daemon, &Probe::Running(health.clone())),
+                    Start::Refused(outside.clone()),
+                    "{state}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn stop_says_what_it_did_or_why_voice_would_not_stop() {
+        let said = |ended, unloaded| {
+            let (line, outcome) = stop_report(ended, unloaded);
+            (line, outcome.map_err(|e| e.to_string()))
+        };
+        assert_eq!(
+            said(Ok(true), true),
+            (
+                Some("voice stopped; it no longer starts at login".into()),
+                Ok(())
+            )
+        );
+        assert_eq!(
+            said(Ok(false), false),
+            (Some("voice is not running".into()), Ok(()))
+        );
+        // A daemon from before `stop`, or one too slow to stop: its job is
+        // taken out all the same, and why it would not stop is the error.
+        let refused = || Err(anyhow::anyhow!("unknown command \"stop\""));
+        assert_eq!(
+            said(refused(), true),
+            (
+                Some("voice no longer starts at login".into()),
+                Err("unknown command \"stop\"".into())
+            )
+        );
+        assert_eq!(
+            said(refused(), false),
+            (None, Err("unknown command \"stop\"".into()))
+        );
+    }
+
+    /// voice that answered but would not stop is still taken out, as voice
+    /// that stopped is: booting its job out ends it.
+    #[test]
+    fn voice_that_would_not_stop_is_unregistered_as_one_that_ran() {
+        assert!(ran(&Ok(true)));
+        assert!(!ran(&Ok(false)));
+        assert!(ran(&Err(anyhow::anyhow!("voice did not stop within 15 s"))));
     }
 
     #[test]

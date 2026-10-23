@@ -878,7 +878,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn fetch_health_says_starting_with_the_download_in_progress() {
+    async fn fetch_health_says_unreachable_while_say_is_starting() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let starting = axum::Router::new().route(
@@ -896,7 +896,10 @@ mod tests {
         tokio::spawn(axum::serve(listener, starting).into_future());
         let client = reqwest::Client::new();
         let url = format!("http://127.0.0.1:{port}/health");
-        assert_eq!(fetch_health(&client, &url).await, status::Health::Starting);
+        assert_eq!(
+            fetch_health(&client, &url).await,
+            status::Health::Unreachable
+        );
     }
 
     #[tokio::test]

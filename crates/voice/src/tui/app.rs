@@ -342,9 +342,7 @@ impl App {
             status::Health::Reachable(info) => {
                 info.agents.iter().map(|a| a.name.as_str()).collect()
             }
-            status::Health::Unreachable | status::Health::Held | status::Health::Starting => {
-                Default::default()
-            }
+            status::Health::Unreachable | status::Health::Held => Default::default(),
         };
         let mut names: BTreeSet<String> =
             self.named_agents.iter().map(|a| a.name.clone()).collect();

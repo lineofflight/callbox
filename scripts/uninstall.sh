@@ -4,14 +4,14 @@
 # sizes are printed.
 set -eu
 app="$HOME/Applications/Voice.app"
-# `voice stop` stops voice and takes its one job out of launchd. With no
-# binary to run, or one that could not, that job is taken out by hand,
-# and the first build's two, one a part, either way.
-labels="ht.lineofflig.voice.say ht.lineofflig.voice.listen"
-if ! { [ -x "$app/Contents/MacOS/voice" ] && "$app/Contents/MacOS/voice" stop; }; then
-	labels="ht.lineofflig.voice $labels"
+# `voice stop` stops voice and takes its one job out of launchd. Then the
+# one job and the first build's two, one a part, are taken out by hand
+# all the same: an older `voice stop` may only have turned parts off, and
+# with no binary there is none to run.
+if [ -x "$app/Contents/MacOS/voice" ]; then
+	"$app/Contents/MacOS/voice" stop || true
 fi
-for label in $labels; do
+for label in ht.lineofflig.voice ht.lineofflig.voice.say ht.lineofflig.voice.listen; do
 	launchctl bootout "gui/$(id -u)/$label" 2>/dev/null || true
 	rm -f "$HOME/Library/LaunchAgents/$label.plist"
 done

@@ -242,7 +242,7 @@ fn title_mute(app: &App) -> Option<String> {
         status::Health::Reachable(info) => {
             crate::status::mute_label(info.muted, info.unmute_in_secs)
         }
-        status::Health::Unreachable | status::Health::Held | status::Health::Starting => None,
+        status::Health::Unreachable | status::Health::Held => None,
     }
 }
 
@@ -687,7 +687,7 @@ fn state_word(info: &status::Info) -> String {
 fn agent_lines(app: &App) -> Vec<Line<'static>> {
     let agents: &[status::AgentRow] = match &app.health {
         status::Health::Reachable(info) => &info.agents,
-        status::Health::Unreachable | status::Health::Held | status::Health::Starting => &[],
+        status::Health::Unreachable | status::Health::Held => &[],
     };
     if agents.is_empty() {
         return vec![Line::from("  none connected")];
@@ -2203,7 +2203,6 @@ mod tests {
     #[test]
     fn the_status_tab_reads_starting_with_a_download_in_progress() {
         let mut app = status_tab();
-        app.polled_health(status::Health::Starting);
         let downloading = "downloading the kokoro model, 42 of 100 MB";
         app.polled_daemon(answering(
             part(PartState::Starting, Some(downloading)),
@@ -2222,7 +2221,6 @@ mod tests {
     #[test]
     fn the_status_tab_reads_starting_with_nothing_downloading_yet() {
         let mut app = status_tab();
-        app.polled_health(status::Health::Starting);
         app.polled_daemon(answering(
             part(PartState::Starting, Some("loading the models")),
             part(PartState::Off, None),

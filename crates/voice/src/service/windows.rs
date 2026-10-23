@@ -560,10 +560,14 @@ pub fn schedule() -> anyhow::Result<()> {
 #[cfg(windows)]
 pub fn unregister(stopped: bool) -> anyhow::Result<bool> {
     let paths = Paths::under(&local());
+    // With no file here there is nothing of this profile's to take out, so
+    // neither `whoami` nor Task Scheduler is asked, and neither can fail.
+    if !paths.task.exists() {
+        return Ok(false);
+    }
     let system = say::windows::system_dir();
     let scheduler = System::new(system.as_deref(), &user(system.as_deref())?)?;
-    let task_present = paths.task.exists();
-    match decide_stop(stopped, scheduler.is_installed(), task_present) {
+    match decide_stop(stopped, scheduler.is_installed(), true) {
         Stop::Nothing => Ok(false),
         Stop::Remove {
             delete,
