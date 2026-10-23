@@ -10,8 +10,9 @@ use listen::grants::{Grants, Microphone};
 use std::time::{Duration, Instant};
 
 /// How long the daemon may go unanswering, as while it starts again to
-/// watch the key, before the checklist gives up on it.
-const PATIENCE: Duration = Duration::from_secs(15);
+/// watch the key, before the checklist gives up on it: say takes up to
+/// 12 s to stop, then up to 7 s to find its port free as it starts.
+const PATIENCE: Duration = Duration::from_secs(30);
 /// How long listen may be starting, since its state last changed, before
 /// the checklist gives up on it: its model is fetched already.
 const STARTING: Duration = Duration::from_secs(60);
@@ -419,11 +420,11 @@ mod tests {
         let at = Instant::now();
         let mut checklist = Checklist::new("Right Command", at);
         checklist.next(Some(&waiting(false, Microphone::Granted)), at + secs(2));
-        for n in 3..=16 {
+        for n in 3..=32 {
             assert_eq!(checklist.next(None, at + secs(n)), [], "{n} s");
         }
         assert_eq!(
-            checklist.next(None, at + secs(18)),
+            checklist.next(None, at + secs(33)),
             [Step::Fail(
                 "voice stopped answering; see voice status".into()
             )]

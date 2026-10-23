@@ -24,6 +24,9 @@ use std::time::{Duration, Instant};
 const ANSWER: Duration = Duration::from_secs(2);
 /// How long `off` waits for the session to end.
 const STOP: Duration = Duration::from_secs(5);
+/// The last id `hear` gave, in any listen: a stale `client_done` from a
+/// listen turned off cannot then stop the next one's dictation.
+static HEARD: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Default)]
 pub struct Options {
@@ -44,8 +47,6 @@ pub struct Listen {
     session: JoinHandle<()>,
     /// Why the session ended, once it has.
     ended: Arc<OnceLock<String>>,
-    /// The last id `hear` gave.
-    heard: AtomicU64,
 }
 
 impl Listen {
@@ -148,7 +149,6 @@ impl Listen {
             tap,
             session,
             ended,
-            heard: AtomicU64::new(0),
         })
     }
 
@@ -161,7 +161,7 @@ impl Listen {
     /// keyboard, as a tap would; its id, for `client_done`. Fails while
     /// another dictation runs, or when the recording will not start.
     pub fn hear(&self, client: Box<dyn Output>) -> Result<u64> {
-        let id = self.heard.fetch_add(1, Ordering::SeqCst) + 1;
+        let id = HEARD.fetch_add(1, Ordering::SeqCst) + 1;
         let (started, answer) = channel();
         self.send(Event::Hear {
             client,
@@ -381,6 +381,21 @@ mod tests {
         let e = listen.hear(Box::new(Typed::default())).unwrap_err();
         assert_eq!(e.to_string(), "listen cannot record: no microphone");
         listen.off();
+    }
+
+    #[test]
+    fn each_listen_numbers_its_dictations_apart() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut ids = Vec::new();
+        for _ in 0..2 {
+            let listen = on(Box::new(Script(vec![])), &Typed::default(), dir.path());
+            ids.push(listen.hear(Box::new(Typed::default())).unwrap());
+            listen.off();
+        }
+        assert_ne!(
+            ids[0], ids[1],
+            "a stale client's stop would end the next one"
+        );
     }
 
     #[test]

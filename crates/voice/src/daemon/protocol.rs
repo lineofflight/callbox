@@ -200,11 +200,11 @@ pub fn ask(socket: &Path, request: &Request) -> anyhow::Result<String> {
 }
 
 /// How long the daemon may take over `request`: an off waits for listen
-/// to stop, up to 5 s, and a stop may wait behind one; the rest are at
-/// once.
+/// to stop, up to 5 s, and either may wait behind say stopping, up to
+/// 12 s; the rest are at once.
 fn reply_within(request: &Request) -> Duration {
     match request {
-        Request::Off | Request::Stop => Duration::from_secs(15),
+        Request::Off | Request::Stop => Duration::from_secs(20),
         _ => common::ipc::TIMEOUT,
     }
 }
@@ -283,12 +283,12 @@ mod tests {
         assert_eq!(Verb::Toggle.key_event(), KeyEvent::Down, "then a release");
     }
 
-    /// Turning listen off waits for it to stop, up to 5 s, and a stop may
-    /// wait behind one.
+    /// Turning listen off waits for it to stop, up to 5 s, and either may
+    /// wait behind say stopping, up to 12 s.
     #[test]
     fn an_off_or_a_stop_is_waited_for_longer_than_the_rest() {
-        assert_eq!(reply_within(&Request::Off), Duration::from_secs(15));
-        assert_eq!(reply_within(&Request::Stop), Duration::from_secs(15));
+        assert_eq!(reply_within(&Request::Off), Duration::from_secs(20));
+        assert_eq!(reply_within(&Request::Stop), Duration::from_secs(20));
         assert_eq!(reply_within(&Request::Status), Duration::from_secs(2));
         assert_eq!(reply_within(&Request::On), common::ipc::TIMEOUT);
     }

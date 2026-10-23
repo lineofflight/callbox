@@ -342,8 +342,8 @@ async fn ensure_daemon() -> anyhow::Result<()> {
 }
 
 /// How long `voice stop` waits for voice to end: listen stops within 5 s,
-/// and say within 12.
-const STOP_PATIENCE: Duration = Duration::from_secs(15);
+/// then say within 12.
+const STOP_PATIENCE: Duration = Duration::from_secs(20);
 
 /// Waits up to `STOP_PATIENCE` for the daemon on `socket` to end, when
 /// nothing takes a connection there any more: one ending still takes
@@ -810,7 +810,7 @@ mod tests {
     fn voice_that_would_not_stop_is_unregistered_as_one_that_ran() {
         assert!(ran(&Ok(true)));
         assert!(!ran(&Ok(false)));
-        assert!(ran(&Err(anyhow::anyhow!("voice did not stop within 15 s"))));
+        assert!(ran(&Err(anyhow::anyhow!("voice did not stop within 20 s"))));
     }
 
     #[test]

@@ -92,18 +92,24 @@ pub fn queued(writer: impl std::io::Write + Send + 'static) -> Log {
 /// terminal always has; on Windows either behind a queue.
 pub fn open(files: bool) -> anyhow::Result<Log> {
     if files {
-        let files = writer()?;
-        return Ok(if cfg!(windows) {
-            queued(files)
-        } else {
-            (BoxMakeWriter::new(files), None)
-        });
+        return Ok(files_log(writer()?));
     }
     Ok(if cfg!(windows) {
         queued(std::io::stderr())
     } else {
         (BoxMakeWriter::new(std::io::stderr), None)
     })
+}
+
+/// The daily files as the daemon writes to them: on Windows behind a
+/// queue; elsewhere unbuffered, each line in the file as it is logged,
+/// so that `restart`'s exec, which flushes nothing, loses none.
+fn files_log(files: RollingFileAppender) -> Log {
+    if cfg!(windows) {
+        queued(files)
+    } else {
+        (BoxMakeWriter::new(files), None)
+    }
 }
 
 /// `ended`, how the daemon or its supervisor ended, with an error logged
@@ -229,6 +235,26 @@ mod tests {
             .collect();
         assert_eq!(names.len(), 1, "{names:?}");
         assert!(names[0].starts_with("voice.log."), "{names:?}");
+    }
+
+    /// `restart` execs with nothing flushed: off Windows, a line the
+    /// daemon logs is in its file before the call that logged it returns.
+    #[cfg(unix)]
+    #[test]
+    fn a_line_the_daemon_logs_is_in_its_file_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let (log, flush) = files_log(writer_in(dir.path()).unwrap());
+        assert!(flush.is_none(), "a queue an exec would lose");
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(log)
+            .with_ansi(false)
+            .finish();
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::info!("starting again to watch the key");
+            let file = std::fs::read_dir(dir.path()).unwrap().next().unwrap();
+            let text = std::fs::read_to_string(file.unwrap().path()).unwrap();
+            assert!(text.contains("starting again to watch the key"), "{text}");
+        });
     }
 
     /// What `noted(ended, to_files)` logs.

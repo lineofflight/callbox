@@ -76,7 +76,9 @@ pub async fn listen_once_with(
     let mut writer = connection.try_clone()?;
     let mut reader = BufReader::new(connection);
     let mut answer = String::new();
-    reader.read_line(&mut answer)?;
+    reader
+        .read_line(&mut answer)
+        .map_err(|e| ipc::unanswered(e, ipc::TIMEOUT))?;
     anyhow::ensure!(
         !answer.is_empty(),
         "voice closed the connection without answering"

@@ -86,7 +86,8 @@ enum SayPart {
     /// No say: a run of listen alone, or voice ending.
     Off,
     On(Say),
-    /// It could not bind its port, or load its models: why.
+    /// It could not bind its port or load its models, or its server
+    /// ended unasked: why.
     Failed(String),
 }
 
@@ -727,7 +728,8 @@ fn fetched(models: &Path) -> anyhow::Result<()> {
 
 /// Runs this program again in this process, as it was started: a key tap
 /// sees keys only in a process started after Accessibility was granted.
-/// If that fails, exits, and launchd starts it again.
+/// If that fails, exits, and launchd starts it again. Nothing logged is
+/// lost to the exec: off Windows the log has no queue to flush.
 #[cfg(unix)]
 fn restart() -> ! {
     use std::os::unix::process::CommandExt;

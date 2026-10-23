@@ -16,7 +16,7 @@ use crate::{db, models};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 use tokio::net::TcpListener;
-use tokio::task::JoinHandle;
+use tokio::task::{AbortHandle, JoinHandle};
 use tokio_util::sync::CancellationToken;
 use tracing::info;
 
@@ -30,20 +30,23 @@ pub enum State {
     /// words.
     Starting(String),
     On,
-    /// The models could not be loaded, so nothing is served: why.
+    /// Nothing is served: the models could not be loaded, or the server
+    /// ended unasked, as by a panic. Why.
     Failed(String),
-    /// Nothing is served any more, and not for want of the models: a
-    /// `/shutdown`, or the server ending.
+    /// Nothing is served any more, as asked: a `/shutdown`.
     Stopped,
 }
 
 /// say, serving agents on its port until `off`.
 pub struct Say {
     startup: Startup,
-    /// Why the models could not be loaded, once they could not.
+    /// Why say cannot serve, once it cannot: the models, or the server.
     failed: Arc<OnceLock<String>>,
     shutdown: CancellationToken,
-    server: JoinHandle<anyhow::Result<()>>,
+    /// Waits on the server, keeping in `failed` why it ended unasked.
+    server: JoinHandle<()>,
+    /// The server's own task, aborted when it will not stop.
+    serving: AbortHandle,
     loader: Option<JoinHandle<()>>,
     /// The engine the loader hands Kokoro to; `None` when one was given.
     pending: Option<Arc<Pending>>,
@@ -131,12 +134,16 @@ impl Say {
             startup.clone(),
             shutdown.clone(),
         );
-        let server = tokio::spawn(mcp::serve(listener, router, shutdown.clone()));
+        let failed = Arc::<OnceLock<String>>::default();
+        let serving = tokio::spawn(mcp::serve(listener, router, shutdown.clone()));
+        let abort = serving.abort_handle();
+        let server = tokio::spawn(watch(serving, shutdown.clone(), failed.clone()));
         Say {
             startup,
-            failed: Arc::default(),
+            failed,
             shutdown,
             server,
+            serving: abort,
             loader: None,
             pending: None,
             _refresher: refresher,
@@ -144,13 +151,16 @@ impl Say {
         }
     }
 
-    /// Starting, on, or down: failed, or stopped.
+    /// Starting, on, or down: failed, or stopped as asked.
     pub fn state(&self) -> State {
         if let Some(why) = self.failed.get() {
             return State::Failed(why.clone());
         }
-        if self.shutdown.is_cancelled() || self.server.is_finished() {
+        if self.shutdown.is_cancelled() {
             return State::Stopped;
+        }
+        if self.server.is_finished() {
+            return State::Failed("say's server ended".into());
         }
         match self.startup.doing() {
             Some(doing) => State::Starting(doing),
@@ -175,15 +185,10 @@ impl Say {
     /// threads end.
     pub async fn off(mut self) {
         self.shutdown.cancel();
-        match tokio::time::timeout(STOP, &mut self.server).await {
-            Ok(Ok(Ok(()))) => {}
-            Ok(Ok(Err(e))) => tracing::warn!("say's server: {e:#}"),
-            Ok(Err(e)) => tracing::warn!("say's server: {e}"),
-            Err(_) => {
-                tracing::warn!("say did not stop within 12 s");
-                self.server.abort();
-                let _ = (&mut self.server).await;
-            }
+        if tokio::time::timeout(STOP, &mut self.server).await.is_err() {
+            tracing::warn!("say did not stop within 12 s");
+            self.serving.abort();
+            let _ = (&mut self.server).await;
         }
         if let Some(loader) = self.loader.take() {
             loader.abort();
@@ -205,6 +210,32 @@ impl Drop for Say {
         if let Some(pending) = &self.pending {
             pending.abandon();
         }
+    }
+}
+
+/// Waits on the `server`'s task. One that ends unasked, by a panic, an
+/// error or none, is kept in `failed`, so voice reads say as failed and
+/// runs on, rather than as a `/shutdown`, which would end voice.
+async fn watch(
+    server: JoinHandle<anyhow::Result<()>>,
+    shutdown: CancellationToken,
+    failed: Arc<OnceLock<String>>,
+) {
+    let error = match server.await {
+        Ok(Ok(())) => None,
+        Ok(Err(e)) => Some(format!("{e:#}")),
+        // Aborted by `off`, which says so.
+        Err(e) if e.is_cancelled() && shutdown.is_cancelled() => None,
+        Err(e) => Some(e.to_string()),
+    };
+    if !shutdown.is_cancelled() {
+        let why = match error {
+            Some(e) => format!("say's server ended: {e}"),
+            None => "say's server ended".to_string(),
+        };
+        let _ = failed.set(why);
+    } else if let Some(e) = error {
+        tracing::warn!("say's server: {e}");
     }
 }
 
@@ -336,6 +367,24 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         assert_eq!(say.state(), State::Stopped);
+        say.off().await;
+        assert_eq!(mcp::probe(port).await, Probe::Free);
+    }
+
+    #[tokio::test]
+    async fn a_server_that_ends_unasked_leaves_say_failed() {
+        let port = free_port();
+        let say = on(port, Arc::new(NullOutput::new())).await.unwrap();
+        // As a panic in the server's task would end it.
+        say.serving.abort();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while say.state() == State::On && Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let State::Failed(why) = say.state() else {
+            panic!("say is {:?}, not failed", say.state());
+        };
+        assert!(why.contains("server"), "{why}");
         say.off().await;
         assert_eq!(mcp::probe(port).await, Probe::Free);
     }

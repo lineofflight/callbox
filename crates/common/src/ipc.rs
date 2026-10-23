@@ -55,6 +55,9 @@ const REQUEST_DEADLINE: Duration = if cfg!(test) {
 const READ_SLICE: Duration = Duration::from_millis(250);
 /// The most a client is read for: a secret and a command are far less.
 const MAX_REQUEST: u64 = 512;
+/// How long the server waits after failing to take a connection: one
+/// failure that persists, as with no file descriptors left, would spin.
+const ACCEPT_PAUSE: Duration = Duration::from_millis(100);
 
 /// Whether `got` is the `secret`, in time that does not say how much of it
 /// matched.
@@ -149,10 +152,36 @@ fn answer<S: Connection + 'static>(
     Ok(())
 }
 
-/// The whole reply on `conn`, trimmed at the end.
-fn read_reply(mut conn: Box<dyn Connection>) -> Result<String> {
+/// A connection taken, or after a failure, logged, a pause and none.
+fn accepted<S>(stream: std::io::Result<S>) -> Option<S> {
+    match stream {
+        Ok(stream) => Some(stream),
+        Err(e) => {
+            tracing::debug!("socket: cannot take a connection: {e}");
+            std::thread::sleep(ACCEPT_PAUSE);
+            None
+        }
+    }
+}
+
+/// `e`, from reading a reply given `within` to come: a read that timed
+/// out says so, where the system's words would be "Resource temporarily
+/// unavailable".
+pub fn unanswered(e: std::io::Error, within: Duration) -> anyhow::Error {
+    match e.kind() {
+        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => {
+            anyhow::anyhow!("voice did not answer within {} s", within.as_secs_f32())
+        }
+        _ => e.into(),
+    }
+}
+
+/// The whole reply on `conn`, each read waiting up to `within`, trimmed
+/// at the end.
+fn read_reply(mut conn: Box<dyn Connection>, within: Duration) -> Result<String> {
     let mut bytes = Vec::new();
-    conn.read_to_end(&mut bytes)?;
+    conn.read_to_end(&mut bytes)
+        .map_err(|e| unanswered(e, within))?;
     Ok(String::from_utf8_lossy(&bytes).trim_end().to_string())
 }
 
@@ -164,7 +193,7 @@ pub fn send(path: &Path, line: &str) -> Result<String> {
 /// As `send`, waiting up to `reply_within` for the reply, for a request
 /// the daemon takes longer over.
 pub fn send_within(path: &Path, line: &str, reply_within: Duration) -> Result<String> {
-    read_reply(connect_within(path, line, reply_within)?)
+    read_reply(connect_within(path, line, reply_within)?, reply_within)
 }
 
 /// Connect to the daemon on `path` and write `line`; the reply is to be
@@ -213,7 +242,7 @@ mod unix {
         std::thread::Builder::new()
             .name("voice-socket".into())
             .spawn(move || {
-                for stream in listener.incoming().flatten() {
+                for stream in listener.incoming().filter_map(accepted) {
                     let _ = stream.set_read_timeout(Some(READ_SLICE));
                     let _ = stream.set_write_timeout(Some(TIMEOUT));
                     let ready = |s: &UnixStream| {
@@ -305,7 +334,7 @@ mod tcp {
         std::thread::Builder::new()
             .name("voice-socket".into())
             .spawn(move || {
-                for stream in listener.incoming().flatten() {
+                for stream in listener.incoming().filter_map(accepted) {
                     let _ = stream.set_read_timeout(Some(READ_SLICE));
                     let _ = stream.set_write_timeout(Some(TIMEOUT));
                     let ready = |s: &TcpStream| {
@@ -463,6 +492,18 @@ mod tests {
         let waited = send_within(&path, "off say", Duration::from_secs(2)).unwrap();
         assert_eq!(waited, "heard off say");
         assert!(send_within(&path, "off say", Duration::from_millis(100)).is_err());
+    }
+
+    #[test]
+    fn a_reply_that_never_comes_says_so() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("d.sock");
+        // Kept open, unanswered.
+        let held = Arc::new(Mutex::new(Vec::new()));
+        let kept = held.clone();
+        serve(&path, move |_, conn| kept.lock().unwrap().push(conn)).unwrap();
+        let e = send_within(&path, "status", Duration::from_millis(100)).unwrap_err();
+        assert_eq!(e.to_string(), "voice did not answer within 0.1 s");
     }
 
     #[cfg(unix)]
