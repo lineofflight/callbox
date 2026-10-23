@@ -222,7 +222,7 @@ first time it starts.
 On Linux the XDG directories fall back to `~/.config`, `~/.local/share`
 and `~/.cache`. On a Mac `$XDG_CONFIG_HOME` and `$XDG_DATA_HOME` are
 honored too. listen's control socket is in the cache directory, or on
-Linux at `$XDG_RUNTIME_DIR/voice-listen.sock`.
+Linux at `$XDG_RUNTIME_DIR/voice.sock`.
 
 A part launchd or Task Scheduler runs logs to daily files, `say.log.<date>`
 and `listen.log.<date>`, the last 7 days kept. On a Mac,

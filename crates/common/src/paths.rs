@@ -9,7 +9,7 @@ use std::path::PathBuf;
 
 const NAME: &str = "voice";
 
-/// Every directory voice uses, and listen's socket.
+/// Every directory voice uses, and the daemon's socket.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Paths {
     /// `$XDG_CONFIG_HOME/voice`, else `~/.config/voice`, on every system,
@@ -24,7 +24,7 @@ pub struct Paths {
     pub cache: PathBuf,
     /// `~/Library/Logs/voice` on a Mac, `logs` beside the cache elsewhere.
     pub logs: PathBuf,
-    /// listen's socket: in `$XDG_RUNTIME_DIR` on Linux where there is
+    /// The daemon's socket: in `$XDG_RUNTIME_DIR` on Linux where there is
     /// one, else in the cache directory.
     pub socket: PathBuf,
 }
@@ -67,10 +67,10 @@ impl Paths {
             }
         };
         let socket = match os {
-            Os::Linux => xdg("XDG_RUNTIME_DIR").map(|dir| dir.join("voice-listen.sock")),
+            Os::Linux => xdg("XDG_RUNTIME_DIR").map(|dir| dir.join("voice.sock")),
             Os::Mac | Os::Windows => None,
         }
-        .unwrap_or_else(|| cache.join("listen.sock"));
+        .unwrap_or_else(|| cache.join("voice.sock"));
 
         Paths {
             config,
@@ -172,7 +172,7 @@ mod tests {
         assert_eq!(p.data, home.join(".local").join("share").join("voice"));
         assert_eq!(p.cache, home.join("Library").join("Caches").join("voice"));
         assert_eq!(p.logs, home.join("Library").join("Logs").join("voice"));
-        assert_eq!(p.socket, p.cache.join("listen.sock"));
+        assert_eq!(p.socket, p.cache.join("voice.sock"));
     }
 
     #[test]
@@ -191,10 +191,7 @@ mod tests {
         assert_eq!(p.data, Path::new(&abs("/x/data")).join("voice"));
         assert_eq!(p.cache, Path::new(&abs("/x/cache")).join("voice"));
         assert_eq!(p.logs, p.cache.join("logs"));
-        assert_eq!(
-            p.socket,
-            Path::new(&abs("/run/user/1")).join("voice-listen.sock")
-        );
+        assert_eq!(p.socket, Path::new(&abs("/run/user/1")).join("voice.sock"));
     }
 
     #[test]
