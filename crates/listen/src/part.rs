@@ -182,24 +182,18 @@ impl Listen {
         let _ = self.send(Event::ClientDone(id));
     }
 
-    /// What `voice status` shows.
+    /// What `voice status` shows, even once a panic in the session has
+    /// poisoned the lock.
     pub fn status(&self) -> Status {
-        self.status.lock().unwrap().clone()
+        self.status
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// Why listen ended on its own, once it has.
     pub fn ended(&self) -> Option<String> {
         self.ended.get().cloned()
-    }
-
-    /// What the socket sends the session. Goes with `listen::ipc`.
-    pub fn events(&self) -> Sender<Event> {
-        self.events.clone()
-    }
-
-    /// What the socket reports. Goes with `listen::ipc`.
-    pub fn shared_status(&self) -> Arc<Mutex<Status>> {
-        self.status.clone()
     }
 
     /// Cancels any dictation, as Esc does, stops watching the key, and

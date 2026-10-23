@@ -10,7 +10,7 @@ publish.workspace = true
 [dependencies]
 anyhow.workspace = true
 axum = "0.8"
-common = { path = "../common" }
+common = { path = "../common", features = ["onnx"] }
 cpal.workspace = true
 hex = "0.4"
 jpreprocess = "0.15"

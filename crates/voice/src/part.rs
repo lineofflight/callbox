@@ -1,9 +1,9 @@
-//! voice's two parts, say and listen: each a daemon of its own, named on
-//! the command line where a command takes one or both.
+//! voice's two parts, say and listen, which the daemon turns on and off:
+//! named on the command line where a command takes one or both.
 
 use clap::ValueEnum;
 
-/// One of voice's daemons.
+/// One of voice's parts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 #[value(rename_all = "lower")]
 pub enum Part {
@@ -17,7 +17,7 @@ impl Part {
     /// Both parts, say first.
     pub const BOTH: [Part; 2] = [Part::Say, Part::Listen];
 
-    /// The part's name, as the command line and the log files use it.
+    /// The part's name, as the command line and the socket use it.
     pub fn name(self) -> &'static str {
         match self {
             Part::Say => "say",

@@ -1,6 +1,5 @@
-use anyhow::{Result, anyhow};
+use anyhow::Result;
 use ort::environment::Environment;
-use std::sync::LazyLock;
 
 pub mod fallback;
 pub mod french;
@@ -19,11 +18,8 @@ pub mod sentences;
 pub mod spanish;
 pub mod tagger;
 
-/// The ONNX Runtime environment every session is built in: ort allows one
-/// per process, so the models share it.
-fn environment() -> Result<&'static Environment> {
-    static ENVIRONMENT: LazyLock<ort::Result<Environment>> = LazyLock::new(|| ort::init().build());
-    ENVIRONMENT
-        .as_ref()
-        .map_err(|e| anyhow!("start ONNX Runtime: {e}"))
+/// The ONNX Runtime environment every session is built in: the
+/// process's one, which listen's model shares off the Mac.
+fn environment() -> Result<Environment> {
+    common::onnx::environment()
 }

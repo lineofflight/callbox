@@ -24,11 +24,8 @@ impl Onnx {
                 dir.display()
             );
         }
-        let environment = parakeet_rs::ort::init()
-            .with_name("listen")
-            .build()
-            .map_err(|e| anyhow::anyhow!("ONNX Runtime did not start: {e}"))?;
-        let config = ExecutionConfig::new().with_environment(environment);
+        // The process's one environment, which say's models share.
+        let config = ExecutionConfig::new().with_environment(common::onnx::environment()?);
         let model = ParakeetUnified::from_pretrained_with_streaming_config(
             &dir,
             Some(config),

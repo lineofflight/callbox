@@ -3,14 +3,12 @@
 //! to a file. Needs the models: `cargo test --release -p voice --test
 //! listen -- --ignored`. Each daemon's home is a temporary directory whose
 //! cache links to the real cache's Parakeet folders, read-only; its
-//! `VOICE_PORT` names a port nothing answers on, unless a test is say.
+//! `VOICE_PORT` names a port nothing answers on.
 
 use common::Os;
 use common::paths::Paths;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
@@ -37,12 +35,9 @@ struct Daemon {
 }
 
 impl Daemon {
+    /// `voice run listen` hearing `fixture`.
     fn start(fixture: &str) -> Daemon {
-        Daemon::start_at(fixture, free_port())
-    }
-
-    /// `voice run listen` hearing `fixture`, with `port` as say's.
-    fn start_at(fixture: &str, port: u16) -> Daemon {
+        let port = free_port();
         let home = tempfile::tempdir().unwrap();
         let paths = Paths::resolve(Os::HERE, |name| {
             (name == "HOME").then(|| home.path().as_os_str().to_owned())
@@ -69,7 +64,7 @@ impl Daemon {
             .unwrap();
         let daemon = Daemon { child, home, port };
         let deadline = Instant::now() + Duration::from_secs(120);
-        while !daemon.cli(&["status"]).contains("listen: running") {
+        while !daemon.cli(&["status"]).contains("\nlisten: on\n") {
             assert!(Instant::now() < deadline, "the daemon never answered");
             sleep(Duration::from_millis(250));
         }
@@ -252,50 +247,6 @@ fn the_vocabulary_is_read_at_each_dictation() {
     d.cli(&["key", "release"]);
     let typed = d.typed_when_done();
     assert!(typed.contains("Tests Suite"), "{typed:?}");
-}
-
-/// A listener standing in for say on a port, handing over the first line
-/// of every request it gets: `voice status`'s `/health` probes among the
-/// hushes.
-fn say() -> (u16, mpsc::Receiver<String>) {
-    let say = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = say.local_addr().unwrap().port();
-    let (requests, received) = mpsc::channel();
-    std::thread::spawn(move || {
-        for mut stream in say.incoming().flatten() {
-            let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
-            let mut head = [0u8; 512];
-            let n = stream.read(&mut head).unwrap_or(0);
-            let request = String::from_utf8_lossy(&head[..n]);
-            let line = request.lines().next().unwrap_or_default().to_string();
-            if requests.send(line).is_err() {
-                return;
-            }
-        }
-    });
-    (port, received)
-}
-
-#[test]
-#[ignore = "needs the models"]
-fn a_dictation_hushes_say_on_the_port_voice_port_names() {
-    let (port, requests) = say();
-    let d = Daemon::start_at("refactor", port);
-    d.cli(&["key", "press"]);
-    // Until typing begins, or a second has passed.
-    let deadline = Instant::now() + Duration::from_secs(1);
-    while d.typed().is_empty() && Instant::now() < deadline {
-        sleep(Duration::from_millis(50));
-    }
-    d.cli(&["key", "release"]);
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        let left = deadline.saturating_duration_since(Instant::now());
-        let request = requests.recv_timeout(left).expect("say was never hushed");
-        if request.starts_with("POST /hush") {
-            break;
-        }
-    }
 }
 
 #[test]

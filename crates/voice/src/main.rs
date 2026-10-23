@@ -1,15 +1,14 @@
-use clap::{CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
-use listen::ipc;
-use listen::part::Listen;
+use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use say::config::Config;
 use say::mcp::{self, Probe};
-use say::part::{Say, State};
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tokio_util::sync::CancellationToken;
 use tracing::info;
+use voice::daemon::protocol::{self, DaemonStatus, Request, Verb};
+use voice::daemon::{self, Forced};
 use voice::logging::{self, noted};
 use voice::part::{self, Part};
 use voice::{service, status};
@@ -46,10 +45,10 @@ enum Command {
         #[arg(value_enum)]
         part: Option<Part>,
     },
-    /// Show each part: say's agents and listen's key.
+    /// Show voice and each part: say's agents and listen's key.
     Status {
-        /// Print say's raw `/health` response and listen's reply as JSON
-        /// instead of a summary.
+        /// Print the daemon's status and say's raw `/health` response as
+        /// JSON instead of a summary.
         #[arg(long)]
         json: bool,
     },
@@ -122,10 +121,16 @@ enum Command {
     },
     /// List audio devices.
     Devices,
-    /// Run a part in the foreground.
+    /// Run voice in the foreground, with the parts that are on; or one
+    /// part alone, for a developer run.
     Run {
         #[command(subcommand)]
-        part: RunPart,
+        part: Option<RunPart>,
+        /// Log to the daily files even with a terminal on stdout. The
+        /// supervisor Windows starts the daemon from asks for it: its
+        /// console is hidden, and still counts as one.
+        #[arg(long, hide = true, global = true)]
+        log_files: bool,
     },
     /// Run a part's daemon, and again whenever it ends any way but
     /// cleanly: what the task that starts the part at logon runs, since
@@ -146,10 +151,11 @@ enum Command {
     },
 }
 
-/// The part `voice run` runs, with its own options.
+/// The part `voice run` runs alone, with its own options. Which parts
+/// are on is left as it was.
 #[derive(Subcommand)]
 enum RunPart {
-    /// say, the MCP server agents speak through.
+    /// say alone, the MCP server agents speak through.
     Say {
         /// Serve only the MCP server, for evals: no models or audio, and
         /// `say` plays nothing.
@@ -159,13 +165,8 @@ enum RunPart {
         /// of JSON, for the evals to read.
         #[arg(long, hide = true, requires = "serve_only", value_name = "FILE")]
         speak_log: Option<PathBuf>,
-        /// Log to the daily files even with a terminal on stdout. The
-        /// supervisor Windows starts the daemon from asks for it: its
-        /// console is hidden, and still counts as one.
-        #[arg(long, hide = true)]
-        log_files: bool,
     },
-    /// listen, the key that types what you say.
+    /// listen alone, the key that types what you say.
     Listen {
         /// Hear this WAV file, from its start, at each dictation.
         #[arg(long, value_name = "WAV")]
@@ -177,35 +178,7 @@ enum RunPart {
         /// start a dictation.
         #[arg(long)]
         no_keys: bool,
-        /// Log to the daily files even with a terminal on stdout.
-        #[arg(long, hide = true)]
-        log_files: bool,
     },
-}
-
-/// What `voice key` does to listen's key.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-#[value(rename_all = "lower")]
-enum Verb {
-    /// Press the key.
-    Press,
-    /// Release the key.
-    Release,
-    /// Tap the key: start a dictation, or stop the one running.
-    Toggle,
-    /// Cancel the dictation running, as Esc does.
-    Cancel,
-}
-
-impl Verb {
-    fn command(self) -> ipc::Command {
-        match self {
-            Verb::Press => ipc::Command::Press,
-            Verb::Release => ipc::Command::Release,
-            Verb::Toggle => ipc::Command::Toggle,
-            Verb::Cancel => ipc::Command::Cancel,
-        }
-    }
 }
 
 /// Cancels `shutdown` when `signal`, a Ctrl+C, comes. An error is the
@@ -218,51 +191,10 @@ async fn cancel_on(signal: impl Future<Output = std::io::Result<()>>, shutdown: 
     }
 }
 
-/// say, until Ctrl+C or until it ends of itself: cleanly when asked to
-/// by `/shutdown`, as `voice stop` does, and with the error when its
-/// models cannot be loaded.
-async fn run(config: Config) -> anyhow::Result<()> {
-    // Ends cleanly, as launchd and the Windows supervisor would otherwise
-    // start it again and again.
-    if let Probe::Running(v) = mcp::probe(config.port).await {
-        match mcp::starting(&v) {
-            Some(doing) => println!("say is already starting (pid {}): {doing}", v["pid"]),
-            None => println!("say is already running (pid {})", v["pid"]),
-        }
-        return Ok(());
-    }
-    let say = Say::on(config).await?;
-    tokio::select! {
-        () = ctrl_c("say") => {}
-        () = ended(&say) => {}
-    }
-    let state = say.state();
-    say.off().await;
-    if let State::Failed(why) = state {
-        anyhow::bail!("{why}");
-    }
-    Ok(())
-}
-
-/// A Ctrl+C, to stop `part`. None ever comes when it cannot be listened
-/// for, as for a daemon with no console: `voice stop` ends that one.
-async fn ctrl_c(part: &str) {
-    if let Err(e) = tokio::signal::ctrl_c().await {
-        tracing::warn!("Ctrl+C will not stop {part}: {e}");
-        std::future::pending::<()>().await;
-    }
-}
-
-/// Once `say` is no longer starting or on.
-async fn ended(say: &Say) {
-    while matches!(say.state(), State::Starting(_) | State::On) {
-        tokio::time::sleep(Duration::from_millis(250)).await;
-    }
-}
-
-/// The MCP server alone, as `run` serves it once started, for evals: the
-/// instructions for the configured voice and `say` with its usual
-/// replies, but no models, audio output or stats, so nothing is heard.
+/// The MCP server alone, as the daemon serves it once say is on, for
+/// evals: the instructions for the configured voice and `say` with its
+/// usual replies, but no models, audio output or stats, so nothing is
+/// heard.
 /// `speak_log` names a file to append each `say` to, as a line of JSON.
 async fn serve_only(config: Config, speak_log: Option<PathBuf>) -> anyhow::Result<()> {
     use say::engine::{NullOutput, ToneTts};
@@ -308,65 +240,28 @@ fn progress_printer() -> impl FnMut(&str, u64, Option<u64>) {
     }
 }
 
-/// listen's models first, then listen and its socket, until Ctrl+C.
-fn run_listen(
-    runtime: &tokio::runtime::Runtime,
-    options: listen::part::Options,
-) -> anyhow::Result<()> {
-    use common::paths;
-
-    let models = paths::cache_dir();
-    listen::models::ensure(&models)?;
-    let (config, warnings) = listen::config::Config::load(&paths::config_file());
-    for warning in &warnings {
-        tracing::warn!("{warning}");
-    }
-    let files = listen::session::Files {
-        vocabulary: paths::vocabulary_file(),
-        history: paths::history_file(),
-    };
-    let port = common::port();
-    let listen = Listen::on(config, &options, &models, files, move || {
-        listen::hush::say(port)
-    })?;
-    if let Err(e) = ipc::serve(&paths::socket(), listen.events(), listen.shared_status()) {
-        listen.off();
-        return Err(e);
-    }
-    runtime.block_on(ctrl_c("listen"));
-    listen.off();
-    Ok(())
-}
-
-/// Each part, as `status::summary` reads them; with `json`, say's raw
-/// `/health` response and listen's reply, null for a part not running.
+/// The daemon and each part, as `status::summary` reads them; with
+/// `json`, the daemon's status and say's raw `/health` response, null for
+/// either that does not answer.
 async fn status(config: &Config, json: bool) -> anyhow::Result<()> {
     let say = mcp::probe(config.port).await;
-    let listen = ipc::send(&common::paths::socket(), ipc::Command::Status).ok();
+    let daemon = protocol::status(&common::paths::socket());
     if json {
-        /// Both parts as `--json` prints them, say first.
+        /// What `--json` prints.
         #[derive(serde::Serialize)]
         struct Both<'a> {
+            daemon: Option<&'a DaemonStatus>,
             say: Option<&'a serde_json::Value>,
-            listen: Option<&'a str>,
         }
         let say = match &say {
             Probe::Running(health) => Some(health),
             Probe::Free | Probe::Foreign => None,
         };
-        let listen = listen.as_deref();
-        println!("{}", serde_json::to_string_pretty(&Both { say, listen })?);
+        let daemon = daemon.as_ref();
+        println!("{}", serde_json::to_string_pretty(&Both { daemon, say })?);
         return Ok(());
     }
-    let listen = listen.as_deref();
-    println!(
-        "{}",
-        match &say {
-            Probe::Running(health) => status::summary(Some(health), listen),
-            Probe::Free => status::summary(None, listen),
-            Probe::Foreign => status::held(config.port, listen),
-        }
-    );
+    println!("{}", status::summary(daemon.as_ref(), &say));
     Ok(())
 }
 
@@ -582,12 +477,10 @@ fn copy(number: usize) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// `command` to the running listen, which answers "ok" or why not.
-fn tell(command: ipc::Command) -> anyhow::Result<()> {
-    let reply = ipc::send(&common::paths::socket(), command)?;
-    if reply != "ok" {
-        anyhow::bail!("{reply}");
-    }
+/// `verb` to listen's key in the running daemon; quiet unless refused.
+fn key(verb: Verb) -> anyhow::Result<()> {
+    let reply = protocol::ask(&common::paths::socket(), &Request::Key(verb))?;
+    protocol::outcome(&reply)?;
     Ok(())
 }
 
@@ -634,22 +527,18 @@ fn transcribe(wav: &Path, latency: Option<u32>, chunk_ms: u32) -> anyhow::Result
     Ok(())
 }
 
-/// The daemon `command` runs, if it is one launchd or Task Scheduler
-/// runs, and whether it was told `--log-files`: `voice run say` or `voice
-/// run listen`, but never `--serve-only`.
-fn daemon(command: &Command) -> Option<(Part, bool)> {
+/// Whether `command` is the daemon, as launchd or Task Scheduler runs
+/// it, and if so whether it was told `--log-files`: `voice run`, with a
+/// part or none, but never `--serve-only`.
+fn daemon(command: &Command) -> Option<bool> {
     match command {
         Command::Run {
-            part:
-                RunPart::Say {
-                    serve_only: false,
-                    log_files,
-                    ..
-                },
-        } => Some((Part::Say, *log_files)),
-        Command::Run {
-            part: RunPart::Listen { log_files, .. },
-        } => Some((Part::Listen, *log_files)),
+            part: Some(RunPart::Say {
+                serve_only: true, ..
+            }),
+            ..
+        } => None,
+        Command::Run { log_files, .. } => Some(*log_files),
         _ => None,
     }
 }
@@ -660,17 +549,16 @@ fn is_daemon(command: &Command) -> bool {
     daemon(command).is_some()
 }
 
-/// The part whose daily log files `command` writes, if it is that
-/// part's daemon and stdout is no terminal, or it was told to; on
-/// Windows also the part's supervisor, which says what became of the
-/// daemon in the daemon's log.
-fn log_files(command: &Command) -> Option<Part> {
+/// Whether `command` writes the daily log files: the daemon, when stdout
+/// is no terminal or it was told to; on Windows also its supervisor,
+/// which says what became of the daemon in the daemon's log.
+fn log_files(command: &Command) -> bool {
     #[cfg(windows)]
-    if let Command::Supervise { part } = command {
-        return Some(*part);
+    if let Command::Supervise { .. } = command {
+        return true;
     }
-    let (part, forced) = daemon(command)?;
-    logging::to_files(true, forced, std::io::stdout().is_terminal()).then_some(part)
+    daemon(command)
+        .is_some_and(|told| logging::to_files(true, told, std::io::stdout().is_terminal()))
 }
 
 /// `verb` for each of `part::chosen(part)`, say first, listen's turn
@@ -697,7 +585,7 @@ fn main() {
     };
     tracing_subscriber::fmt()
         .with_env_filter(logging::filter(std::env::var("RUST_LOG").ok().as_deref()))
-        .with_ansi(files.is_none())
+        .with_ansi(!files)
         .with_writer(log)
         .init();
     if let Err(e) = dispatch(cli.command) {
@@ -712,42 +600,36 @@ fn fail(error: &anyhow::Error) -> ! {
 }
 
 fn dispatch(command: Command) -> anyhow::Result<()> {
-    // say's commands talk to its daemon over HTTP; listen's over its
-    // socket, with no runtime needed, and its daemon runs on threads of
-    // its own while this one waits for Ctrl+C.
+    // say's commands talk to it over HTTP; the rest to the daemon over its
+    // socket, with no runtime needed.
     let runtime = tokio::runtime::Runtime::new()?;
     match command {
         Command::Run {
             part:
-                RunPart::Say {
-                    serve_only: false,
-                    log_files,
-                    ..
-                },
-        } => noted(runtime.block_on(run(Config::load())), log_files),
-        Command::Run {
-            part:
-                RunPart::Say {
+                Some(RunPart::Say {
                     serve_only: true,
                     speak_log,
-                    ..
-                },
+                }),
+            ..
         } => runtime.block_on(serve_only(Config::load(), speak_log)),
-        Command::Run {
-            part:
+        Command::Run { part, log_files } => {
+            let forced = part.map(|part| match part {
+                RunPart::Say { .. } => Forced::Say,
                 RunPart::Listen {
                     input,
                     output,
                     no_keys,
-                    log_files,
-                },
-        } => {
-            let options = listen::part::Options {
-                input,
-                output,
-                no_keys,
-            };
-            noted(run_listen(&runtime, options), log_files)
+                } => Forced::Listen(listen::part::Options {
+                    input,
+                    output,
+                    no_keys,
+                }),
+            });
+            let ended = runtime.block_on(daemon::run(daemon::Options { forced }));
+            // Not waiting on a model still loading or downloading: it is
+            // for nothing now.
+            runtime.shutdown_background();
+            noted(ended, log_files)
         }
         Command::Start { part } => runtime.block_on(each(part, service::start)),
         Command::Stop { part } => runtime.block_on(each(part, service::stop)),
@@ -765,7 +647,7 @@ fn dispatch(command: Command) -> anyhow::Result<()> {
         } => runtime.block_on(say(&Config::load(), &text, voice, speed, language)),
         Command::History { clear } => history(clear),
         Command::Copy { number } => copy(number),
-        Command::Key { verb } => tell(verb.command()),
+        Command::Key { verb } => key(verb),
         Command::Transcribe {
             wav,
             latency,
@@ -821,36 +703,6 @@ mod tests {
         assert!(shutdown.is_cancelled());
     }
 
-    /// `voice stop` posts `/shutdown`: `voice run say` ends with its say.
-    #[tokio::test]
-    async fn the_daemon_ends_once_say_is_shut_down() {
-        let port = std::net::TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
-        let config = Config {
-            port,
-            ..Config::default()
-        };
-        let say = Say::on_with(
-            config,
-            Arc::new(say::engine::ToneTts),
-            Arc::new(say::engine::NullOutput::new()),
-            Arc::new(say::store::Silent),
-        )
-        .await
-        .unwrap();
-        mcp::client(None)
-            .post(format!("http://127.0.0.1:{port}/shutdown"))
-            .send()
-            .await
-            .unwrap();
-        let waited = tokio::time::timeout(Duration::from_secs(2), ended(&say)).await;
-        assert!(waited.is_ok(), "still waiting: {:?}", say.state());
-        say.off().await;
-    }
-
     #[tokio::test]
     async fn a_ctrl_c_that_cannot_be_listened_for_does_not_stop_the_daemon() {
         let shutdown = CancellationToken::new();
@@ -863,22 +715,31 @@ mod tests {
     fn run_takes_the_part_and_that_part_s_options() {
         let run = |args: &[&str]| Cli::try_parse_from(args).unwrap().command;
         assert!(matches!(
+            run(&["voice", "run"]),
+            Command::Run {
+                part: None,
+                log_files: false
+            }
+        ));
+        assert!(matches!(
             run(&["voice", "run", "say", "--serve-only"]),
             Command::Run {
-                part: RunPart::Say {
+                part: Some(RunPart::Say {
                     serve_only: true,
                     ..
-                }
+                }),
+                ..
             }
         ));
         assert!(matches!(
             run(&["voice", "run", "listen", "--no-keys", "--input", "a.wav"]),
             Command::Run {
-                part: RunPart::Listen { no_keys: true, .. }
+                part: Some(RunPart::Listen { no_keys: true, .. }),
+                ..
             }
         ));
-        assert!(Cli::try_parse_from(["voice", "run"]).is_err());
         assert!(Cli::try_parse_from(["voice", "run", "say", "--no-keys"]).is_err());
+        assert!(Cli::try_parse_from(["voice", "run", "both"]).is_err());
     }
 
     #[test]
@@ -915,19 +776,26 @@ mod tests {
     #[test]
     fn run_takes_a_hidden_flag_for_the_daemon_whose_console_is_hidden() {
         let run = |args: &[&str]| Cli::try_parse_from(args).unwrap().command;
-        let told = run(&["voice", "run", "say", "--log-files"]);
-        assert!(matches!(
-            told,
-            Command::Run {
-                part: RunPart::Say {
-                    serve_only: false,
-                    speak_log: None,
-                    log_files: true,
-                }
-            }
-        ));
-        assert!(is_daemon(&told));
-        assert_eq!(daemon(&told), Some((Part::Say, true)));
+        for args in [
+            &["voice", "run", "--log-files"][..],
+            &["voice", "run", "say", "--log-files"],
+            &["voice", "run", "listen", "--log-files"],
+            &["voice", "run", "--log-files", "listen", "--no-keys"],
+        ] {
+            let told = run(args);
+            assert!(
+                matches!(
+                    told,
+                    Command::Run {
+                        log_files: true,
+                        ..
+                    }
+                ),
+                "{args:?}"
+            );
+            assert!(is_daemon(&told), "{args:?}");
+            assert_eq!(daemon(&told), Some(true), "{args:?}");
+        }
         assert!(
             !is_daemon(&run(&[
                 "voice",
@@ -938,17 +806,6 @@ mod tests {
             ])),
             "evals keep their logs in the terminal"
         );
-        let listen = run(&["voice", "run", "listen", "--log-files"]);
-        assert!(matches!(
-            listen,
-            Command::Run {
-                part: RunPart::Listen {
-                    log_files: true,
-                    ..
-                }
-            }
-        ));
-        assert_eq!(daemon(&listen), Some((Part::Listen, true)));
 
         for part in ["say", "listen"] {
             let help = run_help(part);
@@ -962,27 +819,29 @@ mod tests {
         assert!(matches!(
             run(&["voice", "run", "say"]),
             Command::Run {
-                part: RunPart::Say {
+                part: Some(RunPart::Say {
                     serve_only: false,
                     speak_log: None,
-                    log_files: false,
-                }
+                }),
+                log_files: false,
             }
         ));
         let serve_only = run(&["voice", "run", "say", "--serve-only"]);
         assert!(matches!(
             serve_only,
             Command::Run {
-                part: RunPart::Say {
+                part: Some(RunPart::Say {
                     serve_only: true,
                     speak_log: None,
-                    log_files: false,
-                }
+                }),
+                log_files: false,
             }
         ));
         assert!(!is_daemon(&serve_only), "launchd never runs it");
+        assert!(is_daemon(&run(&["voice", "run"])));
         assert!(is_daemon(&run(&["voice", "run", "say"])));
         assert!(is_daemon(&run(&["voice", "run", "listen"])));
+        assert_eq!(daemon(&run(&["voice", "run"])), Some(false));
         assert!(!is_daemon(&run(&["voice", "status"])));
 
         let help = run_help("say");
@@ -1002,7 +861,8 @@ mod tests {
             "speak.jsonl",
         ]);
         let Command::Run {
-            part: RunPart::Say { speak_log, .. },
+            part: Some(RunPart::Say { speak_log, .. }),
+            ..
         } = logging
         else {
             panic!("not run say");
@@ -1208,14 +1068,6 @@ mod tests {
             Cli::try_parse_from(["voice", "transcribe"]).is_err(),
             "no file"
         );
-    }
-
-    #[test]
-    fn each_key_verb_is_listen_s_command() {
-        assert_eq!(Verb::Press.command(), ipc::Command::Press);
-        assert_eq!(Verb::Release.command(), ipc::Command::Release);
-        assert_eq!(Verb::Toggle.command(), ipc::Command::Toggle);
-        assert_eq!(Verb::Cancel.command(), ipc::Command::Cancel);
     }
 
     /// say refuses a voice or speed as it would a setting in the file; on

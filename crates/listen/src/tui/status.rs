@@ -1,6 +1,6 @@
 //! The read-only half of the screen: what is running and where things are.
 
-use crate::{engine, ipc, vocabulary::Vocabulary};
+use crate::{engine, vocabulary::Vocabulary};
 use common::paths;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,16 +24,10 @@ pub fn models() -> Vec<(&'static str, bool)> {
     vec![(name, paths::cache_dir().join(sub).join(marker).exists())]
 }
 
+/// Where listen's files are, and whether its model is whole. What the
+/// daemon reports is the binary's to ask: `daemon` is left `None`.
 pub fn gather() -> Status {
-    let daemon = ipc::send(&paths::socket(), ipc::Command::Status)
-        .ok()
-        .map(|reply| {
-            reply
-                .lines()
-                .skip(1)
-                .map(|l| l.trim().to_string())
-                .collect()
-        });
+    let daemon = None;
     let vocabulary_file = paths::vocabulary_file();
     let vocabulary = Vocabulary::load(&vocabulary_file);
     let mut terms: Vec<&str> = vocabulary.rules().iter().map(|r| r.term.as_str()).collect();

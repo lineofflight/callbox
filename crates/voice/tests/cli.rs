@@ -199,11 +199,9 @@ async fn status_says_say_is_starting_and_how_far_the_download_has_got() {
     assert!(ok, "{stderr}");
     assert_eq!(
         stdout,
-        format!(
-            "say: starting (pid {}): downloading the kokoro model, 100 of 310 MB\n\
-             listen: not running\n",
-            std::process::id()
-        )
+        "voice: not running; `voice start` starts it\n\
+         say: starting: downloading the kokoro model, 100 of 310 MB\n\
+         listen: off\n"
     );
     shutdown.cancel();
 }
@@ -220,24 +218,16 @@ async fn stop_stops_a_daemon_still_starting() {
     assert!(shutdown.is_cancelled());
 }
 
-/// A say started beside one already running, as launchd might start it,
-/// says so and ends cleanly, so that it is not started again and again.
+/// `voice run say` beside a say already on its port, even one still
+/// starting, cannot turn say on, and ends saying why.
 #[tokio::test]
-async fn run_say_beside_a_running_say_says_so_and_ends_cleanly() {
-    let (port, startup, shutdown) = starting_daemon().await;
-    let (stdout, stderr, ok) = voice_at(port, &["run", "say"]).await;
-    assert!(ok, "{stderr}");
+async fn run_say_beside_a_running_say_ends_with_why() {
+    let (port, _startup, shutdown) = starting_daemon().await;
+    let (_, stderr, ok) = voice_at(port, &["run", "say"]).await;
+    assert!(!ok);
     assert!(
-        stdout.starts_with("say is already starting (pid ")
-            && stdout.ends_with("): loading the models\n"),
-        "{stdout}"
-    );
-    startup.ready();
-    let (stdout, stderr, ok) = voice_at(port, &["run", "say"]).await;
-    assert!(ok, "{stderr}");
-    assert!(
-        stdout.starts_with("say is already running (pid ") && stdout.ends_with(")\n"),
-        "{stdout}"
+        stderr.starts_with("voice: say is already running (pid "),
+        "{stderr}"
     );
     shutdown.cancel();
 }
@@ -385,7 +375,7 @@ async fn commands_reach_the_daemon_past_a_proxy_in_the_environment() {
 
     let (stdout, stderr, ok) = voice_behind(proxy, daemon.port, &["status"]).await;
     assert!(ok, "{stderr}");
-    assert!(stdout.starts_with("say: running, v"), "{stdout:?}");
+    assert!(stdout.contains("\nsay: on\n"), "{stdout:?}");
     let (stdout, stderr, ok) = voice_behind(proxy, daemon.port, &["mute"]).await;
     assert!(ok, "{stderr}");
     assert!(stdout.starts_with("Agents are muted"), "{stdout:?}");

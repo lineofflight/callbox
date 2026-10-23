@@ -445,9 +445,8 @@ pub async fn stop(part: Part) -> anyhow::Result<()> {
 
     let running = match part {
         Part::Say => matches!(mcp::probe(common::port()).await, Probe::Running(_)),
-        Part::Listen => {
-            listen::ipc::send(&common::paths::socket(), listen::ipc::Command::Status).is_ok()
-        }
+        Part::Listen => crate::daemon::protocol::status(&common::paths::socket())
+            .is_some_and(|daemon| daemon.listen.state != crate::daemon::protocol::PartState::Off),
     };
     let loaded = launchctl.is_loaded();
     let plist_present = paths.plist.exists();

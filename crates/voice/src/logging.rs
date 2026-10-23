@@ -1,10 +1,10 @@
-//! Where voice logs and what gets through. A daemon the service manager
-//! runs writes daily rotating files, `say.log` or `listen.log` in
-//! `common::paths::log_dir()`, seven kept; everything else writes to
-//! stderr. On Windows either goes through a queue, since a console holds
-//! whoever writes to it for as long as text is selected in it.
+//! Where voice logs and what gets through. The daemon the service
+//! manager runs writes daily rotating files, `voice.log` in
+//! `common::paths::log_dir()`, seven kept, both parts in one, each line
+//! naming its crate; everything else writes to stderr. On Windows either
+//! goes through a queue, since a console holds whoever writes to it for
+//! as long as text is selected in it.
 
-use crate::part::Part;
 use anyhow::Context;
 use std::path::Path;
 use tracing_appender::non_blocking::WorkerGuard;
@@ -52,18 +52,21 @@ pub fn filter(asked: Option<&str>) -> EnvFilter {
 }
 
 /// A daily rotating appender in `common::paths::log_dir()`, named
-/// `<part>.log.<date>` (UTC), the last 7 days kept. Used only by the
+/// `voice.log.<date>` (UTC), the last 7 days kept. Used only by the
 /// daemon launchd or Task Scheduler runs, and on Windows by its
 /// supervisor; `voice run` in a terminal keeps logging there directly.
-pub fn writer(part: Part) -> anyhow::Result<RollingFileAppender> {
-    writer_in(&common::paths::log_dir(), part)
+pub fn writer() -> anyhow::Result<RollingFileAppender> {
+    writer_in(&common::paths::log_dir())
 }
 
-/// As `writer`, in `dir`.
-fn writer_in(dir: &Path, part: Part) -> anyhow::Result<RollingFileAppender> {
+/// As `writer`, in `dir`, made first: the appender prunes old files in
+/// it before making it, and complains on stderr of one missing.
+fn writer_in(dir: &Path) -> anyhow::Result<RollingFileAppender> {
+    std::fs::create_dir_all(dir)
+        .with_context(|| format!("making the log directory {}", dir.display()))?;
     RollingFileAppender::builder()
         .rotation(Rotation::DAILY)
-        .filename_prefix(format!("{}.log", part.name()))
+        .filename_prefix("voice.log")
         .max_log_files(7)
         .build(dir)
         .with_context(|| format!("opening the log directory {}", dir.display()))
@@ -84,12 +87,12 @@ pub fn queued(writer: impl std::io::Write + Send + 'static) -> Log {
     (BoxMakeWriter::new(writer), Some(flush))
 }
 
-/// Where tracing writes: `files`'s daily rotating files when this is the
+/// Where tracing writes: the daily rotating files with `files`, for the
 /// daemon the service manager runs, else stderr, as `voice run` in a
 /// terminal always has; on Windows either behind a queue.
-pub fn open(files: Option<Part>) -> anyhow::Result<Log> {
-    if let Some(part) = files {
-        let files = writer(part)?;
+pub fn open(files: bool) -> anyhow::Result<Log> {
+    if files {
+        let files = writer()?;
         return Ok(if cfg!(windows) {
             queued(files)
         } else {
@@ -213,22 +216,19 @@ mod tests {
         assert!(!to_files(false, true, false));
     }
 
-    /// Each part's daemon has a log file of its own, named for it.
+    /// The one daemon, both parts in it, logs to one daily file.
     #[test]
-    fn each_part_logs_to_a_daily_file_of_its_own() {
-        let dir = tempfile::tempdir().unwrap();
-        for part in Part::BOTH {
-            let mut log = writer_in(dir.path(), part).unwrap();
-            std::io::Write::write_all(&mut log, b"a line\n").unwrap();
-        }
-        let mut names: Vec<String> = std::fs::read_dir(dir.path())
+    fn the_daemon_logs_to_one_daily_file() {
+        let home = tempfile::tempdir().unwrap();
+        let dir = home.path().join("Library/Logs/voice");
+        let mut log = writer_in(&dir).unwrap();
+        std::io::Write::write_all(&mut log, b"a line\n").unwrap();
+        let names: Vec<String> = std::fs::read_dir(&dir)
             .unwrap()
             .map(|entry| entry.unwrap().file_name().into_string().unwrap())
             .collect();
-        names.sort();
-        assert_eq!(names.len(), 2, "{names:?}");
-        assert!(names[0].starts_with("listen.log."), "{names:?}");
-        assert!(names[1].starts_with("say.log."), "{names:?}");
+        assert_eq!(names.len(), 1, "{names:?}");
+        assert!(names[0].starts_with("voice.log."), "{names:?}");
     }
 
     /// What `noted(ended, to_files)` logs.

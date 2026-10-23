@@ -234,7 +234,7 @@ impl Kokoro {
         // failure so the builder can be recovered; that type embeds
         // non-Send/Sync ONNX Runtime pointers, so it cannot cross `?` into
         // `anyhow::Error` directly. Render it to a plain message instead.
-        let session = Session::builder(super::environment()?)?
+        let session = Session::builder(&super::environment()?)?
             .with_execution_providers(providers)
             .map_err(|e| anyhow::anyhow!("configure execution providers: {e}"))?
             .commit_from_file(model)

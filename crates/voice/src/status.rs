@@ -1,39 +1,98 @@
-//! What `voice status` says: each part, running or not, and of say what
-//! `psst status` read from `/health`: state and version, muted, each
-//! agent by name, voice and project, and the config file.
+//! What `voice status` says: the daemon, running or not, then each part
+//! as the daemon reports it, and of say on what `psst status` read from
+//! `/health`: state, muted, each agent by name, voice and project, and
+//! the config file.
 
+use crate::daemon::protocol::{DaemonStatus, PartState, PartStatus};
+use say::mcp::Probe;
 use serde_json::Value;
 
-/// Both parts, say first: `say`'s `/health` once it answers, and
-/// listen's status reply, as its socket gives it; `None` for a part that
-/// is not running.
-pub fn summary(say: Option<&Value>, listen: Option<&str>) -> String {
-    let mut lines = say_lines(say);
-    lines.extend(listen_lines(listen));
-    lines.join("\n")
-}
-
-/// As `summary`, with say's port held by something that is not say.
-pub fn held(port: u16, listen: Option<&str>) -> String {
-    let mut lines = vec![format!("say: port {port} is held by another service")];
-    lines.extend(listen_lines(listen));
-    lines.join("\n")
-}
-
-/// say's lines: not running; starting, with what it is doing; or
-/// running, with `psst status`'s summary indented under it.
-fn say_lines(health: Option<&Value>) -> Vec<String> {
-    let Some(health) = health else {
-        return vec!["say: not running".to_string()];
-    };
-    if let Some(doing) = say::mcp::starting(health) {
-        return vec![format!("say: starting (pid {}): {doing}", health["pid"])];
+/// The daemon and both parts, say first: `daemon` as its socket answers,
+/// `None` when nothing does, and `say` what answers on say's port.
+pub fn summary(daemon: Option<&DaemonStatus>, say: &Probe) -> String {
+    let mut lines = vec![match daemon {
+        Some(daemon) => format!("voice: running, v{}, pid {}", daemon.version, daemon.pid),
+        None => "voice: not running; `voice start` starts it".to_string(),
+    }];
+    lines.extend(say_lines(daemon.map(|daemon| &daemon.say), say));
+    match daemon {
+        Some(daemon) => {
+            lines.push(word("listen", &daemon.listen));
+            lines.extend(listen_lines(&daemon.listen));
+        }
+        None => lines.push("listen: off".to_string()),
     }
-    let mut lines = vec![format!(
-        "say: running, v{}, pid {}",
-        health["version"].as_str().unwrap_or("?"),
-        health["pid"]
-    )];
+    lines.join("\n")
+}
+
+/// listen's rows under `listen: on`, indented: the recogniser, the key,
+/// what it is doing, how many dictations, and the last error if any.
+/// None for a listen that is not on.
+pub fn listen_lines(listen: &PartStatus) -> Vec<String> {
+    let mut rows = Vec::new();
+    if let Some(recogniser) = &listen.recogniser {
+        rows.push(format!("recogniser  {recogniser}"));
+    }
+    if let Some(key) = &listen.key {
+        rows.push(format!("key         {key}"));
+    }
+    if let Some(recording) = listen.recording {
+        let now = if recording { "recording" } else { "idle" };
+        rows.push(format!("now         {now}"));
+    }
+    if let Some(dictations) = listen.dictations {
+        rows.push(format!("dictations  {dictations}"));
+    }
+    if let Some(error) = &listen.last_error {
+        rows.push(format!("last error  {error}"));
+    }
+    rows.into_iter().map(|row| format!("  {row}")).collect()
+}
+
+/// `{name}: {state}`, and its detail after another colon if it has one.
+fn word(name: &str, part: &PartStatus) -> String {
+    match &part.detail {
+        Some(detail) => format!("{name}: {}: {detail}", part.state.word()),
+        None => format!("{name}: {}", part.state.word()),
+    }
+}
+
+/// say's lines: the daemon's word for it when the daemon answers, else
+/// what its port says; on, with `psst status`'s summary indented under it
+/// when `/health` answers.
+fn say_lines(daemon: Option<&PartStatus>, probe: &Probe) -> Vec<String> {
+    let health = match probe {
+        Probe::Running(health) => Some(health),
+        Probe::Free | Probe::Foreign => None,
+    };
+    if let Some(part) = daemon {
+        let mut lines = vec![word("say", part)];
+        if part.state == PartState::On
+            && let Some(health) = health
+        {
+            lines.extend(health_lines(health));
+        }
+        return lines;
+    }
+    match probe {
+        Probe::Free => vec!["say: off".to_string()],
+        Probe::Foreign => vec![format!(
+            "say: port {} is held by another service",
+            common::port()
+        )],
+        Probe::Running(health) => match say::mcp::starting(health) {
+            Some(doing) => vec![format!("say: starting: {doing}")],
+            None => {
+                let mut lines = vec!["say: on".to_string()];
+                lines.extend(health_lines(health));
+                lines
+            }
+        },
+    }
+}
+
+/// `/health` as `psst status` summarised it, indented.
+fn health_lines(health: &Value) -> Vec<String> {
     let mut body = vec![
         format!("State: {}", state_word(health)),
         mute_line(health),
@@ -44,19 +103,7 @@ fn say_lines(health: Option<&Value>) -> Vec<String> {
         "Config: {}",
         health["config"].as_str().unwrap_or("none")
     ));
-    lines.extend(body.into_iter().map(|line| format!("  {line}")));
-    lines
-}
-
-/// listen's lines: not running, or running with the rest of its reply,
-/// each line indented as the daemon writes it.
-fn listen_lines(reply: Option<&str>) -> Vec<String> {
-    let Some(reply) = reply else {
-        return vec!["listen: not running".to_string()];
-    };
-    let mut lines = vec!["listen: running".to_string()];
-    lines.extend(reply.lines().skip(1).map(str::to_string));
-    lines
+    body.into_iter().map(|line| format!("  {line}")).collect()
 }
 
 /// "State": "speaking" while anything is queued or playing, else "idle".
@@ -118,37 +165,153 @@ mod tests {
         })
     }
 
+    /// A daemon with listen on and idle, three dictations in.
+    fn running(say: PartStatus) -> DaemonStatus {
+        DaemonStatus {
+            version: "0.1.0".into(),
+            pid: 4242,
+            say,
+            listen: PartStatus {
+                state: PartState::On,
+                recogniser: Some("Core ML".into()),
+                key: Some("right-command".into()),
+                recording: Some(false),
+                dictations: Some(3),
+                ..PartStatus::default()
+            },
+        }
+    }
+
+    fn part(state: PartState, detail: &str) -> PartStatus {
+        PartStatus {
+            state,
+            detail: Some(detail.into()),
+            ..PartStatus::default()
+        }
+    }
+
     #[test]
-    fn a_stopped_part_says_so() {
-        assert_eq!(summary(None, None), "say: not running\nlisten: not running");
+    fn a_stopped_daemon_says_so() {
         assert_eq!(
-            summary(None, Some("listen running")),
-            "say: not running\nlisten: running"
+            summary(None, &Probe::Free),
+            "voice: not running; `voice start` starts it\nsay: off\nlisten: off"
         );
     }
 
     #[test]
-    fn a_running_say_reads_as_psst_status_did() {
-        let health = idle();
+    fn a_running_daemon_lists_both_parts() {
+        let on = PartStatus {
+            state: PartState::On,
+            ..PartStatus::default()
+        };
         assert_eq!(
-            summary(Some(&health), Some("listen running\n  recogniser  Core ML")),
-            "say: running, v0.1.0, pid 4242\n  State: idle\n  Not muted\n  Agents:\n    none connected\n  Config: /Users/x/.config/voice/config.toml\n\
-             listen: running\n  recogniser  Core ML"
-        );
-    }
-
-    #[test]
-    fn summary_reads_an_idle_daemon_with_nothing_connected() {
-        let health = idle();
-        assert_eq!(
-            summary(Some(&health), None),
-            "say: running, v0.1.0, pid 4242\n\
+            summary(Some(&running(on.clone())), &Probe::Running(idle())),
+            "voice: running, v0.1.0, pid 4242\n\
+             say: on\n\
              \x20\x20State: idle\n\
              \x20\x20Not muted\n\
              \x20\x20Agents:\n\
              \x20\x20\x20\x20none connected\n\
              \x20\x20Config: /Users/x/.config/voice/config.toml\n\
-             listen: not running"
+             listen: on\n\
+             \x20\x20recogniser  Core ML\n\
+             \x20\x20key         right-command\n\
+             \x20\x20now         idle\n\
+             \x20\x20dictations  3"
+        );
+
+        let mut daemon = running(PartStatus::default());
+        daemon.listen.recording = Some(true);
+        daemon.listen.last_error = Some("the key is not watched".into());
+        assert_eq!(
+            summary(Some(&daemon), &Probe::Free),
+            "voice: running, v0.1.0, pid 4242\n\
+             say: off\n\
+             listen: on\n\
+             \x20\x20recogniser  Core ML\n\
+             \x20\x20key         right-command\n\
+             \x20\x20now         recording\n\
+             \x20\x20dictations  3\n\
+             \x20\x20last error  the key is not watched"
+        );
+        assert_eq!(listen_lines(&PartStatus::default()), Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_say_the_daemon_is_starting_says_how_far() {
+        let starting = part(
+            PartState::Starting,
+            "downloading the kokoro model, 100 of 310 MB",
+        );
+        let mut daemon = running(starting);
+        daemon.listen = PartStatus::default();
+        let health = serde_json::json!({
+            "name": "voice",
+            "version": "0.1.0",
+            "pid": 4242,
+            "state": "starting",
+            "downloading": { "model": "kokoro", "done": 100u64 << 20, "total": 310u64 << 20 },
+        });
+        assert_eq!(
+            summary(Some(&daemon), &Probe::Running(health)),
+            "voice: running, v0.1.0, pid 4242\n\
+             say: starting: downloading the kokoro model, 100 of 310 MB\n\
+             listen: off"
+        );
+    }
+
+    #[test]
+    fn a_failed_part_says_why() {
+        let held = "port 8642 is held by another service; stop it first";
+        let daemon = DaemonStatus {
+            listen: part(PartState::Failed, "listen panicked: boom"),
+            ..running(part(PartState::Failed, held))
+        };
+        assert_eq!(
+            summary(Some(&daemon), &Probe::Foreign),
+            format!(
+                "voice: running, v0.1.0, pid 4242\n\
+                 say: failed: {held}\n\
+                 listen: failed: listen panicked: boom"
+            )
+        );
+    }
+
+    #[test]
+    fn a_port_held_by_another_service_is_never_a_running_say() {
+        assert_eq!(
+            summary(None, &Probe::Foreign),
+            format!(
+                "voice: not running; `voice start` starts it\n\
+                 say: port {} is held by another service\n\
+                 listen: off",
+                common::port()
+            )
+        );
+    }
+
+    #[test]
+    fn without_the_daemon_the_port_speaks_for_say() {
+        assert_eq!(
+            summary(None, &Probe::Running(idle())),
+            "voice: not running; `voice start` starts it\n\
+             say: on\n\
+             \x20\x20State: idle\n\
+             \x20\x20Not muted\n\
+             \x20\x20Agents:\n\
+             \x20\x20\x20\x20none connected\n\
+             \x20\x20Config: /Users/x/.config/voice/config.toml\n\
+             listen: off"
+        );
+        let health = serde_json::json!({
+            "state": "starting",
+            "downloading": { "model": "kokoro", "done": 100u64 << 20, "total": 310u64 << 20 },
+        });
+        assert_eq!(
+            summary(None, &Probe::Running(health)),
+            "voice: not running; `voice start` starts it\n\
+             say: starting: downloading the kokoro model, 100 of 310 MB\n\
+             listen: off"
         );
     }
 
@@ -168,41 +331,16 @@ mod tests {
             ],
         });
         assert_eq!(
-            summary(Some(&health), None),
-            "say: running, v0.1.0, pid 1\n\
+            summary(None, &Probe::Running(health)),
+            "voice: not running; `voice start` starts it\n\
+             say: on\n\
              \x20\x20State: speaking\n\
              \x20\x20Muted, 25 min left\n\
              \x20\x20Agents:\n\
              \x20\x20\x20\x20claude-code — Fenrir in ~/code/psst\n\
              \x20\x20\x20\x20codex — Emma\n\
              \x20\x20Config: none\n\
-             listen: not running"
-        );
-    }
-
-    #[test]
-    fn a_say_still_starting_says_how_far_it_has_got() {
-        let health = serde_json::json!({
-            "name": "voice",
-            "version": "0.1.0",
-            "pid": 7,
-            "state": "starting",
-            "downloading": { "model": "kokoro", "done": 100u64 << 20, "total": 310u64 << 20 },
-        });
-        assert_eq!(
-            summary(Some(&health), None),
-            "say: starting (pid 7): downloading the kokoro model, 100 of 310 MB\n\
-             listen: not running"
-        );
-    }
-
-    #[test]
-    fn a_port_held_by_another_service_is_never_a_running_say() {
-        assert_eq!(
-            held(8642, Some("listen running\n  key  Right Command")),
-            "say: port 8642 is held by another service\n\
-             listen: running\n\
-             \x20\x20key  Right Command"
+             listen: off"
         );
     }
 }

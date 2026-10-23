@@ -19,8 +19,10 @@ toml.workspace = true
 toml_edit.workspace = true
 tracing.workspace = true
 
-# ONNX Runtime, through parakeet-rs, everywhere but the Mac, which has Core ML.
+# ONNX Runtime, through parakeet-rs, everywhere but the Mac, which has
+# Core ML, in the environment say's models share.
 [target.'cfg(not(target_os = "macos"))'.dependencies]
+common = { path = "../common", features = ["onnx"] }
 parakeet-rs = "0.4.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]

@@ -2,15 +2,13 @@
 //! key, speak, and the words are typed into whatever has focus, such as
 //! an agent's prompt. Parakeet hears you, on the Neural Engine on a Mac
 //! and through ONNX Runtime elsewhere, and nothing you say leaves the
-//! machine. It was dictation; the `voice` binary runs it as `voice run
-//! listen` and drives it over its socket.
+//! machine. It was dictation; the `voice` binary's daemon turns it on and
+//! off.
 
 pub mod audio;
 pub mod config;
 pub mod engine;
 pub mod history;
-pub mod hush;
-pub mod ipc;
 pub mod keys;
 pub mod models;
 pub mod output;
