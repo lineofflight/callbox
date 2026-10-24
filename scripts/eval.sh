@@ -1,29 +1,25 @@
 #!/bin/sh
-# Run the eval suite for say's speak prompt, evals/cases, with
-# `claude plugin eval`, against a silent say on a free port and never a
-# live one: `voice run say --serve-only` serves the MCP instructions and
-# `say` as usual, but loads no models and plays nothing.
+# Run the eval of say's speak prompt, evals/cases, with `claude plugin
+# eval`, against a silent say on a free port and never a live one: `voice
+# run say --serve-only` serves the MCP instructions and `say` as usual,
+# but loads no models and plays nothing.
 #
 # Usage: scripts/eval.sh [claude plugin eval options...]
 #
-#   Three runs a case, each with and without the plugin, four at a time,
-#   judged by opus, stopping once the estimate passes $20. Options given
-#   are passed on and win: --case decision, --runs 1, --ablation none,
-#   --model opus (for a final check before a release), --max-cost-usd 5.
+#   Three runs with the plugin, judged by opus. Options given are passed
+#   on and win: --runs 1, --model opus (for a final check before a
+#   release).
 #
 # Results land in target/evals/<timestamp>/: report.html, the JSON result
 # (aggregate-result.json, as --json writes it, without silencing progress)
 # and speak.jsonl, every say call the daemon saw. Exits with the eval's
-# code: 0 when every case meets the threshold, 1 when one falls short, 2
-# when the cost cap stopped it.
+# code: 0 when the case meets the threshold, 1 when it falls short.
 #
-# VOICE_EVAL_VOICE sets the daemon's voice, charles unless given;
-# VOICE_EVAL_OUT, the results directory.
+# VOICE_EVAL_OUT sets the results directory.
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 out=${VOICE_EVAL_OUT:-"$root/target/evals/$(date -u +%Y-%m-%dT%H-%M-%SZ)"}
-voice=${VOICE_EVAL_VOICE:-charles}
 work=$(mktemp -d "${TMPDIR:-/tmp}/voice-eval.XXXXXX")
 daemon=
 
@@ -55,19 +51,11 @@ free_port() {
   exit 1
 }
 
-# say would fall back to its default voice on a typo.
-if ! grep -q "v(\"$voice\"," "$root/crates/say/src/voices.rs"; then
-  echo "$voice is not a voice in crates/say/src/voices.rs" >&2
-  exit 1
-fi
-
 mkdir -p "$out"
 cargo build --quiet --manifest-path "$root/Cargo.toml" --bin voice
 
-# An empty home and XDG directories, naming the voice under test so a new
-# default can't change it.
-mkdir -p "$work/home" "$work/config/voice" "$work/data" "$work/cache" "$work/state"
-printf 'voice = "%s"\n' "$voice" >"$work/config/voice/config.toml"
+# An empty home and XDG directories, so nothing of the user's is read.
+mkdir -p "$work/home" "$work/config" "$work/data" "$work/cache" "$work/state"
 
 port=$(free_port)
 HOME="$work/home" XDG_CONFIG_HOME="$work/config" XDG_DATA_HOME="$work/data" \
@@ -88,7 +76,7 @@ until curl -sf "http://127.0.0.1:$port/health" 2>/dev/null |
   sleep 0.1
 done
 
-# `claude plugin eval` tests a plugin, so the cases go in a throwaway one
+# `claude plugin eval` tests a plugin, so the case goes in a throwaway one
 # whose only server is this daemon. Named voice, with a server named
 # voice, its tool is mcp__plugin_voice_voice__say, as the graders expect.
 # Users never install it: they add say with their agent's own `mcp add`.
@@ -98,14 +86,14 @@ printf '{"mcpServers": {"voice": {"type": "http", "url": "http://127.0.0.1:%s/mc
   "$port" >"$work/plugin/.mcp.json"
 cp -R "$root/evals/cases" "$work/plugin/evals"
 
-# The cases are this repo's own, so their scaffold scripts may run. Bash is
+# The case is this repo's own, so its scaffold script may run. Bash is
 # sandboxed to each run's workspace. The judge is opus, not the sonnet it
 # grades; the default, haiku, took written text in the raw transcript for
 # speech. --allow-tools takes a list, so it comes last.
 status=0
 claude plugin eval "$work/plugin" \
   --trust-plugin --mocks off --scaffold --no-publish \
-  --runs 3 --concurrency 4 --max-cost-usd 20 --model sonnet --judge-model opus \
+  --runs 3 --concurrency 3 --ablation none --model sonnet --judge-model opus \
   --output-dir "$out" --report "$out/report.html" \
   "$@" \
   --allow-tools mcp__plugin_voice_voice__say Bash Edit Write || status=$?

@@ -262,32 +262,28 @@ The one binary, in `crates/voice/`.
   THIRD_PARTY_NOTICES.md.
 - `integrations/agy/`: the Antigravity plugin, the one agent that needs
   files; every other agent's setup is a few lines in the README.
-- `evals/cases/`: the suite measuring how well agents follow the speak
-  instructions.
+- `evals/cases/`: the eval of how well an agent follows the speak
+  instructions, the persona included.
 
 ## Evals
 
 `scripts/eval.sh` runs `evals/cases/` through `claude plugin eval`:
 fresh Claude Code sessions with only a throwaway plugin named voice,
 talking to `voice run say --serve-only --speak-log` on a free port, so
-nothing is heard and neither 7778 nor 8642 is touched. Each case is a
-realistic prompt; each grader, one rule of the instructions. The tool is
+nothing is heard and neither 7778 nor 8642 is touched. There is one
+case, a failing command to run and explain; each grader is one rule of
+the instructions, the persona one of them. The tool is
 `mcp__plugin_voice_voice__say`.
 
 - Run it after changing the instructions in `crates/say/src/mcp.rs`
   (`BEFORE_PERSONA`, `PERSONA`, `AFTER_PERSONA`, `rule()`) or `say`'s
   description, and before a release; compare with the last run. Only
   when the user asks: runs are real Claude Code sessions.
-- 3 runs a case on sonnet, with and without the plugin; `--runs`,
-  `--case`, `--tag`, `--model` and `--ablation none` pass through.
-  `VOICE_EVAL_VOICE` sets the voice, `charles` unless given;
-  `VOICE_EVAL_OUT` the results directory.
-- Reading it: `target/evals/<timestamp>/report.html`. WITH is a case's
-  score with the plugin, W/OUT without it, Δ what the tool and its
-  instructions add. Graders forbidding something in speech (length,
-  code, paths) pass trivially without the plugin, so judge each rule by
-  its grader's verdicts in the with-plugin runs. `speak.jsonl` beside
-  the report holds every `say` the daemon saw.
+- 3 runs on sonnet, with the plugin only; `--runs` and `--model` pass
+  through. `VOICE_EVAL_OUT` sets the results directory.
+- Reading it: `target/evals/<timestamp>/report.html`, each grader's
+  verdict per run; `speak.jsonl` beside it holds every `say` the daemon
+  saw.
 - A failing grader is a finding about the prompt. Fix the prompt, never
   the grader, unless the grader is wrong.
 - Not covered: speech failing, since the silent daemon always answers
