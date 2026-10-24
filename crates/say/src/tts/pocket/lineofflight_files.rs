@@ -335,6 +335,11 @@ pub const COREML: &[(&str, &str, u64)] = &[
         3884848,
     ),
     (
+        "v2.1/dutch/constants_bin/emma.safetensors",
+        "b74a9c5096da77685f2e82b6ac7f8aeb0b2950bab32e97e5be500445cade5c08",
+        12240696,
+    ),
+    (
         "v2.1/french/cond_prefill_ane.mlmodelc/analytics/coremldata.bin",
         "0988194a38f3cf19777207a6a453b9425d974a9ad3a86a43d1a3f9fcb9dfa33f",
         243,
@@ -535,6 +540,11 @@ pub const COREML: &[(&str, &str, u64)] = &[
         3884848,
     ),
     (
+        "v2.1/french/constants_bin/emma.safetensors",
+        "452aa9b83574daeafab44a01f8406326974e31383afe1edd00ef2580aed1f3da",
+        12240696,
+    ),
+    (
         "v2.1/english_2026-10/cond_prefill_ane.mlmodelc/analytics/coremldata.bin",
         "153ae62b83fbfbb747a59690bf81067907e8f719d00e30f3c557b0f3ea042249",
         243,
@@ -728,6 +738,11 @@ pub const COREML: &[(&str, &str, u64)] = &[
         "v2.1/english_2026-10/constants_bin/juergen.safetensors",
         "9ef4461c8ba702d1928ae5e75272035a7117efccf6c9fa2378b1da92b252f78f",
         6096696,
+    ),
+    (
+        "v2.1/english_2026-10/constants_bin/emma.safetensors",
+        "43526b1969f4c3f53052b7b30c77bb644fc2e6908ba8fda016905587e27dc4ec",
+        12240696,
     ),
     (
         "v2.1/spanish/cond_prefill_ane.mlmodelc/analytics/coremldata.bin",
@@ -930,6 +945,11 @@ pub const COREML: &[(&str, &str, u64)] = &[
         3884848,
     ),
     (
+        "v2.1/spanish/constants_bin/emma.safetensors",
+        "c5da63b6dcf73bcd5125b0ef58cb65077070186b666c5b819f32932a3909bc08",
+        12240696,
+    ),
+    (
         "v2.1/portuguese/cond_prefill_ane.mlmodelc/analytics/coremldata.bin",
         "7205a9cfe719857b04facb808d806cda76cb10cc9ffc7e2f360b974475af19a8",
         243,
@@ -1128,6 +1148,11 @@ pub const COREML: &[(&str, &str, u64)] = &[
         "v2.1/portuguese/constants_bin/daan.safetensors",
         "4d23f588aa628e969db64478d82a0b0186e4805466fd97a78b3a772d00cf9f69",
         3884848,
+    ),
+    (
+        "v2.1/portuguese/constants_bin/emma.safetensors",
+        "fdf9b60afdff6524006e4fe23f1c0501bb341ff653bbf53e080bfd82fdbe8a1c",
+        12240696,
     ),
     (
         "v2.1/german/cond_prefill_ane.mlmodelc/analytics/coremldata.bin",
@@ -1330,6 +1355,11 @@ pub const COREML: &[(&str, &str, u64)] = &[
         3884848,
     ),
     (
+        "v2.1/german/constants_bin/emma.safetensors",
+        "879bdac3e7991883537cc810b2e50a623c120a7dff2aacb7e72130749534236a",
+        12240696,
+    ),
+    (
         "v2.1/italian/cond_prefill_ane.mlmodelc/analytics/coremldata.bin",
         "cb160cc3a09c7b65fe83ea5387912c8fa841ee3c4069d2bb578b50e1d97d7d14",
         243,
@@ -1529,6 +1559,11 @@ pub const COREML: &[(&str, &str, u64)] = &[
         "dd2b8bf5f6540652fb51c81bb32c8b48a2c7c3a440fc182383445fcea281ec99",
         3884848,
     ),
+    (
+        "v2.1/italian/constants_bin/emma.safetensors",
+        "0bab317184e1a36bf1c258d5e22c9d30a7a15043f0fa3c3697b67944ba5f5959",
+        12240696,
+    ),
 ];
 
 /// `lineofflight/pocket-tts-onnx`, hashed from its copy in `target/pocket-packs/onnx`.
@@ -1564,6 +1599,11 @@ pub const ONNX: &[(&str, &str, u64)] = &[
         16388343,
     ),
     (
+        "voices/dutch/emma.safetensors",
+        "b74a9c5096da77685f2e82b6ac7f8aeb0b2950bab32e97e5be500445cade5c08",
+        12240696,
+    ),
+    (
         "onnx/french/bundle.json",
         "0ad7023944e0f95e60426f195b926fd04b80f1414947f246930c32d4dcc1b1d4",
         24362,
@@ -1592,6 +1632,11 @@ pub const ONNX: &[(&str, &str, u64)] = &[
         "onnx/french/text_conditioner.onnx",
         "3b5805484111b3e1eda9429de0a69e694add479a28b96e094cc962894ad269b7",
         16388343,
+    ),
+    (
+        "voices/french/emma.safetensors",
+        "452aa9b83574daeafab44a01f8406326974e31383afe1edd00ef2580aed1f3da",
+        12240696,
     ),
     (
         "onnx/english_2026-10/bundle.json",
@@ -1624,6 +1669,11 @@ pub const ONNX: &[(&str, &str, u64)] = &[
         16388343,
     ),
     (
+        "voices/english_2026-10/emma.safetensors",
+        "43526b1969f4c3f53052b7b30c77bb644fc2e6908ba8fda016905587e27dc4ec",
+        12240696,
+    ),
+    (
         "onnx/spanish/bundle.json",
         "c9f18b5fc326c2a99f645588b79ef27ef3c9c6c3066f8df73bccb7f7c1f855b3",
         24365,
@@ -1652,6 +1702,11 @@ pub const ONNX: &[(&str, &str, u64)] = &[
         "onnx/spanish/text_conditioner.onnx",
         "536bf4edd3990a643abb9d7a9ec6e072ff53dde8bc2e4d157e7e9d8b4b82cb8f",
         16388343,
+    ),
+    (
+        "voices/spanish/emma.safetensors",
+        "c5da63b6dcf73bcd5125b0ef58cb65077070186b666c5b819f32932a3909bc08",
+        12240696,
     ),
     (
         "onnx/portuguese/bundle.json",
@@ -1684,6 +1739,11 @@ pub const ONNX: &[(&str, &str, u64)] = &[
         16388343,
     ),
     (
+        "voices/portuguese/emma.safetensors",
+        "fdf9b60afdff6524006e4fe23f1c0501bb341ff653bbf53e080bfd82fdbe8a1c",
+        12240696,
+    ),
+    (
         "onnx/german/bundle.json",
         "7f032e4df0db3a02e24871dfa496e2b7ffa095dd98640bfcf12c04b8671ac60e",
         24362,
@@ -1714,6 +1774,11 @@ pub const ONNX: &[(&str, &str, u64)] = &[
         16388343,
     ),
     (
+        "voices/german/emma.safetensors",
+        "879bdac3e7991883537cc810b2e50a623c120a7dff2aacb7e72130749534236a",
+        12240696,
+    ),
+    (
         "onnx/italian/bundle.json",
         "c779c25fd836c9b85a3fc570474774777176757bd6bec0b5bffbbe599644a9f9",
         24365,
@@ -1742,6 +1807,11 @@ pub const ONNX: &[(&str, &str, u64)] = &[
         "onnx/italian/text_conditioner.onnx",
         "6e8d970dbfc7a1e63e3ead7db3471ba190654ba299298ab7210bd290dc97d106",
         16388343,
+    ),
+    (
+        "voices/italian/emma.safetensors",
+        "0bab317184e1a36bf1c258d5e22c9d30a7a15043f0fa3c3697b67944ba5f5959",
+        12240696,
     ),
 ];
 

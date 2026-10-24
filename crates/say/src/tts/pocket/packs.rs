@@ -7,13 +7,15 @@
 //! state at the root, which every pack shares. Elsewhere, ONNX:
 //! lineofflight's (`lineofflight/pocket-tts-onnx`), by lomotron's exporter
 //! in KevinAHM's layout, under `onnx/<bundle>/` four graphs, the tokenizer
-//! and `bundle.json`.
+//! and `bundle.json`, and under `voices/<bundle>/` the states of
+//! lineofflight's own voices, Emma's.
 //!
-//! A voice is a state of the model its pack is: the Core ML pack's own
-//! file where it has one, else Kyutai's
+//! A voice is a state of the model its pack is: the pack's own file where
+//! its repository has one, else Kyutai's
 //! (`kyutai/pocket-tts-without-voice-cloning`), the same files, kept as
-//! `voices/<pack>/<voice>.safetensors` beside the packs. The cache mirrors
-//! each repository's paths under its directory.
+//! `voices/<pack>/<voice>.safetensors` beside the packs, where the ONNX
+//! repository's own land too. The cache mirrors each repository's paths
+//! under its directory.
 
 use super::{lineofflight_files, onnx_files};
 use crate::language::Language;
@@ -47,13 +49,13 @@ impl Source {
     }
 }
 
-/// The commit the second upload of `target/pocket-packs/coreml` made to
-/// lineofflight's Core ML repository, the one with every pack.
-pub const LINEOFFLIGHT_REVISION: &str = "42cc204db38d7b450dda6e8e3638ae52ca17739f";
+/// The commit the third upload of `target/pocket-packs/coreml` made to
+/// lineofflight's Core ML repository, the one with Emma.
+pub const LINEOFFLIGHT_REVISION: &str = "2f16a549eec56e9960de46cd0d785aa80a80bb89";
 /// lineofflight's Core ML packs' directory in the cache.
 pub const LINEOFFLIGHT_DIR: &str = "pocket-tts-coreml-lineofflight";
 /// As `LINEOFFLIGHT_REVISION`, for `target/pocket-packs/onnx`.
-pub const LINEOFFLIGHT_ONNX_REVISION: &str = "704521943bc157d135221615882cd09420688324";
+pub const LINEOFFLIGHT_ONNX_REVISION: &str = "04dd84550ccd927050ab770cb3281779d218b178";
 /// lineofflight's ONNX bundles' directory in the cache.
 pub const LINEOFFLIGHT_ONNX_DIR: &str = "pocket-tts-onnx-lineofflight";
 
@@ -244,14 +246,16 @@ impl Format {
             .collect()
     }
 
-    /// `voice`'s state for `language`'s pack, if one is pinned: the Core ML
-    /// pack's own, else Kyutai's for its model.
+    /// `voice`'s state for `language`'s pack, if one is pinned: the pack's
+    /// own, in a Core ML pack's constants or the ONNX bundles' `voices/`,
+    /// else Kyutai's for its model.
     pub fn voice_file(self, language: Language, voice: &str) -> Result<ModelFile> {
         let found = self.pack_of(language).and_then(|pack| {
-            let own = format!("v2.1/{}/constants_bin/{voice}.safetensors", pack.dir);
-            if self == Format::CoreMl
-                && let Some(row) = pack.source.pin(&own)
-            {
+            let own = match self {
+                Format::CoreMl => format!("v2.1/{}/constants_bin/{voice}.safetensors", pack.dir),
+                Format::Onnx => format!("voices/{}/{voice}.safetensors", pack.dir),
+            };
+            if let Some(row) = pack.source.pin(&own) {
                 let cached = format!("{}/{own}", pack.source.dir);
                 return Some(file(pack.source, "voice", row, &cached));
             }
@@ -564,17 +568,63 @@ mod tests {
         }
     }
 
-    /// The commits the second upload of `target/pocket-packs/` made, the
-    /// one with every pack.
+    /// Emma's states are lineofflight's own, in both repositories: the Core
+    /// ML pack's, and on ONNX the bundles' `voices/`, where Kyutai's land.
     #[test]
-    fn lineofflight_s_revisions_are_their_second_upload() {
+    fn emma_comes_from_lineofflight_s_repositories_in_both_formats() {
+        for language in Language::offered() {
+            let pack = Format::CoreMl.pack_name(language).unwrap();
+            let coreml = Format::CoreMl.voice_file(language, "emma").unwrap();
+            assert_eq!(
+                coreml.file,
+                format!(
+                    "pocket-tts-coreml-lineofflight/v2.1/{pack}/constants_bin/emma.safetensors"
+                )
+            );
+            assert_eq!(
+                coreml.url,
+                format!(
+                    "https://huggingface.co/lineofflight/pocket-tts-coreml/resolve/{LINEOFFLIGHT_REVISION}/v2.1/{pack}/constants_bin/emma.safetensors"
+                )
+            );
+            let onnx = Format::Onnx.voice_file(language, "emma").unwrap();
+            assert_eq!(
+                onnx.file,
+                format!("pocket-tts-onnx-lineofflight/voices/{pack}/emma.safetensors")
+            );
+            assert_eq!(
+                onnx.url,
+                format!(
+                    "https://huggingface.co/lineofflight/pocket-tts-onnx/resolve/{LINEOFFLIGHT_ONNX_REVISION}/voices/{pack}/emma.safetensors"
+                )
+            );
+            assert_eq!(onnx.sha256, coreml.sha256, "the same state: {language:?}");
+            assert_eq!((onnx.min_bytes, onnx.name), (12_240_696, "voice"));
+        }
+        let english = Format::CoreMl
+            .voice_file(Language::English, "emma")
+            .unwrap();
+        assert_eq!(
+            english.file,
+            "pocket-tts-coreml-lineofflight/v2.1/english_2026-10/constants_bin/emma.safetensors"
+        );
+        assert_eq!(
+            english.sha256,
+            "43526b1969f4c3f53052b7b30c77bb644fc2e6908ba8fda016905587e27dc4ec"
+        );
+    }
+
+    /// The commits the third upload of `target/pocket-packs/` made, the
+    /// one with Emma.
+    #[test]
+    fn lineofflight_s_revisions_are_their_third_upload() {
         assert_eq!(
             LINEOFFLIGHT_REVISION,
-            "42cc204db38d7b450dda6e8e3638ae52ca17739f"
+            "2f16a549eec56e9960de46cd0d785aa80a80bb89"
         );
         assert_eq!(
             LINEOFFLIGHT_ONNX_REVISION,
-            "704521943bc157d135221615882cd09420688324"
+            "04dd84550ccd927050ab770cb3281779d218b178"
         );
         assert_eq!(
             (LINEOFFLIGHT_DIR, LINEOFFLIGHT_ONNX_DIR),

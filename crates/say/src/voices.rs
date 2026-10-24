@@ -1,9 +1,12 @@
 //! Pocket TTS's voices: the 21 of Kyutai's `pocket-tts-without-voice-cloning`
-//! under CC BY 4.0 or CC0, each a state the model is put in before it
-//! reads (see `tts::pocket`). Every pack has a state of every voice, so any
-//! voice speaks any language say speaks. Each is listed under the language
+//! under CC BY 4.0 or CC0, and Emma, lineofflight's clone of Kokoro's
+//! synthetic `bf_emma` (Apache-2.0), made with Kyutai's voice-cloning
+//! model; each a state the model is put in before it reads (see
+//! `tts::pocket`). Every pack has a state of every voice, so any voice
+//! speaks any language say speaks. Each is listed under the language
 //! Kyutai's model card gives it, and nothing is claimed of its accent;
-//! daan, whom the card leaves out, under CML-TTS's Dutch.
+//! daan, whom the card leaves out, under CML-TTS's Dutch, and Emma under
+//! Kokoro's English.
 //!
 //! Beside them, the user's own: a directory each in the data directory's
 //! `voices` folder (see `common::paths`), found by `scan`, with no
@@ -71,7 +74,7 @@ const fn v(
 }
 
 #[rustfmt::skip]
-pub const VOICES: [Voice; 21] = {
+pub const VOICES: [Voice; 22] = {
     use Gender::*;
     use Language::*;
     [
@@ -96,6 +99,7 @@ pub const VOICES: [Voice; 21] = {
         v("juergen", "Jürgen", German, Male, "Kyutai (source not stated)", "CC BY 4.0 (Kyutai's)"),
         v("daan", "Daan", Dutch, Male, "CML-TTS", "CC BY 4.0"),
         v("rafael", "Rafael", Portuguese, Male, "Kyutai (source not stated)", "CC BY 4.0 (Kyutai's)"),
+        v("emma", "Emma", English, Female, "Kokoro bf_emma (hexgrad)", "Apache-2.0"),
     ]
 };
 
@@ -256,7 +260,12 @@ mod tests {
     fn every_voice_says_where_it_comes_from_and_under_what_licence() {
         for v in &VOICES {
             assert!(!v.origin.is_empty(), "{}", v.id);
-            assert!(v.license.starts_with("CC"), "{}: {}", v.id, v.license);
+            assert!(
+                v.license.starts_with("CC") || v.license == "Apache-2.0",
+                "{}: {}",
+                v.id,
+                v.license
+            );
         }
         let vctk = VOICES.iter().filter(|v| v.origin.starts_with("VCTK p"));
         assert_eq!(vctk.clone().count(), 12);
@@ -284,8 +293,8 @@ mod tests {
         assert_eq!(
             names(Language::English),
             [
-                "Alba", "Anna", "Azelma", "Charles", "Eponine", "Eve", "Fantine", "George", "Jane",
-                "Javert", "Marius", "Mary", "Michael", "Paul", "Vera",
+                "Alba", "Anna", "Azelma", "Charles", "Emma", "Eponine", "Eve", "Fantine", "George",
+                "Jane", "Javert", "Marius", "Mary", "Michael", "Paul", "Vera",
             ],
             "by name, whatever the gender"
         );
@@ -333,7 +342,30 @@ mod tests {
             (rafael.origin, rafael.license),
             (juergen.origin, juergen.license)
         );
-        assert_eq!(VOICES.len(), 21);
+    }
+
+    /// A clone of Kokoro's synthetic `bf_emma`, made with Kyutai's
+    /// voice-cloning model from Kokoro's own output.
+    #[test]
+    fn emma_is_an_english_woman_from_kokoro() {
+        let emma = find("emma").unwrap();
+        assert_eq!(
+            (
+                emma.name,
+                emma.language,
+                emma.gender,
+                emma.origin,
+                emma.license
+            ),
+            (
+                "Emma",
+                Some(Language::English),
+                Some(Gender::Female),
+                "Kokoro bf_emma (hexgrad)",
+                "Apache-2.0"
+            )
+        );
+        assert_eq!(VOICES.len(), 22);
     }
 
     #[test]

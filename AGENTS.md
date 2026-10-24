@@ -145,8 +145,9 @@ PSST's speech, in `crates/say/`.
   with one debug line.
 - `src/language.rs`: the 7 languages say speaks. `Language::ready()` is
   the one switch that offers a language everywhere.
-- `src/voices.rs`: the 21 voices, each one's language, source and license;
-  only CC BY and CC0 voices are in it. Beside them the user's own, a
+- `src/voices.rs`: the 22 voices, each one's language, source and license;
+  only Kyutai's CC BY and CC0 voices are in it, and Emma, a clone of
+  Kokoro's Apache-2.0 `bf_emma`. Beside them the user's own, a
   directory each in the data directory's `voices` folder, which `scan`
   finds from `Config::load` and each reload of the config file.
 - `src/tts/pocket/`: Pocket TTS, ported from FluidAudio's

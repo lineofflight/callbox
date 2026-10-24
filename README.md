@@ -307,7 +307,7 @@ plain and still.
 ## say
 
 say is an MCP server agents speak through. Kyutai's Pocket TTS speaks,
-in one of 21 voices. say asks for no
+in one of 22 voices. say asks for no
 permissions: it plays audio and answers on a local port, and that is
 all it does.
 
@@ -445,7 +445,7 @@ voice speaks every language say speaks (see
 
 | Language | Female | Male |
 | --- | --- | --- |
-| English | `alba`, `anna`, `azelma`, `eponine`, `eve`, `fantine`, `jane`, `mary`, `vera` | `charles`, `george`, `javert`, `marius`, `michael`, `paul` |
+| English | `alba`, `anna`, `azelma`, `emma`, `eponine`, `eve`, `fantine`, `jane`, `mary`, `vera` | `charles`, `george`, `javert`, `marius`, `michael`, `paul` |
 | French | `estelle` | |
 | German | | `juergen` |
 | Spanish | `lola` | |
@@ -455,7 +455,7 @@ voice speaks every language say speaks (see
 
 say reads the file again when it changes, so a change applies from the
 next reply without a restart. A new voice downloads when it first
-speaks, a few MB.
+speaks, up to 12 MB.
 
 A bad value or an unknown key is logged and ignored, and a number out
 of range is moved to the nearest limit. A file that is not valid TOML is
@@ -853,11 +853,15 @@ Swift runs Pocket (Apache-2.0), and as KevinAHM's
 [pocket-tts-onnx](https://huggingface.co/KevinAHM/pocket-tts-onnx) runs
 its bundles (Apache-2.0).
 
-The 21 voices are Kyutai's, and only those under CC BY 4.0 or CC0 ship:
-12 speakers from VCTK, `alba` from Alba MacKenna, `marius` and `javert`
-from Kyutai's voice donations, `estelle` from Unmute, `lola` and
+21 of the 22 voices are Kyutai's, and only those under CC BY 4.0 or CC0
+ship: 12 speakers from VCTK, `alba` from Alba MacKenna, `marius` and
+`javert` from Kyutai's voice donations, `estelle` from Unmute, `lola` and
 `giovanni` from Common Voice, and `daan` from CML-TTS. Kyutai states no
 source for `juergen` or `rafael`, which it offers under CC BY 4.0.
+
+Emma is a clone of [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M)'s
+`bf_emma` (hexgrad, Apache-2.0), made with Kyutai's model from Kokoro's
+own output.
 
 [Parakeet TDT v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) is
 NVIDIA's (CC BY 4.0), on a Mac in FluidInference's Core ML conversion,

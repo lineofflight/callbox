@@ -41,11 +41,13 @@ and checked. The pins of lineofflight's repositories,
 `target/pocket-packs/coreml` and `onnx` (see their READMEs), the files of
 each pack say fetches (a Core ML pack's four models, its tokenizer,
 embeddings, BOS latent and voices, and Mimi's initial state, which the
-packs share; an ONNX bundle's graphs, tokenizer and manifest), and
-Kyutai's states of the voices for the models Task 4b-iii converted, which
-it fetched into `target/pocket-packs/sources` and checked against Kyutai's
-tree:
+packs share; an ONNX bundle's graphs, tokenizer and manifest, and under
+`voices/<pack>/` the states of lineofflight's own voices, `emma`'s, which
+Kyutai has none of), and Kyutai's states of the voices for the models
+Task 4b-iii converted, which it fetched into `target/pocket-packs/sources`
+and checked against Kyutai's tree:
 
+    ours=(emma)
     packs=(dutch french english_2026-10 spanish portuguese german italian)
     kyutai=target/pocket-packs/sources/kyutai/pocket-tts-without-voice-cloning
     coreml=(constants_bin/mimi_init_state) onnx=() states=()
@@ -56,13 +58,16 @@ tree:
       for file in tokenizer.model text_embed_table.bin bos_emb.bin; do
         coreml+=("v2.1/$pack/constants_bin/$file")
       done
-      for voice in "${voices[@]}" daan; do
+      for voice in "${voices[@]}" daan "${ours[@]}"; do
         [ -e "target/pocket-packs/coreml/v2.1/$pack/constants_bin/$voice.safetensors" ] &&
           coreml+=("v2.1/$pack/constants_bin/$voice.safetensors")
       done
       for file in bundle.json tokenizer.model flow_lm_main_int8.onnx \\
           flow_lm_flow.onnx mimi_decoder.onnx text_conditioner.onnx; do
         onnx+=("onnx/$pack/$file")
+      done
+      for voice in "${ours[@]}"; do
+        onnx+=("voices/$pack/$voice.safetensors")
       done
     done
     for model in spanish portuguese german italian; do

@@ -16,9 +16,9 @@ one. The app icon alone is shared under its own license, CC BY-SA 3.0
 | What | License | Copyright | How voice gets it |
 | --- | --- | --- | --- |
 | [Pocket TTS](https://huggingface.co/kyutai/pocket-tts-without-voice-cloning), Kyutai's text-to-speech model, in its 6-layer models of English (`english_2026-10`), French, German, Spanish, Portuguese, Italian and Dutch, at revision `a7056f505a4a8ca72d8b5fb1440071d6f1a35739` of `kyutai/pocket-tts-without-voice-cloning` | CC BY 4.0, with Kyutai's terms of use (below) | Kyutai | The weights are not fetched as published: say speaks lineofflight's conversions of them (the next 2 rows). |
-| The same models in lineofflight's Core ML conversion, [`lineofflight/pocket-tts-coreml`](https://huggingface.co/lineofflight/pocket-tts-coreml), at revision `42cc204db38d7b450dda6e8e3638ae52ca17739f`, made with FluidInference's [mobius](https://github.com/FluidInference/mobius) recipe (`models/tts/pocket_tts/coreml`, on its branch `feat/pocket-tts-flowlm-ane` at `210d6b6d21177115babfece0de5e1795cffec2a2`) | CC BY 4.0 (the weights); Apache-2.0 (the recipe) | Kyutai (the models); FluidInference (the recipe) | Downloaded to the cache on a Mac: English's pack on say's first start, another language's the first time it is spoken. Not shipped. |
-| The same models in lineofflight's ONNX export, [`lineofflight/pocket-tts-onnx`](https://huggingface.co/lineofflight/pocket-tts-onnx), at revision `704521943bc157d135221615882cd09420688324`, made with [lomotron/pocket-tts-onnx-export](https://github.com/lomotron/pocket-tts-onnx-export) at `8f52199533098963fe1cbd90bed35bb20d871b5e`, in the layout of KevinAHM's [`pocket-tts-onnx`](https://huggingface.co/KevinAHM/pocket-tts-onnx) | CC BY 4.0 (the weights); MIT (the exporter) | Kyutai (the models); lomotron (the exporter) | Downloaded to the cache on Linux and Windows, as on a Mac. Not shipped. |
-| The voices' states, Kyutai's `languages/<model>/embeddings/<voice>.safetensors` at the revision above, which the Core ML packs also carry | Each voice's own (see Pocket TTS's voices below) | See below | Downloaded to the cache with a pack, the state of the voice in use; another voice's the first time it speaks. Not shipped. |
+| The same models in lineofflight's Core ML conversion, [`lineofflight/pocket-tts-coreml`](https://huggingface.co/lineofflight/pocket-tts-coreml), at revision `2f16a549eec56e9960de46cd0d785aa80a80bb89`, made with FluidInference's [mobius](https://github.com/FluidInference/mobius) recipe (`models/tts/pocket_tts/coreml`, on its branch `feat/pocket-tts-flowlm-ane` at `210d6b6d21177115babfece0de5e1795cffec2a2`) | CC BY 4.0 (the weights); Apache-2.0 (the recipe) | Kyutai (the models); FluidInference (the recipe) | Downloaded to the cache on a Mac: English's pack on say's first start, another language's the first time it is spoken. Not shipped. |
+| The same models in lineofflight's ONNX export, [`lineofflight/pocket-tts-onnx`](https://huggingface.co/lineofflight/pocket-tts-onnx), at revision `04dd84550ccd927050ab770cb3281779d218b178`, made with [lomotron/pocket-tts-onnx-export](https://github.com/lomotron/pocket-tts-onnx-export) at `8f52199533098963fe1cbd90bed35bb20d871b5e`, in the layout of KevinAHM's [`pocket-tts-onnx`](https://huggingface.co/KevinAHM/pocket-tts-onnx) | CC BY 4.0 (the weights); MIT (the exporter) | Kyutai (the models); lomotron (the exporter) | Downloaded to the cache on Linux and Windows, as on a Mac. Not shipped. |
+| The voices' states, Kyutai's `languages/<model>/embeddings/<voice>.safetensors` at the revision above, which the Core ML packs also carry, and `emma`'s, which only lineofflight's 2 repositories above carry | Each voice's own (see Pocket TTS's voices below) | See below | Downloaded to the cache with a pack, the state of the voice in use; another voice's the first time it speaks. Not shipped. |
 | NVIDIA's [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), in FluidInference's Core ML conversion, [`parakeet-tdt-0.6b-v3-coreml`](https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v3-coreml), at revision `7dd20fe6b1797d35f5e3307e8b1732d9a178edfe` | CC BY 4.0 | NVIDIA (the model); FluidInference (this conversion) | Downloaded to the cache on a Mac, on listen's first start. Not shipped. |
 | The same model in istupakov's ONNX export for [onnx-asr](https://github.com/istupakov/onnx-asr), [`parakeet-tdt-0.6b-v3-onnx`](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx), at revision `8f23f0c03c8761650bdb5b40aaf3e40d2c15f1ce` | CC BY 4.0 | NVIDIA (the model); istupakov (this export) | Downloaded to the cache on Linux and Windows, on listen's first start. Not shipped. |
 
@@ -38,14 +38,20 @@ beside its license, quoted as it gives them:
 
 ## Pocket TTS's voices
 
-A voice is a state Kyutai made of its model from a speaker's recording.
-voice ships only the voices Kyutai offers under CC BY 4.0 or CC0, 21 of
-them, as `crates/say/src/voices.rs` lists them. Their sources and
-licenses are as Kyutai gives them; its model card points to
+A voice is a state of the model, made from a recording of speech.
+voice ships 22 voices, as `crates/say/src/voices.rs` lists them: the 21
+Kyutai offers under CC BY 4.0 or CC0, and `emma`. The sources and
+licenses of Kyutai's are as Kyutai gives them; its model card points to
 [kyutai/tts-voices](https://huggingface.co/kyutai/tts-voices) for each
 voice's license. Each voice's language is the one Kyutai's model card
 lists it under; `daan`, whom the card leaves out, is from CML-TTS's
-Dutch.
+Dutch, and `emma` is Kokoro's English.
+
+`emma`'s state was made with Kyutai's voice-cloning model from the
+output of `bf_emma`, a voice of hexgrad's
+[Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) (Apache-2.0).
+It is synthetic speech: Kokoro's model card names no real speaker
+behind it.
 
 | Voice | Language | Source | License |
 | --- | --- | --- | --- |
@@ -70,6 +76,7 @@ Dutch.
 | `juergen` | German | Not stated by Kyutai | CC BY 4.0, as Kyutai offers it |
 | `daan` | Dutch | CML-TTS | CC BY 4.0 |
 | `rafael` | Portuguese | Not stated by Kyutai | CC BY 4.0, as Kyutai offers it |
+| `emma` | English | Kokoro-82M's `bf_emma` voice (hexgrad), synthetic speech | Apache-2.0 |
 
 ## FluidAudio
 
