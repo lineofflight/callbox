@@ -21,9 +21,8 @@
 //! no pause. `--flowlm` puts Core ML's FlowLM elsewhere than say does. Then
 //! the resident set once each language is loaded and, with
 //! `--all-languages`, with every pack loaded. Every file is read from the
-//! cache, say's or `--cache`'s (until lineofflight's packs are uploaded, a
-//! cache of links like the tests' `clips::linked`), and fetched from
-//! nowhere: fetch them first. Each language is spoken from the pack the
+//! cache, say's or `--cache`'s (a cache of links like the tests'
+//! `clips::linked`), and fetched from nowhere: fetch them first. Each language is spoken from the pack the
 //! table in `tts::pocket::packs` names; to measure another, change its
 //! line there.
 

@@ -5,9 +5,7 @@
 //! `$TMPDIR/say-<code>/` to listen to.
 //!
 //! The ear reads listen's model from voice's cache and Pocket its packs,
-//! and nothing is fetched: `voice models --fetch` puts them there, but for
-//! lineofflight's packs, which until they are uploaded are copied in from
-//! `target/pocket-packs/coreml` as `pocket-tts-coreml-lineofflight`.
+//! and nothing is fetched: `voice models --fetch` puts them there.
 
 // Each test takes what it needs.
 #![allow(dead_code)]

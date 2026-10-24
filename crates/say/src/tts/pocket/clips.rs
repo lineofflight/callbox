@@ -45,9 +45,8 @@ fn target(dir: &str) -> PathBuf {
 
 /// A cache of links, read and never written: FluidInference's packs and
 /// KevinAHM's bundles from the real cache, with their voices there, and
-/// lineofflight's from `target/pocket-packs/`, where they were converted,
-/// until they are uploaded and fetched; their ONNX bundles' voices are
-/// Kyutai's files the conversion fetched.
+/// lineofflight's from `target/pocket-packs/`, where they were converted;
+/// their ONNX bundles' voices are Kyutai's files the conversion fetched.
 pub fn linked() -> tempfile::TempDir {
     let real = crate::models::cache_dir().unwrap();
     let packs = target("pocket-packs");

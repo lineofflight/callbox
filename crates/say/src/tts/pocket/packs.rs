@@ -52,14 +52,13 @@ pub const DIR: &str = "pocket-tts-coreml";
 pub const ONNX_REVISION: &str = "58a6d00cf13d239b6748cb0769f35c580a8f606c";
 /// The ONNX bundles' directory in the cache, and their voices'.
 pub const ONNX_DIR: &str = "pocket-tts-onnx";
-/// The commit the upload of `target/pocket-packs/coreml` makes to
-/// lineofflight's Core ML repository, filled in once it is there; until
-/// then its files are listed as missing, and fetching one fails.
-pub const LINEOFFLIGHT_REVISION: &str = "TODO";
+/// The commit the upload of `target/pocket-packs/coreml` made to
+/// lineofflight's Core ML repository.
+pub const LINEOFFLIGHT_REVISION: &str = "51b5dae8f14312a6f67e046519c0700be8f9a2d4";
 /// lineofflight's Core ML packs' directory in the cache.
 pub const LINEOFFLIGHT_DIR: &str = "pocket-tts-coreml-lineofflight";
 /// As `LINEOFFLIGHT_REVISION`, for `target/pocket-packs/onnx`.
-pub const LINEOFFLIGHT_ONNX_REVISION: &str = "TODO";
+pub const LINEOFFLIGHT_ONNX_REVISION: &str = "959ee14b983838980cd248dcee348bc002214125";
 /// lineofflight's ONNX bundles' directory in the cache.
 pub const LINEOFFLIGHT_ONNX_DIR: &str = "pocket-tts-onnx-lineofflight";
 
@@ -515,13 +514,17 @@ mod tests {
         );
     }
 
-    /// Filled in from the commits the upload of `target/pocket-packs/`
-    /// makes; until then lineofflight's files are listed as missing, and
-    /// fetching one fails as a download does.
+    /// The commits the upload of `target/pocket-packs/` made.
     #[test]
-    fn lineofflight_s_revisions_wait_for_the_upload() {
-        assert_eq!(LINEOFFLIGHT_REVISION, "TODO");
-        assert_eq!(LINEOFFLIGHT_ONNX_REVISION, "TODO");
+    fn lineofflight_s_revisions_are_their_first_upload() {
+        assert_eq!(
+            LINEOFFLIGHT_REVISION,
+            "51b5dae8f14312a6f67e046519c0700be8f9a2d4"
+        );
+        assert_eq!(
+            LINEOFFLIGHT_ONNX_REVISION,
+            "959ee14b983838980cd248dcee348bc002214125"
+        );
         assert_eq!(
             (LINEOFFLIGHT_DIR, LINEOFFLIGHT_ONNX_DIR),
             (

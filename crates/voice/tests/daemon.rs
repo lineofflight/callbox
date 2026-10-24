@@ -359,7 +359,7 @@ fn link(model: &Path, at: &Path) {
 /// say's models in `home`'s cache, as links to the real cache's
 /// directories of the files say starts with, English's pack and its
 /// default voice, read and checked against their pins, never written.
-/// Until lineofflight's packs are uploaded and fetched, a Mac's come from
+/// Where lineofflight's packs are not fetched, a Mac's come from
 /// `target/pocket-packs/coreml`, where they were converted.
 fn link_say_s_models(home: &Path) {
     let cache = paths(home).cache;
