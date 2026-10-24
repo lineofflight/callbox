@@ -656,6 +656,11 @@ mod tests {
         let projects = watching(&path, Some(app));
         assert_eq!(spoken(&projects, 1), ("mary", 0.5));
         settings::save(&path, "volume", Value::Number(0.9)).unwrap();
+        // As an edit a moment later: 0.9 replaces 0.5 at the same length,
+        // and two writes can share an mtime tick, which Linux's and
+        // Windows' are coarse enough for.
+        let written = fs::metadata(&path).unwrap().modified().unwrap();
+        set_modified(&path, written + std::time::Duration::from_secs(1));
         assert_eq!(spoken(&projects, 1), ("mary", 0.9), "the new user volume");
     }
 
