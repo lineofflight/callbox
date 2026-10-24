@@ -11,63 +11,61 @@
 # target/pocket-parakeet/reference/<plan>-<voice>-<n>.wav from seed 0, and
 # the same from seeds 1 to 4 as reference/seeds/<plan>-<voice>-<n>-s<seed>.wav,
 # so a level is checked against the model's own spread and not one draw of
-# its noise. The plans, all of them unless named:
+# its noise. The plans, one a model say speaks, all of them unless named:
 #
-#   en    English of April 2026 (FluidInference's and KevinAHM's), charles
-#         and alba: the bake-off's 5 sentences and 10 more
-#   de    German, juergen: the bake-off's sentence
-#   fr24  French, 24 layers, of April 2026 (FluidInference's), estelle: the
-#         bake-off's sentence and 4 more
-#   en10  English 2026-10 (lineofflight's), as en
-#   fr    French, 6 layers (lineofflight's), as fr24
-#   nl    Dutch (lineofflight's), daan: the bake-off's sentence and 4 more
+#   en10  English 2026-10, charles and alba: the bake-off's 5 sentences and
+#         10 more
+#   fr    French, 6 layers, estelle: the bake-off's sentence and 4 more
+#   nl    Dutch, daan: the bake-off's sentence and 4 more
+#   es    Spanish, lola: the bake-off's sentence
+#   pt    Portuguese, charles: the bake-off's sentence, said in Portuguese
+#         here, as the bake-off has none
+#   de    German, 6 layers, juergen: the bake-off's sentence
+#   it    Italian, giovanni: as pt
 #
-# The weights are the ones each pack converts: Kyutai's ungated models at
-# kyutai/pocket-tts-without-voice-cloning, those of April 2026 at d29db797
-# (2026-04-17), whose text embeddings and BOS latent are FluidInference's
-# packs' to the bit, and the newer ones at a7056f50 (2026-10-21), which
-# lineofflight's packs in target/pocket-packs/coreml converted. Each voice
-# is the pack's own state, its tokenizer the pack's SentencePiece model, so
-# only the engine differs. Each clip is generated from its seed at the
-# package's defaults (temperature 0.3, 1 flow step). `curl` fetches the
-# weights once; nothing else uses the network.
+# The weights are the ones lineofflight's packs in target/pocket-packs/coreml
+# converted: Kyutai's ungated models at kyutai/pocket-tts-without-voice-cloning,
+# revision a7056f50 (2026-10-21). Each voice is the pack's own state, its
+# tokenizer the pack's SentencePiece model, so only the engine differs. Each
+# clip is generated from its seed at the package's defaults (temperature
+# 0.3, 1 flow step). `curl` fetches the weights once; nothing else uses the
+# network.
 set -euo pipefail
 
 root=$(git rev-parse --show-toplevel)
 main=$(cd "$(git rev-parse --path-format=absolute --git-common-dir)/.." && pwd)
 bakeoff=${BAKEOFF_DIR:-$main/target/tts-bakeoff}
-fluid=$HOME/Library/Caches/voice/pocket-tts-coreml/v2.1
 ours=$root/target/pocket-packs/coreml/v2.1
 out=$root/target/pocket-parakeet/reference
-april=d29db7978e464fb90cb3359ee0c69a273b9142cc
-newer=a7056f505a4a8ca72d8b5fb1440071d6f1a35739
+revision=a7056f505a4a8ca72d8b5fb1440071d6f1a35739
 mkdir -p "$out/weights" "$out/seeds"
 
-fetch() { # <revision> <language dir upstream> <name> <sha256>
-  local file=$out/weights/$3.safetensors
-  if ! echo "$4  $file" | shasum -a 256 -c --status 2>/dev/null; then
+fetch() { # <model> <sha256>
+  local file=$out/weights/$1.safetensors
+  if ! echo "$2  $file" | shasum -a 256 -c --status 2>/dev/null; then
     curl -fsSL --retry 3 -o "$file" \
-      "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/$1/languages/$2/model.safetensors"
-    echo "$4  $file" | shasum -a 256 -c --status
+      "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/$revision/languages/$1/model.safetensors"
+    echo "$2  $file" | shasum -a 256 -c --status
   fi
 }
 plans=("$@")
-[ ${#plans[@]} -gt 0 ] || plans=(en de fr24 en10 fr nl)
+[ ${#plans[@]} -gt 0 ] || plans=(en10 fr nl es pt de it)
 for plan in "${plans[@]}"; do
   case $plan in
-    en) fetch $april english_2026-04 english be9c6b4876d3f30740a8225dfcaa2e43dc4aeb753c15272735bee16bbb4abb0a ;;
-    de) fetch $april german german 40825d6b86ba45dbd539dc2137a63f5198174eed37e41ab15046055851e93341 ;;
-    fr24) fetch $april french_24l french_24l e5f95d55f8524948ef0be523542b15639a4d1b01bc2e1f1974f981d288d20229 ;;
-    en10) fetch $newer english_2026-10 english_2026-10 4c56cbd171c63e8a26ea61f5d48b8a0cd8f3c51f4652c0ab9a19bfcced8c931d ;;
-    fr) fetch $newer french french 56366cfed6c25bfcd3bf4c61e66e06efaf52e78a5d06e1dcade1c588495bc699 ;;
-    nl) fetch $newer dutch dutch 59b5c3249ab05e8b5fcb0a296e9b0cb0c0a20da5e1fd28c04bb90b2175612aeb ;;
-    *) echo "no plan $plan: en, de, fr24, en10, fr or nl" >&2; exit 1 ;;
+    en10) fetch english_2026-10 4c56cbd171c63e8a26ea61f5d48b8a0cd8f3c51f4652c0ab9a19bfcced8c931d ;;
+    fr) fetch french 56366cfed6c25bfcd3bf4c61e66e06efaf52e78a5d06e1dcade1c588495bc699 ;;
+    nl) fetch dutch 59b5c3249ab05e8b5fcb0a296e9b0cb0c0a20da5e1fd28c04bb90b2175612aeb ;;
+    es) fetch spanish c4988ff376692f2ab1e85b17350755b08f16e49c0b5f0de8b271efa9abd71de7 ;;
+    pt) fetch portuguese 28e20f32515ba8bd0eaec69671f11f8921414fcdc375aa072fa09f46cc1057c5 ;;
+    de) fetch german 9fe42605604832349e3f495177bde56b77ae8fee73b2ed4b63236092ccde7621 ;;
+    it) fetch italian 16365c43eaabee9b222cd414d6a48f0976b4800a21fe5d55253f645eff7eeb1f ;;
+    *) echo "no plan $plan: en10, fr, nl, es, pt, de or it" >&2; exit 1 ;;
   esac
 done
 
 # shellcheck disable=SC1091
 . "$bakeoff/env.sh"
-HF_HUB_OFFLINE=1 "$bakeoff/venv-pocket/bin/python" -I - "$bakeoff" "$fluid" "$ours" "$out" "${plans[@]}" <<'PY'
+HF_HUB_OFFLINE=1 "$bakeoff/venv-pocket/bin/python" -I - "$bakeoff" "$ours" "$out" "${plans[@]}" <<'PY'
 import json, sys, wave
 from pathlib import Path
 
@@ -77,12 +75,13 @@ import yaml
 import pocket_tts
 from pocket_tts import TTSModel
 
-bakeoff, fluid, ours, out = (Path(a) for a in sys.argv[1:5])
-wanted = sys.argv[5:]
+bakeoff, ours, out = (Path(a) for a in sys.argv[1:4])
+wanted = sys.argv[4:]
 configs = Path(pocket_tts.__file__).parent / "config"
 sentences = {s["id"]: s["text"] for s in json.loads((bakeoff / "sentences.json").read_text())}
 # Beyond the bake-off's: English as an agent speaks it, with numbers,
-# acronyms and numbers that end a sentence; and Dutch and French alike.
+# acronyms and numbers that end a sentence; Dutch and French alike; and the
+# bake-off's sentence in Portuguese and Italian, as its Spanish says it.
 sentences.update({
     "en-6": "The build took 14 minutes, so I've split the integration tests across 4 runners.",
     "en-7": "I've updated the API client, and the JSON parser now handles empty arrays.",
@@ -102,20 +101,25 @@ sentences.update({
     "fr-3": "Le script tourne maintenant en 12 secondes au lieu d'une minute entière.",
     "fr-4": "Il y avait une erreur dans la configuration, et le serveur se bloquait à chaque démarrage.",
     "fr-5": "Veux-tu que je fusionne les modifications dans la branche principale, ou préfères-tu les relire d'abord ?",
+    "pt-1": "Encontrei o erro e os testes voltam a passar.",
+    "it-1": "Ho trovato l'errore e i test passano di nuovo.",
 })
-# Each plan: its sentences' language, its pack's directory, the package's
-# config, the weights, the voices and how many of the sentences.
+# Each plan: its sentences' language, its model (the pack's directory, the
+# package's config and the weights), the voices and how many of the
+# sentences.
 plans = {
-    "en": ("en", fluid / "english", "english_2026-04", "english", ["charles", "alba"], 15),
-    "de": ("de", fluid / "german", "german", "german", ["juergen"], 1),
-    "fr24": ("fr", fluid / "french_24l", "french_24l", "french_24l", ["estelle"], 5),
-    "en10": ("en", ours / "english_2026-10", "english_2026-10", "english_2026-10", ["charles", "alba"], 15),
-    "fr": ("fr", ours / "french", "french", "french", ["estelle"], 5),
-    "nl": ("nl", ours / "dutch", "dutch", "dutch", ["daan"], 5),
+    "en10": ("en", "english_2026-10", ["charles", "alba"], 15),
+    "fr": ("fr", "french", ["estelle"], 5),
+    "nl": ("nl", "dutch", ["daan"], 5),
+    "es": ("es", "spanish", ["lola"], 1),
+    "pt": ("pt", "portuguese", ["charles"], 1),
+    "de": ("de", "german", ["juergen"], 1),
+    "it": ("it", "italian", ["giovanni"], 1),
 }
 for plan in wanted:
-    code, pack, config, name, voices, count = plans[plan]
-    spec = yaml.safe_load((configs / f"{config}.yaml").read_text())
+    code, name, voices, count = plans[plan]
+    pack = ours / name
+    spec = yaml.safe_load((configs / f"{name}.yaml").read_text())
     spec["weights_path"] = str(out / "weights" / f"{name}.safetensors")
     spec.pop("weights_path_without_voice_cloning", None)
     spec["flow_lm"]["lookup_table"]["tokenizer"] = "sentencepiece"

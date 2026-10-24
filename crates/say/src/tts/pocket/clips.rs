@@ -40,8 +40,7 @@ pub const FRENCH: [&str; 5] = [
 
 /// The bake-off's Spanish and German sentences, and its sentence said in
 /// Portuguese and Italian, each in the voice Kyutai's PyTorch speaks it in
-/// for the references Task 4b-iii made of the four languages it converted
-/// (`target/pocket-packs/scripts/pocket-reference.sh`).
+/// for the references (`scripts/pocket-reference.sh`'s).
 #[cfg(target_os = "macos")]
 pub const CONVERTED: [(Language, &str, &str); 4] = [
     (
@@ -65,12 +64,6 @@ pub const CONVERTED: [(Language, &str, &str); 4] = [
         "Ho trovato l'errore e i test passano di nuovo.",
     ),
 ];
-
-/// Kyutai's PyTorch clips of `CONVERTED`, beside the packs converted.
-#[cfg(target_os = "macos")]
-pub fn converted_references() -> PathBuf {
-    target("pocket-packs").join("reference")
-}
 
 /// The repository's `target/<dir>`.
 fn target(dir: &str) -> PathBuf {

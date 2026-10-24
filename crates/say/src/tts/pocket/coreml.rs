@@ -580,8 +580,7 @@ mod tests {
     use super::*;
     use crate::language::Language;
     use crate::tts::pocket::clips::{
-        CONVERTED, DUTCH, ENGLISH, FRENCH, converted_references, level, linked, middle, out, peak,
-        pinned, write,
+        CONVERTED, DUTCH, ENGLISH, FRENCH, level, linked, middle, out, peak, pinned, write,
     };
     use crate::tts::pocket::{Pocket, SAMPLE_RATE};
 
@@ -940,32 +939,35 @@ mod tests {
     }
 
     /// Kyutai's PyTorch (`scripts/pocket-reference.sh`) on the 5 English
-    /// sentences in charles, and the Dutch and French ones in daan and
-    /// estelle (but Dutch's third, whose number PyTorch too now and then
-    /// makes babble of), and Task 4b-iii's of `CONVERTED`, beside ours, as
-    /// the model makes them, before say brings them to its peak: the middle
-    /// level and length of 5 of ours against the middle of PyTorch's from
-    /// seeds 0 to 4, since one draw of the noise can be 3 dB off on its own.
+    /// sentences in charles, the Dutch and French ones in daan and estelle
+    /// (but Dutch's third, whose number PyTorch too now and then makes
+    /// babble of), and `CONVERTED`, beside ours, as the model makes them,
+    /// before say brings them to its peak: the middle level and length of
+    /// 5 of ours against the middle of PyTorch's from seeds 0 to 4, since
+    /// one draw of the noise can be 3 dB off on its own.
     #[test]
     #[ignore = "needs the Pocket packs and scripts/pocket-reference.sh's clips"]
     fn the_reference_audio_matches_by_level() {
         let (_cache, pocket) = pocket();
-        let (reference, converted) = (out("reference"), converted_references());
+        let reference = out("reference");
         let speak = |language, voice, plan, sentences: &'static [&'static str]| {
-            let reference = reference.clone();
-            sentences.iter().enumerate().map(move |(i, &s)| {
-                let clip = format!("{plan}-{voice}-{}", i + 1);
-                (language, voice, s, reference.clone(), clip)
-            })
+            sentences
+                .iter()
+                .enumerate()
+                .map(move |(i, &s)| (language, voice, s, format!("{plan}-{voice}-{}", i + 1)))
         };
         let clips = speak(Language::English, "charles", "en10", &ENGLISH)
-            .chain(speak(Language::Dutch, "daan", "nl", &DUTCH).filter(|c| c.4 != "nl-daan-3"))
+            .chain(speak(Language::Dutch, "daan", "nl", &DUTCH).filter(|c| c.3 != "nl-daan-3"))
             .chain(speak(Language::French, "estelle", "fr", &FRENCH))
             .chain(CONVERTED.iter().map(|&(language, voice, sentence)| {
-                let clip = format!("{}-{voice}-1", language.code());
-                (language, voice, sentence, converted.clone(), clip)
+                (
+                    language,
+                    voice,
+                    sentence,
+                    format!("{}-{voice}-1", language.code()),
+                )
             }));
-        for (language, voice, sentence, reference, clip) in clips {
+        for (language, voice, sentence, clip) in clips {
             let ours: Vec<Vec<f32>> = (0..5)
                 .map(|_| {
                     pocket
