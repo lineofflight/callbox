@@ -4,8 +4,7 @@
 //! so its first sentence plays while the next is made, each queued to
 //! follow the one before it after a short pause, as one reply rather than
 //! stitched clips. Each utterance carries its language and the voice of
-//! the agent that asked for it; every language is spoken in that voice,
-//! its accent included.
+//! the agent that asked for it; every language is spoken in that voice.
 
 use crate::config::Settings;
 use crate::engine::{Output, Pcm, Tts};
@@ -831,9 +830,9 @@ mod tests {
     fn each_utterance_is_spoken_with_its_own_voice() {
         let tts = Arc::new(RecordingTts::default());
         let (s, output) = speech_with(tts.clone(), Duration::ZERO);
-        let american = settings("eve");
-        let british = settings("paul");
-        for (text, settings) in [("one", american), ("two", british), ("three", american)] {
+        let eve = settings("eve");
+        let paul = settings("paul");
+        for (text, settings) in [("one", eve), ("two", paul), ("three", eve)] {
             s.speak(text, ENGLISH, settings).unwrap();
         }
         wait_until("the queue to drain", || !s.speaking());
@@ -857,7 +856,7 @@ mod tests {
     }
 
     #[test]
-    fn english_is_spoken_in_the_agents_voice_whatever_its_accent() {
+    fn english_is_spoken_in_the_agents_voice_whatever_its_language() {
         let tts = Arc::new(RecordingTts::default());
         let (s, _) = speech_with(tts.clone(), Duration::ZERO);
         for id in ["estelle", "lola", "marius"] {

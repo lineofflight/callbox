@@ -239,22 +239,22 @@ fn the_list_renders_the_file_s_voice_and_volume() {
     assert!(text.contains("0.5"), "the file's volume: {text:?}");
 }
 
-/// `alba` is Scottish, the accent between British and American, so
-/// opening the picker on it keeps its own heading and both of theirs in
+/// `juergen` is German, the language between French and Spanish, so
+/// opening the picker on him keeps his own heading and both of theirs in
 /// view on a 30-row screen (`voice_rows` in `view.rs` keeps the cursor
 /// centred).
 #[test]
-fn enter_on_voice_opens_the_picker_with_its_accent_headings() {
-    let home = home_with("alba", "0.8");
+fn enter_on_voice_opens_the_picker_with_its_language_headings() {
+    let home = home_with("juergen", "0.8");
     let cwd = tempfile::tempdir().unwrap();
     let screen = Screen::open(home.path(), cwd.path());
-    screen.wait_for_text("Alba");
+    screen.wait_for_text("Jürgen");
 
     screen.send(ENTER);
-    let text = screen.wait_for_text("Scottish");
-    assert!(text.contains("British"), "{text:?}");
-    assert!(text.contains("American"), "{text:?}");
-    assert!(text.contains("Alba *"), "the tab's own voice: {text:?}");
+    let text = screen.wait_for_text("German");
+    assert!(text.contains("French"), "{text:?}");
+    assert!(text.contains("Spanish"), "{text:?}");
+    assert!(text.contains("Jürgen *"), "the tab's own voice: {text:?}");
     assert!(
         !text.contains("Volume"),
         "the picker, not the list: {text:?}"
@@ -263,8 +263,8 @@ fn enter_on_voice_opens_the_picker_with_its_accent_headings() {
 
 /// Moving off the saved voice and choosing it writes the file and the
 /// list shows the new name. `paul`'s successor is `vera`:
-/// `voices::in_order` groups British voices `Anna, Charles, Fantine,
-/// Paul, Vera` by name, whatever the gender.
+/// `voices::in_order` lists the English voices by name, whatever the
+/// gender, and `Paul, Vera` are the last two.
 #[test]
 fn choosing_a_different_voice_saves_it_and_the_list_shows_it() {
     let home = home_with("paul", "0.8");

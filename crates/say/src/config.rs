@@ -604,11 +604,7 @@ mod tests {
     fn a_valid_file_sets_voice_and_volume() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("config.toml");
-        std::fs::write(
-            &file,
-            "# comment\nvoice = \"eve\"  # American\nvolume = 0.5\n",
-        )
-        .unwrap();
+        std::fs::write(&file, "# comment\nvoice = \"eve\"  # Eve\nvolume = 0.5\n").unwrap();
         let (c, warnings) = Config::read(&file);
         assert_eq!((c.voice.id, c.volume), ("eve", 0.5));
         assert!(warnings.is_empty(), "{warnings:?}");
@@ -622,14 +618,14 @@ mod tests {
     }
 
     #[test]
-    fn any_voice_is_a_voice_whatever_its_accent() {
+    fn any_voice_is_a_voice_whatever_its_language() {
         for id in ["estelle", "alba", "azelma"] {
             let (c, warnings) = parse(&format!("voice = \"{id}\""));
             assert_eq!(c.voice.id, id);
             assert!(warnings.is_empty(), "{warnings:?}");
         }
         let (c, _) = parse("voice = \"estelle\"");
-        assert_eq!(c.voice.accent, voices::Accent::French);
+        assert_eq!(c.voice.language, crate::language::Language::French);
     }
 
     #[test]

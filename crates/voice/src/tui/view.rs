@@ -376,7 +376,7 @@ fn picker(frame: &mut Frame, app: &App, area: Rect) {
     }
 }
 
-/// The voices under their accents, each by name with its gender dim beside
+/// The voices under their languages, each by name with its gender dim beside
 /// it in an aligned column; `*` on the tab's own and, on a project's tab,
 /// `default` on the voice it falls back to. The cursor's row also carries
 /// its id, dim, at the end, so it stays discoverable without cluttering
@@ -399,11 +399,11 @@ fn voice_rows(app: &App) -> (Vec<Line<'static>>, usize) {
     let gender_width = "female".len();
     let mut rows = Vec::new();
     let mut cursor = 0;
-    let mut accent = None;
+    let mut language = None;
     for (i, voice) in app.voices.iter().enumerate() {
-        if accent != Some(voice.accent) {
-            accent = Some(voice.accent);
-            rows.push(Line::from(voice.accent.name()).bold());
+        if language != Some(voice.language) {
+            language = Some(voice.language);
+            rows.push(Line::from(voice.language.name()).bold());
         }
         let on_cursor = i == app.voice_row;
         if on_cursor {
@@ -1155,7 +1155,7 @@ mod tests {
     use say::config::{Overrides, Settings};
     use say::settings::Os;
     use say::store;
-    use say::voices::{self, Accent, Voice};
+    use say::voices::{self, Voice};
 
     const WEBSITE: &str = "~/code/website";
 
@@ -1293,7 +1293,7 @@ mod tests {
                 "  > Voice    default (Charles)",
                 "",
                 "",
-                "  The voice that speaks agents' replies, each in its own accent.",
+                "  The voice that speaks agents' replies, in every language.",
                 "  Only for agents working in ~/code/website.",
                 "",
                 "  Enter/Space to change · ↑ to tabs · p to play · ⌫ to reset · Esc to close",
@@ -1326,7 +1326,7 @@ mod tests {
                 "  > Voice    Charles",
                 "    Volume   0.8",
                 "",
-                "  The voice that speaks agents' replies, each in its own accent.",
+                "  The voice that speaks agents' replies, in every language.",
                 "",
                 "  Enter/Space to change · ↑ to tabs · p to play · Esc to close",
             ]
@@ -1386,7 +1386,7 @@ mod tests {
         assert_eq!(help, volume + 2, "the help follows the list");
         row_with(&rows, "~/.config/voice/config.toml");
         row_with(&rows, "Esc to close");
-        for gone in ["charles", "British", "voice config", "│", "┌"] {
+        for gone in ["charles", "English", "voice config", "│", "┌"] {
             assert!(!rows.iter().any(|r| r.contains(gone)), "{gone:?}");
         }
     }
@@ -1421,8 +1421,8 @@ mod tests {
         let rows = screen(&app, 100, 20);
         let title = row_with(&rows, "  Voice");
         assert_eq!(rows[title].trim(), "Voice");
-        let heading = row_with(&rows, "British");
-        assert_eq!(rows[heading].trim(), "British", "the accent alone");
+        let heading = row_with(&rows, "English");
+        assert_eq!(rows[heading].trim(), "English", "the language alone");
         assert!(heading > title, "{rows:?}");
         assert!(!rows.iter().any(|r| r.contains("Volume")), "no list");
         row_with(&rows, "  The voice that speaks agents' replies");
@@ -1432,7 +1432,7 @@ mod tests {
     }
 
     #[test]
-    fn the_voice_picker_heads_each_accent_by_its_name_alone() {
+    fn the_voice_picker_heads_each_language_by_its_name_alone() {
         let app = pressed(app(), &[Key::Enter]);
         let headings: Vec<String> = voice_rows(&app)
             .0
@@ -1442,10 +1442,7 @@ mod tests {
             .collect();
         assert_eq!(
             headings,
-            [
-                "British", "Scottish", "American", "Canadian", "French", "German", "Dutch",
-                "Spanish", "Italian", "Other",
-            ]
+            ["English", "French", "German", "Spanish", "Italian", "Dutch"]
         );
     }
 
@@ -1519,22 +1516,18 @@ mod tests {
         let mut app = pressed(app(), &[Key::Enter]);
         app.voice_row = app.voices.len() - 1;
         let rows = screen(&app, 100, 15);
-        row_with(&rows, "marius");
+        row_with(&rows, "daan");
         row_with(&rows, "Enter/Space to choose");
     }
 
     #[test]
     fn the_voice_cursor_stays_centred_past_the_first_page() {
         let mut app = pressed(app(), &[Key::Enter]);
-        app.voice_row = app
-            .voices
-            .iter()
-            .position(|v| v.accent == Accent::American)
-            .unwrap();
+        app.voice_row = app.voices.iter().position(|v| v.id == "michael").unwrap();
         let rows = screen(&app, 100, 15);
-        let selected = row_with(&rows, "eve");
-        row_with(&rows[..selected], "Eponine");
-        row_with(&rows[selected + 1..], "George");
+        let selected = row_with(&rows, "michael");
+        row_with(&rows[..selected], "Mary");
+        row_with(&rows[selected + 1..], "Paul");
     }
 
     #[test]
@@ -1657,7 +1650,7 @@ mod tests {
             "  > Voice    Michael"
         );
         assert!(!modifiers_of(&app, "Michael").contains(Modifier::DIM));
-        for gone in ["(overridden)", "michael", "American"] {
+        for gone in ["(overridden)", "michael", "English"] {
             assert!(!rows.iter().any(|r| r.contains(gone)), "{gone}");
         }
     }
@@ -1667,7 +1660,7 @@ mod tests {
         let rows = screen(&project_app(michael()), 100, 30);
         row_with(&rows, "Voice    Charles");
         row_with(&rows, "Volume   0.8");
-        for gone in ["default (", "(overridden)", "Only for agents", "British"] {
+        for gone in ["default (", "(overridden)", "Only for agents", "English"] {
             assert!(!rows.iter().any(|r| r.contains(gone)), "{gone}");
         }
     }
@@ -1677,7 +1670,7 @@ mod tests {
         let rows = trimmed(&project_tab(michael()), 100, 30);
         let help = row_with(
             &rows,
-            "  The voice that speaks agents' replies, each in its own accent.",
+            "  The voice that speaks agents' replies, in every language.",
         );
         assert_eq!(
             rows[help + 1],

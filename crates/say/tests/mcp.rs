@@ -511,7 +511,7 @@ fn client_named(name: &str) -> InitializeRequestParams {
 }
 
 /// The test process is the agent, working in a project whose entry picks
-/// an American voice over the user's British one, in the one persona.
+/// another voice over the user's own, in the one persona.
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 #[tokio::test]
 async fn a_project_sets_its_agents_voice_in_the_one_persona() {

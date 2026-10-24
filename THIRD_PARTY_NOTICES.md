@@ -43,30 +43,31 @@ voice ships only the voices Kyutai offers under CC BY 4.0 or CC0, 20 of
 them, as `crates/say/src/voices.rs` lists them. Their sources and
 licenses are as Kyutai gives them; its model card points to
 [kyutai/tts-voices](https://huggingface.co/kyutai/tts-voices) for each
-voice's license. The accents of VCTK's speakers are VCTK's own speaker
-information, and the others' are Kyutai's model card's.
+voice's license. Each voice's language is the one Kyutai's model card
+lists it under; `daan`, whom the card leaves out, is from CML-TTS's
+Dutch.
 
-| Voice | Accent | Source | License |
+| Voice | Language | Source | License |
 | --- | --- | --- | --- |
-| `alba` | Scottish | Alba MacKenna | CC BY 4.0 |
-| `anna` | British | VCTK, speaker p228 | CC BY 4.0 |
-| `vera` | British | VCTK, speaker p229 | CC BY 4.0 |
-| `fantine` | British | VCTK, speaker p244 | CC BY 4.0 |
-| `charles` | British | VCTK, speaker p254 | CC BY 4.0 |
-| `paul` | British | VCTK, speaker p259 | CC BY 4.0 |
-| `eponine` | Scottish | VCTK, speaker p262 | CC BY 4.0 |
-| `azelma` | Canadian | VCTK, speaker p303 | CC BY 4.0 |
-| `george` | American | VCTK, speaker p315 | CC BY 4.0 |
-| `mary` | American | VCTK, speaker p333 | CC BY 4.0 |
-| `jane` | American | VCTK, speaker p339 | CC BY 4.0 |
-| `michael` | American | VCTK, speaker p360 | CC BY 4.0 |
-| `eve` | American | VCTK, speaker p361 | CC BY 4.0 |
-| `marius` | Not stated | Kyutai's voice donations | CC0 |
-| `javert` | Not stated | Kyutai's voice donations | CC0 |
+| `alba` | English | Alba MacKenna | CC BY 4.0 |
+| `anna` | English | VCTK, speaker p228 | CC BY 4.0 |
+| `vera` | English | VCTK, speaker p229 | CC BY 4.0 |
+| `fantine` | English | VCTK, speaker p244 | CC BY 4.0 |
+| `charles` | English | VCTK, speaker p254 | CC BY 4.0 |
+| `paul` | English | VCTK, speaker p259 | CC BY 4.0 |
+| `eponine` | English | VCTK, speaker p262 | CC BY 4.0 |
+| `azelma` | English | VCTK, speaker p303 | CC BY 4.0 |
+| `george` | English | VCTK, speaker p315 | CC BY 4.0 |
+| `mary` | English | VCTK, speaker p333 | CC BY 4.0 |
+| `jane` | English | VCTK, speaker p339 | CC BY 4.0 |
+| `michael` | English | VCTK, speaker p360 | CC BY 4.0 |
+| `eve` | English | VCTK, speaker p361 | CC BY 4.0 |
+| `marius` | English | Kyutai's voice donations | CC0 |
+| `javert` | English | Kyutai's voice donations | CC0 |
 | `estelle` | French | Unmute | CC0 |
 | `lola` | Spanish | Common Voice | CC0 |
 | `giovanni` | Italian | Common Voice | CC0 |
-| `juergen` | German | None stated: Kyutai names no source for it, and it ships on Hakan's instruction | CC BY 4.0, as Kyutai offers it |
+| `juergen` | German | Not stated by Kyutai | CC BY 4.0, as Kyutai offers it |
 | `daan` | Dutch | CML-TTS | CC BY 4.0 |
 
 ## FluidAudio

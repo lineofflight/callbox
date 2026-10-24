@@ -1,57 +1,11 @@
 //! Pocket TTS's voices: the 20 of Kyutai's `pocket-tts-without-voice-cloning`
 //! under CC BY 4.0 or CC0, each a state the model is put in before it
 //! reads (see `tts::pocket`). Every pack has a state of every voice, so any
-//! voice speaks any language say speaks, in its own accent. The VCTK
-//! speakers' accents and genders are VCTK's `speaker-info.txt`'s, England's
-//! English as British; the others' are Kyutai's model card's.
+//! voice speaks any language say speaks. Each is listed under the language
+//! Kyutai's model card gives it, and nothing is claimed of its accent;
+//! daan, whom the card leaves out, under CML-TTS's Dutch.
 
-/// The speaker's own accent, as `voice config` groups the voices.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Accent {
-    British,
-    Scottish,
-    American,
-    Canadian,
-    French,
-    German,
-    Dutch,
-    Spanish,
-    Italian,
-    /// Not said: Kyutai's voice donations.
-    Other,
-}
-
-impl Accent {
-    /// Every accent, in the order `voice config` lists them.
-    pub const ALL: [Accent; 10] = [
-        Accent::British,
-        Accent::Scottish,
-        Accent::American,
-        Accent::Canadian,
-        Accent::French,
-        Accent::German,
-        Accent::Dutch,
-        Accent::Spanish,
-        Accent::Italian,
-        Accent::Other,
-    ];
-
-    /// As `voice config` heads its voices: the accent alone.
-    pub fn name(self) -> &'static str {
-        match self {
-            Accent::British => "British",
-            Accent::Scottish => "Scottish",
-            Accent::American => "American",
-            Accent::Canadian => "Canadian",
-            Accent::French => "French",
-            Accent::German => "German",
-            Accent::Dutch => "Dutch",
-            Accent::Spanish => "Spanish",
-            Accent::Italian => "Italian",
-            Accent::Other => "Other",
-        }
-    }
-}
+use crate::language::Language;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Gender {
@@ -75,7 +29,8 @@ pub struct Voice {
     pub id: &'static str,
     /// As the screen shows it.
     pub name: &'static str,
-    pub accent: Accent,
+    /// Kyutai's label for it, which `voice config` groups the voices by.
+    pub language: Language,
     pub gender: Gender,
     /// Whose voice it is, for the notices and the picker.
     pub origin: &'static str,
@@ -87,7 +42,7 @@ pub const DEFAULT: &str = "charles";
 const fn v(
     id: &'static str,
     name: &'static str,
-    accent: Accent,
+    language: Language,
     gender: Gender,
     origin: &'static str,
     license: &'static str,
@@ -95,7 +50,7 @@ const fn v(
     Voice {
         id,
         name,
-        accent,
+        language,
         gender,
         origin,
         license,
@@ -104,24 +59,24 @@ const fn v(
 
 #[rustfmt::skip]
 pub const VOICES: [Voice; 20] = {
-    use Accent::*;
     use Gender::*;
+    use Language::*;
     [
-        v("alba", "Alba", Scottish, Female, "Alba MacKenna", "CC BY 4.0"),
-        v("anna", "Anna", British, Female, "VCTK p228", "CC BY 4.0"),
-        v("vera", "Vera", British, Female, "VCTK p229", "CC BY 4.0"),
-        v("fantine", "Fantine", British, Female, "VCTK p244", "CC BY 4.0"),
-        v("charles", "Charles", British, Male, "VCTK p254", "CC BY 4.0"),
-        v("paul", "Paul", British, Male, "VCTK p259", "CC BY 4.0"),
-        v("eponine", "Eponine", Scottish, Female, "VCTK p262", "CC BY 4.0"),
-        v("azelma", "Azelma", Canadian, Female, "VCTK p303", "CC BY 4.0"),
-        v("george", "George", American, Male, "VCTK p315", "CC BY 4.0"),
-        v("mary", "Mary", American, Female, "VCTK p333", "CC BY 4.0"),
-        v("jane", "Jane", American, Female, "VCTK p339", "CC BY 4.0"),
-        v("michael", "Michael", American, Male, "VCTK p360", "CC BY 4.0"),
-        v("eve", "Eve", American, Female, "VCTK p361", "CC BY 4.0"),
-        v("marius", "Marius", Other, Male, "Kyutai voice donation", "CC0"),
-        v("javert", "Javert", Other, Male, "Kyutai voice donation", "CC0"),
+        v("alba", "Alba", English, Female, "Alba MacKenna", "CC BY 4.0"),
+        v("anna", "Anna", English, Female, "VCTK p228", "CC BY 4.0"),
+        v("vera", "Vera", English, Female, "VCTK p229", "CC BY 4.0"),
+        v("fantine", "Fantine", English, Female, "VCTK p244", "CC BY 4.0"),
+        v("charles", "Charles", English, Male, "VCTK p254", "CC BY 4.0"),
+        v("paul", "Paul", English, Male, "VCTK p259", "CC BY 4.0"),
+        v("eponine", "Eponine", English, Female, "VCTK p262", "CC BY 4.0"),
+        v("azelma", "Azelma", English, Female, "VCTK p303", "CC BY 4.0"),
+        v("george", "George", English, Male, "VCTK p315", "CC BY 4.0"),
+        v("mary", "Mary", English, Female, "VCTK p333", "CC BY 4.0"),
+        v("jane", "Jane", English, Female, "VCTK p339", "CC BY 4.0"),
+        v("michael", "Michael", English, Male, "VCTK p360", "CC BY 4.0"),
+        v("eve", "Eve", English, Female, "VCTK p361", "CC BY 4.0"),
+        v("marius", "Marius", English, Male, "Kyutai voice donation", "CC0"),
+        v("javert", "Javert", English, Male, "Kyutai voice donation", "CC0"),
         v("estelle", "Estelle", French, Female, "Unmute", "CC0"),
         v("lola", "Lola", Spanish, Female, "Common Voice", "CC0"),
         v("giovanni", "Giovanni", Italian, Male, "Common Voice", "CC0"),
@@ -138,11 +93,11 @@ pub fn default_voice() -> &'static Voice {
     find(DEFAULT).expect("the default voice is in the table")
 }
 
-/// Every voice, grouped by accent in `Accent::ALL` order and, within an
-/// accent, by name, whatever the gender.
+/// Every voice, grouped by language in `Language::ALL` order and, within
+/// a language, by name, whatever the gender.
 pub fn in_order() -> impl Iterator<Item = &'static Voice> {
-    Accent::ALL.into_iter().flat_map(|accent| {
-        let mut voices: Vec<_> = VOICES.iter().filter(|v| v.accent == accent).collect();
+    Language::ALL.into_iter().flat_map(|language| {
+        let mut voices: Vec<_> = VOICES.iter().filter(|v| v.language == language).collect();
         voices.sort_by_key(|v| v.name);
         voices
     })
@@ -153,19 +108,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_default_is_charles_a_british_man() {
+    fn the_default_is_charles_an_english_man() {
         let charles = default_voice();
         assert_eq!(
-            (charles.id, charles.name, charles.accent, charles.gender),
-            ("charles", "Charles", Accent::British, Gender::Male)
+            (charles.id, charles.name, charles.language, charles.gender),
+            ("charles", "Charles", Language::English, Gender::Male)
         );
         assert_eq!(charles.origin, "VCTK p254");
     }
 
     #[test]
     fn a_voice_is_found_by_its_id_alone() {
-        assert_eq!(find("alba").unwrap().accent, Accent::Scottish);
-        assert_eq!(find("azelma").unwrap().accent, Accent::Canadian);
+        assert_eq!(find("alba").unwrap().language, Language::English);
+        assert_eq!(find("estelle").unwrap().language, Language::French);
         assert_eq!(find("eve").unwrap().gender, Gender::Female);
         assert_eq!(find("juergen").unwrap().name, "Jürgen");
         for id in ["", "Charles", "bf_emma", "af_heart", "cosette", "jürgen"] {
@@ -195,27 +150,33 @@ mod tests {
     }
 
     #[test]
-    fn in_order_groups_every_voice_by_accent_british_first() {
+    fn in_order_groups_every_voice_by_its_language_english_first() {
         let ordered: Vec<_> = in_order().collect();
         assert_eq!(ordered.len(), VOICES.len());
-        let rank = |v: &Voice| Accent::ALL.iter().position(|a| *a == v.accent).unwrap();
+        let rank = |v: &Voice| Language::ALL.iter().position(|l| *l == v.language).unwrap();
         assert!(ordered.windows(2).all(|w| rank(w[0]) <= rank(w[1])));
-        let names = |accent| -> Vec<_> {
+        let names = |language| -> Vec<_> {
             ordered
                 .iter()
-                .filter(|v| v.accent == accent)
+                .filter(|v| v.language == language)
                 .map(|v| v.name)
                 .collect()
         };
         assert_eq!(
-            names(Accent::British),
-            ["Anna", "Charles", "Fantine", "Paul", "Vera"],
+            names(Language::English),
+            [
+                "Alba", "Anna", "Azelma", "Charles", "Eponine", "Eve", "Fantine", "George", "Jane",
+                "Javert", "Marius", "Mary", "Michael", "Paul", "Vera",
+            ],
             "by name, whatever the gender"
         );
-        assert_eq!(names(Accent::Scottish), ["Alba", "Eponine"]);
-        assert_eq!(names(Accent::Other), ["Javert", "Marius"]);
-        assert_eq!(names(Accent::Dutch), ["Daan"]);
-        assert_eq!(ordered[0].id, "anna");
+        assert_eq!(names(Language::French), ["Estelle"]);
+        assert_eq!(names(Language::German), ["Jürgen"]);
+        assert_eq!(names(Language::Spanish), ["Lola"]);
+        assert!(names(Language::Portuguese).is_empty());
+        assert_eq!(names(Language::Italian), ["Giovanni"]);
+        assert_eq!(names(Language::Dutch), ["Daan"]);
+        assert_eq!(ordered[0].id, "alba");
     }
 
     #[test]
@@ -224,33 +185,23 @@ mod tests {
         assert_eq!(
             (
                 daan.name,
-                daan.accent,
+                daan.language,
                 daan.gender,
                 daan.origin,
                 daan.license
             ),
-            ("Daan", Accent::Dutch, Gender::Male, "CML-TTS", "CC BY 4.0")
+            (
+                "Daan",
+                Language::Dutch,
+                Gender::Male,
+                "CML-TTS",
+                "CC BY 4.0"
+            )
         );
-    }
-
-    #[test]
-    fn every_accent_has_a_voice_and_a_heading() {
-        let names: Vec<_> = Accent::ALL.into_iter().map(Accent::name).collect();
-        assert_eq!(
-            names,
-            [
-                "British", "Scottish", "American", "Canadian", "French", "German", "Dutch",
-                "Spanish", "Italian", "Other",
-            ]
-        );
-        for accent in Accent::ALL {
-            assert!(VOICES.iter().any(|v| v.accent == accent), "{accent:?}");
-        }
     }
 
     #[test]
     fn every_voice_speaks_every_language() {
-        use crate::language::Language;
         for language in Language::offered() {
             for v in VOICES {
                 assert!(

@@ -307,7 +307,7 @@ plain and still.
 ## say
 
 say is an MCP server agents speak through. Kyutai's Pocket TTS speaks,
-in one of 20 voices, each with its own accent. say asks for no
+in one of 20 voices. say asks for no
 permissions: it plays audio and answers on a local port, and that is
 all it does.
 
@@ -424,8 +424,8 @@ off mid-sentence, and the next thing an agent says plays as usual.
 setting under the cursor, Enter again saves the choice, and Esc goes
 back without saving.
 
-Voices are listed by name under their accents, each with its id beside
-it; ←→ move the volume slider, and `p` plays a preview. Tab moves
+Voices are listed by name under the language Kyutai gives each, with
+its id beside it; ←→ move the volume slider, and `p` plays a preview. Tab moves
 between its tabs: Say, Project, Agents, Listen, Status and Stats.
 
 It saves to `~/.config/voice/config.toml` (or under
@@ -439,22 +439,18 @@ Those are the defaults. Pocket speaks at one pace, so there is no
 speed: a `speed` left in the file is logged as `speed is no longer a
 setting: Pocket speaks at one pace` and ignored.
 
-These are the voices, by the speaker's own accent. Every voice speaks
-every language say speaks, in that accent (see
+These are the voices, under the language Kyutai lists each in. Every
+voice speaks every language say speaks (see
 [Other languages](#other-languages)).
 
-| Accent | Female | Male |
+| Language | Female | Male |
 | --- | --- | --- |
-| British | `anna`, `fantine`, `vera` | `charles`, `paul` |
-| Scottish | `alba`, `eponine` | |
-| American | `eve`, `jane`, `mary` | `george`, `michael` |
-| Canadian | `azelma` | |
+| English | `alba`, `anna`, `azelma`, `eponine`, `eve`, `fantine`, `jane`, `mary`, `vera` | `charles`, `george`, `javert`, `marius`, `michael`, `paul` |
 | French | `estelle` | |
 | German | | `juergen` |
-| Dutch | | `daan` |
 | Spanish | `lola` | |
 | Italian | | `giovanni` |
-| Other | | `javert`, `marius` |
+| Dutch | | `daan` |
 
 say reads the file again when it changes, so a change applies from the
 next reply without a restart. A new voice downloads when it first
@@ -536,9 +532,9 @@ conversation's language. `voice say --language es` does the same from
 the command line.
 
 say speaks 7 languages, each from a Pocket TTS pack of its own, Kyutai's
-model of that language. Every voice speaks each in its own accent:
-`charles` speaks German in his English-accented German, `juergen` in his
-own. Portuguese is Brazilian.
+model of that language. Every voice speaks each of them: `charles`
+speaks German with an English speaker's accent, `juergen` with his own.
+Portuguese is Brazilian.
 
 The first time an agent speaks a language other than English, say
 fetches its pack in the background, about 360 MB on a Mac and 170 MB

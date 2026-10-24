@@ -905,8 +905,8 @@ fn stepped(current: f64, up: bool, min: f64, max: f64, step: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use say::language::Language;
     use say::settings;
-    use say::voices::Accent;
 
     fn app() -> App {
         App::new(Settings::default(), None, None)
@@ -995,11 +995,11 @@ mod tests {
     }
 
     #[test]
-    fn voices_are_the_cursor_rows_in_accent_order() {
+    fn voices_are_the_cursor_rows_in_language_order() {
         let app = app();
         assert_eq!(app.voices.len(), 20, "no header rows among them");
-        assert_eq!(app.voices[0].accent, Accent::British);
-        assert_eq!(app.voices[19].accent, Accent::Other);
+        assert_eq!(app.voices[0].language, Language::English);
+        assert_eq!(app.voices[19].language, Language::Dutch);
     }
 
     #[test]

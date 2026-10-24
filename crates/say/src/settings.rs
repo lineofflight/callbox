@@ -71,7 +71,7 @@ pub struct Setting {
 pub static VOICE: Setting = Setting {
     key: "voice",
     label: "Voice",
-    help: |_| "The voice that speaks agents' replies, each in its own accent.",
+    help: |_| "The voice that speaks agents' replies, in every language.",
     kind: Kind::Voice,
     per_project: true,
     of: |s| Value::Voice(s.voice),
@@ -395,14 +395,14 @@ mod tests {
 
     #[test]
     fn saving_keeps_comments_other_keys_and_their_order() {
-        let before = "# voice\n\n# The voice.\nvoice = \"charles\"  # British\n\n# Volume.\nvolume = 0.8\nextra = true\n";
+        let before = "# voice\n\n# The voice.\nvoice = \"charles\"  # English\n\n# Volume.\nvolume = 0.8\nextra = true\n";
         assert_eq!(
             saved(before, "volume", Value::Number(0.5)),
-            "# voice\n\n# The voice.\nvoice = \"charles\"  # British\n\n# Volume.\nvolume = 0.5\nextra = true\n"
+            "# voice\n\n# The voice.\nvoice = \"charles\"  # English\n\n# Volume.\nvolume = 0.5\nextra = true\n"
         );
         assert_eq!(
             saved(before, "voice", voice_named("vera")),
-            "# voice\n\n# The voice.\nvoice = \"vera\"  # British\n\n# Volume.\nvolume = 0.8\nextra = true\n"
+            "# voice\n\n# The voice.\nvoice = \"vera\"  # English\n\n# Volume.\nvolume = 0.8\nextra = true\n"
         );
     }
 
@@ -525,14 +525,14 @@ mod tests {
 
     #[test]
     fn saving_in_an_existing_project_keeps_its_comments_and_neighbours() {
-        let before = "voice = \"charles\"\n\n# Work.\n[projects.\"~/code/website\"]\n# The voice.\nvoice = \"michael\"  # American\n\n[projects.\"/srv/api\"]\n# Old.\npitch = 3\n";
+        let before = "voice = \"charles\"\n\n# Work.\n[projects.\"~/code/website\"]\n# The voice.\nvoice = \"michael\"  # English\n\n[projects.\"/srv/api\"]\n# Old.\npitch = 3\n";
         assert_eq!(
             saved_in(before, "~/code/website", "voice", voice_named("paul")),
-            "voice = \"charles\"\n\n# Work.\n[projects.\"~/code/website\"]\n# The voice.\nvoice = \"paul\"  # American\n\n[projects.\"/srv/api\"]\n# Old.\npitch = 3\n"
+            "voice = \"charles\"\n\n# Work.\n[projects.\"~/code/website\"]\n# The voice.\nvoice = \"paul\"  # English\n\n[projects.\"/srv/api\"]\n# Old.\npitch = 3\n"
         );
         assert_eq!(
             saved_in(before, "/srv/api", "voice", voice_named("paul")),
-            "voice = \"charles\"\n\n# Work.\n[projects.\"~/code/website\"]\n# The voice.\nvoice = \"michael\"  # American\n\n[projects.\"/srv/api\"]\n# Old.\npitch = 3\nvoice = \"paul\"\n",
+            "voice = \"charles\"\n\n# Work.\n[projects.\"~/code/website\"]\n# The voice.\nvoice = \"michael\"  # English\n\n[projects.\"/srv/api\"]\n# Old.\npitch = 3\nvoice = \"paul\"\n",
             "a new key goes at the end of its entry"
         );
     }
@@ -668,14 +668,14 @@ mod tests {
 
     #[test]
     fn saving_in_an_existing_agent_keeps_its_comments_and_neighbours() {
-        let before = "voice = \"charles\"\n\n# Work.\n[agents.codex]\n# The voice.\nvoice = \"michael\"  # American\n\n[agents.agy]\n# Old.\npitch = 3\n";
+        let before = "voice = \"charles\"\n\n# Work.\n[agents.codex]\n# The voice.\nvoice = \"michael\"  # English\n\n[agents.agy]\n# Old.\npitch = 3\n";
         assert_eq!(
             saved_for_agent(before, "codex", "voice", voice_named("paul")),
-            "voice = \"charles\"\n\n# Work.\n[agents.codex]\n# The voice.\nvoice = \"paul\"  # American\n\n[agents.agy]\n# Old.\npitch = 3\n"
+            "voice = \"charles\"\n\n# Work.\n[agents.codex]\n# The voice.\nvoice = \"paul\"  # English\n\n[agents.agy]\n# Old.\npitch = 3\n"
         );
         assert_eq!(
             saved_for_agent(before, "agy", "voice", voice_named("paul")),
-            "voice = \"charles\"\n\n# Work.\n[agents.codex]\n# The voice.\nvoice = \"michael\"  # American\n\n[agents.agy]\n# Old.\npitch = 3\nvoice = \"paul\"\n",
+            "voice = \"charles\"\n\n# Work.\n[agents.codex]\n# The voice.\nvoice = \"michael\"  # English\n\n[agents.agy]\n# Old.\npitch = 3\nvoice = \"paul\"\n",
             "a new key goes at the end of its entry"
         );
     }
