@@ -494,8 +494,9 @@ Name it wherever a voice goes, for you, a project or an agent:
     [projects."~/code/website"]
     voice = "me"
 
-say looks in the folder when it starts and each time `config.toml`
-changes, so naming a new voice there is enough. An id is 1 to 32
+say looks in the folder when it starts, each time `config.toml`
+changes and when it is asked for a voice it does not know, so a voice
+made while voice runs can be named at once. An id is 1 to 32
 lower-case letters, digits and hyphens, a letter first, and no built-in
 voice's; a folder named otherwise is skipped, with a warning in the log.
 
@@ -529,8 +530,7 @@ reading it for 20 s, and makes the voice:
 It makes a state for each language whose pack is in the cache, and the
 others the first time an agent speaks them (see
 [Your own voices](#your-own-voices)). Cloning a name again replaces
-that voice; say keeps a voice in memory once it has spoken in it, so
-run `voice stop` and `voice start` to hear the new one.
+that voice, and agents speak in the new one from their next sentence.
 
 `--from` takes a WAV file instead, of any rate, channels and bit depth.
 voice uses up to its first 20 s, cut back to end on a pause, and needs

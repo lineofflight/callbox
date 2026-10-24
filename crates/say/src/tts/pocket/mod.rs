@@ -207,6 +207,29 @@ struct Pack {
     backend: Box<dyn Backend>,
     tokenizer: Tokenizer,
     voices: Mutex<HashMap<String, Slot<Arc<Snapshot>>>>,
+    /// The user's voices, by id, as this pack last found them.
+    own: Mutex<HashMap<String, Own>>,
+}
+
+/// A user's voice as a pack last found it in its folder.
+enum Own {
+    /// Read, or failed to be, from a file as `Stamp` says it was: read
+    /// again once it changes, as a re-clone changes it.
+    Read(Stamp, Slot<Arc<Snapshot>>),
+    /// Nothing for the pack there, so the default's spoken, as logged.
+    Lent,
+}
+
+/// A file as it was: where, when it last changed, and its length.
+#[derive(Clone, Debug, PartialEq)]
+struct Stamp(PathBuf, Option<SystemTime>, u64);
+
+impl Stamp {
+    /// `path`'s, if it is a file.
+    fn of(path: &Path) -> Option<Stamp> {
+        let meta = std::fs::metadata(path).ok().filter(|m| m.is_file())?;
+        Some(Stamp(path.to_path_buf(), meta.modified().ok(), meta.len()))
+    }
 }
 
 /// What a fetch on a thread of its own shares with `Pocket`.
@@ -271,6 +294,7 @@ impl Shared {
             backend,
             tokenizer,
             voices: Mutex::default(),
+            own: Mutex::default(),
         })
     }
 }
@@ -471,31 +495,31 @@ impl Pocket {
         Ok(())
     }
 
-    /// `voice`'s state for `pack`, read the first time it is asked for:
-    /// one of the user's from their folder (see `own_voice`), else one of
-    /// Kyutai's, fetched first unless the cache holds it as pinned. A
+    /// `voice`'s state for `pack`: one of the user's from their folder
+    /// (see `own_voice`), else one of Kyutai's, read the first time it is
+    /// asked for and fetched first unless the cache holds it as pinned. A
     /// failure is remembered for `VOICE_RETRY_AFTER`.
     fn voice(&self, pack: &Pack, language: Language, voice: &str) -> Result<Arc<Snapshot>> {
+        if voices::find(voice).is_some_and(voices::is_own) {
+            return self.own_voice(pack, language, voice);
+        }
         match lock(&pack.voices).get(voice) {
             Some(Slot::Ready(snapshot)) => return Ok(snapshot.clone()),
             Some(Slot::Failed(at, e)) if at.elapsed() < VOICE_RETRY_AFTER => bail!("{e}"),
             _ => {}
         }
-        let read = match voices::find(voice) {
-            Some(own) if voices::is_own(own) => self.own_voice(pack, language, voice),
-            _ => (|| {
-                let file = self.shared.format.voice_file(language, voice)?;
-                // Fetching checks the file against its pin, and fetches it
-                // again only when it fails: missing, cut short or changed.
-                (self.shared.fetch)(std::slice::from_ref(&file))?;
-                snapshot_at(
-                    &self.shared.cache.join(file.file.as_ref()),
-                    pack,
-                    language,
-                    voice,
-                )
-            })(),
-        };
+        let read = (|| {
+            let file = self.shared.format.voice_file(language, voice)?;
+            // Fetching checks the file against its pin, and fetches it
+            // again only when it fails: missing, cut short or changed.
+            (self.shared.fetch)(std::slice::from_ref(&file))?;
+            snapshot_at(
+                &self.shared.cache.join(file.file.as_ref()),
+                pack,
+                language,
+                voice,
+            )
+        })();
         let slot = match &read {
             Ok(snapshot) => Slot::Ready(snapshot.clone()),
             Err(e) => Slot::Failed(Instant::now(), format!("{e:#}")),
@@ -507,25 +531,56 @@ impl Pocket {
     /// The user's `voice`'s state for `language`'s pack: the file named by
     /// the pack in the voice's folder; else, where the folder holds the
     /// voice's latents, the state the pack makes of them, kept there for
-    /// next time; else the default voice's. The log says which once, as
-    /// the state is then kept for the pack.
+    /// next time; else the default voice's, which the log says once. The
+    /// folder is looked at each time, and a file read again once it has
+    /// changed, so a voice cloned again is heard on the next piece.
     fn own_voice(&self, pack: &Pack, language: Language, voice: &str) -> Result<Arc<Snapshot>> {
         let own = self.user_voices.as_ref().map(|dir| dir.join(voice));
-        if let Some((dir, name)) = own.zip(self.shared.format.pack_name(language)) {
-            let file = dir.join(format!("{name}.safetensors"));
-            if file.is_file() {
-                return snapshot_at(&file, pack, language, voice);
+        let Some((dir, name)) = own.zip(self.shared.format.pack_name(language)) else {
+            return self.lent(pack, language, voice);
+        };
+        let file = dir.join(format!("{name}.safetensors"));
+        let latents = dir.join(state::LATENTS);
+        let Some(found) = Stamp::of(&file).or_else(|| Stamp::of(&latents)) else {
+            return self.lent(pack, language, voice);
+        };
+        match lock(&pack.own).get(voice) {
+            Some(Own::Read(stamp, Slot::Ready(snapshot))) if *stamp == found => {
+                return Ok(snapshot.clone());
             }
-            let latents = dir.join(state::LATENTS);
-            if latents.is_file() {
-                return self.taught(pack, language, voice, &latents, name);
+            Some(Own::Read(stamp, Slot::Failed(at, e)))
+                if *stamp == found && at.elapsed() < VOICE_RETRY_AFTER =>
+            {
+                bail!("{e}")
             }
+            _ => {}
         }
-        let name = language.name();
-        tracing::warn!(
-            "the voice {voice} has no {name} state; speaking {name} in {}",
-            voices::DEFAULT
-        );
+        let (read, stamp) = if found.0 == file {
+            (snapshot_at(&file, pack, language, voice), found)
+        } else {
+            let read = self.taught(pack, language, voice, &latents, name);
+            // The state it kept stands for it from now on.
+            (read, Stamp::of(&file).unwrap_or(found))
+        };
+        let slot = match &read {
+            Ok(snapshot) => Slot::Ready(snapshot.clone()),
+            Err(e) => Slot::Failed(Instant::now(), format!("{e:#}")),
+        };
+        lock(&pack.own).insert(voice.to_string(), Own::Read(stamp, slot));
+        read
+    }
+
+    /// The default voice's state, for the user's `voice`, which has none
+    /// for `language`'s pack: said once in the log, until it has one.
+    fn lent(&self, pack: &Pack, language: Language, voice: &str) -> Result<Arc<Snapshot>> {
+        let known = lock(&pack.own).insert(voice.to_string(), Own::Lent);
+        if !matches!(known, Some(Own::Lent)) {
+            let name = language.name();
+            tracing::warn!(
+                "the voice {voice} has no {name} state; speaking {name} in {}",
+                voices::DEFAULT
+            );
+        }
         self.voice(pack, language, voices::DEFAULT)
     }
 
@@ -1336,6 +1391,46 @@ pub(crate) mod tests {
                 .synthesize_text("done the tests", Language::English, "half-me")
                 .is_ok()
         );
+    }
+
+    /// The frames `pocket` speaks "done the tests" with in `voice`, its
+    /// transformer never done: fewer the more positions the voice holds,
+    /// once they leave the cache less room than the budget.
+    fn frames_of(pocket: &Pocket, voice: &str) -> usize {
+        let pcm = pocket
+            .synthesize_raw("done the tests", Language::English, voice)
+            .unwrap();
+        pcm.samples.len() / FRAME
+    }
+
+    #[test]
+    fn a_re_cloned_voice_is_heard_on_the_next_piece() {
+        let voices = own_voice("reclone-me", &["english_2026-10"]);
+        let cache = tempfile::tempdir().unwrap();
+        let (pocket, _) = pocket_in(cache.path(), 126, vec![], |_: &[ModelFile]| Ok(()));
+        let pocket = pocket.with_user_voices(voices.path().to_path_buf());
+        let before = frames_of(&pocket, "reclone-me");
+        assert_eq!(frames_of(&pocket, "reclone-me"), before);
+        let state = voices.path().join("reclone-me/english_2026-10.safetensors");
+        std::fs::write(&state, safetensors::fake::voice(1, 480)).unwrap();
+        let after = frames_of(&pocket, "reclone-me");
+        assert!(after < before, "{after} frames, as many as before");
+        assert!(after <= KV_LEN - 480, "{after} frames");
+    }
+
+    #[test]
+    fn a_user_voice_speaks_its_state_once_it_has_one() {
+        let voices = own_voice("late-me", &[]);
+        let cache = tempfile::tempdir().unwrap();
+        let (pocket, _) = pocket_in(cache.path(), 126, vec![], |_: &[ModelFile]| Ok(()));
+        let pocket = pocket.with_user_voices(voices.path().to_path_buf());
+        let charles = frames_of(&pocket, "charles");
+        assert_eq!(frames_of(&pocket, "late-me"), charles, "charles's");
+        let state = voices.path().join("late-me/english_2026-10.safetensors");
+        std::fs::write(&state, safetensors::fake::voice(1, 480)).unwrap();
+        let own = frames_of(&pocket, "late-me");
+        assert!(own < charles && own <= KV_LEN - 480, "{own} frames");
+        assert_eq!(frames_of(&pocket, "charles"), charles, "charles is himself");
     }
 
     #[test]

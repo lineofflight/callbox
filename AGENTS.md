@@ -160,7 +160,8 @@ PSST's speech, in `crates/say/`.
   only Kyutai's CC BY and CC0 voices are in it, and Emma, a clone of
   Kokoro's Apache-2.0 `bf_emma`. Beside them the user's own, a
   directory each in the data directory's `voices` folder, which `scan`
-  finds from `Config::load` and each reload of the config file.
+  finds from `Config::load`, each reload of the config file and, in the
+  daemon, a `find` that misses (`rescan_with`, which tests never set).
 - `src/tts/pocket/`: Pocket TTS, ported from FluidAudio's
   `PocketTtsSynthesizer`. `mod.rs` runs a chunk frame by frame and
   fetches a pack the first time its language is spoken; `text.rs` makes

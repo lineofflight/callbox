@@ -61,10 +61,14 @@ impl Say {
     /// Binds `config.port` and serves agents at once, while the models
     /// download, which takes minutes the first time, and load, which
     /// takes seconds: an agent that connects meanwhile keeps say for its
-    /// session, and what it says plays once they have loaded. Fails when
-    /// say or another service holds the port.
+    /// session, and what it says plays once they have loaded. A voice the
+    /// user clones meanwhile is found the first time it is asked for.
+    /// Fails when say or another service holds the port.
     pub async fn on(config: Config) -> anyhow::Result<Say> {
         let listener = claim(config.port).await?;
+        crate::voices::rescan_with(|| {
+            crate::voices::scan(&common::paths::voices_dir());
+        });
         let startup = Startup::default();
         let pending = Arc::new(Pending::default());
         let player: Arc<dyn Output> = Arc::new(Player::new()?);

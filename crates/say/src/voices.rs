@@ -14,7 +14,7 @@
 
 use crate::language::Language;
 use std::path::Path;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Gender {
@@ -112,13 +112,39 @@ fn own() -> MutexGuard<'static, Vec<&'static Voice>> {
     OWN.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Finds the user's voices afresh: what `find` asks on a miss.
+type Rescan = dyn Fn() + Send + Sync;
+
+/// The daemon's `Rescan`, set once, so a voice cloned while it runs is
+/// found at once. Tests never set it, so none reads the user's folder.
+static RESCAN: OnceLock<Box<Rescan>> = OnceLock::new();
+
+/// Has `find` call `rescan` on a miss, and look again; only the first
+/// call counts.
+pub fn rescan_with(rescan: impl Fn() + Send + Sync + 'static) {
+    let _ = RESCAN.set(Box::new(rescan));
+}
+
 /// The voice `id` names: the table's, else one of the user's found so
-/// far. Touches nothing but memory.
+/// far, else, where a rescan is set and `id` could name a user's voice,
+/// one it finds now. Touches nothing but memory unless it rescans.
 pub fn find(id: &str) -> Option<&'static Voice> {
-    VOICES
-        .iter()
-        .find(|v| v.id == id)
-        .or_else(|| own().iter().copied().find(|v| v.id == id))
+    find_or(id, RESCAN.get().map(|rescan| &**rescan))
+}
+
+/// As `find`, rescanning with `rescan`, if any.
+fn find_or(id: &str, rescan: Option<&Rescan>) -> Option<&'static Voice> {
+    let found = || {
+        VOICES
+            .iter()
+            .find(|v| v.id == id)
+            .or_else(|| own().iter().copied().find(|v| v.id == id))
+    };
+    found().or_else(|| {
+        let rescan = rescan.filter(|_| valid_id(id).is_ok())?;
+        rescan();
+        found()
+    })
 }
 
 /// Whether it is one of the user's own voices.
@@ -460,6 +486,27 @@ mod tests {
         assert!(ordered[first..].iter().all(|v| is_own(v)), "{own:?}");
         assert!(own.windows(2).all(|w| w[0] < w[1]), "by id: {own:?}");
         assert!(own.contains(&"order-a") && own.contains(&"order-b"));
+    }
+
+    #[test]
+    fn a_miss_asks_the_rescan_and_looks_again() {
+        let dir = folder(&[]);
+        let path = dir.path().to_path_buf();
+        let rescan = move || {
+            scan(&path);
+        };
+        assert!(find_or("hook-me", Some(&rescan)).is_none());
+        std::fs::create_dir(dir.path().join("hook-me")).unwrap();
+        assert_eq!(find_or("hook-me", Some(&rescan)).unwrap().id, "hook-me");
+        assert!(find("hook-me").is_some(), "found for good");
+    }
+
+    #[test]
+    fn without_a_rescan_a_miss_stays_a_miss() {
+        let dir = folder(&["unhooked-me"]);
+        assert!(find_or("unhooked-me", None).is_none());
+        assert_eq!(scan(dir.path()), 1);
+        assert!(find_or("unhooked-me", None).is_some());
     }
 
     #[test]
