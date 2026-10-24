@@ -8,9 +8,9 @@
 pub mod conv;
 pub mod transformer;
 
-use super::safetensors::{self, Dtype};
+use super::safetensors;
 pub use super::{FRAME, LATENT};
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use conv::{Conv1d, ResBlock};
 use transformer::{DIM, HIDDEN, Layer};
 
@@ -34,23 +34,16 @@ impl Encoder {
     pub fn load(bytes: &[u8]) -> Result<Encoder> {
         let tensors = safetensors::read(bytes)?;
         Encoder::build(|name, shape| {
-            let (_, dtype, actual, data) = tensors
+            let tensor = tensors
                 .iter()
                 .find(|(n, ..)| n == name)
                 .with_context(|| format!("the encoder has no tensor {name}"))?;
+            let actual = &tensor.2;
             ensure!(
                 actual == shape,
                 "the encoder's tensor {name} is {actual:?}, not {shape:?}"
             );
-            let values =
-                floats(dtype, data).with_context(|| format!("the encoder's tensor {name}"))?;
-            ensure!(
-                values.len() == shape.iter().product::<usize>(),
-                "the encoder's tensor {name} holds {} values, not {}",
-                values.len(),
-                shape.iter().product::<usize>()
-            );
-            Ok(values)
+            safetensors::f32_of(tensor)
         })
     }
 
@@ -180,25 +173,6 @@ impl Encoder {
     }
 }
 
-/// A tensor's values in f32: a BF16 is an f32's top 16 bits, so exactly.
-fn floats(dtype: &Dtype, bytes: &[u8]) -> Result<Vec<f32>> {
-    Ok(match dtype {
-        Dtype::F32 => bytes
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|b| f32::from_le_bytes(*b))
-            .collect(),
-        Dtype::Other(t) if t == "BF16" => bytes
-            .as_chunks::<2>()
-            .0
-            .iter()
-            .map(|b| f32::from_bits(u32::from(u16::from_le_bytes(*b)) << 16))
-            .collect(),
-        other => bail!("{other:?}, not F32 or BF16"),
-    })
-}
-
 /// `x`, `rows` of `cols`, as `cols` rows of `rows`.
 fn transpose(x: &[f32], rows: usize, cols: usize) -> Vec<f32> {
     let mut y = vec![0.0; x.len()];
@@ -308,14 +282,14 @@ mod tests {
         );
     }
 
-    /// Kyutai's PyTorch on the spike's 27 s prompt
-    /// (`target/emma-clone/emma-prompt.wav`): the prompt its `end_on_pause`
-    /// made and the latents its Mimi made of that, beside ours from the
-    /// cache's encoder.
+    /// Kyutai's PyTorch on the first 20 s of the spike's prompt, cut back
+    /// to a pause (`target/emma-clone/make_emma.py`): the prompt its
+    /// `end_on_pause` made and the latents its Mimi made of that, beside
+    /// ours from the cache's encoder.
     #[test]
-    #[ignore = "needs the gated encoder in the cache and target/emma-clone/reference-mimi"]
+    #[ignore = "needs the gated encoder in the cache and target/emma-clone/reference"]
     fn the_encoder_matches_kyutai_s_latents() {
-        let reference = crate::tts::pocket::clips::target("emma-clone/reference-mimi");
+        let reference = crate::tts::pocket::clips::target("emma-clone/reference");
         let shapes: serde_json::Value =
             serde_json::from_slice(&std::fs::read(reference.join("shapes.json")).unwrap()).unwrap();
         let read = |name: &str| -> Vec<f32> {
@@ -326,8 +300,13 @@ mod tests {
                 .iter()
                 .map(|b| f32::from_le_bytes(*b))
                 .collect();
-            let shape = shapes[name].as_array().unwrap().iter();
-            let n: u64 = shape.map(|d| d.as_u64().unwrap()).product();
+            // A shape, or a length alone.
+            let n: u64 = match &shapes[name] {
+                serde_json::Value::Array(shape) => {
+                    shape.iter().map(|d| d.as_u64().unwrap()).product()
+                }
+                length => length.as_u64().unwrap(),
+            };
             assert_eq!(values.len() as u64, n, "{name}");
             values
         };

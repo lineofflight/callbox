@@ -6,14 +6,15 @@ use anyhow::{Result, ensure};
 
 /// The prompt's rate, Mimi's.
 pub const RATE: u32 = 24_000;
-/// The most of a recording a prompt takes: 250 latents, which with
-/// `bos_before_voice` fit the Core ML prefill's 256 in one call.
+/// The most of a recording a prompt takes: with the 80 ms pause after it,
+/// 251 latents, which with `bos_before_voice` fit the Core ML prefill's
+/// 256 in one call.
 pub const MAX_SECONDS: f32 = 20.0;
 /// The least speech a prompt needs.
 pub const MIN_SECONDS: f32 = 5.0;
 /// `end_on_pause`'s frame, 20 ms; a prompt keeps at least one, so the
 /// fade always fits.
-const FRAME: usize = 480;
+const LEVEL_FRAME: usize = 480;
 /// A frame this far below the loudest is silence.
 const FLOOR_DB: f32 = 35.0;
 /// The fade before the pause, 20 ms, and the pause, 80 ms.
@@ -37,11 +38,11 @@ pub fn prepare(samples: &[f32], rate: u32, channels: usize) -> Result<Vec<f32>> 
         wav.truncate(most);
         let db = levels(&wav);
         let floor = loudest(&db) - FLOOR_DB;
-        if let Some(i) = ((most - TAIL) / FRAME..db.len())
+        if let Some(i) = ((most - TAIL) / LEVEL_FRAME..db.len())
             .rev()
             .find(|&i| db[i] <= floor)
         {
-            wav.truncate((i + 1) * FRAME);
+            wav.truncate((i + 1) * LEVEL_FRAME);
         }
     }
     let wav = end_on_pause(&wav);
@@ -63,7 +64,7 @@ pub fn end_on_pause(wav: &[f32]) -> Vec<f32> {
     }
     let floor = loudest(&db) - FLOOR_DB;
     let last = db.iter().rposition(|&d| d > floor).unwrap_or_default();
-    let end = (last + 1) * FRAME;
+    let end = (last + 1) * LEVEL_FRAME;
     let mut out = wav[..end].to_vec();
     for (i, s) in out[end - FADE..].iter_mut().enumerate() {
         *s *= 1.0 - i as f32 / (FADE - 1) as f32;
@@ -74,11 +75,12 @@ pub fn end_on_pause(wav: &[f32]) -> Vec<f32> {
 
 /// Each whole frame's level: `20 log10(rms + 1e-12)`.
 fn levels(wav: &[f32]) -> Vec<f32> {
-    wav.as_chunks::<FRAME>()
+    wav.as_chunks::<LEVEL_FRAME>()
         .0
         .iter()
         .map(|frame| {
-            let power = frame.iter().map(|&s| f64::from(s).powi(2)).sum::<f64>() / FRAME as f64;
+            let power =
+                frame.iter().map(|&s| f64::from(s).powi(2)).sum::<f64>() / LEVEL_FRAME as f64;
             (20.0 * (power.sqrt() + 1e-12).log10()) as f32
         })
         .collect()
