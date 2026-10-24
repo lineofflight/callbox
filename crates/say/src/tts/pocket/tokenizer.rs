@@ -345,6 +345,7 @@ mod tests {
     fn of(language: crate::language::Language) -> Tokenizer {
         use crate::tts::pocket::packs;
         let cache = crate::tts::pocket::clips::linked();
+        crate::tts::pocket::clips::whole(cache.path(), language);
         let dir = packs::dir(cache.path(), language).unwrap();
         let path = dir.join(packs::HERE.tokenizer());
         Tokenizer::from_model(&std::fs::read(path).unwrap()).unwrap()

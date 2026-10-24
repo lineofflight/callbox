@@ -881,7 +881,7 @@ itself is MIT-licensed ([LICENSE](LICENSE)).
     cargo test --workspace                                      # no hardware or models needed
     cargo test --release -p say --test spanish -- --ignored     # a language's round trip, with the models
     cargo test --release -p say --lib tts::pocket -- --ignored --test-threads=1
-                                                                # Pocket's own checks, with the packs
+                                                                # Pocket's own checks, on the packs in the cache
     cargo test --release -p listen --test coreml -- --ignored   # listen's recognizer on the test recordings
     cargo test --release -p voice --test daemon -- --ignored    # voice end to end, with say's models
     cargo test --release -p voice --test listen -- --ignored    # listen end to end, through voice's socket
@@ -900,5 +900,11 @@ if more words are misheard than it last measured on that engine. It
 reads the models from voice's cache and fetches nothing: `voice models
 --fetch` gets English's pack and listen's model, and another language's
 pack lands there the first time voice speaks it.
+
+Pocket's own checks read the packs from the same cache: English's once
+fetched, another language's once voice has spoken it. The level check,
+`the_reference_audio_matches_by_level`, also needs Kyutai's own clips in
+`target/pocket-parakeet/reference/`, which `scripts/pocket-reference.sh`
+makes.
 
 [AGENTS.md](AGENTS.md) covers how to change voice.

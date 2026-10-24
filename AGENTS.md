@@ -36,7 +36,11 @@ does; this file is how to change it.
   `tests/onnx.rs` runs off the Mac, in the Linux VM. `voice models say
   --fetch` gets English's pack and the default voice, and `voice models
   listen --fetch` Parakeet; another language's pack lands in the cache
-  the first time voice speaks it, and the tests fetch nothing.
+  the first time voice speaks it, and the tests fetch nothing. The
+  `tts::pocket` checks read the packs in the cache, or the conversion
+  tree under `target/pocket-packs` where it exists, and its level check,
+  `the_reference_audio_matches_by_level`, also needs the reference clips
+  `scripts/pocket-reference.sh` makes in `target/pocket-parakeet/reference/`.
   `scripts/make-fixtures.sh` remakes listen's test recordings (macOS
   only). The ignored tests in `audio::playback` (say) and
   `audio::speakers` (listen) play sound or turn the volume down: run

@@ -13,7 +13,10 @@ const SHORT: usize = 5;
 const STOPS: &str = ".!?\u{2026}";
 const CLOSERS: &str = "\"')]\u{bb}\u{201d}\u{2019}";
 /// Words a full stop follows without ending the sentence, lowercased:
-/// FluidAudio's.
+/// FluidAudio's English table, for every language, where FluidAudio keeps
+/// a French one too ("M.", "Mme"). It seldom matters: `tts/sentences.rs`
+/// cuts an utterance into sentences first, with its own list for every
+/// language, and `chunks` splits only a piece over 50 tokens.
 const ABBREVIATIONS: [&str; 35] = [
     "dr", "mr", "mrs", "ms", "prof", "sr", "jr", "st", "vs", "etc", "inc", "ltd", "co", "corp",
     "dept", "univ", "govt", "approx", "avg", "est", "gen", "gov", "hon", "sgt", "cpl", "pvt",
@@ -296,7 +299,7 @@ fn by_words(text: &str, fits: &impl Fn(&str, bool) -> bool) -> Vec<String> {
 
 /// `text` cut after each sentence's end: a run of stops and closing
 /// marks before a space or the end, unless it is the full stop of an
-/// abbreviation, an initial or a decimal.
+/// abbreviation (English's, see `ABBREVIATIONS`), an initial or a decimal.
 fn sentences(text: &str) -> Vec<String> {
     let chars: Vec<char> = text.chars().collect();
     let mut out = Vec::new();

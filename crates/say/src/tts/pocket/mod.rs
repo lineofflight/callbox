@@ -10,7 +10,10 @@
 //! into the next latent; Mimi decodes that into audio. A few frames more
 //! once it is done, and the chunk ends. FluidAudio's
 //! `PocketTtsSynthesizer` (Apache-2.0) is the port this follows; `coreml`
-//! is the backend on a Mac, `onnx` everywhere else.
+//! is the backend on a Mac, `onnx` everywhere else. A chunk that reaches
+//! its frames or the cache's edge without ending is kept as far as it got,
+//! with a warning, where FluidAudio's `validateGenerationCompleted` throws:
+//! a cut chunk is better heard than none.
 
 #[cfg(test)]
 mod clips;
@@ -524,10 +527,12 @@ impl Pocket {
             let ids = pack.tokenizer.encode(&chunk.text);
             samples.extend(self.generate(&pack, &snapshot, &ids, words, after)?);
         }
-        for s in &mut samples {
-            if !s.is_finite() {
-                *s = 0.0;
-            }
+        let zeroed = zero_non_finite(&mut samples);
+        if zeroed > 0 {
+            tracing::warn!(
+                "Pocket's {} pack made {zeroed} samples that were not finite, spoken as silence",
+                language.name()
+            );
         }
         Ok(Pcm {
             samples,
@@ -595,6 +600,17 @@ impl Tts for Pocket {
     }
 }
 
+/// Zeroes each of `samples` that is not finite, and says how many: a pack
+/// that makes NaNs speaks silence, and the log says why.
+fn zero_non_finite(samples: &mut [f32]) -> usize {
+    let mut zeroed = 0;
+    for s in samples.iter_mut().filter(|s| !s.is_finite()) {
+        *s = 0.0;
+        zeroed += 1;
+    }
+    zeroed
+}
+
 /// Scale `samples` so the loudest one reaches `target`, so each piece
 /// plays at the same level. Silence is left alone.
 fn normalize_peak(samples: &mut [f32], target: f32) {
@@ -612,6 +628,16 @@ fn normalize_peak(samples: &mut [f32], target: f32) {
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn samples_that_are_not_finite_are_zeroed_and_counted() {
+        let mut finite = vec![0.5, -1.0, 0.0];
+        assert_eq!(zero_non_finite(&mut finite), 0);
+        assert_eq!(finite, [0.5, -1.0, 0.0]);
+        let mut samples = vec![0.5, f32::NAN, -0.25, f32::INFINITY, f32::NEG_INFINITY];
+        assert_eq!(zero_non_finite(&mut samples), 3);
+        assert_eq!(samples, [0.5, 0.0, -0.25, 0.0, 0.0]);
+    }
 
     /// A backend of one layer that embeds the first `pieces` tokens, whose
     /// transformer says it is done at the steps of `eos`, and whose Mimi

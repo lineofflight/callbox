@@ -4,7 +4,6 @@
 
 use super::SAMPLE_RATE;
 use super::packs::{LINEOFFLIGHT_DIR, LINEOFFLIGHT_ONNX_DIR};
-#[cfg(target_os = "macos")]
 use crate::language::Language;
 use crate::models::ModelFile;
 use anyhow::{Context, Result};
@@ -73,12 +72,31 @@ fn target(dir: &str) -> PathBuf {
 }
 
 /// A cache of links, read and never written: lineofflight's packs from
-/// `target/pocket-packs/`, where they were converted; their ONNX bundles'
-/// voices are Kyutai's files the conversion fetched.
+/// `target/pocket-packs/`, where they were converted, their ONNX bundles'
+/// voices Kyutai's files the conversion fetched; or, where that tree is
+/// not, from voice's own cache, English's once `voice models say
+/// --fetch` has fetched it and another language's once voice has spoken
+/// it.
 pub fn linked() -> tempfile::TempDir {
-    let packs = target("pocket-packs");
-    let cache = tempfile::tempdir().unwrap();
-    let at = |dir: &str| cache.path().join(dir);
+    linked_from(
+        &target("pocket-packs"),
+        &crate::models::cache_dir().unwrap(),
+    )
+}
+
+/// As `linked`, from the conversion tree `packs` where it is, else from
+/// whichever of lineofflight's two directories `cache` holds.
+fn linked_from(packs: &Path, cache: &Path) -> tempfile::TempDir {
+    let linked = tempfile::tempdir().unwrap();
+    let at = |dir: &str| linked.path().join(dir);
+    if !packs.is_dir() {
+        for dir in [LINEOFFLIGHT_DIR, LINEOFFLIGHT_ONNX_DIR] {
+            if cache.join(dir).is_dir() {
+                link(&cache.join(dir), &at(dir));
+            }
+        }
+        return linked;
+    }
     link(&packs.join("coreml"), &at(LINEOFFLIGHT_DIR));
     link(
         &packs.join("onnx/onnx"),
@@ -99,7 +117,25 @@ pub fn linked() -> tempfile::TempDir {
             &at(LINEOFFLIGHT_ONNX_DIR).join("voices").join(model),
         );
     }
-    cache
+    linked
+}
+
+/// Fails unless `language`'s pack is whole in `cache`, a cache `linked`
+/// made, naming where it is missing: a test fetches nothing, where say
+/// would fetch it in the background and not speak.
+pub fn whole(cache: &Path, language: Language) {
+    let dir = super::packs::dir(cache, language).unwrap();
+    // Where the links lead: the deepest of its directories that is there.
+    let there = dir.ancestors().find(|d| d.exists()).unwrap();
+    let real = std::fs::canonicalize(there)
+        .unwrap()
+        .join(dir.strip_prefix(there).unwrap());
+    assert!(
+        super::packs::all_in(cache, &super::packs::pack(language)),
+        "Pocket's {} pack is missing from {}: voice fetches it the first time it speaks {0}",
+        language.name(),
+        real.display()
+    );
 }
 
 /// `at` as a link to the directory `to`.
@@ -159,5 +195,129 @@ pub fn pinned(cache: PathBuf) -> impl Fn(&[ModelFile]) -> Result<()> + Send + Sy
                 .context("a test fetches nothing")?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `text` at `dir/path`, its directories made.
+    fn put(dir: &Path, path: &str, text: &str) {
+        let path = dir.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+
+    fn read(dir: &Path, path: &str) -> String {
+        std::fs::read_to_string(dir.join(path)).unwrap()
+    }
+
+    #[test]
+    fn the_conversion_tree_is_linked_where_it_is() {
+        let packs = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        put(packs.path(), "coreml/v2.1/german/x", "converted");
+        put(packs.path(), "onnx/onnx/german/y", "exported");
+        put(
+            packs.path(),
+            "sources/kyutai/pocket-tts-without-voice-cloning/languages/german/embeddings/juergen.safetensors",
+            "kyutai's",
+        );
+        put(
+            cache.path(),
+            &format!("{LINEOFFLIGHT_DIR}/v2.1/german/x"),
+            "fetched",
+        );
+        let linked = linked_from(packs.path(), cache.path());
+        let linked = linked.path();
+        assert_eq!(
+            read(linked, &format!("{LINEOFFLIGHT_DIR}/v2.1/german/x")),
+            "converted"
+        );
+        assert_eq!(
+            read(linked, &format!("{LINEOFFLIGHT_ONNX_DIR}/onnx/german/y")),
+            "exported"
+        );
+        assert_eq!(
+            read(
+                linked,
+                &format!("{LINEOFFLIGHT_ONNX_DIR}/voices/german/juergen.safetensors")
+            ),
+            "kyutai's"
+        );
+    }
+
+    #[test]
+    fn the_cache_is_linked_where_the_conversion_tree_is_not() {
+        let root = tempfile::tempdir().unwrap();
+        let packs = root.path().join("pocket-packs");
+        let cache = root.path().join("cache");
+        put(
+            &cache,
+            &format!("{LINEOFFLIGHT_DIR}/v2.1/german/x"),
+            "fetched",
+        );
+        put(
+            &cache,
+            &format!("{LINEOFFLIGHT_DIR}/voices/german/juergen.safetensors"),
+            "voice",
+        );
+        let linked = linked_from(&packs, &cache);
+        let linked = linked.path();
+        assert_eq!(
+            read(linked, &format!("{LINEOFFLIGHT_DIR}/v2.1/german/x")),
+            "fetched"
+        );
+        assert_eq!(
+            read(
+                linked,
+                &format!("{LINEOFFLIGHT_DIR}/voices/german/juergen.safetensors")
+            ),
+            "voice"
+        );
+        assert!(
+            !linked.join(LINEOFFLIGHT_ONNX_DIR).exists(),
+            "a directory the cache lacks is not linked"
+        );
+        put(
+            &cache,
+            &format!("{LINEOFFLIGHT_ONNX_DIR}/onnx/german/y"),
+            "fetched",
+        );
+        let linked = linked_from(&packs, &cache);
+        assert_eq!(
+            read(
+                linked.path(),
+                &format!("{LINEOFFLIGHT_ONNX_DIR}/onnx/german/y")
+            ),
+            "fetched"
+        );
+        assert!(!packs.exists(), "nothing is made where the tree is not");
+    }
+
+    #[test]
+    fn a_pack_the_cache_lacks_fails_naming_its_path() {
+        let root = tempfile::tempdir().unwrap();
+        let cache = root.path().join("cache");
+        std::fs::create_dir_all(cache.join(LINEOFFLIGHT_DIR)).unwrap();
+        std::fs::create_dir_all(cache.join(LINEOFFLIGHT_ONNX_DIR)).unwrap();
+        let linked = linked_from(&root.path().join("pocket-packs"), &cache);
+        let missing = std::panic::catch_unwind(|| whole(linked.path(), Language::German))
+            .expect_err("German is not in the cache");
+        let message = missing
+            .downcast_ref::<String>()
+            .cloned()
+            .unwrap_or_default();
+        let dir = crate::tts::pocket::packs::dir(&cache, Language::German).unwrap();
+        let dir = std::fs::canonicalize(&cache)
+            .unwrap()
+            .join(dir.strip_prefix(&cache).unwrap());
+        assert!(message.contains("German"), "{message}");
+        assert!(
+            message.contains(&dir.display().to_string()),
+            "{message} names {}",
+            dir.display()
+        );
     }
 }

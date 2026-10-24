@@ -484,7 +484,9 @@ impl Session for OnnxSession<'_> {
 mod tests {
     use super::*;
     use crate::language::Language;
-    use crate::tts::pocket::clips::{DUTCH, ENGLISH, FRENCH, linked, out, peak, pinned, write};
+    use crate::tts::pocket::clips::{
+        DUTCH, ENGLISH, FRENCH, linked, out, peak, pinned, whole, write,
+    };
     use crate::tts::pocket::packs::Format;
     use crate::tts::pocket::{Backend, DIM, Pocket, SAMPLE_RATE, safetensors};
 
@@ -686,7 +688,7 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs lineofflight's ONNX bundles in target/pocket-packs"]
+    #[ignore = "needs lineofflight's ONNX bundles"]
     fn english_2026_10_says_the_bakeoff_sentences_through_onnx() {
         let (cache, pocket) = pocket();
         assert_eq!(pocket.engine(), "ONNX Runtime");
@@ -719,9 +721,10 @@ mod tests {
     /// As Core ML's: the third sentence's number now and then comes out as
     /// babble a few seconds long.
     #[test]
-    #[ignore = "needs lineofflight's ONNX bundles in target/pocket-packs"]
+    #[ignore = "needs lineofflight's ONNX bundles"]
     fn dutch_says_its_sentences_through_onnx() {
-        let (_cache, pocket) = pocket();
+        let (cache, pocket) = pocket();
+        whole(cache.path(), Language::Dutch);
         let dir = out("onnx");
         for (i, sentence) in DUTCH.iter().enumerate() {
             let pcm = pocket
@@ -740,9 +743,10 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs lineofflight's ONNX bundles in target/pocket-packs"]
+    #[ignore = "needs lineofflight's ONNX bundles"]
     fn french_6_layer_says_its_sentences_through_onnx() {
         let (cache, pocket) = pocket();
+        whole(cache.path(), Language::French);
         assert_eq!(
             Format::Onnx.dir(cache.path(), Language::French).unwrap(),
             cache

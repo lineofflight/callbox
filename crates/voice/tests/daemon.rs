@@ -4,7 +4,7 @@
 //! holds, so no test fetches a model: none turns listen on, and say fails
 //! to bind at once but in those that need the models, `cargo test
 //! --release -p voice --test daemon -- --ignored`, whose ports are free
-//! and whose homes link to the real cache's Pocket packs.
+//! and whose homes link to the real cache's Pocket files, one by one.
 
 use common::Os;
 use common::paths::Paths;
@@ -344,41 +344,100 @@ fn a_forced_run_leaves_the_saved_parts_alone_and_ends_when_its_part_fails() {
     );
 }
 
-/// `at` as a link to the real cache's `model`.
-fn link(model: &Path, at: &Path) {
+/// `at` as a link to the file `to`.
+fn link(to: &Path, at: &Path) {
     #[cfg(unix)]
-    std::os::unix::fs::symlink(model, at).unwrap();
+    std::os::unix::fs::symlink(to, at).unwrap();
     #[cfg(windows)]
-    if model.is_dir() {
-        std::os::windows::fs::symlink_dir(model, at).unwrap();
-    } else {
-        std::os::windows::fs::symlink_file(model, at).unwrap();
+    std::os::windows::fs::symlink_file(to, at).unwrap();
+}
+
+/// say's models in `home`'s cache, as links to the real cache's files say
+/// starts with, English's pack and its default voice, each a link of its
+/// own under directories of `home`, read and checked against their pins,
+/// never written. Where lineofflight's packs are not fetched, a Mac's come
+/// from `target/pocket-packs/coreml`, where they were converted.
+fn link_say_s_models(home: &Path) {
+    let files =
+        say::models::required(say::language::Language::English, say::voices::DEFAULT).unwrap();
+    let files: Vec<&str> = files.iter().map(|f| f.file.as_ref()).collect();
+    link_files(
+        &files,
+        &Paths::here().cache,
+        &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/pocket-packs/coreml"),
+        &paths(home).cache,
+    );
+}
+
+/// Each of `files` in `cache` as a link to it in `real`, or in `converted`
+/// for lineofflight's packs where `real` lacks them; its directories made
+/// in `cache`, so whatever is written there stays there.
+fn link_files(files: &[&str], real: &Path, converted: &Path, cache: &Path) {
+    let pack = say::models::POCKET_LINEOFFLIGHT_DIR;
+    let fetched = real.join(pack).exists();
+    for &file in files {
+        let from = match file.strip_prefix(format!("{pack}/").as_str()) {
+            Some(rest) if !fetched => converted.join(rest),
+            _ => real.join(file),
+        };
+        let at = cache.join(file);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        link(&from, &at);
     }
 }
 
-/// say's models in `home`'s cache, as links to the real cache's
-/// directories of the files say starts with, English's pack and its
-/// default voice, read and checked against their pins, never written.
-/// Where lineofflight's packs are not fetched, a Mac's come from
-/// `target/pocket-packs/coreml`, where they were converted.
-fn link_say_s_models(home: &Path) {
-    let cache = paths(home).cache;
-    std::fs::create_dir_all(&cache).unwrap();
-    let real = Paths::here().cache;
-    let files =
-        say::models::required(say::language::Language::English, say::voices::DEFAULT).unwrap();
-    let mut dirs: Vec<String> = files
-        .iter()
-        .filter_map(|f| f.file.split('/').next().map(str::to_string))
-        .collect();
-    dirs.dedup();
-    for dir in dirs {
-        let mut from = real.join(&dir);
-        if !from.exists() && dir == say::models::POCKET_LINEOFFLIGHT_DIR {
-            from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/pocket-packs/coreml");
-        }
-        link(&from, &cache.join(&dir));
+/// Each of say's files is a link of its own, under directories of the
+/// test's home, so a file say writes there, as a download it resumes,
+/// never reaches the real cache.
+#[test]
+fn say_s_models_are_linked_file_by_file() {
+    let root = tempfile::tempdir().unwrap();
+    let (real, converted) = (root.path().join("real"), root.path().join("converted"));
+    let put = |path: &Path, text: &str| {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    };
+    let pack = say::models::POCKET_LINEOFFLIGHT_DIR;
+    let model = format!("{pack}/v2.1/english_2026-10/mimi_decoder.mlmodelc/model.mil");
+    let voice = "voices/english_2026-10/charles.safetensors";
+    put(&real.join(&model), "fetched");
+    put(&real.join("other").join(voice), "voice");
+    let voice = format!("other/{voice}");
+    let cache = root.path().join("home");
+    link_files(&[&model, &voice], &real, &converted, &cache);
+    assert_eq!(
+        std::fs::read_to_string(cache.join(&model)).unwrap(),
+        "fetched"
+    );
+    assert_eq!(
+        std::fs::read_to_string(cache.join(&voice)).unwrap(),
+        "voice"
+    );
+    for dir in [pack, "other"] {
+        let meta = std::fs::symlink_metadata(cache.join(dir)).unwrap();
+        assert!(meta.is_dir(), "{dir} is a link: {meta:?}");
     }
+    for file in [&model, &voice] {
+        let meta = std::fs::symlink_metadata(cache.join(file)).unwrap();
+        assert!(meta.file_type().is_symlink(), "{file}");
+    }
+
+    std::fs::remove_dir_all(real.join(pack)).unwrap();
+    put(
+        &converted.join("v2.1/english_2026-10/mimi_decoder.mlmodelc/model.mil"),
+        "converted",
+    );
+    let cache = root.path().join("another");
+    link_files(&[&model], &real, &converted, &cache);
+    assert_eq!(
+        std::fs::read_to_string(cache.join(&model)).unwrap(),
+        "converted"
+    );
+    assert!(
+        std::fs::symlink_metadata(cache.join(pack))
+            .unwrap()
+            .is_dir()
+    );
 }
 
 /// `POST /shutdown` to say on `port`, as `psst stop` sent it.
