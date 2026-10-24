@@ -24,17 +24,18 @@ const HARD: [&str; 5] = [
     "Het configuratiebestand staat in de hoofdmap, naast het opstartscript.",
 ];
 
-/// The rates first measured through Core ML, the mean of two runs, its
-/// digits read as words first (see `tts::pocket::text`); Task 8 fills in
-/// ONNX. Most of what is missed is the ear's: a compound heard as two
-/// words or two as one, and JSON.
+/// The rates first measured through Core ML, and through ONNX on Linux,
+/// the mean of two runs each, its digits read as words first (see
+/// `tts::pocket::text`). Most of what is missed is the ear's: a compound
+/// heard as two words or two as one, and JSON; through ONNX also tests
+/// heard as test.
 const MAIN: Held = Held {
     coreml: 0.01,
-    onnx: f64::NAN,
+    onnx: 0.026666666666666672,
 };
 const HARD_NOW: Held = Held {
     coreml: 0.10378510378510378,
-    onnx: f64::NAN,
+    onnx: 0.07387057387057386,
 };
 
 #[test]

@@ -5,12 +5,14 @@
 # time. listen's model is the Mac's, from the home Lima mounts, where the
 # Mac has it; else it is fetched, once. say's Pocket bundles and voices,
 # the ONNX ones, come from the Mac's cache the same way, where it has them.
+# What the VM already has in its cache is left as it is.
 #   scripts/check-linux.sh
 #
 # Runs clippy and the tests, transcribes a fixture, and drives a run of
 # listen alone through voice's socket with `--no-keys`: press, release,
 # and the sentence must land in the output file. VOICE_PORT keeps it clear
-# of say's port. With no terminal on stdout, voice logs to files,
+# of say's port. Then English's round trip, in release, after `voice models
+# say --fetch` has checked or fetched English's pack. With no terminal on stdout, voice logs to files,
 # `~/.cache/voice/logs/voice.log.*` in the VM, shown when the flow fails;
 # `/tmp/listen.log` there catches only a panic.
 set -eu
@@ -32,7 +34,7 @@ rsync -a --delete --exclude target/ --exclude dist/ --exclude .worktrees/ --excl
   -e "ssh -F $HOME/.lima/$vm/ssh.config" "$root/" "lima-$vm:voice/"
 for models in parakeet-tdt-0.6b-v3-onnx pocket-tts-onnx-lineofflight; do
   if [ -d "$HOME/Library/Caches/voice/$models" ]; then
-    sh_vm "mkdir -p ~/.cache/voice && ln -sfn '$HOME/Library/Caches/voice/$models' ~/.cache/voice/$models"
+    sh_vm "mkdir -p ~/.cache/voice && { [ -e ~/.cache/voice/$models ] || ln -sfn '$HOME/Library/Caches/voice/$models' ~/.cache/voice/$models; }"
   fi
 done
 sh_vm ". ~/.cargo/env; cd ~/voice &&
@@ -49,4 +51,6 @@ sh_vm ". ~/.cargo/env; cd ~/voice &&
   { grep -qi 'tests again' /tmp/out.txt && echo 'socket flow ok'; } ||
   { echo 'socket flow failed; the last of ~/.cache/voice/logs/voice.log.* in the VM:' >&2;
     tail -n 20 ~/.cache/voice/logs/voice.log.* >&2; false; }
-  r=\$?; [ -z \"\${listen:-}\" ] || kill \$listen; exit \$r"
+  r=\$?; [ -z \"\${listen:-}\" ] || kill \$listen
+  [ \$r -eq 0 ] && ./target/debug/voice models say --fetch >/dev/null &&
+  cargo test --release -p say --test english -- --ignored"

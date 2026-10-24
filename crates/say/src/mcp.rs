@@ -496,12 +496,13 @@ pub fn starting(health: &serde_json::Value) -> Option<String> {
 /// config file writes it, if any.
 /// `state` is `speaking` while anything is queued or playing, else `idle`.
 /// `vocabulary_terms` counts the user's vocabulary, and
-/// `vocabulary_pronunciations` its terms that say how they are pronounced
-/// in a way speech can use. `config` is the absolute path of the user
-/// config file this daemon watches, `null` when it watches none: `voice
-/// config` and the daemon can end up reading different files when
-/// `XDG_CONFIG_HOME` differs between the shell that launched it and the
-/// one running `voice config`, and this is how that shows up.
+/// `vocabulary_pronunciations` its terms that say how they are pronounced,
+/// respellings and phoneme forms alike, though speech uses the respellings
+/// alone. `config` is the absolute path of the user config file this
+/// daemon watches, `null` when it watches none: `voice config` and the
+/// daemon can end up reading different files when `XDG_CONFIG_HOME`
+/// differs between the shell that launched it and the one running `voice
+/// config`, and this is how that shows up.
 async fn health(State(state): State<AppState>) -> Response {
     let (known, projects) = (state.agents.agents(), state.projects.clone());
     // Stats the config file and looks up working directories, so off the

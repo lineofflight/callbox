@@ -97,13 +97,14 @@ the Apache License 2.0, whose text is in
   <https://huggingface.co/KevinAHM/pocket-tts-onnx>, runs its own; that
   repository gives its code as Apache-2.0.
 - `crates/listen/src/engine/onnx.rs` runs istupakov's Parakeet export as
-  onnx-asr, <https://github.com/istupakov/onnx-asr>, runs it.
+  onnx-asr, <https://github.com/istupakov/onnx-asr>, runs it; onnx-asr is
+  MIT, (c) 2025 Ilya Stupakov.
 
 ## Native code built into the binary
 
 | What | License | Copyright | Linking |
 | --- | --- | --- | --- |
-| [ONNX Runtime](https://github.com/microsoft/onnxruntime) 1.31 (via the `ort`/`ort-sys` crates, which fetch a prebuilt archive from `cdn.pyke.io` at build time), which runs say's and listen's models on Linux and Windows | MIT | (c) Microsoft Corporation | Linked into the binary on Linux and Windows only. A Mac builds none: there both parts run on Core ML. |
+| [ONNX Runtime](https://github.com/microsoft/onnxruntime) 1.31 (via the `ort`/`ort-sys` crates, which fetch a prebuilt archive from `cdn.pyke.io` at build time), which runs say's and listen's models on Linux and Windows | MIT | (c) Microsoft Corporation | Linked into the binary on Linux and Windows only, statically on Linux, where the binary needs no ONNX Runtime library beside it. A Mac builds none: there both parts run on Core ML. |
 | [SQLite](https://sqlite.org) (via `rusqlite`'s and `libsqlite3-sys`'s `bundled` feature) | Public domain | None claimed; the authors' own text: "The author disclaims copyright to this source code. In place of a legal notice, here is a blessing: may you do good and not evil; may you find forgiveness for yourself and forgive others; may you share freely, never taking more than you give." ([sqlite.org/copyright.html](https://sqlite.org/copyright.html)) | Compiled from bundled source and statically linked. |
 
 `ort` and `ort-sys` are also ordinary Rust crates under their own

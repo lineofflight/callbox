@@ -24,17 +24,19 @@ const HARD: [&str; 5] = [
     "Deixei as alterações no arquivo de configuração; dê uma olhada quando puder.",
 ];
 
-/// The rates measured through Core ML on Kyutai's 6-layer model, the mean
-/// of two runs, its digits read as words first (see `tts::pocket::text`);
-/// Task 8 fills in ONNX. Missed: API and JSON, Docker, the três of 3
-/// testes, and in two sentences of the first run a phrase said twice.
+/// The rates measured through Core ML on Kyutai's 6-layer model, and
+/// through ONNX on Linux, the mean of two runs each, its digits read as
+/// words first (see `tts::pocket::text`). Missed: API and JSON, Docker,
+/// the três of 3 testes, and through Core ML, in two sentences of the
+/// first run, a phrase said twice; through ONNX, 3 testes and API and
+/// JSON heard as other words in both runs.
 const MAIN: Held = Held {
     coreml: 0.03566849816849817,
-    onnx: f64::NAN,
+    onnx: 0.02316849816849817,
 };
 const HARD_NOW: Held = Held {
     coreml: 0.1641841491841492,
-    onnx: f64::NAN,
+    onnx: 0.198018648018648,
 };
 
 #[test]

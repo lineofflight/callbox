@@ -38,17 +38,18 @@ const HARD: [&str; 10] = [
     "Do you want me to roll back the migration, or leave it until tomorrow?",
 ];
 
-/// The rates first measured through Core ML, the mean of two runs; Task 8
-/// fills in ONNX. Most of what is missed: README, "Done. The tests pass."
-/// heard as passed, Kubernetes 1.31 read as one point thirty one, which
-/// the reader says digit by digit, and a percent sign dropped.
+/// The rates first measured through Core ML, and through ONNX on Linux,
+/// the mean of two runs each. Most of what is missed: README, "Done. The
+/// tests pass." heard as passed, Kubernetes 1.31 read as one point thirty
+/// one, which the reader says digit by digit, and a percent sign dropped;
+/// through ONNX also build heard as bill and cache as cash.
 const MAIN: Held = Held {
     coreml: 0.03,
-    onnx: f64::NAN,
+    onnx: 0.01583333333333333,
 };
 const HARD_NOW: Held = Held {
     coreml: 0.035625,
-    onnx: f64::NAN,
+    onnx: 0.03159722222222222,
 };
 
 /// A month, a day and a year of this century.

@@ -5,7 +5,9 @@
 //! `$TMPDIR/say-<code>/` to listen to.
 //!
 //! The ear reads listen's model from voice's cache and Pocket its packs,
-//! and nothing is fetched: `voice models --fetch` puts them there.
+//! and nothing is fetched: `voice models --fetch` puts listen's model,
+//! English's pack and the configured voice there, and a daemon fetches
+//! each other pack and voice the first time it speaks in it.
 
 // Each test takes what it needs.
 #![allow(dead_code)]

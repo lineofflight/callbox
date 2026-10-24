@@ -24,17 +24,19 @@ const HARD: [&str; 5] = [
     "Le pagine si caricano lentamente; dagli un'occhiata al file di configurazione quando puoi.",
 ];
 
-/// The rates measured through Core ML on Kyutai's 6-layer model, the mean
-/// of two runs, its digits read as words first (see `tts::pocket::text`);
-/// Task 8 fills in ONNX. Missed: JSON, 3 test heard as one word, file, and
-/// a word dropped at a sentence's start.
+/// The rates measured through Core ML on Kyutai's 6-layer model, and
+/// through ONNX on Linux, the mean of two runs each, its digits read as
+/// words first (see `tts::pocket::text`). Missed: JSON, 3 test heard as
+/// one word, file, and a word dropped at a sentence's start; through ONNX
+/// also database, heard as data in both runs, and a word dropped
+/// mid-sentence.
 const MAIN: Held = Held {
     coreml: 0.008333333333333333,
-    onnx: f64::NAN,
+    onnx: 0.03833333333333333,
 };
 const HARD_NOW: Held = Held {
     coreml: 0.10590409590409591,
-    onnx: f64::NAN,
+    onnx: 0.07725940725940725,
 };
 
 #[test]

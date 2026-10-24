@@ -549,18 +549,19 @@ again 10 minutes later.
 The table shows how many words listen's Parakeet mishears when say
 speaks each language's test sentences, as the round trips hold them:
 everyday ones, and hard ones with versions, acronyms and numbers, in
-the voice named. Much of what goes wrong is English jargon, such as API
-and JSON, in another language.
+the voice named, through Core ML on a Mac and through ONNX Runtime
+elsewhere, as measured on Linux. Much of what goes wrong is English
+jargon, such as API and JSON, in another language.
 
-| Language   | Code | Voice      | Everyday, Mac | Hard, Mac | Elsewhere                   |
-|------------|------|------------|---------------|-----------|-----------------------------|
-| English    | `en` | `charles`  | 3.0%          | 3.6%      | measured on Linux in Task 8 |
-| French     | `fr` | `estelle`  | 2.5%          | 3.1%      | measured on Linux in Task 8 |
-| German     | `de` | `juergen`  | 1.8%          | 3.2%      | measured on Linux in Task 8 |
-| Spanish    | `es` | `lola`     | 0%            | 2.7%      | measured on Linux in Task 8 |
-| Portuguese | `pt` | `charles`  | 3.6%          | 16.4%     | measured on Linux in Task 8 |
-| Italian    | `it` | `giovanni` | 0.8%          | 10.6%     | measured on Linux in Task 8 |
-| Dutch      | `nl` | `daan`     | 1.0%          | 10.4%     | measured on Linux in Task 8 |
+| Language   | Code | Voice      | Everyday, Mac | Hard, Mac | Everyday, elsewhere | Hard, elsewhere |
+|------------|------|------------|---------------|-----------|---------------------|-----------------|
+| English    | `en` | `charles`  | 3.0%          | 3.6%      | 1.6%                | 3.2%            |
+| French     | `fr` | `estelle`  | 2.5%          | 3.1%      | 2.5%                | 2.4%            |
+| German     | `de` | `juergen`  | 1.8%          | 3.2%      | 1.8%                | 9.7%            |
+| Spanish    | `es` | `lola`     | 0%            | 2.7%      | 1.4%                | 2.7%            |
+| Portuguese | `pt` | `charles`  | 3.6%          | 16.4%     | 2.3%                | 19.8%           |
+| Italian    | `it` | `giovanni` | 0.8%          | 10.6%     | 3.8%                | 7.7%            |
+| Dutch      | `nl` | `daan`     | 1.0%          | 10.4%     | 2.7%                | 7.4%            |
 
 ### Behavior
 

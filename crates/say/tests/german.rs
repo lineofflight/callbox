@@ -24,17 +24,19 @@ const HARD: [&str; 5] = [
     "3 Tests im Zahlungsmodul schlagen fehl; ich kümmere mich sofort darum.",
 ];
 
-/// The rates measured through Core ML on Kyutai's 6-layer model, the mean
-/// of two runs, its digits read as words first (see `tts::pocket::text`);
-/// Task 8 fills in ONNX. Missed: Threads and JSON, and Docker-Container,
-/// which the ear writes as one word.
+/// The rates measured through Core ML on Kyutai's 6-layer model, and
+/// through ONNX on Linux, the mean of two runs each, its digits read as
+/// words first (see `tts::pocket::text`). Missed: Threads and JSON, and
+/// Docker-Container, which the ear writes as one word; through ONNX, whose
+/// hard rate is three times Core ML's, also API, Startskript heard as
+/// Staatskript, and once 42 said twice.
 const MAIN: Held = Held {
     coreml: 0.01818181818181818,
-    onnx: f64::NAN,
+    onnx: 0.01818181818181818,
 };
 const HARD_NOW: Held = Held {
     coreml: 0.03205128205128205,
-    onnx: f64::NAN,
+    onnx: 0.09671911421911422,
 };
 
 #[test]
