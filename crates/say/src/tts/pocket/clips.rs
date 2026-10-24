@@ -65,7 +65,7 @@ pub const CONVERTED: [(Language, &str, &str); 4] = [
 ];
 
 /// The repository's `target/<dir>`.
-fn target(dir: &str) -> PathBuf {
+pub fn target(dir: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../target")
         .join(dir)
