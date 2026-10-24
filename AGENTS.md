@@ -145,7 +145,7 @@ PSST's speech, in `crates/say/`.
   with one debug line.
 - `src/language.rs`: the 7 languages say speaks. `Language::ready()` is
   the one switch that offers a language everywhere.
-- `src/voices.rs`: the 20 voices, each one's language, source and license;
+- `src/voices.rs`: the 21 voices, each one's language, source and license;
   only CC BY and CC0 voices are in it.
 - `src/tts/pocket/`: Pocket TTS, ported from FluidAudio's
   `PocketTtsSynthesizer`. `mod.rs` runs a chunk frame by frame and

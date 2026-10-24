@@ -39,7 +39,7 @@ beside its license, quoted as it gives them:
 ## Pocket TTS's voices
 
 A voice is a state Kyutai made of its model from a speaker's recording.
-voice ships only the voices Kyutai offers under CC BY 4.0 or CC0, 20 of
+voice ships only the voices Kyutai offers under CC BY 4.0 or CC0, 21 of
 them, as `crates/say/src/voices.rs` lists them. Their sources and
 licenses are as Kyutai gives them; its model card points to
 [kyutai/tts-voices](https://huggingface.co/kyutai/tts-voices) for each
@@ -69,6 +69,7 @@ Dutch.
 | `giovanni` | Italian | Common Voice | CC0 |
 | `juergen` | German | Not stated by Kyutai | CC BY 4.0, as Kyutai offers it |
 | `daan` | Dutch | CML-TTS | CC BY 4.0 |
+| `rafael` | Portuguese | Not stated by Kyutai | CC BY 4.0, as Kyutai offers it |
 
 ## FluidAudio
 

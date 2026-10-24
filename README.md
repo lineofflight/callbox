@@ -307,7 +307,7 @@ plain and still.
 ## say
 
 say is an MCP server agents speak through. Kyutai's Pocket TTS speaks,
-in one of 20 voices. say asks for no
+in one of 21 voices. say asks for no
 permissions: it plays audio and answers on a local port, and that is
 all it does.
 
@@ -449,6 +449,7 @@ voice speaks every language say speaks (see
 | French | `estelle` | |
 | German | | `juergen` |
 | Spanish | `lola` | |
+| Portuguese | | `rafael` |
 | Italian | | `giovanni` |
 | Dutch | | `daan` |
 
@@ -555,9 +556,12 @@ jargon, such as API and JSON, in another language.
 | French     | `fr` | `estelle`  | 2.5%          | 3.1%      | 2.5%                | 2.4%            |
 | German     | `de` | `juergen`  | 1.8%          | 3.2%      | 1.8%                | 9.7%            |
 | Spanish    | `es` | `lola`     | 0%            | 2.7%      | 1.4%                | 2.7%            |
-| Portuguese | `pt` | `charles`  | 3.6%          | 16.4%     | 2.3%                | 19.8%           |
+| Portuguese | `pt` | `rafael`   | 1.4%          | 12.9%     | not yet             | not yet         |
 | Italian    | `it` | `giovanni` | 0.8%          | 10.6%     | 3.8%                | 7.7%            |
 | Dutch      | `nl` | `daan`     | 1.0%          | 10.4%     | 2.7%                | 7.4%            |
+
+Portuguese is not measured elsewhere in `rafael` yet; in `charles`, who
+measured it before him, it was 2.3% and 19.8% there.
 
 ### Behavior
 
@@ -849,11 +853,11 @@ Swift runs Pocket (Apache-2.0), and as KevinAHM's
 [pocket-tts-onnx](https://huggingface.co/KevinAHM/pocket-tts-onnx) runs
 its bundles (Apache-2.0).
 
-The 20 voices are Kyutai's, and only those under CC BY 4.0 or CC0 ship:
+The 21 voices are Kyutai's, and only those under CC BY 4.0 or CC0 ship:
 12 speakers from VCTK, `alba` from Alba MacKenna, `marius` and `javert`
 from Kyutai's voice donations, `estelle` from Unmute, `lola` and
 `giovanni` from Common Voice, and `daan` from CML-TTS. Kyutai states no
-source for `juergen`, which it offers under CC BY 4.0.
+source for `juergen` or `rafael`, which it offers under CC BY 4.0.
 
 [Parakeet TDT v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) is
 NVIDIA's (CC BY 4.0), on a Mac in FluidInference's Core ML conversion,

@@ -274,7 +274,7 @@ mod mac {
         (Language::Dutch, "daan"),
         (Language::French, "estelle"),
         (Language::Spanish, "lola"),
-        (Language::Portuguese, "charles"),
+        (Language::Portuguese, "rafael"),
         (Language::Italian, "giovanni"),
     ];
 

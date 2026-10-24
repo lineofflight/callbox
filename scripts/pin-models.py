@@ -19,7 +19,7 @@ holds Kyutai's state of each voice, daan's too, for the models Task 4b-i
 converted:
 
     voices=(alba anna vera fantine charles paul eponine azelma george mary
-            jane michael eve marius javert estelle lola giovanni juergen)
+            jane michael eve marius javert estelle lola giovanni juergen rafael)
     states=()
     for model in dutch french english_2026-10; do
       for voice in "${voices[@]}" daan; do

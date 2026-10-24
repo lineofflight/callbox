@@ -1442,7 +1442,15 @@ mod tests {
             .collect();
         assert_eq!(
             headings,
-            ["English", "French", "German", "Spanish", "Italian", "Dutch"]
+            [
+                "English",
+                "French",
+                "German",
+                "Spanish",
+                "Portuguese",
+                "Italian",
+                "Dutch"
+            ]
         );
     }
 

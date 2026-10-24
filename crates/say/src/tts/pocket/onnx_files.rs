@@ -100,6 +100,11 @@ pub const VOICES: &[(&str, &str, u64)] = &[
         6096696,
     ),
     (
+        "languages/dutch/embeddings/rafael.safetensors",
+        "f50bdd0dff7aa76e09b8d2f9a3229c76c3e6562fb53a9f59482780e7d8a38b79",
+        6244152,
+    ),
+    (
         "languages/dutch/embeddings/daan.safetensors",
         "be6b053e504c8345a9832c1e3676f539304a2921c416b7140ec5ebb5f95016c4",
         3884848,
@@ -200,6 +205,11 @@ pub const VOICES: &[(&str, &str, u64)] = &[
         6096696,
     ),
     (
+        "languages/french/embeddings/rafael.safetensors",
+        "707877e2e90ffc668a999328895b7eb4f75fb834c92f0d0b606ea7097ab6d530",
+        6244152,
+    ),
+    (
         "languages/french/embeddings/daan.safetensors",
         "2b0282b9597ed5938b8c3f454198e7d491330b07d1514db6db903de71c937c5d",
         3884848,
@@ -298,6 +308,11 @@ pub const VOICES: &[(&str, &str, u64)] = &[
         "languages/english_2026-10/embeddings/juergen.safetensors",
         "9ef4461c8ba702d1928ae5e75272035a7117efccf6c9fa2378b1da92b252f78f",
         6096696,
+    ),
+    (
+        "languages/english_2026-10/embeddings/rafael.safetensors",
+        "3d9879cf9bf95984ad6de1518e48de5a1165385690c0e98f075210cab61a2296",
+        6244152,
     ),
     (
         "languages/english_2026-10/embeddings/daan.safetensors",

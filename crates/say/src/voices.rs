@@ -1,4 +1,4 @@
-//! Pocket TTS's voices: the 20 of Kyutai's `pocket-tts-without-voice-cloning`
+//! Pocket TTS's voices: the 21 of Kyutai's `pocket-tts-without-voice-cloning`
 //! under CC BY 4.0 or CC0, each a state the model is put in before it
 //! reads (see `tts::pocket`). Every pack has a state of every voice, so any
 //! voice speaks any language say speaks. Each is listed under the language
@@ -58,7 +58,7 @@ const fn v(
 }
 
 #[rustfmt::skip]
-pub const VOICES: [Voice; 20] = {
+pub const VOICES: [Voice; 21] = {
     use Gender::*;
     use Language::*;
     [
@@ -82,6 +82,7 @@ pub const VOICES: [Voice; 20] = {
         v("giovanni", "Giovanni", Italian, Male, "Common Voice", "CC0"),
         v("juergen", "Jürgen", German, Male, "Kyutai (source not stated)", "CC BY 4.0 (Kyutai's)"),
         v("daan", "Daan", Dutch, Male, "CML-TTS", "CC BY 4.0"),
+        v("rafael", "Rafael", Portuguese, Male, "Kyutai (source not stated)", "CC BY 4.0 (Kyutai's)"),
     ]
 };
 
@@ -173,7 +174,7 @@ mod tests {
         assert_eq!(names(Language::French), ["Estelle"]);
         assert_eq!(names(Language::German), ["Jürgen"]);
         assert_eq!(names(Language::Spanish), ["Lola"]);
-        assert!(names(Language::Portuguese).is_empty());
+        assert_eq!(names(Language::Portuguese), ["Rafael"]);
         assert_eq!(names(Language::Italian), ["Giovanni"]);
         assert_eq!(names(Language::Dutch), ["Daan"]);
         assert_eq!(ordered[0].id, "alba");
@@ -198,6 +199,23 @@ mod tests {
                 "CC BY 4.0"
             )
         );
+    }
+
+    /// Kyutai's card labels him pt and, as for juergen, states no source
+    /// or licence of his own: he is in on the same footing.
+    #[test]
+    fn rafael_is_a_portuguese_man_on_juergen_s_footing() {
+        let rafael = find("rafael").unwrap();
+        let juergen = find("juergen").unwrap();
+        assert_eq!(
+            (rafael.name, rafael.language, rafael.gender),
+            ("Rafael", Language::Portuguese, Gender::Male)
+        );
+        assert_eq!(
+            (rafael.origin, rafael.license),
+            (juergen.origin, juergen.license)
+        );
+        assert_eq!(VOICES.len(), 21);
     }
 
     #[test]

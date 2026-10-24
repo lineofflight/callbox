@@ -147,13 +147,14 @@ impl Held {
 
 /// The voice each language's round trip is measured in: English's the
 /// default, picked by its round trip among the British voices, and
-/// elsewhere one of the language's own where Pocket has one.
+/// elsewhere one of the language's own.
 pub fn measuring(language: Language) -> &'static Voice {
     let id = match language {
-        Language::English | Language::Portuguese => say::voices::DEFAULT,
+        Language::English => say::voices::DEFAULT,
         Language::French => "estelle",
         Language::German => "juergen",
         Language::Spanish => "lola",
+        Language::Portuguese => "rafael",
         Language::Italian => "giovanni",
         Language::Dutch => "daan",
     };
