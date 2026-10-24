@@ -1,7 +1,5 @@
 //! Spanish numbers read as words: digits grouped by `.` or `,`, a
-//! decimal, a percent sign, and uno agreeing with the noun after it. For
-//! the round trips to score what the ear writes: Pocket reads Spanish
-//! digits itself.
+//! decimal, a percent sign, and uno agreeing with the noun after it.
 
 use regex::Regex;
 use std::sync::LazyLock;

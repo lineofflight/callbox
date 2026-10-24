@@ -1,17 +1,18 @@
 //! Numbers read as words, a reader a language. Pocket reads French,
-//! German, Portuguese, Italian and Dutch digits through theirs, as their
-//! packs stumble over digits (see `tts::pocket::text`), and the round trips
-//! score what the ear hears with them; English and Spanish read their own,
-//! and the round trips' readers of them are in the tests. `Numbers` is the
-//! reader these five share: digits grouped in thousands by `.` or `,`, or
-//! in lakhs as 1,00,000, a decimal separator, a version such as 1.2.3, a
-//! letter glued before them and a percent sign after.
+//! German, Spanish, Portuguese, Italian and Dutch digits through theirs, as
+//! their packs stumble over digits (see `tts::pocket::text`), and the round
+//! trips score what the ear hears with them; English reads its own, and
+//! the round trips' reader of it is in the tests. `Numbers` is the reader
+//! all but Spanish share: digits grouped in thousands by `.` or `,`, or in
+//! lakhs as 1,00,000, a decimal separator, a version such as 1.2.3, a
+//! letter glued before them and a percent sign after. Spanish has its own.
 
 pub mod dutch;
 pub mod french;
 pub mod german;
 pub mod italian;
 pub mod portuguese;
+pub mod spanish;
 
 use regex::Regex;
 use std::sync::LazyLock;

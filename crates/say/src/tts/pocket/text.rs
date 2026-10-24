@@ -51,17 +51,17 @@ pub fn prepare(text: &str, language: Language, respellings: &[(String, String)])
 
 /// `text` with its digits read as words, where the language's pack, of
 /// one of Kyutai's newer models, says 12 as other words, as its PyTorch
-/// does. The round trips hear English read its own, and Spanish slip on
-/// one digit in 10 sentences.
+/// does. The round trips hear English read its own.
 fn numbers(text: &str, language: Language) -> String {
-    use crate::tts::numbers::{dutch, french, german, italian, portuguese};
+    use crate::tts::numbers::{dutch, french, german, italian, portuguese, spanish};
     match language {
         Language::French => french::read_numbers(text),
         Language::German => german::read_numbers(text),
+        Language::Spanish => spanish::read_numbers(text),
         Language::Portuguese => portuguese::read_numbers(text),
         Language::Italian => italian::read_numbers(text),
         Language::Dutch => dutch::read_numbers(text),
-        Language::English | Language::Spanish => text.to_string(),
+        Language::English => text.to_string(),
     }
 }
 
@@ -387,10 +387,9 @@ mod tests {
     }
 
     /// The packs of Kyutai's 6-layer models read 12 as other words, its
-    /// PyTorch too, but Spanish's, which slips once in 10 sentences, and
-    /// English's, which reads its own.
+    /// PyTorch too, but English's, which reads its own.
     #[test]
-    fn digits_are_read_as_words_first_but_in_english_and_spanish() {
+    fn digits_are_read_as_words_first_but_in_english() {
         for (language, text, want) in [
             (
                 French,
@@ -417,16 +416,15 @@ mod tests {
                 "I log mostrano 42 richieste.",
                 "I log mostrano quarantadue richieste.",
             ),
+            (
+                Language::Spanish,
+                "Hay 3 pruebas fallidas.",
+                "Hay tres pruebas fallidas.",
+            ),
         ] {
             assert_eq!(prepare(text, language, &[]), want, "{language:?}");
         }
-        for language in [English, Language::Spanish] {
-            assert_eq!(
-                prepare("3 tests", language, &[]),
-                "3 tests.",
-                "{language:?}"
-            );
-        }
+        assert_eq!(prepare("3 tests", English, &[]), "3 tests.");
         let k8s = [("k8s".to_string(), "kates".to_string())];
         assert_eq!(
             prepare("Le k8s a 2 nœuds", French, &k8s),

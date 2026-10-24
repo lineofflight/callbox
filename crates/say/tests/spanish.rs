@@ -3,9 +3,9 @@
 
 mod common;
 
-use common::numbers::spanish::read_numbers;
 use common::{Held, assert_held, round_trip, wer};
 use say::language::Language;
+use say::tts::numbers::spanish::read_numbers;
 
 const SENTENCES: [&str; 5] = [
     "Listo, he corregido la prueba y subido el cambio a la rama de staging.",
@@ -25,15 +25,14 @@ const HARD: [&str; 5] = [
 ];
 
 /// The rates measured through Core ML on Kyutai's 6-layer model, the mean
-/// of two runs; Task 8 fills in ONNX. Missed: API and JSON, and the 3 of
-/// 3 pruebas, dropped in both runs, Spanish's one digit, which Pocket reads
-/// itself.
+/// of two runs, its digits read as words first (see `tts::pocket::text`);
+/// Task 8 fills in ONNX. Missed: API and JSON, in both runs.
 const MAIN: Held = Held {
     coreml: 0.0,
     onnx: f64::NAN,
 };
 const HARD_NOW: Held = Held {
-    coreml: 0.043333333333333335,
+    coreml: 0.026666666666666665,
     onnx: f64::NAN,
 };
 
