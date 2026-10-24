@@ -733,11 +733,11 @@ mod tests {
         );
 
         let (c, warnings) =
-            parse("[projects.\"/x\"]\nvoice = \"eve\"\nspeed = 1.2\n[agents.codex]\nspeed = 0.9");
+            parse("[projects.\"~/x\"]\nvoice = \"eve\"\nspeed = 1.2\n[agents.codex]\nspeed = 0.9");
         assert_eq!(
             warnings,
             [
-                "projects.\"/x\".speed is no longer a setting: Pocket speaks at one pace",
+                "projects.\"~/x\".speed is no longer a setting: Pocket speaks at one pace",
                 "agents.codex.speed is no longer a setting: Pocket speaks at one pace",
             ]
         );

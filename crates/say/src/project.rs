@@ -639,6 +639,11 @@ mod tests {
         let projects = watching(&path, Some(app.clone()));
         assert_eq!(spoken(&projects, 1), ("mary", 0.5));
         fs::write(&path, file(&[(&app, "voice = \"vera\"")])).unwrap();
+        // As an edit a moment later: written in place at the same length,
+        // two writes can share an mtime tick, which Linux's are coarse
+        // enough for.
+        let written = fs::metadata(&path).unwrap().modified().unwrap();
+        set_modified(&path, written + std::time::Duration::from_secs(1));
         assert_eq!(spoken(&projects, 1), ("vera", 0.5));
     }
 
