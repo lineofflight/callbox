@@ -15,10 +15,11 @@ one. The app icon alone is shared under its own license, CC BY-SA 3.0
 
 | What | License | Copyright | How voice gets it |
 | --- | --- | --- | --- |
-| [Pocket TTS](https://huggingface.co/kyutai/pocket-tts-without-voice-cloning), Kyutai's text-to-speech model, in its 6-layer models of English (`english_2026-10`), French, German, Spanish, Portuguese, Italian and Dutch, at revision `a7056f505a4a8ca72d8b5fb1440071d6f1a35739` of `kyutai/pocket-tts-without-voice-cloning` | CC BY 4.0, with Kyutai's terms of use (below) | Kyutai | The weights are not fetched as published: say speaks lineofflight's conversions of them (the next 2 rows). |
+| [Pocket TTS](https://huggingface.co/kyutai/pocket-tts-without-voice-cloning), Kyutai's text-to-speech model, in its 6-layer models of English (`english_2026-10`), French, German, Spanish, Portuguese, Italian and Dutch, at revision `a7056f505a4a8ca72d8b5fb1440071d6f1a35739` of `kyutai/pocket-tts-without-voice-cloning` | CC BY 4.0, with Kyutai's terms of use (below) | Kyutai | Not fetched whole: say speaks lineofflight's conversions of them (the next 2 rows). `voice clone` fetches 3 of their tensors by range into the cache: Mimi's downsampling, once, and a pack's `speaker_proj_weight` and `bos_before_voice` the first time a voice of the user's needs that pack. Not shipped. |
 | The same models in lineofflight's Core ML conversion, [`lineofflight/pocket-tts-coreml`](https://huggingface.co/lineofflight/pocket-tts-coreml), at revision `2f16a549eec56e9960de46cd0d785aa80a80bb89`, made with FluidInference's [mobius](https://github.com/FluidInference/mobius) recipe (`models/tts/pocket_tts/coreml`, on its branch `feat/pocket-tts-flowlm-ane` at `210d6b6d21177115babfece0de5e1795cffec2a2`) | CC BY 4.0 (the weights); Apache-2.0 (the recipe) | Kyutai (the models); FluidInference (the recipe) | Downloaded to the cache on a Mac: English's pack on say's first start, another language's the first time it is spoken. Not shipped. |
 | The same models in lineofflight's ONNX export, [`lineofflight/pocket-tts-onnx`](https://huggingface.co/lineofflight/pocket-tts-onnx), at revision `04dd84550ccd927050ab770cb3281779d218b178`, made with [lomotron/pocket-tts-onnx-export](https://github.com/lomotron/pocket-tts-onnx-export) at `8f52199533098963fe1cbd90bed35bb20d871b5e`, in the layout of KevinAHM's [`pocket-tts-onnx`](https://huggingface.co/KevinAHM/pocket-tts-onnx) | CC BY 4.0 (the weights); MIT (the exporter) | Kyutai (the models); lomotron (the exporter) | Downloaded to the cache on Linux and Windows, as on a Mac. Not shipped. |
 | The voices' states, Kyutai's `languages/<model>/embeddings/<voice>.safetensors` at the revision above, which the Core ML packs also carry, and `emma`'s, which only lineofflight's 2 repositories above carry | Each voice's own (see Pocket TTS's voices below) | See below | Downloaded to the cache with a pack, the state of the voice in use; another voice's the first time it speaks. Not shipped. |
+| [Pocket TTS with voice cloning](https://huggingface.co/kyutai/pocket-tts), Kyutai's gated `kyutai/pocket-tts`, at revision `db04f0e653473e5c7333c69686ac92b7460b0c1d`: the 42 tensors of Mimi's encoder in `languages/english_2026-10/model.safetensors`, which the open repository above holds as zeros | CC BY 4.0, with Kyutai's terms of use (below) | Kyutai | The user's own download: `voice clone` fetches the 42 tensors of Mimi's encoder into the cache with the user's token, once they accept Kyutai's terms on Hugging Face; never shipped or uploaded. |
 | NVIDIA's [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), in FluidInference's Core ML conversion, [`parakeet-tdt-0.6b-v3-coreml`](https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v3-coreml), at revision `7dd20fe6b1797d35f5e3307e8b1732d9a178edfe` | CC BY 4.0 | NVIDIA (the model); FluidInference (this conversion) | Downloaded to the cache on a Mac, on listen's first start. Not shipped. |
 | The same model in istupakov's ONNX export for [onnx-asr](https://github.com/istupakov/onnx-asr), [`parakeet-tdt-0.6b-v3-onnx`](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx), at revision `8f23f0c03c8761650bdb5b40aaf3e40d2c15f1ce` | CC BY 4.0 | NVIDIA (the model); istupakov (this export) | Downloaded to the cache on Linux and Windows, on listen's first start. Not shipped. |
 
@@ -45,7 +46,8 @@ licenses of Kyutai's are as Kyutai gives them; its model card points to
 [kyutai/tts-voices](https://huggingface.co/kyutai/tts-voices) for each
 voice's license. Each voice's language is the one Kyutai's model card
 lists it under; `daan`, whom the card leaves out, is from CML-TTS's
-Dutch, and `emma` is Kokoro's English.
+Dutch, and `emma` is Kokoro's English. A voice the user makes with
+`voice clone` is their own, and stays on their machine.
 
 `emma`'s state was made with Kyutai's voice-cloning model from the
 output of `bf_emma`, a voice of hexgrad's
@@ -108,6 +110,13 @@ the Apache License 2.0, whose text is in
 - `crates/listen/src/engine/onnx.rs` runs istupakov's Parakeet export as
   onnx-asr, <https://github.com/istupakov/onnx-asr>, runs it; onnx-asr is
   MIT, (c) 2025 Ilya Stupakov.
+- `crates/say/src/tts/pocket/mimi/` ports Mimi's encoder,
+  `MimiModel.encode_to_latent`, from Kyutai's `pocket-tts` package,
+  <https://github.com/kyutai-labs/pocket-tts>, and `prompt.rs` beside
+  it the package's `end_on_pause`; `crates/say/src/clone.rs` makes a
+  voice's state as the package does, its latents through a pack's
+  `speaker_proj_weight` after `bos_before_voice`. The package gives its
+  code as MIT.
 
 ## Native code built into the binary
 

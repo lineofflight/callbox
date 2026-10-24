@@ -279,7 +279,7 @@ speaks it. Before the first start, `voice models say` reads:
 | What | Mac | Linux | Windows |
 | --- | --- | --- | --- |
 | `config.toml`, `vocabulary.txt` | `~/.config/voice` | `$XDG_CONFIG_HOME/voice` | `.config\voice` in your profile |
-| say's stats, `voice.db`; listen's `history.txt`; `parts.toml`, whether listen is on | `~/.local/share/voice` | `$XDG_DATA_HOME/voice` | `.local\share\voice` in your profile |
+| say's stats, `voice.db`; your own voices, `voices`; listen's `history.txt`; `parts.toml`, whether listen is on | `~/.local/share/voice` | `$XDG_DATA_HOME/voice` | `.local\share\voice` in your profile |
 | Models, `agents.json` | `~/Library/Caches/voice` | `$XDG_CACHE_HOME/voice` | `%LOCALAPPDATA%\voice\cache` |
 | Logs | `~/Library/Logs/voice` | `$XDG_CACHE_HOME/voice/logs` | `%LOCALAPPDATA%\voice\logs` |
 
@@ -307,9 +307,8 @@ plain and still.
 ## say
 
 say is an MCP server agents speak through. Kyutai's Pocket TTS speaks,
-in one of 22 voices. say asks for no
-permissions: it plays audio and answers on a local port, and that is
-all it does.
+in one of 22 voices or one of your own. say asks for no permissions:
+it plays audio and answers on a local port, and that is all it does.
 
 On a Mac, Pocket runs through Core ML, its flow on the Neural Engine: a
 second of speech takes about 140 ms to make and 120 ms of processor
@@ -410,6 +409,7 @@ ran `ssh` from.
 ### Commands
 
     voice say TEXT...    speak text, to audition a voice
+    voice clone NAME     make a voice of your own from a recording
     voice hush           stop what is being said, and drop what is queued
     voice mute [FOR]     silence agents, for 30m, 1h, ... or until unmuted
     voice unmute         let agents speak again
@@ -473,6 +473,114 @@ language's pack reads `fetched when first spoken` until it is. Stats
 shows a heatmap of replies over the last year, and reply, listening and
 streak figures, overall and per agent; `r` cycles All time, Last 7 days
 and Last 30 days.
+
+### Your own voices
+
+A voice of your own is a folder in `~/.local/share/voice/voices` (or
+under `$XDG_DATA_HOME`), named by its id. `voice clone` makes one (see
+[Cloning your voice](#cloning-your-voice)), and `voice config` lists it
+after the languages, under Your voices.
+
+The folder holds `latents.safetensors`, what Mimi's encoder heard in
+your recording, and a state for each language, named by its pack:
+`english_2026-10.safetensors`, `french.safetensors`,
+`german.safetensors`, `spanish.safetensors`, `portuguese.safetensors`,
+`italian.safetensors` and `dutch.safetensors`. A state is about 12 MB.
+
+Name it wherever a voice goes, for you, a project or an agent:
+
+    voice = "charles"
+
+    [projects."~/code/website"]
+    voice = "me"
+
+say looks in the folder when it starts and each time `config.toml`
+changes, so naming a new voice there is enough. An id is 1 to 32
+lower-case letters, digits and hyphens, a letter first, and no built-in
+voice's; a folder named otherwise is skipped, with a warning in the log.
+
+The first time an agent speaks a language the voice has no state for,
+say makes one from the latents, after fetching 66 KB of that language's
+model, and keeps it in the folder. A folder without latents speaks such
+a language in `charles` instead, with a line in the log.
+
+### Cloning your voice
+
+    voice clone NAME [--from WAV]
+
+makes a voice of your own, named NAME, from a recording. Without
+`--from`, voice prints a passage, counts down from 3, records you
+reading it for 20 s, and makes the voice:
+
+    Clone only your own voice, or one you have explicit consent to use (Kyutai's terms).
+
+    Read this aloud once recording starts:
+
+    Here is a short passage to read in your normal voice, at your own pace. The morning train was late again, so I walked along the river and watched the rowers pass under the bridge. By the time I reached the office, the coffee was cold, the meeting had moved, and somebody had fixed the bug I was dreading. Not a bad start to a Tuesday.
+
+    Recording in 3
+    2
+    1
+    recording… 20 of 20 s
+    encoding 19.4 s of speech
+    English's state made
+    `me` is yours: set `voice = "me"` in `voice config`, or hear it with `voice say --voice me hello`; other languages are made the first time an agent speaks them.
+
+It makes a state for each language whose pack is in the cache, and the
+others the first time an agent speaks them (see
+[Your own voices](#your-own-voices)). Cloning a name again replaces
+that voice; say keeps a voice in memory once it has spoken in it, so
+run `voice stop` and `voice start` to hear the new one.
+
+`--from` takes a WAV file instead, of any rate, channels and bit depth.
+voice uses up to its first 20 s, cut back to end on a pause, and needs
+at least 5 s of speech:
+
+    voice: the prompt is 3.2 s; 5 s to 20 s of speech are needed
+
+Kyutai's terms forbid cloning a voice without explicit and lawful
+consent (quoted in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)),
+which is why `voice clone` prints that first line before it records or
+reads anything.
+
+Mimi's encoder, the model that hears the recording, is in Kyutai's
+gated repository. Before your first clone, accept Kyutai's terms at
+https://huggingface.co/kyutai/pocket-tts and log in with Hugging Face's
+`hf` CLI, as voice only looks for the token once it has your recording:
+
+    hf auth login
+
+voice reads the token from `HF_TOKEN`, else from the file `hf` keeps it
+in, `$HF_HOME/token` or `~/.cache/huggingface/token`. It sends it to
+Hugging Face alone, on curl's standard input rather than a command
+line, and never shows or logs it. Without a token, or before you accept
+the terms, a clone stops with:
+
+    voice: the weights with voice cloning are gated: accept Kyutai's terms at https://huggingface.co/kyutai/pocket-tts and run `hf auth login`, then try again
+
+The first clone fetches the encoder into the cache (see
+[Files](#files)), in `pocket-tts-encoder`: 18.4 MB of Kyutai's gated weights, with your
+token, and 1 MB of the open ones. Each language also needs 66 KB of its
+own model, fetched into `pocket-tts-clone` without a token the first
+time a voice of yours needs it. Nothing goes the other way: the
+recording and the voice made of it stay on your machine.
+
+Recording needs voice running and, on a Mac, the Microphone grant
+`voice start listen` asks for, though listen itself may be off. As a
+dictation does, it stops what an agent is saying and turns the Mac's
+sound down while it records; while a dictation runs, it says listen is
+busy. `--from` needs neither voice nor the grant.
+
+On a Mac with all 7 languages' packs fetched, a clone takes about 20 s:
+1 to 2 s to hear the recording, and the rest to load each pack and make
+its state.
+
+Emma is a voice made the same way, with Kyutai's own package, from 20 s
+of Kokoro's output. Cloned from those 20 s with `voice clone`, she reads
+10 English sentences with 1.0% of their words misheard by listen's
+Parakeet, against 3.7% for Kyutai's state of her. voice's encoder makes
+the same latents as Kyutai's PyTorch, to within a millionth of their
+level.
 
 ### Per project
 
@@ -780,12 +888,23 @@ logs.
 The only network traffic is fetching the models from Hugging Face, each
 once: Pocket's English pack and your voice on the first start, another
 language's pack the first time it is spoken, a voice the first time it
-speaks, and Parakeet on the first `voice start listen`.
+speaks, and Parakeet on the first `voice start listen`. `voice clone`
+adds Mimi's encoder on the first clone, and 66 KB of each language's
+model the first time a voice of yours needs it.
 
-On a Mac, voice holds the Microphone and Accessibility for listen
-alone, and say uses neither. It checks them without asking, and asks
-macOS for them only when `voice start listen` tells it to, never on its
-own.
+On a Mac, voice holds the Microphone and Accessibility for listen, and
+the Microphone for `voice clone`'s recording too; say uses neither. It
+checks them without asking, and asks macOS for them only when `voice
+start listen` tells it to, never on its own.
+
+`voice clone` reads your Hugging Face token to fetch the encoder, and
+sends it to Hugging Face alone, never on a command line, in the log or
+on screen.
+
+Its recording is kept nowhere: it goes from voice to the command over
+the socket, and voice writes only the latents Mimi's encoder hears in
+it, and the states made of them, to the voice's folder, readable by you
+alone. The log says only that voice recorded, and for how long.
 
 The fact that an agent replied is kept for 7 days and then deleted
 outright: when, how long it played, in what voice and language, and how
@@ -863,6 +982,12 @@ Emma is a clone of [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M)'s
 `bf_emma` (hexgrad, Apache-2.0), made with Kyutai's model from Kokoro's
 own output.
 
+`voice clone` hears a recording through Mimi's encoder, from Kyutai's
+gated [pocket-tts](https://huggingface.co/kyutai/pocket-tts), which it
+fetches with your own token under Kyutai's terms. The encoder is ported
+to Rust from Kyutai's
+[pocket-tts package](https://github.com/kyutai-labs/pocket-tts) (MIT).
+
 [Parakeet TDT v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) is
 NVIDIA's (CC BY 4.0), on a Mac in FluidInference's Core ML conversion,
 [parakeet-tdt-0.6b-v3-coreml](https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v3-coreml),
@@ -884,6 +1009,7 @@ itself is MIT-licensed ([LICENSE](LICENSE)).
 
     cargo test --workspace                                      # no hardware or models needed
     cargo test --release -p say --test spanish -- --ignored     # a language's round trip, with the models
+    cargo test --release -p say --test clone -- --ignored       # a clone of Emma, heard beside Kyutai's
     cargo test --release -p say --lib tts::pocket -- --ignored --test-threads=1
                                                                 # Pocket's own checks, on the packs in the cache
     cargo test --release -p listen --test coreml -- --ignored   # listen's recognizer on the test recordings
@@ -910,5 +1036,10 @@ fetched, another language's once voice has spoken it. The level check,
 `the_reference_audio_matches_by_level`, also needs Kyutai's own clips in
 `target/pocket-parakeet/reference/`, which `scripts/pocket-reference.sh`
 makes.
+
+The clone's check, and the encoder's among Pocket's, read Mimi's
+encoder from the cache, where a `voice clone` puts it, and Emma's 20 s
+prompt, with Kyutai's own state and latents of it, from
+`target/emma-clone/`. Neither has a token to fetch with.
 
 [AGENTS.md](AGENTS.md) covers how to change voice.

@@ -41,6 +41,13 @@ does; this file is how to change it.
   tree under `target/pocket-packs` where it exists, and its level check,
   `the_reference_audio_matches_by_level`, also needs the reference clips
   `scripts/pocket-reference.sh` makes in `target/pocket-parakeet/reference/`.
+  Among them the encoder's, `the_encoder_matches_kyutai_s_latents`, reads
+  Mimi's encoder from the cache, where a `voice clone` puts it, and
+  Kyutai's latents in `target/emma-clone/reference/`. `cargo test
+  --release -p say --test clone -- --ignored` clones Emma's 20 s prompt
+  in `target/emma-clone/` with no token and hears it back beside
+  Kyutai's state of her, held to within 2 points of it; it needs the
+  encoder too, English's pack and Parakeet.
   `scripts/make-fixtures.sh` remakes listen's test recordings (macOS
   only). The ignored tests in `audio::playback` (say) and
   `audio::speakers` (listen) play sound or turn the volume down: run
@@ -81,6 +88,10 @@ does; this file is how to change it.
   listen`, which register a job with the real launchd and fetch a model.
 - Run `ps aux` or `pgrep -fl`: a process listing on this Mac prints a
   live token.
+- Run `voice clone` against the real microphone, or print or log the
+  user's Hugging Face token. `hub::Token` never shows it and curl reads
+  it on stdin; a test gives a clone a WAV file or a fake daemon's
+  samples, and no token.
 - Add a GPL, LGPL or AGPL dependency, or link one, unless the user
   agrees: voice is MIT, and would only change for a strong software
   reason. Measuring against one locally, as against espeak-ng, is fine.
@@ -159,6 +170,18 @@ PSST's speech, in `crates/say/`.
   `packs.rs` is the one table of which pack each language speaks from;
   `lineofflight_files.rs` and `onnx_files.rs` pin their files, made by
   `scripts/pin-models.py`.
+- `src/tts/pocket/mimi/`: Mimi's encoder, ported from Kyutai's
+  `MimiModel.encode_to_latent` to run once a clone, in f32 on the CPU.
+  Beside it, `prompt.rs` makes a recording a prompt (mono, 24 kHz, 5 to
+  20 s, ending on a pause); `hub.rs` fetches the encoder by range from
+  Kyutai's gated repository with the user's token, and each pack's
+  projection from the open one; `clone_files.rs` pins those tensors,
+  made by `scripts/pin-tensors.py`; and `state.rs` is a voice of the
+  user's own as files, its latents and a state a pack.
+- `src/clone.rs`: `voice clone`'s steps: the prompt heard as latents,
+  kept in the voice's folder, and a state made for each pack in the
+  cache. Another pack's is made the first time the voice speaks its
+  language, in `tts/pocket/mod.rs`.
 - `src/tts/numbers/`: digits read as words, a reader a language, for the
   languages whose packs read digits astray: all but English.
 - `src/tts/sentences.rs`: where an utterance breaks into the pieces
@@ -265,6 +288,9 @@ The one binary, in `crates/voice/`.
   the reference say's port is checked against by level.
 - `scripts/pin-models.py`: a model repository's files pinned as a Rust
   table of `(path, sha256, size)`, the tables `tts/pocket/` reads.
+- `scripts/pin-tensors.py`: tensors of Kyutai's safetensors files pinned
+  by their place in the file, `tts/pocket/clone_files.rs`, which
+  `voice clone` fetches by range.
 - `scripts/notices.sh`, `about.toml` and `about.hbs`: the release's
   THIRD_PARTY_NOTICES.md.
 - `integrations/agy/`: the Antigravity plugin, the one agent that needs
