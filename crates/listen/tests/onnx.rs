@@ -1,8 +1,9 @@
 //! Parakeet TDT v3 through ONNX Runtime on the test recordings, as listen
-//! hears off the Mac. They need the ONNX model in the cache (`voice models
-//! listen --fetch` off the Mac; on a Mac, by hand from the URL in
-//! `models.rs`), so they are ignored: `cargo test --release -p listen
-//! --test onnx -- --ignored`.
+//! hears off the Mac, where alone it builds ONNX Runtime. They need the
+//! ONNX model in the cache (`voice models listen --fetch`), so they are
+//! ignored: `cargo test --release -p listen --test onnx -- --ignored`.
+
+#![cfg(not(target_os = "macos"))]
 
 mod wer;
 

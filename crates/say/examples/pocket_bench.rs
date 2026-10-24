@@ -1,8 +1,7 @@
-//! Scratch: measures Pocket TTS as say runs it on a Mac, through Core ML,
-//! or with `--onnx` through ONNX Runtime, as every other system runs it.
+//! Scratch: measures Pocket TTS as say runs it on a Mac, through Core ML.
 //!
 //! cargo run --release -p say --example pocket_bench -- [--temperature 0.3] [--runs 5]
-//!     [--flowlm cpu|gpu|ane] [--onnx] [--label <dir>] [--all-languages]
+//!     [--flowlm cpu|gpu|ane] [--label <dir>] [--all-languages]
 //!     [--cache <dir>] [--only en,de,nl,fr] [--more]
 //!
 //! Speaks the bake-off's 5 English sentences in charles and alba (with
@@ -22,9 +21,9 @@
 //! the resident set once each language is loaded and, with
 //! `--all-languages`, with every pack loaded. Every file is read from the
 //! cache, say's or `--cache`'s (a cache of links like the tests'
-//! `clips::linked`), and fetched from nowhere: fetch them first. Each language is spoken from the pack the
-//! table in `tts::pocket::packs` names; to measure another, change its
-//! line there.
+//! `clips::linked`), and fetched from nowhere: fetch them first. Each
+//! language is spoken from the pack the table in `tts::pocket::packs`
+//! names; to measure another, change its line there.
 
 #[cfg(target_os = "macos")]
 mod mac {
@@ -32,7 +31,6 @@ mod mac {
     use objc2_core_ml::MLComputeUnits;
     use say::language::Language;
     use say::tts::pocket::coreml::CoreMl;
-    use say::tts::pocket::onnx::Onnx;
     use say::tts::pocket::packs::Format;
     use say::tts::pocket::{Backend, Pocket, SAMPLE_RATE, Session, Snapshot};
     use say::tts::sentences::pieces;
@@ -328,7 +326,7 @@ mod mac {
         let mut audio = Vec::new();
         let mut raw = Vec::new();
         let mut first_piece = None;
-        for (i, piece) in pieces(text, language).iter().enumerate() {
+        for (i, piece) in pieces(text).iter().enumerate() {
             let pcm = pocket.synthesize_raw(piece.text, language, voice)?;
             first_piece.get_or_insert_with(|| wall0.elapsed());
             raw.extend_from_slice(&pcm.samples);
@@ -369,7 +367,6 @@ mod mac {
         let temperature: f32 = value("--temperature").map_or(Ok(0.3), |t| t.parse())?;
         let runs: usize = value("--runs").map_or(Ok(5), |n| n.parse())?;
         let all = args.iter().any(|a| a == "--all-languages");
-        let onnx = args.iter().any(|a| a == "--onnx");
         let more = args.iter().any(|a| a == "--more");
         let only: Vec<Language> = match value("--only") {
             None => SPEAKERS.iter().map(|(l, _)| *l).collect(),
@@ -408,13 +405,9 @@ mod mac {
                 }
                 Ok(())
             },
-            if onnx { Format::Onnx } else { Format::CoreMl },
+            Format::CoreMl,
             move |dir| {
-                let inner: Box<dyn Backend> = if onnx {
-                    Box::new(Onnx::load(dir, &say::tts::environment()?)?)
-                } else {
-                    Box::new(CoreMl::load_on(dir, flowlm)?)
-                };
+                let inner: Box<dyn Backend> = Box::new(CoreMl::load_on(dir, flowlm)?);
                 Ok(Box::new(Timed {
                     inner,
                     clock: timed.clone(),
@@ -509,5 +502,5 @@ fn main() -> anyhow::Result<()> {
 
 #[cfg(not(target_os = "macos"))]
 fn main() {
-    eprintln!("this measures Pocket on a Mac, through Core ML or, with --onnx, ONNX Runtime");
+    eprintln!("this measures Pocket on a Mac, through Core ML");
 }

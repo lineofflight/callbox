@@ -210,13 +210,13 @@ impl Drop for Screen {
     }
 }
 
-/// A config file holding `voice` and `speed`, in a fresh home.
-fn home_with(voice: &str, speed: &str) -> tempfile::TempDir {
+/// A config file holding `voice` and `volume`, in a fresh home.
+fn home_with(voice: &str, volume: &str) -> tempfile::TempDir {
     let home = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(home.path().join(".config/voice")).unwrap();
     std::fs::write(
         home.path().join(".config/voice/config.toml"),
-        format!("voice = \"{voice}\"\nspeed = {speed}\n"),
+        format!("voice = \"{voice}\"\nvolume = {volume}\n"),
     )
     .unwrap();
     home
@@ -227,16 +227,16 @@ fn config_toml(home: &tempfile::TempDir) -> String {
 }
 
 #[test]
-fn the_list_renders_the_file_s_voice_and_speed() {
-    let home = home_with("paul", "1.1");
+fn the_list_renders_the_file_s_voice_and_volume() {
+    let home = home_with("paul", "0.5");
     let cwd = tempfile::tempdir().unwrap();
     let screen = Screen::open(home.path(), cwd.path());
 
     let text = screen.wait_for_text("Paul");
     assert!(text.contains("Config  Say"), "the title: {text:?}");
     assert!(text.contains("Voice"), "{text:?}");
-    assert!(text.contains("Speed"), "{text:?}");
-    assert!(text.contains("1.1"), "the file's speed: {text:?}");
+    assert!(text.contains("Volume"), "{text:?}");
+    assert!(text.contains("0.5"), "the file's volume: {text:?}");
 }
 
 /// `alba` is Scottish, the accent between British and American, so
@@ -245,7 +245,7 @@ fn the_list_renders_the_file_s_voice_and_speed() {
 /// centred).
 #[test]
 fn enter_on_voice_opens_the_picker_with_its_accent_headings() {
-    let home = home_with("alba", "1.0");
+    let home = home_with("alba", "0.8");
     let cwd = tempfile::tempdir().unwrap();
     let screen = Screen::open(home.path(), cwd.path());
     screen.wait_for_text("Alba");
@@ -256,8 +256,8 @@ fn enter_on_voice_opens_the_picker_with_its_accent_headings() {
     assert!(text.contains("American"), "{text:?}");
     assert!(text.contains("Alba *"), "the tab's own voice: {text:?}");
     assert!(
-        !text.contains("Speed"),
-        "the list, not the picker: {text:?}"
+        !text.contains("Volume"),
+        "the picker, not the list: {text:?}"
     );
 }
 
@@ -267,7 +267,7 @@ fn enter_on_voice_opens_the_picker_with_its_accent_headings() {
 /// Paul, Vera` by name, whatever the gender.
 #[test]
 fn choosing_a_different_voice_saves_it_and_the_list_shows_it() {
-    let home = home_with("paul", "1.0");
+    let home = home_with("paul", "0.8");
     let cwd = tempfile::tempdir().unwrap();
     let screen = Screen::open(home.path(), cwd.path());
     screen.wait_for_text("Paul");
@@ -287,28 +287,28 @@ fn choosing_a_different_voice_saves_it_and_the_list_shows_it() {
     let text = screen.wait_for("back at the list", |s| s.contains("to change"));
     assert!(text.contains("Vera"), "{text:?}");
     assert!(!text.contains("Paul"), "{text:?}");
-    assert_eq!(config_toml(&home), "voice = \"vera\"\nspeed = 1.0\n");
+    assert_eq!(config_toml(&home), "voice = \"vera\"\nvolume = 0.8\n");
 }
 
 #[test]
 fn esc_in_a_picker_cancels_without_saving() {
-    let home = home_with("charles", "1.2");
+    let home = home_with("charles", "0.5");
     let cwd = tempfile::tempdir().unwrap();
     let screen = Screen::open(home.path(), cwd.path());
-    screen.wait_for_text("1.2");
+    screen.wait_for_text("0.5");
 
-    screen.send(DOWN); // to the Speed row
+    screen.send(DOWN); // to the Volume row
     screen.send(ENTER);
     screen.wait_for_text("←/→ to adjust");
     screen.send(RIGHT); // moves the slider, unsaved until Enter
-    screen.wait_for_text("1.25");
+    screen.wait_for_text("0.55");
 
     screen.send(ESC);
     let text = screen.wait_for("back at the list", |s| !s.contains("←/→ to adjust"));
-    assert!(text.contains("1.2"), "the speed row unchanged: {text:?}");
+    assert!(text.contains("0.5"), "the volume row unchanged: {text:?}");
     assert_eq!(
         config_toml(&home),
-        "voice = \"charles\"\nspeed = 1.2\n",
+        "voice = \"charles\"\nvolume = 0.5\n",
         "nothing written"
     );
 }
@@ -346,7 +346,6 @@ fn a_repository_s_working_directory_gets_a_project_tab() {
     screen.send(TAB);
     let text = screen.wait_for("the project tab", |s| !s.contains("Volume"));
     assert!(text.contains("Voice"), "{text:?}");
-    assert!(text.contains("Speed"), "{text:?}");
 }
 
 /// With no daemon running, the Status tab reads not running, with no say
@@ -398,9 +397,9 @@ fn the_status_tab_reads_not_running_and_is_reached_with_arrows() {
     screen.send(LEFT);
     screen.send(LEFT);
     screen.send(DOWN);
-    // "Speed" is a Say row, never a Status one, so waiting for it
+    // The voice row's help is the Say tab's alone, so waiting for it
     // means the switch and the return to the list both landed.
-    let text = screen.wait_for_text("Speed");
+    let text = screen.wait_for_text("The voice that speaks");
     assert!(!text.contains("Daemon"), "back on Say: {text:?}");
 }
 
@@ -468,7 +467,7 @@ fn a_setting_psst_no_longer_has_is_named_and_left_alone() {
     let file = home.path().join(".config/voice/config.toml");
     std::fs::write(
         &file,
-        "sounds = false\nkey = \"cmd+shift+d\"\nspeed = 1.0\n",
+        "sounds = false\nkey = \"cmd+shift+d\"\nvolume = 0.8\n",
     )
     .unwrap();
     let cwd = tempfile::tempdir().unwrap();
@@ -481,16 +480,16 @@ fn a_setting_psst_no_longer_has_is_named_and_left_alone() {
             && s.contains("key: listen's setting; put it under `[listen]` (+1 more)")
     });
 
-    screen.send(DOWN); // to the Speed row
+    screen.send(DOWN); // to the Volume row
     screen.send(ENTER);
     screen.wait_for_text("←/→ to adjust");
     screen.send(RIGHT);
-    screen.wait_for_text("1.05");
+    screen.wait_for_text("0.85");
     screen.send(ENTER);
     screen.wait_for("back at the list", |s| s.contains("to change"));
     assert_eq!(
         config_toml(&home),
-        "sounds = false\nkey = \"cmd+shift+d\"\nspeed = 1.05\n"
+        "sounds = false\nkey = \"cmd+shift+d\"\nvolume = 0.85\n"
     );
 }
 
@@ -588,7 +587,7 @@ fn the_stats_tab_shows_the_replies_in_the_database() {
 /// itself: quitting restarts nothing.
 #[test]
 fn the_listen_tab_changes_listen_s_settings() {
-    let home = home_with("charles", "1.0");
+    let home = home_with("charles", "0.8");
     let cwd = tempfile::tempdir().unwrap();
     let mut screen = Screen::open(home.path(), cwd.path());
     screen.wait_for_text("Say");
@@ -612,7 +611,7 @@ fn the_listen_tab_changes_listen_s_settings() {
     );
     let text = config_toml(&home);
     assert!(
-        text.starts_with("voice = \"charles\"\nspeed = 1.0\n"),
+        text.starts_with("voice = \"charles\"\nvolume = 0.8\n"),
         "{text}"
     );
     assert!(text.ends_with("[listen]\nsounds = false\n"), "{text}");

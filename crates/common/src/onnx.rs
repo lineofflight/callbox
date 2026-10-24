@@ -1,5 +1,5 @@
-//! The ONNX Runtime environment of the process. rc.15 allows one a
-//! process, so say's models and, off the Mac, listen's share it.
+//! The ONNX Runtime environment of the process, everywhere but the Mac.
+//! rc.15 allows one a process, so say's models and listen's share it.
 
 use anyhow::{Result, anyhow};
 use ort::environment::Environment;

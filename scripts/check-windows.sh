@@ -22,9 +22,8 @@
 # setting VOICE_WIN_CHECK_DIR to it: cargo then makes them take turns.
 set -eu
 target=x86_64-pc-windows-gnu
-sysroot=$(brew --prefix mingw-w64)/toolchain-x86_64
-[ -d "$sysroot" ] || {
-  echo "no mingw-w64 at $sysroot: brew install mingw-w64" >&2
+command -v x86_64-w64-mingw32-gcc >/dev/null || {
+  echo "no mingw-w64: brew install mingw-w64" >&2
   exit 1
 }
 [ $# -gt 0 ] || set -- clippy --all-targets -- -D warnings

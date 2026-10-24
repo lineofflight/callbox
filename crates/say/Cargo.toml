@@ -10,9 +10,8 @@ publish.workspace = true
 [dependencies]
 anyhow.workspace = true
 axum = "0.8"
-common = { path = "../common", features = ["onnx"] }
+common = { path = "../common" }
 cpal.workspace = true
-ort.workspace = true
 regex = "1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "http2", "stream", "json"] }
 rmcp = { version = "3.4", features = ["server", "macros", "transport-streamable-http-server"] }
@@ -27,13 +26,17 @@ toml_edit.workspace = true
 tracing.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
-ort = { workspace = true, features = ["coreml"] }
 libproc = "0.14"
 objc2.workspace = true
 objc2-app-kit.workspace = true
 # Pocket through Core ML (see `tts::pocket::coreml`).
 objc2-core-ml = "0.3.2"
 objc2-foundation = "0.3"
+
+# Pocket through ONNX Runtime everywhere but the Mac (see
+# `tts::pocket::onnx`).
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+ort.workspace = true
 
 # Local calendar fields for history's timestamps (`localtime_r`), on the
 # platforms that have them.

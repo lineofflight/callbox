@@ -15,11 +15,10 @@ jobs:
         with:
           components: rustfmt, clippy
       # All a bare Ubuntu 24.04 needs. libssl-dev is for ort's build script,
-      # which fetches ONNX Runtime, and cmake and libclang for whisper.cpp,
-      # which only say's tests build; cpal takes ALSA, and listen's typing
-      # on Wayland takes xkbcommon.
+      # which fetches ONNX Runtime; cpal takes ALSA, and listen's typing on
+      # Wayland takes xkbcommon.
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y build-essential cmake pkg-config libclang-dev libasound2-dev libssl-dev libxkbcommon-dev
+        run: sudo apt-get update && sudo apt-get install -y build-essential pkg-config libasound2-dev libssl-dev libxkbcommon-dev
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
@@ -43,20 +42,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-      # What scripts/install.ps1 builds in, which is all a Windows build
-      # needs beyond .cargo/config.toml: Visual Studio's own CMake, Ninja
-      # and clang ahead of any others on PATH, where it has them, and on
-      # ARM64 Ninja as CMake's generator. whisper.cpp, which the tests
-      # build, refuses MSVC there
-      # and asks for clang, which .cargo/config.toml names; Visual
-      # Studio's generator cannot be given it, since the cmake crate's own
-      # toolset argument collides with ClangCL.
-      - run: |
+      # What scripts/install.ps1 builds in: on ARM64, Visual Studio's
+      # clang ahead of any other on PATH, which ring and aws-lc compile
+      # their C with there.
+      - if: runner.arch == 'ARM64'
+        run: |
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
-          $cmake = "$vs\Common7\IDE\CommonExtensions\Microsoft\CMake"
-          $llvm = if ($env:RUNNER_ARCH -eq 'ARM64') { 'arm64' } else { 'x64' }
-          "$vs\VC\Tools\Llvm\$llvm\bin", "$cmake\Ninja", "$cmake\CMake\bin" | Where-Object { Test-Path $_ } | Add-Content $env:GITHUB_PATH
-          if ($env:RUNNER_ARCH -eq 'ARM64') { "CMAKE_GENERATOR=Ninja" | Add-Content $env:GITHUB_ENV }
+          "$vs\VC\Tools\Llvm\arm64\bin" | Where-Object { Test-Path $_ } | Add-Content $env:GITHUB_PATH
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace

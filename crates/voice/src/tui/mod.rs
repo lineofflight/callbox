@@ -189,14 +189,10 @@ fn event_loop(
         for effect in effects {
             match effect {
                 Effect::Quit => return Ok(()),
-                Effect::Preview {
-                    voice,
-                    speed,
-                    volume,
-                } => {
+                Effect::Preview { voice, volume } => {
                     let (client, url, sent) = (client.clone(), say_url.clone(), sent.clone());
                     runtime.spawn(async move {
-                        let _ = sent.send(preview(&client, &url, voice, speed, volume).await);
+                        let _ = sent.send(preview(&client, &url, voice, volume).await);
                     });
                 }
                 Effect::Write { key, value } => {
@@ -415,19 +411,8 @@ async fn daemon_config_path(base_url: &str) -> Option<PathBuf> {
 
 /// Has `voice` introduce itself through the daemon at `url`, cutting off
 /// the preview before.
-async fn preview(
-    client: &reqwest::Client,
-    url: &str,
-    voice: &Voice,
-    speed: f64,
-    volume: f64,
-) -> Previewed {
-    match client
-        .post(url)
-        .json(&body(voice, speed, volume))
-        .send()
-        .await
-    {
+async fn preview(client: &reqwest::Client, url: &str, voice: &Voice, volume: f64) -> Previewed {
+    match client.post(url).json(&body(voice, volume)).send().await {
         Ok(response) if response.status().is_success() => Previewed::Played,
         Ok(response) => Previewed::Failed(
             response
@@ -447,11 +432,10 @@ async fn preview(
 
 /// The `/say` request for a preview: `voice` saying its name, such as
 /// "Hi, I'm Charles.", over whatever is playing.
-fn body(voice: &Voice, speed: f64, volume: f64) -> serde_json::Value {
+fn body(voice: &Voice, volume: f64) -> serde_json::Value {
     serde_json::json!({
         "text": format!("Hi, I'm {}.", voice.name),
         "voice": voice.id,
-        "speed": speed,
         "volume": volume,
         "interrupt": true,
     })
@@ -496,11 +480,10 @@ mod tests {
     fn a_preview_introduces_its_voice_and_cuts_off_the_last() {
         let michael = voices::find("michael").unwrap();
         assert_eq!(
-            body(michael, 1.2, 0.6),
+            body(michael, 0.6),
             serde_json::json!({
                 "text": "Hi, I'm Michael.",
                 "voice": "michael",
-                "speed": 1.2,
                 "volume": 0.6,
                 "interrupt": true,
             })
@@ -518,12 +501,12 @@ mod tests {
             "no file"
         );
 
-        std::fs::write(&path, "speed = 1.2\n").unwrap();
+        std::fs::write(&path, "volume = 0.5\n").unwrap();
         assert_eq!(
             read(&path, None),
             Some((
                 Settings {
-                    speed: 1.2,
+                    volume: 0.5,
                     ..Settings::default()
                 },
                 nothing,
@@ -534,15 +517,15 @@ mod tests {
 
         std::fs::write(
             &path,
-            "speed = 1.2\n[projects.\"~/app\"]\nspeed = 0.8\n[projects.\"/srv/api\"]\nspeed = 0.9\n",
+            "volume = 0.5\n[projects.\"~/app\"]\nvoice = \"eve\"\n[projects.\"/srv/api\"]\nvoice = \"vera\"\n",
         )
         .unwrap();
         let (_, entry, _) = read(&path, Some("~/app")).unwrap();
-        assert_eq!(entry.speed, Some(0.8), "the entry as written");
+        assert_eq!(entry.voice, voices::find("eve"), "the entry as written");
         let (_, entry, _) = read(&path, Some("~/other")).unwrap();
         assert_eq!(entry, nothing, "no entry for it");
 
-        std::fs::write(&path, "speed = \n").unwrap();
+        std::fs::write(&path, "volume = \n").unwrap();
         assert_eq!(read(&path, None), None, "invalid toml");
     }
 
@@ -552,7 +535,7 @@ mod tests {
         let path = dir.path().join("config.toml");
         std::fs::write(
             &path,
-            "[agents.codex]\nvoice = \"michael\"\n\n[agents.agy]\nspeed = 1.1\n",
+            "[agents.codex]\nvoice = \"michael\"\n\n[agents.agy]\nvoice = \"vera\"\n",
         )
         .unwrap();
         let (_, _, agents) = read(&path, None).unwrap();
@@ -563,7 +546,7 @@ mod tests {
                     name: "agy".into(),
                     connected: false,
                     overrides: Overrides {
-                        speed: Some(1.1),
+                        voice: Some(voices::find("vera").unwrap()),
                         ..Overrides::default()
                     },
                 },
@@ -605,16 +588,15 @@ mod tests {
         let home = home.path();
         let src = dir(home, "app/src");
         let parse = |text| Config::parse(text, Some(home)).0;
-        let slow = Overrides {
-            voice: None,
-            speed: Some(0.8),
+        let eve = Overrides {
+            voice: voices::find("eve"),
             ..Overrides::default()
         };
 
-        let config = parse("[projects.\"~/app\"]\nspeed = 0.8\n");
+        let config = parse("[projects.\"~/app\"]\nvoice = \"eve\"\n");
         assert_eq!(
             project_here(&config, &src, Some(home)),
-            project("~/app", slow),
+            project("~/app", eve),
             "named as written"
         );
         let config = parse("[projects.\"~/app\"]\n# nothing\n");
@@ -624,10 +606,10 @@ mod tests {
             "an entry setting nothing"
         );
         dir(home, "app/src/.git");
-        let config = parse("[projects.\"~/app\"]\nspeed = 0.8\n");
+        let config = parse("[projects.\"~/app\"]\nvoice = \"eve\"\n");
         assert_eq!(
             project_here(&config, &src, Some(home)),
-            project("~/app", slow),
+            project("~/app", eve),
             "over a repository inside it"
         );
     }
@@ -683,9 +665,9 @@ mod tests {
     fn project_writes_reach_the_file_and_the_screen() {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("config.toml");
-        std::fs::write(&path, "speed = 1.1\n").unwrap();
+        std::fs::write(&path, "volume = 0.5\n").unwrap();
         let yours = Settings {
-            speed: 1.1,
+            volume: 0.5,
             ..Settings::default()
         };
         let website = "~/code/website".to_string();
@@ -697,14 +679,14 @@ mod tests {
         written(&mut app, &path, result);
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
-            "speed = 1.1\n\n[projects.\"~/code/website\"]\nvoice = \"michael\"\n"
+            "volume = 0.5\n\n[projects.\"~/code/website\"]\nvoice = \"michael\"\n"
         );
         assert_eq!(entry(&app).voice, Some(michael));
         assert_eq!(app.saved, yours);
 
         let result = settings::unset_project(&path, &website, "voice");
         written(&mut app, &path, result);
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "speed = 1.1\n");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "volume = 0.5\n");
         assert_eq!(entry(&app), Overrides::default());
         assert_eq!(app.status, None);
     }
@@ -720,7 +702,8 @@ mod tests {
             project(&website, Overrides::default()),
             None,
         );
-        let result = settings::save_project(&path, &website, "speed", Value::Number(1.2));
+        let michael = Value::Voice(voices::find("michael").unwrap());
+        let result = settings::save_project(&path, &website, "voice", michael);
         written(&mut app, &path, result);
         let status = app.status.as_deref().unwrap_or_default();
         assert!(status.ends_with("projects is not a table"), "{status}");
@@ -736,7 +719,7 @@ mod tests {
         let client = reqwest::Client::new();
         let url = format!("http://127.0.0.1:{port}/say");
         assert_eq!(
-            preview(&client, &url, voices::default_voice(), 1.0, 1.0).await,
+            preview(&client, &url, voices::default_voice(), 1.0).await,
             Previewed::NotRunning
         );
     }

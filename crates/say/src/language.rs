@@ -1,6 +1,5 @@
 //! The languages say speaks: those Pocket TTS has a pack for (see
 //! `tts::pocket::packs`, whose table has one for each language ready).
-//! Hindi and Japanese, which it has none for, are never offered.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Language {
@@ -12,13 +11,11 @@ pub enum Language {
     Portuguese,
     Italian,
     Dutch,
-    Hindi,
-    Japanese,
 }
 
 impl Language {
     /// Every language, in the order they are listed.
-    pub const ALL: [Language; 9] = [
+    pub const ALL: [Language; 7] = [
         Language::English,
         Language::French,
         Language::German,
@@ -26,8 +23,6 @@ impl Language {
         Language::Portuguese,
         Language::Italian,
         Language::Dutch,
-        Language::Hindi,
-        Language::Japanese,
     ];
 
     /// Its ISO 639-1 code, as the `say` tool names it.
@@ -40,8 +35,6 @@ impl Language {
             Language::Portuguese => "pt",
             Language::Italian => "it",
             Language::Dutch => "nl",
-            Language::Hindi => "hi",
-            Language::Japanese => "ja",
         }
     }
 
@@ -53,9 +46,9 @@ impl Language {
     /// Whether Pocket speaks it, so say offers it. The one place a
     /// language is switched on: the speak rule and what `say` and `/say`
     /// take follow it, and the pack table must have its pack. Text in a
-    /// language not ready is spoken as English.
+    /// language not ready is spoken as English. Every one is, for now.
     pub fn ready(self) -> bool {
-        !matches!(self, Language::Hindi | Language::Japanese)
+        true
     }
 
     /// The languages say offers, in `ALL` order: English, then the rest
@@ -74,8 +67,6 @@ impl Language {
             Language::Portuguese => "Portuguese",
             Language::Italian => "Italian",
             Language::Dutch => "Dutch",
-            Language::Hindi => "Hindi",
-            Language::Japanese => "Japanese",
         }
     }
 }
@@ -97,8 +88,6 @@ mod tests {
                 ("pt", "Portuguese"),
                 ("it", "Italian"),
                 ("nl", "Dutch"),
-                ("hi", "Hindi"),
-                ("ja", "Japanese"),
             ]
         );
     }
@@ -108,7 +97,7 @@ mod tests {
         for language in Language::ALL {
             assert_eq!(Language::from_code(language.code()), Some(language));
         }
-        for code in ["", "EN", "JA", "zh", "auto", "spa", "pt-br", "nl-BE"] {
+        for code in ["", "EN", "ja", "hi", "zh", "auto", "spa", "pt-br", "nl-BE"] {
             assert_eq!(Language::from_code(code), None, "{code}");
         }
     }
@@ -117,11 +106,7 @@ mod tests {
     #[test]
     fn every_language_pocket_speaks_is_ready() {
         let waiting: Vec<_> = Language::ALL.into_iter().filter(|l| !l.ready()).collect();
-        assert_eq!(
-            waiting,
-            [Language::Hindi, Language::Japanese],
-            "Pocket has no pack for them"
-        );
+        assert_eq!(waiting, [], "Pocket has a pack for each");
     }
 
     #[test]

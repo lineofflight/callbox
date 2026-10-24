@@ -122,11 +122,9 @@ pub enum Effect {
         scope: Scope,
         key: &'static str,
     },
-    /// Have `voice` introduce itself through the daemon at `speed` and
-    /// `volume`.
+    /// Have `voice` introduce itself through the daemon at `volume`.
     Preview {
         voice: &'static Voice,
-        speed: f64,
         volume: f64,
     },
     /// Save `setting` into the file's `[listen]` table.
@@ -268,7 +266,7 @@ impl App {
             agent_row: 0,
             voices,
             voice_row,
-            slider: saved.speed,
+            slider: saved.volume,
             status,
             source,
             health: status::Health::default(),
@@ -376,9 +374,8 @@ impl App {
         self.remerge_agents();
     }
 
-    /// Whether the list right now shows a scope that can set only voice
-    /// and speed: a project's tab, or an agent drilled into on the
-    /// Agents tab.
+    /// Whether the list right now shows a scope that can set only the
+    /// voice: a project's tab, or an agent drilled into on the Agents tab.
     pub fn scoped(&self) -> bool {
         self.project_tab().is_some() || self.agent_tab().is_some()
     }
@@ -831,7 +828,7 @@ impl App {
         effects
     }
 
-    /// What `p` plays: the tab's voice at its speed, with the picker's
+    /// What `p` plays: the tab's voice at its volume, with the picker's
     /// choice in place of the setting it is for.
     fn preview(&self) -> Effect {
         let mut choice = Overrides::default();
@@ -841,7 +838,6 @@ impl App {
         let played = self.settings().overlay(choice);
         Effect::Preview {
             voice: played.voice,
-            speed: played.speed,
             volume: played.volume,
         }
     }
@@ -927,11 +923,11 @@ mod tests {
         );
     }
 
-    /// The speed picker open, at `speed`.
-    fn speed_app(speed: f64) -> App {
+    /// The volume picker open, at `volume`.
+    fn volume_app(volume: f64) -> App {
         let mut app = App::new(
             Settings {
-                speed,
+                volume,
                 ..Settings::default()
             },
             None,
@@ -943,12 +939,8 @@ mod tests {
         app
     }
 
-    fn preview(voice: &'static Voice, speed: f64) -> Vec<Effect> {
-        vec![Effect::Preview {
-            voice,
-            speed,
-            volume: 0.8,
-        }]
+    fn preview(voice: &'static Voice, volume: f64) -> Vec<Effect> {
+        vec![Effect::Preview { voice, volume }]
     }
 
     /// The picker for the row `key` names open, over `saved`.
@@ -963,24 +955,22 @@ mod tests {
     }
 
     #[test]
-    fn the_default_tab_lists_voice_speed_and_volume() {
+    fn the_default_tab_lists_voice_and_volume() {
         let keys: Vec<_> = app().rows().iter().map(|s| s.key).collect();
-        assert_eq!(keys, ["voice", "speed", "volume"]);
+        assert_eq!(keys, ["voice", "volume"]);
     }
 
     #[test]
     fn the_project_tab_has_no_volume_row() {
         let mut app = project_app(Settings::default(), Overrides::default());
-        for _ in 0..2 {
-            app.update(Key::Down);
-        }
+        app.update(Key::Down);
         assert_eq!(app.setting().key, "volume", "the default tab");
         app.update(Key::Tab);
-        assert_eq!(app.setting().key, "speed", "the last row on this one");
+        assert_eq!(app.setting().key, "voice", "the last row on this one");
         let keys: Vec<_> = app.rows().iter().map(|s| s.key).collect();
-        assert_eq!(keys, ["voice", "speed"]);
+        assert_eq!(keys, ["voice"]);
         app.update(Key::Down);
-        assert_eq!(app.row, 1, "no row past speed");
+        assert_eq!(app.row, 0, "no row past the voice");
         app.update(Key::Tab);
         assert_eq!(app.tab, Tab::Agents, "the next tab in the cycle");
         app.update(Key::Tab);
@@ -991,7 +981,7 @@ mod tests {
         assert_eq!(app.tab, Tab::Stats);
         app.update(Key::Tab);
         assert_eq!(app.tab, Tab::Say);
-        assert_eq!(app.setting().key, "speed");
+        assert_eq!(app.setting().key, "voice");
         app.update(Key::Down);
         assert_eq!(app.setting().key, "volume");
     }
@@ -1024,10 +1014,10 @@ mod tests {
     }
 
     #[test]
-    fn p_plays_the_voice_under_the_cursor_at_the_tab_s_speed() {
+    fn p_plays_the_voice_under_the_cursor_at_the_tab_s_volume() {
         let mut app = App::new(
             Settings {
-                speed: 1.2,
+                volume: 0.5,
                 ..Settings::default()
             },
             None,
@@ -1037,7 +1027,7 @@ mod tests {
         app.update(Key::Down);
         let browsed = app.voices[app.voice_row];
         assert_ne!(browsed.id, "charles");
-        assert_eq!(app.update(Key::Play), preview(browsed, 1.2));
+        assert_eq!(app.update(Key::Play), preview(browsed, 0.5));
         assert_eq!(app.focus, Focus::Picker, "playing keeps the picker open");
     }
 
@@ -1084,52 +1074,52 @@ mod tests {
 
     #[test]
     fn the_slider_moves_without_saving_and_enter_saves_it() {
-        let mut app = speed_app(1.0);
-        assert_eq!(app.slider, 1.0);
+        let mut app = volume_app(0.5);
+        assert_eq!(app.slider, 0.5);
         assert!(app.update(Key::Right).is_empty(), "no write per step");
         assert!(app.update(Key::Up).is_empty());
-        assert_eq!(app.slider, 1.1);
+        assert_eq!(app.slider, 0.6);
         for key in [Key::Down, Key::Left, Key::Left] {
             assert!(app.update(key).is_empty(), "{key:?}");
         }
-        assert_eq!(app.slider, 0.95);
+        assert_eq!(app.slider, 0.45);
         assert_eq!(
             app.update(Key::Enter),
             vec![Effect::Write {
-                key: "speed",
-                value: Value::Number(0.95)
+                key: "volume",
+                value: Value::Number(0.45)
             }]
         );
-        assert_eq!((app.focus, app.row), (Focus::List, 1), "on the speed row");
+        assert_eq!((app.focus, app.row), (Focus::List, 1), "on the volume row");
     }
 
     #[test]
     fn esc_leaves_the_slider_without_saving() {
-        let mut app = speed_app(1.0);
+        let mut app = volume_app(0.5);
         app.update(Key::Right);
         assert!(app.update(Key::Esc).is_empty());
-        assert_eq!((app.focus, app.row), (Focus::List, 1), "on the speed row");
+        assert_eq!((app.focus, app.row), (Focus::List, 1), "on the volume row");
         app.update(Key::Enter);
-        assert_eq!(app.slider, 1.0, "it opens on the saved speed again");
+        assert_eq!(app.slider, 0.5, "it opens on the saved volume again");
     }
 
     #[test]
     fn enter_on_an_unmoved_slider_saves_nothing() {
-        let mut app = speed_app(1.0);
+        let mut app = volume_app(0.5);
         assert!(app.update(Key::Enter).is_empty());
         assert_eq!(app.focus, Focus::List);
     }
 
     #[test]
-    fn p_plays_the_slider_s_speed_in_the_tab_s_voice() {
-        let mut app = speed_app(1.0);
+    fn p_plays_the_slider_s_volume_in_the_tab_s_voice() {
+        let mut app = volume_app(0.5);
         app.update(Key::Right);
         assert_eq!(
             app.update(Key::Play),
-            preview(voices::default_voice(), 1.05)
+            preview(voices::default_voice(), 0.55)
         );
         assert_eq!(app.focus, Focus::Picker);
-        assert_eq!(app.saved.speed, 1.0, "playing saves nothing");
+        assert_eq!(app.saved.volume, 0.5, "playing saves nothing");
     }
 
     #[test]
@@ -1140,7 +1130,6 @@ mod tests {
             app.update(Key::Play),
             vec![Effect::Preview {
                 voice: voices::default_voice(),
-                speed: 1.0,
                 volume: 0.75,
             }]
         );
@@ -1155,30 +1144,30 @@ mod tests {
     }
 
     #[test]
-    fn speed_stops_at_its_range() {
-        let mut app = speed_app(1.5);
+    fn the_slider_stops_at_its_range() {
+        let mut app = volume_app(1.0);
         app.update(Key::Up);
-        assert_eq!(app.slider, 1.5);
-        let mut app = speed_app(0.7);
+        assert_eq!(app.slider, 1.0);
+        let mut app = volume_app(0.1);
         app.update(Key::Left);
-        assert_eq!(app.slider, 0.7);
+        assert_eq!(app.slider, 0.1);
     }
 
     #[test]
-    fn a_speed_off_the_grid_moves_to_the_next_step() {
-        assert_eq!(stepped(1.03, true, 0.7, 1.5, 0.05), 1.05);
-        assert_eq!(stepped(1.03, false, 0.7, 1.5, 0.05), 1.0);
-        assert_eq!(stepped(1.0, true, 0.7, 1.5, 0.05), 1.05);
-        assert_eq!(stepped(1.1, false, 0.7, 1.5, 0.05), 1.05);
-        assert_eq!(stepped(1.48, true, 0.7, 1.5, 0.05), 1.5);
-        // `speed = 1` in the file parses as 1.0.
-        let mut app = speed_app(1.0);
-        app.update(Key::Up);
+    fn a_number_off_the_grid_moves_to_the_next_step() {
+        assert_eq!(stepped(0.53, true, 0.1, 1.0, 0.05), 0.55);
+        assert_eq!(stepped(0.53, false, 0.1, 1.0, 0.05), 0.5);
+        assert_eq!(stepped(0.5, true, 0.1, 1.0, 0.05), 0.55);
+        assert_eq!(stepped(0.6, false, 0.1, 1.0, 0.05), 0.55);
+        assert_eq!(stepped(0.98, true, 0.1, 1.0, 0.05), 1.0);
+        // `volume = 1` in the file parses as 1.0.
+        let mut app = volume_app(1.0);
+        app.update(Key::Down);
         assert_eq!(
             app.update(Key::Enter),
             vec![Effect::Write {
-                key: "speed",
-                value: Value::Number(1.05)
+                key: "volume",
+                value: Value::Number(0.95)
             }]
         );
     }
@@ -1205,18 +1194,18 @@ mod tests {
         assert!(app.update(Key::Right).is_empty());
         assert_eq!(app.focus, Focus::Picker, "← does not close");
         assert_eq!(app.voice_row, row, "nor move the voice cursor");
-        let mut speed = speed_app(1.0);
-        speed.update(Key::Left);
+        let mut volume = volume_app(0.8);
+        volume.update(Key::Left);
         assert_eq!(
-            (speed.focus, speed.slider),
-            (Focus::Picker, 0.95),
-            "← adjusts the speed"
+            (volume.focus, volume.slider),
+            (Focus::Picker, 0.75),
+            "← adjusts the volume"
         );
     }
 
     #[test]
     fn a_failed_write_shows_why_and_keeps_what_is_on_disk() {
-        let mut app = speed_app(1.0);
+        let mut app = volume_app(0.8);
         app.update(Key::Right);
         app.update(Key::Enter);
         app.written(
@@ -1225,11 +1214,11 @@ mod tests {
             Vec::new(),
             Some("cannot replace config.toml".into()),
         );
-        assert_eq!(app.saved.speed, 1.0);
+        assert_eq!(app.saved.volume, 0.8);
         assert_eq!(app.status.as_deref(), Some("cannot replace config.toml"));
         app.written(
             Settings {
-                speed: 1.05,
+                volume: 0.85,
                 ..Settings::default()
             },
             Overrides::default(),
@@ -1306,7 +1295,6 @@ mod tests {
     fn michael() -> Overrides {
         Overrides {
             voice: Some(voice("michael")),
-            speed: None,
             ..Overrides::default()
         }
     }
@@ -1356,13 +1344,15 @@ mod tests {
     #[test]
     fn tab_switches_from_a_picker_and_closes_it_unsaved() {
         let mut app = project_app(Settings::default(), Overrides::default());
-        app.update(Key::Down);
         app.update(Key::Enter);
-        app.update(Key::Right);
+        app.update(Key::Down);
         assert!(app.update(Key::Tab).is_empty(), "nothing saved");
         assert_eq!((app.tab, app.focus), (Tab::Project, Focus::List));
         app.update(Key::Enter);
-        assert_eq!(app.slider, 1.0, "the step is forgotten");
+        assert_eq!(
+            app.voices[app.voice_row].id, "charles",
+            "the browse is forgotten"
+        );
     }
 
     #[test]
@@ -1623,7 +1613,6 @@ mod tests {
     fn project_rows_its_entry_leaves_out_are_default() {
         let saved = Settings {
             voice: voice("paul"),
-            speed: 1.1,
             ..Settings::default()
         };
         let mut app = project_app(saved, michael());
@@ -1633,7 +1622,9 @@ mod tests {
             app.value(&settings::VOICE),
             Some(Value::Voice(voice("michael")))
         );
-        assert_eq!(app.value(&settings::SPEED), None);
+        let mut app = project_app(saved, Overrides::default());
+        app.update(Key::Tab);
+        assert_eq!(app.value(&settings::VOICE), None);
     }
 
     #[test]
@@ -1685,7 +1676,6 @@ mod tests {
         );
         let pinned = Overrides {
             voice: Some(voices::default_voice()),
-            speed: None,
             ..Overrides::default()
         };
         app.written(Settings::default(), pinned, Vec::new(), None);
@@ -1699,122 +1689,71 @@ mod tests {
     }
 
     #[test]
-    fn p_in_the_list_plays_the_tab_s_voice_and_speed() {
+    fn p_in_the_list_plays_the_tab_s_voice() {
         let saved = Settings {
             voice: voice("paul"),
-            speed: 0.8,
-            ..Settings::default()
+            volume: 0.5,
         };
-        let entry = Overrides {
-            speed: Some(1.2),
-            ..michael()
-        };
-        let mut app = project_app(saved, entry);
-        assert_eq!(app.update(Key::Play), preview(voice("paul"), 0.8));
-        app.update(Key::Tab);
-        assert_eq!(app.update(Key::Play), preview(voice("michael"), 1.2));
+        let mut app = project_app(saved, michael());
+        assert_eq!(app.update(Key::Play), preview(voice("paul"), 0.5));
         app.update(Key::Down);
         assert_eq!(
             app.update(Key::Play),
-            preview(voice("michael"), 1.2),
+            preview(voice("paul"), 0.5),
             "whichever row"
         );
+        app.update(Key::Tab);
+        assert_eq!(app.update(Key::Play), preview(voice("michael"), 0.5));
         assert_eq!(app.focus, Focus::List);
     }
 
     #[test]
-    fn project_previews_use_the_project_voice_and_speed() {
+    fn project_previews_use_the_browsed_voice_at_the_user_s_volume() {
         let saved = Settings {
             voice: voice("paul"),
-            speed: 0.8,
-            ..Settings::default()
+            volume: 0.5,
         };
-        let entry = Overrides {
-            speed: Some(1.2),
-            ..michael()
-        };
-        let mut app = project_app(saved, entry);
+        let mut app = project_app(saved, michael());
         app.update(Key::Tab);
         app.update(Key::Enter);
         app.update(Key::Down);
         let browsed = app.voices[app.voice_row];
-        assert_eq!(app.update(Key::Play), preview(browsed, 1.2));
-        app.update(Key::Esc);
-        app.update(Key::Down);
-        app.update(Key::Enter);
-        assert_eq!(app.slider, 1.2, "the entry's speed");
-        app.update(Key::Right);
-        assert_eq!(app.update(Key::Play), preview(voice("michael"), 1.25));
-        assert_eq!(
-            app.update(Key::Enter),
-            vec![Effect::WriteEntry {
-                scope: Scope::Project(WEBSITE.into()),
-                key: "speed",
-                value: Value::Number(1.25)
-            }]
-        );
-    }
-
-    #[test]
-    fn a_default_project_slider_starts_at_the_default_speed() {
-        let saved = Settings {
-            speed: 1.1,
-            ..Settings::default()
-        };
-        let mut app = project_app(saved, Overrides::default());
-        app.update(Key::Tab);
-        app.update(Key::Down);
-        app.update(Key::Enter);
-        assert_eq!(app.slider, 1.1);
-        app.update(Key::Left);
-        assert_eq!(
-            app.update(Key::Enter),
-            vec![Effect::WriteEntry {
-                scope: Scope::Project(WEBSITE.into()),
-                key: "speed",
-                value: Value::Number(1.05)
-            }]
-        );
+        assert_eq!(app.update(Key::Play), preview(browsed, 0.5));
     }
 
     #[test]
     fn backspace_sets_a_project_row_back_to_default_from_the_list_or_a_picker() {
-        let entry = Overrides {
-            speed: Some(1.2),
-            ..michael()
-        };
-        let mut app = project_app(Settings::default(), entry);
+        let mut app = project_app(Settings::default(), michael());
         assert!(
             app.update(Key::Backspace).is_empty(),
             "not on the default tab"
         );
         app.update(Key::Tab);
-        let unset = |key| {
-            vec![Effect::Unset {
-                scope: Scope::Project(WEBSITE.into()),
-                key,
-            }]
-        };
-        assert_eq!(app.update(Key::Backspace), unset("voice"));
-        app.update(Key::Down);
+        let unset = vec![Effect::Unset {
+            scope: Scope::Project(WEBSITE.into()),
+            key: "voice",
+        }];
+        assert_eq!(app.update(Key::Backspace), unset);
         app.update(Key::Enter);
-        app.update(Key::Right);
-        assert_eq!(app.update(Key::Backspace), unset("speed"));
+        app.update(Key::Down);
+        assert_eq!(app.update(Key::Backspace), unset);
         assert_eq!(app.focus, Focus::Picker, "the picker stays open");
-        assert_eq!(app.slider, 1.0, "on the default speed");
+        assert_eq!(
+            app.voices[app.voice_row].id, "charles",
+            "on the default voice"
+        );
         app.written(Settings::default(), Overrides::default(), Vec::new(), None);
         assert!(app.update(Key::Backspace).is_empty(), "already default");
     }
 
     #[test]
-    fn backspace_on_a_default_slider_moves_it_back() {
+    fn backspace_in_a_default_voice_picker_moves_it_back() {
         let mut app = project_app(Settings::default(), Overrides::default());
         app.update(Key::Tab);
-        app.update(Key::Down);
         app.update(Key::Enter);
-        app.update(Key::Right);
+        app.update(Key::Down);
         assert!(app.update(Key::Backspace).is_empty(), "nothing to unset");
-        assert_eq!(app.slider, 1.0);
+        assert_eq!(app.voices[app.voice_row].id, "charles");
     }
 
     #[test]
@@ -2015,7 +1954,7 @@ mod tests {
         assert!(app.update(Key::Enter).is_empty());
         assert_eq!((app.tab, app.focus), (Tab::Agents, Focus::List));
         assert_eq!(app.agent_tab().unwrap().name, "codex");
-        assert_eq!(app.rows().len(), 2, "voice and speed only");
+        assert_eq!(app.rows().len(), 1, "the voice only");
         assert_eq!(
             app.value(&settings::VOICE),
             Some(Value::Voice(voice("michael")))

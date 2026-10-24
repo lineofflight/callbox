@@ -8,8 +8,8 @@
 targets = ["aarch64-apple-darwin"]
 
 # Dev-dependencies (tests only) and build-dependencies (compiled and run
-# while building, never linked into the binary: e.g. bindgen, cmake, the
-# tools that fetch and unpack ONNX Runtime) never reach the release binary.
+# while building, never linked into the binary: e.g. bindgen and cmake)
+# never reach the release binary.
 ignore-dev-dependencies = true
 ignore-build-dependencies = true
 
@@ -39,8 +39,3 @@ accepted = [
     "WTFPL",
     "Zlib",
 ]
-
-# `cargo about generate` warns that language-tokenizer (a misaki-rs
-# dependency) "doesn't have a license field": true, but it does declare
-# license-file, which cargo-about reads instead (WTFPL, in
-# LICENSE.md). The warning is expected and the crate still resolves.

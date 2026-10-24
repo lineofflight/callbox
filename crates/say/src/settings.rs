@@ -2,9 +2,7 @@
 //! the file writer, and `voice config` all read `SETTINGS`, so a new setting
 //! of an existing kind needs no screen code.
 
-use crate::config::{
-    AGENTS, MAX_SPEED, MAX_VOLUME, MIN_SPEED, MIN_VOLUME, Overrides, PROJECTS, Settings,
-};
+use crate::config::{AGENTS, MAX_VOLUME, MIN_VOLUME, Overrides, PROJECTS, Settings};
 use crate::voices::{self, Voice};
 use anyhow::{Context, Result, anyhow};
 use std::fmt;
@@ -85,25 +83,6 @@ pub static VOICE: Setting = Setting {
     },
 };
 
-pub static SPEED: Setting = Setting {
-    key: "speed",
-    label: "Speed",
-    help: |_| "How fast the voice speaks; 1.0 is its natural pace.",
-    kind: Kind::Number {
-        min: MIN_SPEED,
-        max: MAX_SPEED,
-        step: 0.05,
-    },
-    per_project: true,
-    of: |s| Value::Number(s.speed),
-    in_file: |file| file.speed.map(Value::Number),
-    put: |file, value| {
-        if let Value::Number(n) = value {
-            file.speed = Some(n);
-        }
-    },
-};
-
 pub static VOLUME: Setting = Setting {
     key: "volume",
     label: "Volume",
@@ -127,7 +106,7 @@ pub static VOLUME: Setting = Setting {
 };
 
 /// Every setting, in screen order.
-pub static SETTINGS: [&Setting; 3] = [&VOICE, &SPEED, &VOLUME];
+pub static SETTINGS: [&Setting; 2] = [&VOICE, &VOLUME];
 
 /// The setting `key` names.
 pub fn find(key: &str) -> Option<&'static Setting> {
@@ -416,22 +395,22 @@ mod tests {
 
     #[test]
     fn saving_keeps_comments_other_keys_and_their_order() {
-        let before = "# voice\n\n# The voice.\nvoice = \"charles\"  # British\n\n# Speed.\nspeed = 1.0\nextra = true\n";
+        let before = "# voice\n\n# The voice.\nvoice = \"charles\"  # British\n\n# Volume.\nvolume = 0.8\nextra = true\n";
         assert_eq!(
-            saved(before, "speed", Value::Number(1.1)),
-            "# voice\n\n# The voice.\nvoice = \"charles\"  # British\n\n# Speed.\nspeed = 1.1\nextra = true\n"
+            saved(before, "volume", Value::Number(0.5)),
+            "# voice\n\n# The voice.\nvoice = \"charles\"  # British\n\n# Volume.\nvolume = 0.5\nextra = true\n"
         );
         assert_eq!(
             saved(before, "voice", voice_named("vera")),
-            "# voice\n\n# The voice.\nvoice = \"vera\"  # British\n\n# Speed.\nspeed = 1.0\nextra = true\n"
+            "# voice\n\n# The voice.\nvoice = \"vera\"  # British\n\n# Volume.\nvolume = 0.8\nextra = true\n"
         );
     }
 
     #[test]
     fn saving_adds_a_missing_key_at_the_end() {
         assert_eq!(
-            saved("voice = \"charles\"\n", "speed", Value::Number(0.9)),
-            "voice = \"charles\"\nspeed = 0.9\n"
+            saved("voice = \"charles\"\n", "volume", Value::Number(0.5)),
+            "voice = \"charles\"\nvolume = 0.5\n"
         );
     }
 
@@ -439,15 +418,15 @@ mod tests {
     fn saving_creates_a_missing_file_and_directory() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("voice/config.toml");
-        save(&path, "speed", Value::Number(1.2)).unwrap();
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "speed = 1.2\n");
+        save(&path, "volume", Value::Number(0.5)).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "volume = 0.5\n");
     }
 
     #[test]
     fn numbers_are_written_to_2_places() {
         assert_eq!(
-            saved("", "speed", Value::Number(0.7 + 0.05 * 8.0)),
-            "speed = 1.1\n"
+            saved("", "volume", Value::Number(0.1 + 0.05 * 8.0)),
+            "volume = 0.5\n"
         );
         assert_eq!(rounded(1.0999999999999999), 1.1);
     }
@@ -456,10 +435,10 @@ mod tests {
     fn saving_refuses_a_file_that_is_not_toml_and_leaves_it_alone() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
-        std::fs::write(&path, "speed = \n").unwrap();
-        let e = save(&path, "speed", Value::Number(1.0)).unwrap_err();
+        std::fs::write(&path, "volume = \n").unwrap();
+        let e = save(&path, "volume", Value::Number(1.0)).unwrap_err();
         assert!(e.to_string().contains("not valid TOML at line 1"), "{e}");
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "speed = \n");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "volume = \n");
     }
 
     #[cfg(unix)]
@@ -469,12 +448,12 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let target = dir.path().join("dotfiles/config.toml");
         std::fs::create_dir_all(target.parent().unwrap()).unwrap();
-        std::fs::write(&target, "speed = 1.0\n").unwrap();
+        std::fs::write(&target, "volume = 0.8\n").unwrap();
         std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o600)).unwrap();
         let link = dir.path().join("config.toml");
         std::os::unix::fs::symlink(&target, &link).unwrap();
 
-        save(&link, "speed", Value::Number(1.3)).unwrap();
+        save(&link, "volume", Value::Number(0.5)).unwrap();
 
         assert!(
             std::fs::symlink_metadata(&link)
@@ -483,7 +462,7 @@ mod tests {
                 .is_symlink(),
             "still a link"
         );
-        assert_eq!(std::fs::read_to_string(&target).unwrap(), "speed = 1.3\n");
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "volume = 0.5\n");
         assert_eq!(
             std::fs::metadata(&target).unwrap().permissions().mode() & 0o777,
             0o600
@@ -529,31 +508,31 @@ mod tests {
             "voice = \"charles\"\n\n[projects.\"~/code/website\"]\nvoice = \"michael\"\n"
         );
         assert_eq!(
-            saved_in("", dir, "speed", Value::Number(1.1)),
-            "[projects.\"~/code/website\"]\nspeed = 1.1\n"
+            saved_in("", dir, "voice", voice_named("vera")),
+            "[projects.\"~/code/website\"]\nvoice = \"vera\"\n"
         );
         assert_eq!(
             saved_in(
-                "[projects.\"/srv/api\"]\nspeed = 0.9\n",
+                "[projects.\"/srv/api\"]\nvoice = \"paul\"\n",
                 dir,
-                "speed",
-                Value::Number(1.1)
+                "voice",
+                voice_named("vera")
             ),
-            "[projects.\"/srv/api\"]\nspeed = 0.9\n\n[projects.\"~/code/website\"]\nspeed = 1.1\n",
+            "[projects.\"/srv/api\"]\nvoice = \"paul\"\n\n[projects.\"~/code/website\"]\nvoice = \"vera\"\n",
             "after the entries there"
         );
     }
 
     #[test]
     fn saving_in_an_existing_project_keeps_its_comments_and_neighbours() {
-        let before = "voice = \"charles\"\n\n# Work.\n[projects.\"~/code/website\"]\n# The voice.\nvoice = \"michael\"  # American\n\n[projects.\"/srv/api\"]\nspeed = 0.9\n";
+        let before = "voice = \"charles\"\n\n# Work.\n[projects.\"~/code/website\"]\n# The voice.\nvoice = \"michael\"  # American\n\n[projects.\"/srv/api\"]\n# Old.\npitch = 3\n";
         assert_eq!(
             saved_in(before, "~/code/website", "voice", voice_named("paul")),
-            "voice = \"charles\"\n\n# Work.\n[projects.\"~/code/website\"]\n# The voice.\nvoice = \"paul\"  # American\n\n[projects.\"/srv/api\"]\nspeed = 0.9\n"
+            "voice = \"charles\"\n\n# Work.\n[projects.\"~/code/website\"]\n# The voice.\nvoice = \"paul\"  # American\n\n[projects.\"/srv/api\"]\n# Old.\npitch = 3\n"
         );
         assert_eq!(
-            saved_in(before, "~/code/website", "speed", Value::Number(1.1)),
-            "voice = \"charles\"\n\n# Work.\n[projects.\"~/code/website\"]\n# The voice.\nvoice = \"michael\"  # American\nspeed = 1.1\n\n[projects.\"/srv/api\"]\nspeed = 0.9\n",
+            saved_in(before, "/srv/api", "voice", voice_named("paul")),
+            "voice = \"charles\"\n\n# Work.\n[projects.\"~/code/website\"]\n# The voice.\nvoice = \"michael\"  # American\n\n[projects.\"/srv/api\"]\n# Old.\npitch = 3\nvoice = \"paul\"\n",
             "a new key goes at the end of its entry"
         );
     }
@@ -562,11 +541,11 @@ mod tests {
     fn saving_a_user_setting_keeps_it_above_the_projects() {
         assert_eq!(
             saved(
-                "voice = \"charles\"\n\n[projects.\"~/code/website\"]\nspeed = 1.1\n",
-                "speed",
-                Value::Number(0.9)
+                "voice = \"charles\"\n\n[projects.\"~/code/website\"]\nvoice = \"michael\"\n",
+                "volume",
+                Value::Number(0.5)
             ),
-            "voice = \"charles\"\nspeed = 0.9\n\n[projects.\"~/code/website\"]\nspeed = 1.1\n"
+            "voice = \"charles\"\nvolume = 0.5\n\n[projects.\"~/code/website\"]\nvoice = \"michael\"\n"
         );
     }
 
@@ -574,11 +553,11 @@ mod tests {
     fn unsetting_a_project_key_keeps_the_rest_of_its_entry() {
         assert_eq!(
             unset_in(
-                "voice = \"charles\"\n\n[projects.\"~/code/website\"]\nvoice = \"michael\"\nspeed = 1.1\n",
+                "voice = \"charles\"\n\n[projects.\"~/code/website\"]\nvoice = \"michael\"\npitch = 3\n",
                 "~/code/website",
-                "speed"
+                "voice"
             ),
-            "voice = \"charles\"\n\n[projects.\"~/code/website\"]\nvoice = \"michael\"\n"
+            "voice = \"charles\"\n\n[projects.\"~/code/website\"]\npitch = 3\n"
         );
     }
 
@@ -586,17 +565,17 @@ mod tests {
     fn unsetting_the_last_key_drops_the_entry() {
         assert_eq!(
             unset_in(
-                "voice = \"charles\"\n\n[projects.\"~/code/website\"]\nspeed = 1.1\n\n[projects.\"/srv/api\"]\nspeed = 0.9\n",
+                "voice = \"charles\"\n\n[projects.\"~/code/website\"]\nvoice = \"michael\"\n\n[projects.\"/srv/api\"]\nvoice = \"paul\"\n",
                 "~/code/website",
-                "speed"
+                "voice"
             ),
-            "voice = \"charles\"\n\n[projects.\"/srv/api\"]\nspeed = 0.9\n"
+            "voice = \"charles\"\n\n[projects.\"/srv/api\"]\nvoice = \"paul\"\n"
         );
         assert_eq!(
             unset_in(
-                "voice = \"charles\"\n\n[projects.\"~/code/website\"]\nspeed = 1.1\n",
+                "voice = \"charles\"\n\n[projects.\"~/code/website\"]\nvoice = \"michael\"\n",
                 "~/code/website",
-                "speed"
+                "voice"
             ),
             "voice = \"charles\"\n"
         );
@@ -606,13 +585,13 @@ mod tests {
     fn unsetting_what_is_not_there_leaves_the_file_alone() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
-        unset_project(&path, "~/code/website", "speed").unwrap();
+        unset_project(&path, "~/code/website", "voice").unwrap();
         assert!(!path.exists(), "no file is created");
 
         let before = "[projects.\"~/code/website\"]\nvoice = \"michael\"\n";
         std::fs::write(&path, before).unwrap();
         let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
-        unset_project(&path, "~/code/website", "speed").unwrap();
+        unset_project(&path, "~/code/website", "volume").unwrap();
         unset_project(&path, "~/code/other", "voice").unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
         assert_eq!(
@@ -634,7 +613,7 @@ mod tests {
             ),
         ] {
             std::fs::write(&path, before).unwrap();
-            let e = save_project(&path, "~/code", "speed", Value::Number(1.0)).unwrap_err();
+            let e = save_project(&path, "~/code", "voice", voice_named("eve")).unwrap_err();
             assert!(e.to_string().ends_with(want), "{e}");
             assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
         }
@@ -672,31 +651,31 @@ mod tests {
             "voice = \"charles\"\n\n[agents.codex]\nvoice = \"michael\"\n"
         );
         assert_eq!(
-            saved_for_agent("", "codex", "speed", Value::Number(1.1)),
-            "[agents.codex]\nspeed = 1.1\n"
+            saved_for_agent("", "codex", "voice", voice_named("vera")),
+            "[agents.codex]\nvoice = \"vera\"\n"
         );
         assert_eq!(
             saved_for_agent(
-                "[agents.agy]\nspeed = 0.9\n",
+                "[agents.agy]\nvoice = \"paul\"\n",
                 "codex",
-                "speed",
-                Value::Number(1.1)
+                "voice",
+                voice_named("vera")
             ),
-            "[agents.agy]\nspeed = 0.9\n\n[agents.codex]\nspeed = 1.1\n",
+            "[agents.agy]\nvoice = \"paul\"\n\n[agents.codex]\nvoice = \"vera\"\n",
             "after the entry there; only agents.codex shows"
         );
     }
 
     #[test]
     fn saving_in_an_existing_agent_keeps_its_comments_and_neighbours() {
-        let before = "voice = \"charles\"\n\n# Work.\n[agents.codex]\n# The voice.\nvoice = \"michael\"  # American\n\n[agents.agy]\nspeed = 0.9\n";
+        let before = "voice = \"charles\"\n\n# Work.\n[agents.codex]\n# The voice.\nvoice = \"michael\"  # American\n\n[agents.agy]\n# Old.\npitch = 3\n";
         assert_eq!(
             saved_for_agent(before, "codex", "voice", voice_named("paul")),
-            "voice = \"charles\"\n\n# Work.\n[agents.codex]\n# The voice.\nvoice = \"paul\"  # American\n\n[agents.agy]\nspeed = 0.9\n"
+            "voice = \"charles\"\n\n# Work.\n[agents.codex]\n# The voice.\nvoice = \"paul\"  # American\n\n[agents.agy]\n# Old.\npitch = 3\n"
         );
         assert_eq!(
-            saved_for_agent(before, "codex", "speed", Value::Number(1.1)),
-            "voice = \"charles\"\n\n# Work.\n[agents.codex]\n# The voice.\nvoice = \"michael\"  # American\nspeed = 1.1\n\n[agents.agy]\nspeed = 0.9\n",
+            saved_for_agent(before, "agy", "voice", voice_named("paul")),
+            "voice = \"charles\"\n\n# Work.\n[agents.codex]\n# The voice.\nvoice = \"michael\"  # American\n\n[agents.agy]\n# Old.\npitch = 3\nvoice = \"paul\"\n",
             "a new key goes at the end of its entry"
         );
     }
@@ -705,11 +684,11 @@ mod tests {
     fn unsetting_an_agent_key_keeps_the_rest_of_its_entry() {
         assert_eq!(
             unset_for_agent(
-                "voice = \"charles\"\n\n[agents.codex]\nvoice = \"michael\"\nspeed = 1.1\n",
+                "voice = \"charles\"\n\n[agents.codex]\nvoice = \"michael\"\npitch = 3\n",
                 "codex",
-                "speed"
+                "voice"
             ),
-            "voice = \"charles\"\n\n[agents.codex]\nvoice = \"michael\"\n"
+            "voice = \"charles\"\n\n[agents.codex]\npitch = 3\n"
         );
     }
 
@@ -717,17 +696,17 @@ mod tests {
     fn unsetting_an_agent_s_last_key_drops_the_entry() {
         assert_eq!(
             unset_for_agent(
-                "voice = \"charles\"\n\n[agents.codex]\nspeed = 1.1\n\n[agents.agy]\nspeed = 0.9\n",
+                "voice = \"charles\"\n\n[agents.codex]\nvoice = \"michael\"\n\n[agents.agy]\nvoice = \"paul\"\n",
                 "codex",
-                "speed"
+                "voice"
             ),
-            "voice = \"charles\"\n\n[agents.agy]\nspeed = 0.9\n"
+            "voice = \"charles\"\n\n[agents.agy]\nvoice = \"paul\"\n"
         );
         assert_eq!(
             unset_for_agent(
-                "voice = \"charles\"\n\n[agents.codex]\nspeed = 1.1\n",
+                "voice = \"charles\"\n\n[agents.codex]\nvoice = \"michael\"\n",
                 "codex",
-                "speed"
+                "voice"
             ),
             "voice = \"charles\"\n"
         );
@@ -737,13 +716,13 @@ mod tests {
     fn unsetting_an_agent_key_that_is_not_there_leaves_the_file_alone() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
-        unset_agent(&path, "codex", "speed").unwrap();
+        unset_agent(&path, "codex", "voice").unwrap();
         assert!(!path.exists(), "no file is created");
 
         let before = "[agents.codex]\nvoice = \"michael\"\n";
         std::fs::write(&path, before).unwrap();
         let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
-        unset_agent(&path, "codex", "speed").unwrap();
+        unset_agent(&path, "codex", "volume").unwrap();
         unset_agent(&path, "agy", "voice").unwrap();
         assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
         assert_eq!(
@@ -762,7 +741,7 @@ mod tests {
             ("[agents]\ncodex = 1\n", "agents.codex is not a table"),
         ] {
             std::fs::write(&path, before).unwrap();
-            let e = save_agent(&path, "codex", "speed", Value::Number(1.0)).unwrap_err();
+            let e = save_agent(&path, "codex", "voice", voice_named("eve")).unwrap_err();
             assert!(e.to_string().ends_with(want), "{e}");
             assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
         }
@@ -770,14 +749,14 @@ mod tests {
 
     #[test]
     fn number_rules_refuse_without_clamping() {
-        assert_eq!(SPEED.number(1.2), Ok(1.2));
+        assert_eq!(VOLUME.number(0.5), Ok(0.5));
         assert_eq!(
-            SPEED.number(2.0),
-            Err("speed: 2.0 is outside 0.7 to 1.5".into())
+            VOLUME.number(2.0),
+            Err("volume: 2.0 is outside 0.1 to 1.0".into())
         );
         assert_eq!(
-            SPEED.number(f64::NAN),
-            Err("speed: nan is not a speed".into())
+            VOLUME.number(f64::NAN),
+            Err("volume: nan is not a volume".into())
         );
     }
 
@@ -789,12 +768,9 @@ mod tests {
     }
 
     #[test]
-    fn only_voice_and_speed_can_be_set_per_project() {
+    fn only_the_voice_can_be_set_per_project() {
         let scoped: Vec<_> = SETTINGS.iter().map(|s| (s.key, s.per_project)).collect();
-        assert_eq!(
-            scoped,
-            [("voice", true), ("speed", true), ("volume", false)]
-        );
+        assert_eq!(scoped, [("voice", true), ("volume", false)]);
     }
 
     #[test]

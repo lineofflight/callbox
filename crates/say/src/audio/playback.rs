@@ -1106,7 +1106,7 @@ mod tests {
     fn plays_and_interrupts() {
         let player = Arc::new(Player::new().unwrap());
         let tone = crate::engine::ToneTts
-            .synthesize("x".repeat(50).as_str(), crate::voices::default_voice(), 1.0)
+            .synthesize("x".repeat(50).as_str(), crate::voices::default_voice())
             .unwrap(); // 1 s
         let started = std::time::Instant::now();
         assert!(!player.play(&tone.samples, tone.rate).unwrap());

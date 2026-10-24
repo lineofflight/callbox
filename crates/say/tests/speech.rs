@@ -32,22 +32,16 @@ impl Tts for Timed {
         self.pocket.prepare(voice)
     }
 
-    fn synthesize(&self, text: &str, voice: &Voice, speed: f64) -> anyhow::Result<Pcm> {
-        self.synthesize_in(text, Language::English, voice, speed)
+    fn synthesize(&self, text: &str, voice: &Voice) -> anyhow::Result<Pcm> {
+        self.synthesize_in(text, Language::English, voice)
     }
 
-    fn synthesize_in(
-        &self,
-        text: &str,
-        language: Language,
-        voice: &Voice,
-        speed: f64,
-    ) -> anyhow::Result<Pcm> {
+    fn synthesize_in(&self, text: &str, language: Language, voice: &Voice) -> anyhow::Result<Pcm> {
         if self.spans.lock().unwrap().is_empty() {
             self.pocket.reseed(SEED);
         }
         let started = Instant::now();
-        let pcm = self.pocket.synthesize_in(text, language, voice, speed);
+        let pcm = self.pocket.synthesize_in(text, language, voice);
         self.spans.lock().unwrap().push((started, Instant::now()));
         pcm
     }
@@ -119,7 +113,7 @@ fn the_first_sentence_sounds_as_soon_as_it_is_synthesised() {
     let pocket = common::pocket();
     pocket.prepare(voice).unwrap();
     pocket
-        .synthesize_in("Warming up.", Language::English, voice, 1.0)
+        .synthesize_in("Warming up.", Language::English, voice)
         .unwrap();
     let tts = Arc::new(Timed {
         pocket,
@@ -135,7 +129,7 @@ fn the_first_sentence_sounds_as_soon_as_it_is_synthesised() {
         let started = Instant::now();
         let first = tts
             .pocket
-            .synthesize_in(FIRST, Language::English, voice, 1.0)
+            .synthesize_in(FIRST, Language::English, voice)
             .unwrap();
         let synthesis = started.elapsed();
         alone.push(synthesis);

@@ -61,9 +61,6 @@ enum Command {
         /// one.
         #[arg(long, value_name = "ID")]
         voice: Option<String>,
-        /// 0.7 to 1.5, over the configured speed.
-        #[arg(long, value_name = "N")]
-        speed: Option<f64>,
         /// The language the words are in, by its code, as `say` takes
         /// it; English when missing or not one say speaks.
         #[arg(long, value_name = "CODE")]
@@ -304,16 +301,10 @@ async fn unmute(config: &Config) -> anyhow::Result<()> {
 }
 
 /// The `/say` request for `text` and the options given with it.
-fn say_body(
-    text: &[String],
-    voice: Option<String>,
-    speed: Option<f64>,
-    language: Option<String>,
-) -> serde_json::Value {
+fn say_body(text: &[String], voice: Option<String>, language: Option<String>) -> serde_json::Value {
     serde_json::json!({
         "text": text.join(" "),
         "voice": voice,
-        "speed": speed,
         "language": language,
     })
 }
@@ -323,17 +314,14 @@ async fn say(
     config: &Config,
     text: &[String],
     voice: Option<String>,
-    speed: Option<f64>,
     language: Option<String>,
 ) -> anyhow::Result<()> {
-    // Checked here too: JSON has no nan or infinity; either would arrive as
-    // no speed at all.
-    if let Err(e) = say::config::Overrides::new(voice.as_deref(), speed, None) {
+    if let Err(e) = say::config::Overrides::new(voice.as_deref(), None) {
         anyhow::bail!("{}", refused(&e));
     }
     let response = post(config, "/say")
         .await?
-        .json(&say_body(text, voice, speed, language))
+        .json(&say_body(text, voice, language))
         .send()
         .await?;
     if !response.status().is_success() {
@@ -342,16 +330,14 @@ async fn say(
     Ok(())
 }
 
-/// `message`, a refusal of `--voice` or `--speed`, named for the flag it
-/// came from: say words it for a setting in the file (`voice: …`), which
-/// behind `voice:` on the command line would read as a stutter.
+/// `message`, a refusal of `--voice`, named for the flag it came from: say
+/// words it for a setting in the file (`voice: …`), which behind `voice:`
+/// on the command line would read as a stutter.
 fn refused(message: &str) -> String {
-    for setting in ["voice", "speed"] {
-        if let Some(rest) = message.strip_prefix(&format!("{setting}: ")) {
-            return format!("--{setting} {rest}");
-        }
+    match message.strip_prefix("voice: ") {
+        Some(rest) => format!("--voice {rest}"),
+        None => message.to_string(),
     }
-    message.to_string()
 }
 
 /// A POST to `path` on the running daemon; an error, as `running` says
@@ -628,9 +614,8 @@ fn dispatch(command: Command) -> anyhow::Result<()> {
         Command::Say {
             text,
             voice,
-            speed,
             language,
-        } => runtime.block_on(say(&Config::load(), &text, voice, speed, language)),
+        } => runtime.block_on(say(&Config::load(), &text, voice, language)),
         Command::History { clear } => history(clear),
         Command::Copy { number } => copy(number),
         Command::Key { verb } => key(verb),
@@ -976,22 +961,19 @@ mod tests {
     }
 
     #[test]
-    fn say_takes_its_words_and_an_optional_voice_and_speed() {
-        let cli = Cli::try_parse_from([
-            "voice", "say", "--voice", "vera", "--speed", "1.1", "Right", "then,", "off",
-        ])
-        .unwrap();
+    fn say_takes_its_words_and_an_optional_voice() {
+        let cli = Cli::try_parse_from(["voice", "say", "--voice", "vera", "Right", "then,", "off"])
+            .unwrap();
         let Command::Say {
             text,
             voice,
-            speed,
             language,
         } = cli.command
         else {
             panic!("not say");
         };
         assert_eq!(text, ["Right", "then,", "off"]);
-        assert_eq!((voice.as_deref(), speed), (Some("vera"), Some(1.1)));
+        assert_eq!(voice.as_deref(), Some("vera"));
         assert_eq!(language, None);
 
         let cli = Cli::try_parse_from(["voice", "say", "Right", "then."]).unwrap();
@@ -999,13 +981,15 @@ mod tests {
             cli.command,
             Command::Say {
                 voice: None,
-                speed: None,
                 language: None,
                 ..
             }
         ));
         assert!(Cli::try_parse_from(["voice", "say"]).is_err(), "no words");
-        assert!(Cli::try_parse_from(["voice", "say", "--speed", "fast", "hi"]).is_err());
+        assert!(
+            Cli::try_parse_from(["voice", "say", "--speed", "1.1", "hi"]).is_err(),
+            "Pocket speaks at one pace"
+        );
     }
 
     #[test]
@@ -1020,11 +1004,10 @@ mod tests {
         assert!(Cli::try_parse_from(["voice", "say", "--language"]).is_err());
 
         assert_eq!(
-            say_body(&text, None, None, language),
+            say_body(&text, None, language),
             serde_json::json!({
                 "text": "Hola, ya está.",
                 "voice": null,
-                "speed": null,
                 "language": "es",
             })
         );
@@ -1084,21 +1067,14 @@ mod tests {
         );
     }
 
-    /// say refuses a voice or speed as it would a setting in the file; on
-    /// the command line the flag is named instead.
+    /// say refuses a voice as it would a setting in the file; on the
+    /// command line the flag is named instead.
     #[test]
-    fn a_refused_voice_or_speed_names_its_flag() {
-        let bad_voice = say::config::Overrides::new(Some("xx_nobody"), None, None).unwrap_err();
+    fn a_refused_voice_names_its_flag() {
+        let bad_voice = say::config::Overrides::new(Some("xx_nobody"), None).unwrap_err();
         assert_eq!(
             refused(&bad_voice),
             "--voice \"xx_nobody\" is not a voice (see `voice config`)"
-        );
-        let bad_speed = say::config::Overrides::new(None, Some(9.0), None).unwrap_err();
-        assert!(bad_speed.starts_with("speed: "), "{bad_speed}");
-        assert!(
-            refused(&bad_speed).starts_with("--speed 9"),
-            "{}",
-            refused(&bad_speed)
         );
         assert_eq!(
             refused("text is too long"),

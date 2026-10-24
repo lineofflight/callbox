@@ -4,6 +4,8 @@
 //! one graph, whose logits are the token's and then the duration's. The
 //! decoding loop is `tdt`'s.
 
+#![cfg(not(target_os = "macos"))]
+
 use super::tdt::{BLANK, Backend, DURATIONS, Decision, Encoded, HIDDEN, LAYERS, State, Tdt};
 use super::window::{FRAME_SAMPLES, Layout};
 use anyhow::{Context, Result, anyhow, bail};

@@ -1,7 +1,6 @@
 //! Per-project and per-agent settings. An agent working in a directory the
 //! user file has a `[projects."<dir>"]` entry for, or under one, speaks
-//! with that entry's `voice` and `speed`, key by key over the user
-//! settings; a `[agents.<name>]` entry for the agent's own name, matched
+//! with that entry's `voice`, key by key over the user settings; a `[agents.<name>]` entry for the agent's own name, matched
 //! exactly, goes over that in turn. The file is read again whenever it
 //! changes, so an edit applies from the agent's next `say` without
 //! restarting say.
@@ -246,9 +245,8 @@ impl Projects {
 fn reloaded(config: &Config) -> String {
     let n = config.projects.len();
     format!(
-        "config reloaded: voice {} at speed {}, {n} project{}",
+        "config reloaded: voice {}, {n} project{}",
         config.voice.id,
-        config.speed,
         if n == 1 { "" } else { "s" }
     )
 }
@@ -292,13 +290,12 @@ mod tests {
     use std::fs;
 
     /// The user settings every test's entries lie over.
-    const USER: &str = "voice = \"paul\"\nspeed = 0.8\n";
+    const USER: &str = "voice = \"paul\"\nvolume = 0.5\n";
 
     fn user() -> Settings {
         Settings {
             voice: crate::voices::find("paul").unwrap(),
-            speed: 0.8,
-            ..Settings::default()
+            volume: 0.5,
         }
     }
 
@@ -322,7 +319,7 @@ mod tests {
 
     fn spoken(projects: &Projects, pid: Pid) -> (&'static str, f64) {
         let s = projects.effective(Some(pid), None).settings;
-        (s.voice.id, s.speed)
+        (s.voice.id, s.volume)
     }
 
     /// The entry agent 1 speaks under, as written.
@@ -351,14 +348,13 @@ mod tests {
             Effective {
                 settings: Settings {
                     voice: crate::voices::find("eve").unwrap(),
-                    speed: 0.8,
-                    ..Settings::default()
+                    volume: 0.5,
                 },
                 project: written(&app),
                 agent: None,
                 voice_source: Source::Project,
             },
-            "the user speed stays"
+            "the user volume stays"
         );
         let user = Effective {
             settings: user(),
@@ -375,8 +371,8 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let app = dir(&root, "app");
         let deep = dir(&root, "app/src/deep");
-        let projects = projects(&file(&[(&app, "speed = 1.2")]), &deep);
-        assert_eq!(spoken(&projects, 1), ("paul", 1.2));
+        let projects = projects(&file(&[(&app, "voice = \"eve\"")]), &deep);
+        assert_eq!(spoken(&projects, 1), ("eve", 0.5));
         assert_eq!(entry(&projects), written(&app));
     }
 
@@ -401,7 +397,7 @@ mod tests {
         let text = file(&[(&app, "voice = \"eve\"")]);
         for cwd in [dir(&root, "apple"), root.path().to_path_buf()] {
             let projects = projects(&text, &cwd);
-            assert_eq!(spoken(&projects, 1), ("paul", 0.8), "{cwd:?}");
+            assert_eq!(spoken(&projects, 1), ("paul", 0.5), "{cwd:?}");
             assert_eq!(entry(&projects), None, "{cwd:?}");
         }
     }
@@ -422,14 +418,13 @@ mod tests {
             Effective {
                 settings: Settings {
                     voice: crate::voices::find("eve").unwrap(),
-                    speed: 0.8,
-                    ..Settings::default()
+                    volume: 0.5,
                 },
                 project: None,
                 agent: Some("codex".into()),
                 voice_source: Source::Agent,
             },
-            "the user speed stays"
+            "the user volume stays"
         );
         let user = Effective {
             settings: user(),
@@ -454,31 +449,29 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let app = dir(&root, "app");
         let text = format!(
-            "{}[agents.codex]\nvoice = \"paul\"\n",
-            file(&[(&app, "voice = \"eve\"\nspeed = 1.1")]),
+            "{}[agents.codex]\nvoice = \"vera\"\n",
+            file(&[(&app, "voice = \"eve\"")]),
         );
         let projects = projects(&text, &app);
         assert_eq!(
             projects.effective(Some(1), Some("codex")),
             Effective {
                 settings: Settings {
-                    voice: crate::voices::find("paul").unwrap(),
-                    speed: 1.1,
-                    ..Settings::default()
+                    voice: crate::voices::find("vera").unwrap(),
+                    volume: 0.5,
                 },
                 project: written(&app),
                 agent: Some("codex".into()),
                 voice_source: Source::Agent,
             },
-            "the agent's voice wins, the project's speed stays under it"
+            "the agent's voice wins over the project's"
         );
         assert_eq!(
             projects.effective(Some(1), Some("someone-else")),
             Effective {
                 settings: Settings {
                     voice: crate::voices::find("eve").unwrap(),
-                    speed: 1.1,
-                    ..Settings::default()
+                    volume: 0.5,
                 },
                 project: written(&app),
                 agent: None,
@@ -534,7 +527,7 @@ mod tests {
         assert!(warnings.is_empty(), "not an error: {warnings:?}");
         assert_eq!(config.projects[0].path, gone, "kept as written");
         let projects = projects(&text, &dir(&root, "elsewhere"));
-        assert_eq!(spoken(&projects, 1), ("paul", 0.8));
+        assert_eq!(spoken(&projects, 1), ("paul", 0.5));
     }
 
     #[test]
@@ -595,26 +588,26 @@ mod tests {
 
     #[test]
     fn the_user_file_is_read_again_when_it_changes() {
-        let (_dir, path) = user_file("speed = 1.1\n");
+        let (_dir, path) = user_file("volume = 0.5\n");
         let first = fs::metadata(&path).unwrap().modified().unwrap();
         let projects = watching(&path, None);
-        assert_eq!(projects.user().speed, 1.1);
+        assert_eq!(projects.user().volume, 0.5);
         // Same length, and forced back to the same mtime tick too: only
         // the inode differs, and that alone must still show the rename.
         // Windows has no inode to tell by, so there the mtime moves on.
-        settings::save(&path, "speed", Value::Number(1.2)).unwrap();
+        settings::save(&path, "volume", Value::Number(0.6)).unwrap();
         let on = std::time::Duration::from_secs(if cfg!(windows) { 1 } else { 0 });
         set_modified(&path, first + on);
-        assert_eq!(projects.user().speed, 1.2);
+        assert_eq!(projects.user().volume, 0.6);
         let vera = crate::voices::find("vera").unwrap();
         settings::save(&path, "voice", Value::Voice(vera)).unwrap();
         assert_eq!(projects.user().voice.id, "vera");
-        assert_eq!(projects.user().speed, 1.2);
+        assert_eq!(projects.user().volume, 0.6);
     }
 
     #[test]
     fn config_path_names_the_watched_file_or_none() {
-        let (_dir, path) = user_file("speed = 1.1\n");
+        let (_dir, path) = user_file("volume = 0.5\n");
         assert_eq!(watching(&path, None).config_path(), Some(path));
         let config = Config::default();
         assert_eq!(
@@ -627,14 +620,14 @@ mod tests {
     #[test]
     fn watching_re_reads_a_file_edited_before_the_first_user_call() {
         // Settings worked out from the file as it read at startup...
-        let (_dir, path) = user_file("speed = 1.1\n");
+        let (_dir, path) = user_file("volume = 0.5\n");
         let text = fs::read_to_string(&path).unwrap();
         let config = Config::parse(&text, None).0;
         // ...then, before `Projects::live` gets around to watching it
         // (model loading can take minutes), the file is edited.
-        fs::write(&path, "speed = 1.3\n").unwrap();
+        fs::write(&path, "volume = 0.7\n").unwrap();
         let projects = Projects::new(&config, None, |_| None).watching(path.to_path_buf());
-        assert_eq!(projects.user().speed, 1.3, "the edit is not missed");
+        assert_eq!(projects.user().volume, 0.7, "the edit is not missed");
     }
 
     #[test]
@@ -644,9 +637,9 @@ mod tests {
         fs::create_dir_all(&app).unwrap();
         fs::write(&path, file(&[(&app, "voice = \"mary\"")])).unwrap();
         let projects = watching(&path, Some(app.clone()));
-        assert_eq!(spoken(&projects, 1), ("mary", 0.8));
-        fs::write(&path, file(&[(&app, "voice = \"vera\"\nspeed = 1.3")])).unwrap();
-        assert_eq!(spoken(&projects, 1), ("vera", 1.3));
+        assert_eq!(spoken(&projects, 1), ("mary", 0.5));
+        fs::write(&path, file(&[(&app, "voice = \"vera\"")])).unwrap();
+        assert_eq!(spoken(&projects, 1), ("vera", 0.5));
     }
 
     #[test]
@@ -656,9 +649,9 @@ mod tests {
         fs::create_dir_all(&app).unwrap();
         fs::write(&path, file(&[(&app, "voice = \"mary\"")])).unwrap();
         let projects = watching(&path, Some(app));
-        assert_eq!(spoken(&projects, 1), ("mary", 0.8));
-        settings::save(&path, "speed", Value::Number(0.9)).unwrap();
-        assert_eq!(spoken(&projects, 1), ("mary", 0.9), "the new user speed");
+        assert_eq!(spoken(&projects, 1), ("mary", 0.5));
+        settings::save(&path, "volume", Value::Number(0.9)).unwrap();
+        assert_eq!(spoken(&projects, 1), ("mary", 0.9), "the new user volume");
     }
 
     #[test]
@@ -688,9 +681,9 @@ mod tests {
         fs::create_dir_all(&app).unwrap();
         fs::write(&path, file(&[(&app, "voice = \"mary\"")])).unwrap();
         let projects = watching(&path, Some(app.clone()));
-        fs::write(&path, "speed = \n").unwrap();
+        fs::write(&path, "volume = \n").unwrap();
         assert_eq!(projects.user(), user());
-        assert_eq!(spoken(&projects, 1), ("mary", 0.8));
+        assert_eq!(spoken(&projects, 1), ("mary", 0.5));
         assert_eq!(entry(&projects), written(&app));
     }
 
@@ -722,19 +715,16 @@ mod tests {
     #[test]
     fn a_reload_logs_the_settings_and_the_project_count() {
         let parse = |text| Config::parse(text, Some(Path::new("/home/me"))).0;
-        let config = parse("speed = 1.0\n[projects.\"~/a\"]\n[projects.\"~/b\"]");
+        let config = parse("volume = 0.5\n[projects.\"~/a\"]\n[projects.\"~/b\"]");
         assert_eq!(
             reloaded(&config),
-            "config reloaded: voice charles at speed 1, 2 projects"
+            "config reloaded: voice charles, 2 projects"
         );
-        let config = parse("voice = \"mary\"\nspeed = 1.2\n[projects.\"~/a\"]");
-        assert_eq!(
-            reloaded(&config),
-            "config reloaded: voice mary at speed 1.2, 1 project"
-        );
+        let config = parse("voice = \"mary\"\n[projects.\"~/a\"]");
+        assert_eq!(reloaded(&config), "config reloaded: voice mary, 1 project");
         assert_eq!(
             reloaded(&Config::default()),
-            "config reloaded: voice charles at speed 1, 0 projects"
+            "config reloaded: voice charles, 0 projects"
         );
     }
 }

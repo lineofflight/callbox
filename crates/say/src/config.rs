@@ -1,8 +1,8 @@
-//! Settings. `voice`, `speed` and `volume` come from
+//! Settings. `voice` and `volume` come from
 //! `$XDG_CONFIG_HOME/voice/config.toml` (`~/.config/voice/config.toml` when
 //! unset, macOS included), which the daemon reads again whenever it
 //! changes (see `project`). A `[projects."<dir>"]` entry in it can change
-//! `voice` and `speed` for the agents working in that directory, and an
+//! the `voice` for the agents working in that directory, and an
 //! `[agents.<name>]` entry for the agent of that name. The rest are fixed.
 //! A bad value never stops say: it is logged and that key keeps the value
 //! beneath it. The vocabulary sits beside that file (see `vocabulary`).
@@ -16,9 +16,6 @@ use std::borrow::Cow;
 use std::ops::Range;
 use std::path::{MAIN_SEPARATOR, Path, PathBuf};
 
-pub const DEFAULT_SPEED: f64 = 1.0;
-pub const MIN_SPEED: f64 = 0.7;
-pub const MAX_SPEED: f64 = 1.5;
 pub const DEFAULT_VOLUME: f64 = 0.8;
 pub const MIN_VOLUME: f64 = 0.1;
 pub const MAX_VOLUME: f64 = 1.0;
@@ -38,13 +35,15 @@ pub const LISTEN: &str = "listen";
 /// say's own.
 const LISTENS: [&str; 4] = ["key", "sounds", "on_start", "history"];
 
+/// What a file that still sets `speed`, as say's did before it spoke
+/// through Pocket, is told, wherever it sets it.
+const SPEED: &str = "speed is no longer a setting: Pocket speaks at one pace";
+
 /// How an agent's replies are spoken. A project or an agent can change
-/// the voice and the speed.
+/// the voice.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Settings {
     pub voice: &'static Voice,
-    /// The speaking rate, 1.0 being the voice's natural pace.
-    pub speed: f64,
     /// How loud speech plays, 1.0 being the loudest say plays it.
     pub volume: f64,
 }
@@ -53,7 +52,6 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             voice: voices::default_voice(),
-            speed: DEFAULT_SPEED,
             volume: DEFAULT_VOLUME,
         }
     }
@@ -64,7 +62,6 @@ impl Settings {
     pub fn overlay(self, file: Overrides) -> Self {
         Self {
             voice: file.voice.unwrap_or(self.voice),
-            speed: file.speed.unwrap_or(self.speed),
             volume: file.volume.unwrap_or(self.volume),
         }
     }
@@ -73,25 +70,19 @@ impl Settings {
 /// The keys one table sets: the user file's top level, a project entry or
 /// an agent entry. A key it leaves out, or sets to something unusable, is
 /// `None` and keeps the value beneath it. A project or agent entry sets
-/// only `voice` and `speed`.
+/// only `voice`.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Overrides {
     pub voice: Option<&'static Voice>,
-    pub speed: Option<f64>,
     pub volume: Option<f64>,
 }
 
 impl Overrides {
-    /// A requested `voice`, `speed` and `volume`, checked as a file's are,
-    /// or why one is unusable. A number out of range is refused, not clamped.
-    pub fn new(
-        voice: Option<&str>,
-        speed: Option<f64>,
-        volume: Option<f64>,
-    ) -> Result<Self, String> {
+    /// A requested `voice` and `volume`, checked as a file's are, or why
+    /// one is unusable. A number out of range is refused, not clamped.
+    pub fn new(voice: Option<&str>, volume: Option<f64>) -> Result<Self, String> {
         Ok(Self {
             voice: voice.map(settings::voice).transpose()?,
-            speed: speed.map(|n| settings::SPEED.number(n)).transpose()?,
             volume: volume.map(|n| settings::VOLUME.number(n)).transpose()?,
         })
     }
@@ -101,7 +92,7 @@ impl Overrides {
     /// what an unusable value falls back to. A `project` entry takes only
     /// the settings a project may set. `other` ends the warning for a key
     /// it cannot take; at the top of the file, one of listen's is named
-    /// as such instead.
+    /// as such instead, and `speed` anywhere as gone.
     fn parse(
         table: &toml::Table,
         base: Settings,
@@ -111,6 +102,10 @@ impl Overrides {
         let mut file = Self::default();
         let mut warnings = Vec::new();
         for (key, item) in table {
+            if key == "speed" {
+                warnings.push(SPEED.into());
+                continue;
+            }
             let found = settings::find(key).filter(|s| s.per_project || !project);
             let Some(setting) = found else {
                 if !project && LISTENS.contains(&key.as_str()) {
@@ -231,7 +226,7 @@ impl Agent {
     }
 }
 
-/// The keys a project or an agent can set, as a list: "voice and speed".
+/// The keys a project or an agent can set, as a list: "voice".
 fn per_project() -> String {
     let keys: Vec<_> = SETTINGS
         .iter()
@@ -357,17 +352,15 @@ pub struct Config {
     /// own.
     pub port: u16,
     pub voice: &'static Voice,
-    /// The speaking rate, 1.0 being the voice's natural pace.
-    pub speed: f64,
     /// How loud speech plays, 1.0 being the loudest say plays it.
     pub volume: f64,
     pub speak_max_chars: usize,
     /// The user's vocabulary. The defaults have none.
     pub vocabulary: Vocabulary,
-    /// The project entries, each over `voice` and `speed`.
+    /// The project entries, each over `voice`.
     pub projects: Vec<Project>,
-    /// The agent entries, each over `voice` and `speed`, and over a
-    /// matching project's too.
+    /// The agent entries, each over `voice`, and over a matching
+    /// project's too.
     pub agents: Vec<Agent>,
 }
 
@@ -376,7 +369,6 @@ impl Default for Config {
         Self {
             port: common::DEFAULT_PORT,
             voice: voices::default_voice(),
-            speed: DEFAULT_SPEED,
             volume: DEFAULT_VOLUME,
             speak_max_chars: 600,
             vocabulary: Vocabulary::default(),
@@ -395,7 +387,6 @@ impl Config {
     pub fn settings(&self) -> Settings {
         Settings {
             voice: self.voice,
-            speed: self.speed,
             volume: self.volume,
         }
     }
@@ -461,14 +452,9 @@ impl Config {
         let agents = agents
             .map(|agents| Agent::parse_all(agents, user, &mut warnings))
             .unwrap_or_default();
-        let Settings {
-            voice,
-            speed,
-            volume,
-        } = user;
+        let Settings { voice, volume } = user;
         let config = Self {
             voice,
-            speed,
             volume,
             projects,
             agents,
@@ -537,7 +523,6 @@ mod tests {
         let c = Config::default();
         assert_eq!(c.port, 8642);
         assert_eq!(c.voice.id, "charles");
-        assert_eq!(c.speed, 1.0);
         assert_eq!(c.volume, 0.8);
         assert_eq!(c.speak_max_chars, 600);
         assert!(c.vocabulary.terms().is_empty());
@@ -548,11 +533,11 @@ mod tests {
     fn a_missing_or_empty_file_means_the_defaults_without_warnings() {
         let dir = tempfile::tempdir().unwrap();
         let (c, warnings) = Config::read(&dir.path().join("config.toml"));
-        assert_eq!((c.voice.id, c.speed), ("charles", 1.0));
+        assert_eq!((c.voice.id, c.volume), ("charles", 0.8));
         assert!(warnings.is_empty(), "{warnings:?}");
 
         let (c, warnings) = parse("");
-        assert_eq!((c.voice.id, c.speed), ("charles", 1.0));
+        assert_eq!((c.voice.id, c.volume), ("charles", 0.8));
         assert!(warnings.is_empty(), "{warnings:?}");
     }
 
@@ -560,7 +545,7 @@ mod tests {
     fn an_unreadable_file_warns_and_uses_the_defaults() {
         let dir = tempfile::tempdir().unwrap();
         let (c, warnings) = Config::read(dir.path());
-        assert_eq!((c.voice.id, c.speed), ("charles", 1.0));
+        assert_eq!((c.voice.id, c.volume), ("charles", 0.8));
         assert_eq!(warnings.len(), 1, "{warnings:?}");
         assert!(warnings[0].starts_with("cannot read it"), "{warnings:?}");
     }
@@ -571,14 +556,14 @@ mod tests {
     fn a_user_file_is_read_without_its_byte_order_mark() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("config.toml");
-        std::fs::write(&file, "\u{FEFF}speed = 1.2\r\n").unwrap();
-        assert_eq!(read_text(&file).unwrap(), "speed = 1.2\r\n");
+        std::fs::write(&file, "\u{FEFF}volume = 0.5\r\n").unwrap();
+        assert_eq!(read_text(&file).unwrap(), "volume = 0.5\r\n");
         let (c, warnings) = Config::read(&file);
-        assert_eq!(c.speed, 1.2);
+        assert_eq!(c.volume, 0.5);
         assert!(warnings.is_empty(), "{warnings:?}");
 
-        std::fs::write(&file, "speed = 1.3\n").unwrap();
-        assert_eq!(read_text(&file).unwrap(), "speed = 1.3\n", "none to lose");
+        std::fs::write(&file, "volume = 0.6\n").unwrap();
+        assert_eq!(read_text(&file).unwrap(), "volume = 0.6\n", "none to lose");
         let missing = read_text(&dir.path().join("missing")).unwrap_err();
         assert_eq!(missing.kind(), std::io::ErrorKind::NotFound);
     }
@@ -588,7 +573,7 @@ mod tests {
     fn a_file_in_utf16_says_so_and_how_to_fix_it() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("config.toml");
-        let units = "\u{FEFF}speed = 1.2\r\n".encode_utf16();
+        let units = "\u{FEFF}volume = 0.5\r\n".encode_utf16();
         std::fs::write(&file, units.flat_map(u16::to_le_bytes).collect::<Vec<_>>()).unwrap();
         let (c, warnings) = Config::read(&file);
         assert_eq!(
@@ -597,9 +582,9 @@ mod tests {
                 "cannot read it (it is UTF-16, as PowerShell's > writes it; save it as UTF-8); using the defaults"
             ]
         );
-        assert_eq!(c.speed, 1.0, "the default");
+        assert_eq!(c.volume, 0.8, "the default");
 
-        let units = "\u{FEFF}speed = 1.2\n".encode_utf16();
+        let units = "\u{FEFF}volume = 0.5\n".encode_utf16();
         std::fs::write(&file, units.flat_map(u16::to_be_bytes).collect::<Vec<_>>()).unwrap();
         let big = read_text(&file).unwrap_err();
         assert!(big.to_string().starts_with("it is UTF-16"), "{big}");
@@ -616,24 +601,24 @@ mod tests {
     }
 
     #[test]
-    fn a_valid_file_sets_voice_and_speed() {
+    fn a_valid_file_sets_voice_and_volume() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("config.toml");
         std::fs::write(
             &file,
-            "# comment\nvoice = \"eve\"  # American\nspeed = 1.2\n",
+            "# comment\nvoice = \"eve\"  # American\nvolume = 0.5\n",
         )
         .unwrap();
         let (c, warnings) = Config::read(&file);
-        assert_eq!((c.voice.id, c.speed), ("eve", 1.2));
+        assert_eq!((c.voice.id, c.volume), ("eve", 0.5));
         assert!(warnings.is_empty(), "{warnings:?}");
 
-        let (c, warnings) = parse("speed = 1");
-        assert_eq!(c.speed, 1.0, "an integer is a speed too");
+        let (c, warnings) = parse("volume = 1");
+        assert_eq!(c.volume, 1.0, "an integer is a volume too");
         assert!(warnings.is_empty(), "{warnings:?}");
-        let (c, _) = parse("speed = 0.7\nvoice = \"paul\"");
-        assert_eq!((c.voice.id, c.speed), ("paul", 0.7));
-        assert_eq!(parse("speed = 1.5").0.speed, 1.5);
+        let (c, _) = parse("volume = 0.1\nvoice = \"paul\"");
+        assert_eq!((c.voice.id, c.volume), ("paul", 0.1));
+        assert_eq!(parse("volume = 1.0").0.volume, 1.0);
     }
 
     #[test]
@@ -650,15 +635,15 @@ mod tests {
     #[test]
     fn a_bad_voice_warns_and_keeps_the_default_voice_only() {
         for text in [
-            "voice = \"xx_nobody\"\nspeed = 1.1",
-            "voice = \"ff_nobody\"\nspeed = 1.1",
-            "voice = \"CHARLES\"\nspeed = 1.1",
-            "voice = 3\nspeed = 1.1",
-            "voice = [\"eve\"]\nspeed = 1.1",
+            "voice = \"xx_nobody\"\nvolume = 0.5",
+            "voice = \"ff_nobody\"\nvolume = 0.5",
+            "voice = \"CHARLES\"\nvolume = 0.5",
+            "voice = 3\nvolume = 0.5",
+            "voice = [\"eve\"]\nvolume = 0.5",
         ] {
             let (c, warnings) = parse(text);
             assert_eq!(c.voice.id, "charles", "{text}");
-            assert_eq!(c.speed, 1.1, "other keys still apply: {text}");
+            assert_eq!(c.volume, 0.5, "other keys still apply: {text}");
             assert_eq!(warnings.len(), 1, "{text}: {warnings:?}");
             assert!(warnings[0].starts_with("voice: "), "{warnings:?}");
             assert!(warnings[0].ends_with("using charles"), "{warnings:?}");
@@ -695,31 +680,31 @@ mod tests {
     }
 
     #[test]
-    fn a_speed_out_of_range_is_clamped_with_a_warning() {
+    fn a_number_out_of_range_is_clamped_with_a_warning() {
         for (text, want) in [
-            ("speed = 2.0", 1.5),
-            ("speed = 0.1", 0.7),
-            ("speed = -1", 0.7),
-            ("speed = inf", 1.5),
-            ("speed = -inf", 0.7),
+            ("volume = 2.0", 1.0),
+            ("volume = 0.01", 0.1),
+            ("volume = -1", 0.1),
+            ("volume = inf", 1.0),
+            ("volume = -inf", 0.1),
         ] {
             let (c, warnings) = parse(text);
-            assert_eq!(c.speed, want, "{text}");
+            assert_eq!(c.volume, want, "{text}");
             assert_eq!(warnings.len(), 1, "{text}: {warnings:?}");
-            assert!(warnings[0].starts_with("speed: "), "{warnings:?}");
-            assert!(warnings[0].contains("outside 0.7 to 1.5"), "{warnings:?}");
+            assert!(warnings[0].starts_with("volume: "), "{warnings:?}");
+            assert!(warnings[0].contains("outside 0.1 to 1.0"), "{warnings:?}");
         }
     }
 
     #[test]
-    fn a_speed_that_is_not_a_number_warns_and_keeps_the_default() {
-        for text in ["speed = \"fast\"", "speed = nan", "speed = true"] {
+    fn a_number_that_is_not_one_warns_and_keeps_the_default() {
+        for text in ["volume = \"loud\"", "volume = nan", "volume = true"] {
             let (c, warnings) = parse(&format!("{text}\nvoice = \"mary\""));
-            assert_eq!(c.speed, 1.0, "{text}");
+            assert_eq!(c.volume, 0.8, "{text}");
             assert_eq!(c.voice.id, "mary", "other keys still apply: {text}");
             assert_eq!(warnings.len(), 1, "{text}: {warnings:?}");
-            assert!(warnings[0].starts_with("speed: "), "{warnings:?}");
-            assert!(warnings[0].ends_with("using 1.0"), "{warnings:?}");
+            assert!(warnings[0].starts_with("volume: "), "{warnings:?}");
+            assert!(warnings[0].ends_with("using 0.8"), "{warnings:?}");
         }
     }
 
@@ -734,6 +719,30 @@ mod tests {
             assert!(warnings[0].starts_with("volume: "), "{warnings:?}");
             assert!(warnings[0].contains("outside 0.1 to 1.0"), "{warnings:?}");
         }
+    }
+
+    /// A file from before say spoke through Pocket may set a speed, which
+    /// Pocket has none of: it is named as gone, wherever it is set.
+    #[test]
+    fn speed_is_no_longer_a_setting() {
+        let (c, warnings) = parse("speed = 1.2\nvoice = \"jane\"");
+        assert_eq!(c.voice.id, "jane", "the rest of the file still counts");
+        assert_eq!(
+            warnings,
+            ["speed is no longer a setting: Pocket speaks at one pace"]
+        );
+
+        let (c, warnings) =
+            parse("[projects.\"/x\"]\nvoice = \"eve\"\nspeed = 1.2\n[agents.codex]\nspeed = 0.9");
+        assert_eq!(
+            warnings,
+            [
+                "projects.\"/x\".speed is no longer a setting: Pocket speaks at one pace",
+                "agents.codex.speed is no longer a setting: Pocket speaks at one pace",
+            ]
+        );
+        assert_eq!(c.projects[0].overrides.voice, Some(voice("eve")));
+        assert_eq!(c.agents[0].overrides, Overrides::default());
     }
 
     #[test]
@@ -764,9 +773,9 @@ mod tests {
     #[test]
     fn the_settings_of_a_psst_that_dictates_are_read_past_without_a_word() {
         let (c, warnings) = parse(
-            "key = \"right-option\"\ndictation = \"tap\"\nlanguage = \"auto\"\nhistory = false\nspeed = 1.2",
+            "key = \"right-option\"\ndictation = \"tap\"\nlanguage = \"auto\"\nhistory = false\nvolume = 0.5",
         );
-        assert_eq!(c.speed, 1.2);
+        assert_eq!(c.volume, 0.5);
         assert_eq!(
             warnings,
             [
@@ -781,7 +790,7 @@ mod tests {
         let (_, warnings) = parse("[agents.codex]\nkey = \"space\"");
         assert_eq!(
             warnings,
-            ["agents.codex.key: only voice and speed can be set per agent; ignored"]
+            ["agents.codex.key: only voice can be set per agent; ignored"]
         );
     }
 
@@ -817,17 +826,17 @@ mod tests {
     #[test]
     fn malformed_toml_warns_once_and_uses_every_default() {
         for text in [
-            "voice = \"eve\"\nspeed = ",
+            "voice = \"eve\"\nvolume = ",
             "voice = eve",
             "voice = \"eve\"\nvoice = \"mary\"",
         ] {
             let (c, warnings) = parse(text);
-            assert_eq!((c.voice.id, c.speed), ("charles", 1.0), "{text}");
+            assert_eq!((c.voice.id, c.volume), ("charles", 0.8), "{text}");
             assert_eq!(warnings.len(), 1, "{text}: {warnings:?}");
             assert!(warnings[0].starts_with("not valid TOML"), "{warnings:?}");
             assert!(warnings[0].contains("using the defaults"), "{warnings:?}");
         }
-        let (_, warnings) = parse("voice = \"eve\"\nspeed = ");
+        let (_, warnings) = parse("voice = \"eve\"\nvolume = ");
         assert!(warnings[0].contains("at line 2"), "{warnings:?}");
     }
 
@@ -847,71 +856,58 @@ mod tests {
         };
 
         let (user, _) = layers("voice = \"paul\"");
-        assert_eq!((user.voice.id, user.speed), ("paul", 1.0));
-
-        let (_, project) = layers("voice = \"paul\"\n[projects.\"~/app\"]\nspeed = 1.3");
-        assert_eq!(
-            (project.voice.id, project.speed),
-            ("paul", 1.3),
-            "the user voice stays"
-        );
+        assert_eq!((user.voice.id, user.volume), ("paul", 0.8));
 
         let (user, project) =
-            layers("voice = \"paul\"\nspeed = 0.8\n[projects.\"~/app\"]\nvoice = \"eve\"");
+            layers("voice = \"paul\"\nvolume = 0.5\n[projects.\"~/app\"]\nvoice = \"eve\"");
         assert_eq!(
-            (project.voice.id, project.speed),
-            ("eve", 0.8),
-            "the user speed stays"
+            (project.voice.id, project.volume),
+            ("eve", 0.5),
+            "the user volume stays"
         );
 
-        let (_, project) = layers("voice = \"paul\"\nspeed = 0.8\n[projects.\"~/app\"]");
+        let (_, project) = layers("voice = \"paul\"\nvolume = 0.5\n[projects.\"~/app\"]");
         assert_eq!(project, user, "an empty entry changes nothing");
         assert_eq!(defaults.overlay(Overrides::default()), defaults);
     }
 
     #[test]
     fn requested_overrides_follow_the_file_rules_but_are_never_clamped() {
-        assert_eq!(Overrides::new(None, None, None), Ok(Overrides::default()));
+        assert_eq!(Overrides::new(None, None), Ok(Overrides::default()));
         assert_eq!(
-            Overrides::new(Some("eve"), Some(1.2), Some(0.5)),
+            Overrides::new(Some("eve"), Some(0.5)),
             Ok(Overrides {
                 voice: Some(voice("eve")),
-                speed: Some(1.2),
                 volume: Some(0.5),
             })
         );
-        assert_eq!(
-            Overrides::new(None, Some(0.7), None).unwrap().speed,
-            Some(0.7)
-        );
-        for (voice, speed, volume, want) in [
+        assert_eq!(Overrides::new(None, Some(0.1)).unwrap().volume, Some(0.1));
+        for (voice, volume, want) in [
             (
                 Some("CHARLES"),
-                Some(1.0),
-                None,
+                Some(0.5),
                 "voice: \"CHARLES\" is not a voice (see `voice config`)",
             ),
-            (None, Some(2.0), None, "speed: 2.0 is outside 0.7 to 1.5"),
+            (None, Some(2.0), "volume: 2.0 is outside 0.1 to 1.0"),
             (
                 None,
                 Some(f64::NEG_INFINITY),
-                None,
-                "speed: -inf is outside 0.7 to 1.5",
+                "volume: -inf is outside 0.1 to 1.0",
             ),
-            (None, Some(f64::NAN), None, "speed: nan is not a speed"),
-            (None, None, Some(0.0), "volume: 0.0 is outside 0.1 to 1.0"),
+            (None, Some(f64::NAN), "volume: nan is not a volume"),
+            (None, Some(0.0), "volume: 0.0 is outside 0.1 to 1.0"),
         ] {
-            assert_eq!(Overrides::new(voice, speed, volume), Err(want.to_string()));
+            assert_eq!(Overrides::new(voice, volume), Err(want.to_string()));
         }
     }
 
     #[test]
-    fn project_entries_set_voice_and_speed_for_a_directory() {
+    fn project_entries_set_the_voice_for_a_directory() {
         let (c, warnings) = parse(&format!(
-            "voice = \"charles\"\n\n[projects.\"~/code/website\"]\nvoice = \"michael\"\nspeed = 1.1\n\n[projects.{ABSOLUTE:?}]\nvoice = \"paul\"\n\n[projects.\"~\"]\nspeed = 0.9\n",
+            "voice = \"charles\"\n\n[projects.\"~/code/website\"]\nvoice = \"michael\"\n\n[projects.{ABSOLUTE:?}]\nvoice = \"paul\"\n\n[projects.\"~\"]\n",
         ));
         assert!(warnings.is_empty(), "{warnings:?}");
-        assert_eq!((c.voice.id, c.speed), ("charles", 1.0), "the user settings");
+        assert_eq!(c.voice.id, "charles", "the user settings");
         assert_eq!(
             c.projects,
             [
@@ -920,25 +916,19 @@ mod tests {
                     path: ABSOLUTE.into(),
                     overrides: Overrides {
                         voice: Some(voice("paul")),
-                        speed: None,
                         ..Overrides::default()
                     },
                 },
                 Project {
                     dir: "~".into(),
                     path: HOME.into(),
-                    overrides: Overrides {
-                        voice: None,
-                        speed: Some(0.9),
-                        ..Overrides::default()
-                    },
+                    overrides: Overrides::default(),
                 },
                 Project {
                     dir: "~/code/website".into(),
                     path: "/Users/me/code/website".into(),
                     overrides: Overrides {
                         voice: Some(voice("michael")),
-                        speed: Some(1.1),
                         ..Overrides::default()
                     },
                 },
@@ -947,12 +937,12 @@ mod tests {
     }
 
     #[test]
-    fn agent_entries_set_voice_and_speed_by_name() {
+    fn agent_entries_set_the_voice_by_name() {
         let (c, warnings) = parse(
-            "voice = \"charles\"\n\n[agents.codex]\nvoice = \"michael\"\nspeed = 1.1\n\n[agents.pi-psst]\nvoice = \"paul\"\n",
+            "voice = \"charles\"\n\n[agents.codex]\nvoice = \"michael\"\n\n[agents.pi-psst]\nvoice = \"paul\"\n",
         );
         assert!(warnings.is_empty(), "{warnings:?}");
-        assert_eq!((c.voice.id, c.speed), ("charles", 1.0), "the user settings");
+        assert_eq!(c.voice.id, "charles", "the user settings");
         assert_eq!(
             c.agents,
             [
@@ -960,7 +950,6 @@ mod tests {
                     name: "codex".into(),
                     overrides: Overrides {
                         voice: Some(voice("michael")),
-                        speed: Some(1.1),
                         ..Overrides::default()
                     },
                 },
@@ -968,7 +957,6 @@ mod tests {
                     name: "pi-psst".into(),
                     overrides: Overrides {
                         voice: Some(voice("paul")),
-                        speed: None,
                         ..Overrides::default()
                     },
                 },
@@ -987,7 +975,7 @@ mod tests {
             ["agents: expected a table, found string; ignored"]
         );
 
-        let (c, warnings) = parse("[agents]\ncodex = \"michael\"\nagy = { speed = 1.1 }");
+        let (c, warnings) = parse("[agents]\ncodex = \"michael\"\nagy = { voice = \"vera\" }");
         assert_eq!(c.agents.len(), 1, "an inline table is a table");
         assert_eq!(c.agents[0].name, "agy");
         assert_eq!(
@@ -997,7 +985,7 @@ mod tests {
     }
 
     #[test]
-    fn an_agent_sets_only_voice_and_speed() {
+    fn an_agent_sets_only_the_voice() {
         let (c, warnings) = parse(
             "volume = 0.5\n[agents.codex]\nvoice = \"michael\"\nvolume = 0.9\nhold_key = \"fn\"\nagents = 1",
         );
@@ -1005,16 +993,15 @@ mod tests {
             c.agents[0].overrides,
             Overrides {
                 voice: Some(voice("michael")),
-                speed: None,
                 ..Overrides::default()
             }
         );
         assert_eq!(
             warnings,
             [
-                "agents.codex.agents: only voice and speed can be set per agent; ignored",
-                "agents.codex.hold_key: only voice and speed can be set per agent; ignored",
-                "agents.codex.volume: only voice and speed can be set per agent; ignored",
+                "agents.codex.agents: only voice can be set per agent; ignored",
+                "agents.codex.hold_key: only voice can be set per agent; ignored",
+                "agents.codex.volume: only voice can be set per agent; ignored",
             ]
         );
         assert_eq!(c.volume, 0.5, "the user's stays");
@@ -1022,14 +1009,12 @@ mod tests {
 
     #[test]
     fn bad_agent_values_warn_and_fall_back_to_the_user_settings() {
-        let (c, warnings) = parse(
-            "voice = \"eve\"\nspeed = 1.2\n\n[agents.codex]\nvoice = \"xx\"\nspeed = \"fast\"\n\n[agents.agy]\nspeed = 2.0\n",
-        );
+        let (c, warnings) =
+            parse("voice = \"eve\"\n\n[agents.codex]\nvoice = \"xx\"\n\n[agents.agy]\nvoice = 3\n");
         assert_eq!(
             warnings,
             [
-                "agents.agy.speed: 2.0 is outside 0.7 to 1.5; using 1.5",
-                "agents.codex.speed: expected a number, found string; using 1.2",
+                "agents.agy.voice: expected a string, found integer; using eve",
                 "agents.codex.voice: \"xx\" is not a voice (see `voice config`); using eve",
             ]
         );
@@ -1037,7 +1022,7 @@ mod tests {
         let codex = c.agents[1].overrides;
         assert_eq!(codex, Overrides::default(), "agy sorts before codex");
         assert_eq!(user.overlay(codex), user, "the user's values");
-        assert_eq!(c.agents[0].overrides.speed, Some(1.5), "clamped as above");
+        assert_eq!(c.agents[0].overrides, Overrides::default());
     }
 
     /// What Windows says of a key that names no directory.
@@ -1072,8 +1057,9 @@ mod tests {
             );
         }
 
-        let text =
-            format!("[projects.\"~/code\"]\nspeed = 1.1\n[projects.{ABSOLUTE:?}]\nspeed = 1.2");
+        let text = format!(
+            "[projects.\"~/code\"]\nvoice = \"eve\"\n[projects.{ABSOLUTE:?}]\nvoice = \"vera\""
+        );
         let (c, warnings) = Config::parse(&text, None);
         assert_eq!(
             warnings,
@@ -1139,8 +1125,8 @@ mod tests {
     fn on_windows_a_path_in_double_quotes_is_told_how_to_be_written() {
         let how = r"inside double quotes \ starts an escape, so put the path in single quotes or write it with /";
         for (text, line) in [
-            ("[projects.\"C:\\Users\\me\\code\"]\nspeed = 1.1", 1),
-            ("speed = 1.0\n[projects.\"~\\code\\x\"]", 2),
+            ("[projects.\"C:\\Users\\me\\code\"]\nvoice = \"eve\"", 1),
+            ("volume = 0.5\n[projects.\"~\\code\\x\"]", 2),
         ] {
             let e = text.parse::<toml::Table>().unwrap_err();
             let plain = settings::invalid(text, e.span(), e.message());
@@ -1157,7 +1143,7 @@ mod tests {
             );
         }
         // Any other slip says nothing of paths, whatever an earlier line holds.
-        for text in ["speed = ", "voice = 'a\\b'\nspeed = "] {
+        for text in ["volume = ", "voice = 'a\\b'\nvolume = "] {
             let e = text.parse::<toml::Table>().unwrap_err();
             assert_eq!(
                 invalid_on(true, text, e.span(), e.message()),
@@ -1199,7 +1185,8 @@ mod tests {
         let file = temp.path().join("config.toml");
         let dirs = [r"C:\Users\me\code", r"C:\it's\here", r"~\code\website"];
         for dir in dirs {
-            settings::save_project(&file, dir, "speed", settings::Value::Number(1.1)).unwrap();
+            settings::save_project(&file, dir, "voice", settings::Value::Voice(voice("eve")))
+                .unwrap();
         }
         let text = std::fs::read_to_string(&file).unwrap();
         assert!(text.contains(r"[projects.'C:\Users\me\code']"), "{text}");
@@ -1219,7 +1206,7 @@ mod tests {
         );
 
         let (c, warnings) =
-            parse("[projects]\n\"~/code\" = \"michael\"\n\"~/app\" = { speed = 1.1 }");
+            parse("[projects]\n\"~/code\" = \"michael\"\n\"~/app\" = { voice = \"vera\" }");
         assert_eq!(c.projects.len(), 1, "an inline table is a table");
         assert_eq!(c.projects[0].dir, "~/app");
         assert_eq!(
@@ -1229,7 +1216,7 @@ mod tests {
     }
 
     #[test]
-    fn a_project_sets_only_voice_and_speed() {
+    fn a_project_sets_only_the_voice() {
         let (c, warnings) = parse(
             "volume = 0.5\n[projects.\"~/code/website\"]\nvoice = \"michael\"\nvolume = 0.9\nhold_key = \"fn\"\nprojects = 1",
         );
@@ -1237,16 +1224,15 @@ mod tests {
             c.projects[0].overrides,
             Overrides {
                 voice: Some(voice("michael")),
-                speed: None,
                 ..Overrides::default()
             }
         );
         assert_eq!(
             warnings,
             [
-                "projects.\"~/code/website\".hold_key: only voice and speed can be set per project; ignored",
-                "projects.\"~/code/website\".projects: only voice and speed can be set per project; ignored",
-                "projects.\"~/code/website\".volume: only voice and speed can be set per project; ignored",
+                "projects.\"~/code/website\".hold_key: only voice can be set per project; ignored",
+                "projects.\"~/code/website\".projects: only voice can be set per project; ignored",
+                "projects.\"~/code/website\".volume: only voice can be set per project; ignored",
             ]
         );
         let over = c.settings().overlay(c.projects[0].overrides);
@@ -1256,13 +1242,12 @@ mod tests {
     #[test]
     fn bad_project_values_warn_and_fall_back_to_the_user_settings() {
         let (c, warnings) = parse(
-            "voice = \"eve\"\nspeed = 1.2\n\n[projects.\"~/code/website\"]\nvoice = \"xx\"\nspeed = \"fast\"\n\n[projects.\"~/code/api\"]\nspeed = 2.0\n",
+            "voice = \"eve\"\n\n[projects.\"~/code/website\"]\nvoice = \"xx\"\n\n[projects.\"~/code/api\"]\nvoice = 3\n",
         );
         assert_eq!(
             warnings,
             [
-                "projects.\"~/code/api\".speed: 2.0 is outside 0.7 to 1.5; using 1.5",
-                "projects.\"~/code/website\".speed: expected a number, found string; using 1.2",
+                "projects.\"~/code/api\".voice: expected a string, found integer; using eve",
                 "projects.\"~/code/website\".voice: \"xx\" is not a voice (see `voice config`); using eve",
             ]
         );
@@ -1270,7 +1255,7 @@ mod tests {
         let website = c.projects[1].overrides;
         assert_eq!(website, Overrides::default());
         assert_eq!(user.overlay(website), user, "the user's values");
-        assert_eq!(c.projects[0].overrides.speed, Some(1.5), "clamped as above");
+        assert_eq!(c.projects[0].overrides, Overrides::default());
     }
 
     #[test]

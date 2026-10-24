@@ -11,6 +11,8 @@
 //! and come back out every call, each tensor as the bundle's `bundle.json`
 //! names, shapes and fills it.
 
+#![cfg(not(target_os = "macos"))]
+
 use super::packs::{GRAPHS, MANIFEST};
 use super::{Backend, DIM, FRAME, LATENT, Session, Snapshot, lock};
 use anyhow::{Context, Result, anyhow, bail, ensure};
@@ -762,63 +764,5 @@ mod tests {
             write(&dir.join(format!("fr-estelle-{}.wav", i + 1)), &pcm.samples);
         }
         assert_eq!(pocket.loaded(), [Language::English, Language::French]);
-    }
-
-    /// The bake-off's English sentences in charles, and the Dutch and
-    /// French ones in daan and estelle (but Dutch's third, whose number now
-    /// and then comes out as babble), through ONNX and through Core ML, as
-    /// say plays them, each brought to its peak: the middle level and
-    /// length of 5 of each, since one draw of the noise can be 3 dB or a
-    /// second off on its own. Before the peak, int8's FlowLM makes the
-    /// short first English sentence about 2 dB louder than Core ML does,
-    /// which say's peak takes away.
-    #[cfg(target_os = "macos")]
-    #[test]
-    #[ignore = "needs the Pocket packs, lineofflight's in target/pocket-packs"]
-    fn the_onnx_and_coreml_clips_agree_by_level() {
-        use crate::tts::pocket::clips::{level, middle};
-        let (cache, onnx) = pocket();
-        let coreml = Pocket::load(cache.path(), pinned(cache.path().to_path_buf())).unwrap();
-        let five = |pocket: &Pocket, sentence, language, voice| -> (f32, f32) {
-            let clips: Vec<Vec<f32>> = (0..5)
-                .map(|_| {
-                    pocket
-                        .synthesize_text(sentence, language, voice)
-                        .unwrap()
-                        .samples
-                })
-                .collect();
-            (
-                middle(clips.iter().map(|s| level(s)).collect()),
-                middle(clips.iter().map(|s| s.len() as f32).collect()),
-            )
-        };
-        let clips = [
-            (Language::English, "charles", &ENGLISH[..]),
-            (Language::Dutch, "daan", &DUTCH[..]),
-            (Language::French, "estelle", &FRENCH[..]),
-        ]
-        .into_iter()
-        .flat_map(|(language, voice, sentences)| {
-            sentences.iter().enumerate().map(move |(i, &sentence)| {
-                let clip = format!("{}-{voice}-{}", language.code(), i + 1);
-                (language, voice, sentence, clip)
-            })
-        })
-        .filter(|(.., clip)| clip != "nl-daan-3");
-        for (language, voice, sentence, clip) in clips {
-            let (a, m) = five(&onnx, sentence, language, voice);
-            let (b, n) = five(&coreml, sentence, language, voice);
-            println!(
-                "{clip}: {:.2} s against {:.2} s, {a:.1} dB against {b:.1} dB",
-                m / SAMPLE_RATE as f32,
-                n / SAMPLE_RATE as f32
-            );
-            assert!((a - b).abs() <= 3.0, "{clip}: {a:.1} dB against {b:.1} dB");
-            assert!(
-                (m / n - 1.0).abs() <= 0.25,
-                "{clip}: {m} samples against {n}"
-            );
-        }
     }
 }

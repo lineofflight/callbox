@@ -4,17 +4,3 @@
 # platforms, which ignore it.
 [env]
 MACOSX_DEPLOYMENT_TARGET = "14.0"
-
-# Windows on ARM. whisper.cpp refuses MSVC's compiler there and asks for
-# clang, so the C and C++ compilers are Visual Studio's clang-cl; /EHsc
-# because the cmake crate replaces CMake's own C++ flags, and clang-cl
-# then has exceptions off. The cc crate reads a name ending in a target
-# only when it builds for that target, so no other build sees these.
-#
-# What cannot be here is CMAKE_GENERATOR=Ninja, which that build also
-# needs: whisper-rs-sys hands CMake every variable whose name starts with
-# CMAKE_ on every platform, a target in the name or not. It is in
-# scripts/install.ps1 and in CI.
-CC_aarch64_pc_windows_msvc = "clang-cl"
-CXX_aarch64_pc_windows_msvc = "clang-cl"
-CXXFLAGS_aarch64_pc_windows_msvc = "/EHsc"

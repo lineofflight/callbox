@@ -22,9 +22,9 @@ if ! limactl list --quiet 2>/dev/null | grep -qx "$vm"; then
 fi
 limactl list --format '{{.Status}}' "$vm" | grep -qx Running || limactl start "$vm"
 sh_vm() { limactl shell "$vm" -- bash -lc "$1"; }
-sh_vm 'command -v cmake >/dev/null && command -v cargo >/dev/null || {
+sh_vm 'command -v cargo >/dev/null || {
   sudo apt-get update -qq &&
-  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq build-essential cmake pkg-config libclang-dev \
+  sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq build-essential pkg-config \
     libasound2-dev libssl-dev libxkbcommon-dev libxdo-dev libx11-dev libxtst-dev rsync curl git &&
   curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal -c clippy,rustfmt
 }'

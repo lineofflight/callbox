@@ -4,12 +4,11 @@
 //! `common::vocabulary` reads, and is read again whenever it changes.
 //!
 //! Speech takes the first way a term is said after its colon, a respelling
-//! or phonemes (see `tts::ipa`). listen reads the same file, for how
+//! or phonemes, which Pocket cannot say. listen reads the same file, for how
 //! a term is spelled and the ways it is misheard; a term without a way of
 //! saying it changes nothing here.
 
 use crate::project::Stamp;
-use crate::tts::ipa;
 use common::vocabulary::{Entry, MAX_TERMS};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -27,7 +26,8 @@ pub enum Pronunciation {
     /// Spelled as it sounds: the term is said as these words are, run
     /// together into one.
     Respelling(String),
-    /// Its phonemes, in Kokoro's symbols.
+    /// Its phonemes, as written between the slashes. Pocket reads text
+    /// alone, so they are kept for the log to name, not spoken.
     Phonemes(String),
 }
 
@@ -55,10 +55,9 @@ pub fn parse(text: &str) -> Vec<String> {
 
 /// The terms in `text` that say how they are pronounced, and how: the
 /// first way after the colon, a respelling in plain letters ("mise: meez")
-/// or phonemes between slashes ("nginx: /ˌɛnʤɪnˈɛks/"), brought to
-/// Kokoro's symbols. Only a single word can say so, and only in phonemes
-/// Kokoro has: any other pronunciation is left out, and its term is still
-/// one of `parse`'s.
+/// or phonemes between slashes ("nginx: /ˌɛnʤɪnˈɛks/"), as written. Only a
+/// single word can say so: any other pronunciation is left out, and its
+/// term is still one of `parse`'s.
 pub fn pronunciations(text: &str) -> Vec<Said> {
     scan(text).said
 }
@@ -98,12 +97,12 @@ fn pronunciation(term: &str, how: &str) -> Result<Pronunciation, String> {
     if !is_word(term) {
         return Err("a pronunciation needs a word written in letters".into());
     }
-    if let Some(ipa) = how.strip_prefix('/').and_then(|ipa| ipa.strip_suffix('/')) {
-        return match ipa::spoken(ipa) {
-            Ok(phonemes) if phonemes.is_empty() => Err("no phonemes between the slashes".into()),
-            Ok(phonemes) => Ok(Pronunciation::Phonemes(phonemes)),
-            Err(c) => Err(format!("Kokoro cannot say {c:?}")),
-        };
+    if let Some(phonemes) = how.strip_prefix('/').and_then(|p| p.strip_suffix('/')) {
+        let phonemes = phonemes.trim();
+        if phonemes.is_empty() {
+            return Err("no phonemes between the slashes".into());
+        }
+        return Ok(Pronunciation::Phonemes(phonemes.into()));
     }
     if !how.split_whitespace().all(is_word) {
         return Err("a respelling is plain letters, and phonemes go between slashes".into());
@@ -341,6 +340,24 @@ mod tests {
         assert!(ignored(text).is_empty());
     }
 
+    /// Pocket reads text alone, so phonemes are kept as written, for
+    /// `tts::pocket` to pass over.
+    #[test]
+    fn a_phoneme_form_is_skipped_with_one_debug_line() {
+        assert_eq!(
+            pronunciations("nginx: /ˌɛnʤɪnˈɛks/\nmise: meez\n"),
+            [phonemes("nginx", "ˌɛnʤɪnˈɛks"), respelling("mise", "meez")]
+        );
+        assert_eq!(
+            pronunciations("Supabase: /ˈsuː.pə.beɪs/\nZhivago: / ʑɪˈvɑɡoʊ /"),
+            [
+                phonemes("Supabase", "ˈsuː.pə.beɪs"),
+                phonemes("Zhivago", "ʑɪˈvɑɡoʊ"),
+            ],
+            "the text between the slashes, whatever its symbols"
+        );
+    }
+
     #[test]
     fn plain_terms_say_nothing_of_how_they_are_pronounced() {
         let text = "Kokoro, Codex\nClaude Code\n# a comment\nmise:\nAdweek :  ";
@@ -369,31 +386,24 @@ mod tests {
     }
 
     #[test]
-    fn phonemes_are_brought_to_kokoros_symbols() {
+    fn empty_phonemes_are_ignored_and_the_term_kept() {
+        let text = "Zhivago: /ʑɪˈvɑɡoʊ/\nmise: meez\nfamily: /ˈfæm(ə)li/\nempty: //\nblank: /  /";
+        let parsed = scan(text);
         assert_eq!(
-            pronunciations("nginx: /ˌɛn.d͡ʒɪn.ˈɛks/\ngrep: /grɛp/\nTODO: / tə  dˈu: /"),
+            parsed.terms,
+            ["Zhivago", "mise", "family", "empty", "blank"]
+        );
+        assert_eq!(
+            parsed.said,
             [
-                phonemes("nginx", "ˌɛnʤɪnˈɛks"),
-                phonemes("grep", "ɡɹɛp"),
-                phonemes("TODO", "tə dˈuː"),
+                phonemes("Zhivago", "ʑɪˈvɑɡoʊ"),
+                respelling("mise", "meez"),
+                phonemes("family", "ˈfæm(ə)li"),
             ]
         );
-        // A stress mark goes before its syllable's vowel, as Kokoro reads.
-        assert_eq!(
-            pronunciations("Supabase: /ˈsuː.pə.beɪs/"),
-            [phonemes("Supabase", "sˈuːpəbeɪs")]
-        );
-    }
-
-    #[test]
-    fn phonemes_kokoro_cannot_say_are_ignored_and_the_term_kept() {
-        let text = "Zhivago: /ʑɪˈvɑɡoʊ/\nmise: meez\nfamily: /ˈfæm(ə)li/\nempty: //";
-        let parsed = scan(text);
-        assert_eq!(parsed.terms, ["Zhivago", "mise", "family", "empty"]);
-        assert_eq!(parsed.said, [respelling("mise", "meez")]);
-        assert_eq!(ignored(text), ["Zhivago", "family", "empty"]);
+        assert_eq!(ignored(text), ["empty", "blank"]);
         let (_, why) = &parsed.ignored[0];
-        assert!(why.contains('ʑ'), "names what Kokoro lacks: {why}");
+        assert_eq!(why, "no phonemes between the slashes");
     }
 
     /// What `read` logs of `text`, written to `file`, at `level` and above.

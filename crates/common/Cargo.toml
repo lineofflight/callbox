@@ -6,17 +6,17 @@ rust-version.workspace = true
 license.workspace = true
 publish.workspace = true
 
-[features]
-# The one ONNX Runtime environment, for the parts whose models run on it.
-onnx = ["dep:ort"]
-
 [dependencies]
 anyhow.workspace = true
 audioadapter-buffers.workspace = true
-ort = { workspace = true, optional = true }
 rubato.workspace = true
 sha2.workspace = true
 tracing.workspace = true
+
+# The one ONNX Runtime environment, which say's Pocket and listen's
+# Parakeet run on everywhere but the Mac.
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+ort.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true

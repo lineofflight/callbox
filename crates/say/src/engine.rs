@@ -37,21 +37,14 @@ pub trait Tts: Send + Sync {
         Ok(())
     }
 
-    /// Speaks `text` in `voice` at `speed`, 1.0 being the voice's natural
-    /// pace.
-    fn synthesize(&self, text: &str, voice: &Voice, speed: f64) -> anyhow::Result<Pcm>;
+    /// Speaks `text` in `voice`.
+    fn synthesize(&self, text: &str, voice: &Voice) -> anyhow::Result<Pcm>;
 
     /// As `synthesize`, for `text` written in `language`. Engines that
     /// speak only English ignore it.
-    fn synthesize_in(
-        &self,
-        text: &str,
-        language: Language,
-        voice: &Voice,
-        speed: f64,
-    ) -> anyhow::Result<Pcm> {
+    fn synthesize_in(&self, text: &str, language: Language, voice: &Voice) -> anyhow::Result<Pcm> {
         let _ = language;
-        self.synthesize(text, voice, speed)
+        self.synthesize(text, voice)
     }
 }
 
@@ -114,18 +107,12 @@ impl Tts for Pending {
         self.engine()?.prepare(voice)
     }
 
-    fn synthesize(&self, text: &str, voice: &Voice, speed: f64) -> anyhow::Result<Pcm> {
-        self.engine()?.synthesize(text, voice, speed)
+    fn synthesize(&self, text: &str, voice: &Voice) -> anyhow::Result<Pcm> {
+        self.engine()?.synthesize(text, voice)
     }
 
-    fn synthesize_in(
-        &self,
-        text: &str,
-        language: Language,
-        voice: &Voice,
-        speed: f64,
-    ) -> anyhow::Result<Pcm> {
-        self.engine()?.synthesize_in(text, language, voice, speed)
+    fn synthesize_in(&self, text: &str, language: Language, voice: &Voice) -> anyhow::Result<Pcm> {
+        self.engine()?.synthesize_in(text, language, voice)
     }
 }
 
@@ -171,7 +158,7 @@ pub trait Output: Send + Sync {
 pub struct ToneTts;
 
 impl Tts for ToneTts {
-    fn synthesize(&self, text: &str, _voice: &Voice, _speed: f64) -> anyhow::Result<Pcm> {
+    fn synthesize(&self, text: &str, _voice: &Voice) -> anyhow::Result<Pcm> {
         let rate = 24_000u32;
         let n = (text.chars().count() as f32 * 0.02 * rate as f32) as usize;
         let samples = (0..n)
@@ -181,13 +168,13 @@ impl Tts for ToneTts {
     }
 }
 
-/// Speaks like `ToneTts` and records the text, voice, speed and language of
-/// each call. `prepare` fails for the voice ids in `missing`, like a voice
+/// Speaks like `ToneTts` and records the text, voice and language of each
+/// call. `prepare` fails for the voice ids in `missing`, like a voice
 /// that cannot be downloaded.
 #[derive(Default)]
 pub struct RecordingTts {
     pub missing: Vec<&'static str>,
-    calls: Mutex<Vec<(&'static str, f64)>>,
+    calls: Mutex<Vec<&'static str>>,
     languages: Mutex<Vec<Language>>,
     texts: Mutex<Vec<String>>,
 }
@@ -200,8 +187,8 @@ impl RecordingTts {
         }
     }
 
-    /// Each synthesis so far, as `(voice id, speed)`.
-    pub fn calls(&self) -> Vec<(&'static str, f64)> {
+    /// Each synthesis so far, by its voice's id.
+    pub fn calls(&self) -> Vec<&'static str> {
         self.calls.lock().unwrap().clone()
     }
 
@@ -224,21 +211,15 @@ impl Tts for RecordingTts {
         Ok(())
     }
 
-    fn synthesize(&self, text: &str, voice: &Voice, speed: f64) -> anyhow::Result<Pcm> {
-        self.synthesize_in(text, Language::English, voice, speed)
+    fn synthesize(&self, text: &str, voice: &Voice) -> anyhow::Result<Pcm> {
+        self.synthesize_in(text, Language::English, voice)
     }
 
-    fn synthesize_in(
-        &self,
-        text: &str,
-        language: Language,
-        voice: &Voice,
-        speed: f64,
-    ) -> anyhow::Result<Pcm> {
-        self.calls.lock().unwrap().push((voice.id, speed));
+    fn synthesize_in(&self, text: &str, language: Language, voice: &Voice) -> anyhow::Result<Pcm> {
+        self.calls.lock().unwrap().push(voice.id);
         self.languages.lock().unwrap().push(language);
         self.texts.lock().unwrap().push(text.to_string());
-        ToneTts.synthesize(text, voice, speed)
+        ToneTts.synthesize(text, voice)
     }
 }
 
@@ -296,7 +277,7 @@ mod tests {
     #[test]
     fn fixtures_behave() {
         let charles = crate::voices::default_voice();
-        let pcm = ToneTts.synthesize("abcde", charles, 1.0).unwrap();
+        let pcm = ToneTts.synthesize("abcde", charles).unwrap();
         assert_eq!(pcm.rate, 24_000);
         assert!(
             (pcm.duration_secs() - 0.1).abs() < 1e-3,
@@ -321,13 +302,13 @@ mod tests {
         let charles = crate::voices::default_voice();
         let waiting = {
             let pending = pending.clone();
-            std::thread::spawn(move || pending.synthesize("abcde", charles, 1.0))
+            std::thread::spawn(move || pending.synthesize("abcde", charles))
         };
         std::thread::sleep(std::time::Duration::from_millis(50));
         assert!(!waiting.is_finished(), "nothing to speak with yet");
         pending.set(Arc::new(ToneTts));
         let pcm = waiting.join().unwrap().unwrap();
-        assert_eq!(pcm, ToneTts.synthesize("abcde", charles, 1.0).unwrap());
+        assert_eq!(pcm, ToneTts.synthesize("abcde", charles).unwrap());
         assert!(pending.prepare(charles).is_ok(), "delegated, at once");
     }
 
@@ -339,7 +320,7 @@ mod tests {
         let charles = crate::voices::default_voice();
         let waiting = {
             let pending = pending.clone();
-            std::thread::spawn(move || pending.synthesize("abcde", charles, 1.0))
+            std::thread::spawn(move || pending.synthesize("abcde", charles))
         };
         std::thread::sleep(std::time::Duration::from_millis(50));
         assert!(!waiting.is_finished(), "nothing to speak with yet");
@@ -347,10 +328,7 @@ mod tests {
         let e = waiting.join().unwrap().unwrap_err();
         assert!(e.to_string().contains("turned off"), "{e}");
         pending.set(Arc::new(ToneTts));
-        assert!(
-            pending.synthesize("abcde", charles, 1.0).is_err(),
-            "too late"
-        );
+        assert!(pending.synthesize("abcde", charles).is_err(), "too late");
         assert!(pending.prepare(charles).is_err());
     }
 
@@ -362,6 +340,6 @@ mod tests {
         pending.set(Arc::new(ToneTts));
         pending.abandon();
         let charles = crate::voices::default_voice();
-        assert!(pending.synthesize("abcde", charles, 1.0).is_ok());
+        assert!(pending.synthesize("abcde", charles).is_ok());
     }
 }

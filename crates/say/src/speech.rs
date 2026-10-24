@@ -3,9 +3,9 @@
 //! An utterance is synthesised a sentence at a time (see `tts::sentences`),
 //! so its first sentence plays while the next is made, each queued to
 //! follow the one before it after a short pause, as one reply rather than
-//! stitched clips. Each utterance carries its language and the voice and
-//! speed of the agent that asked for it; every language is spoken in that
-//! voice, its accent included.
+//! stitched clips. Each utterance carries its language and the voice of
+//! the agent that asked for it; every language is spoken in that voice,
+//! its accent included.
 
 use crate::config::Settings;
 use crate::engine::{Output, Pcm, Tts};
@@ -288,7 +288,7 @@ impl Speech {
 /// Synthesises queued utterances in order, a piece at a time, and hands
 /// each piece to the player, stopping at an interrupt. An utterance whose
 /// voice cannot be readied, say because its download failed, is spoken in
-/// `fallback` at its own speed and in its own language. A piece that fails
+/// `fallback` in its own language. A piece that fails
 /// is left out.
 fn synthesise(
     utterances: Receiver<Utterance>,
@@ -326,11 +326,11 @@ fn synthesise(
                 fallback
             }
         };
-        for piece in pieces(&text, language) {
+        for piece in pieces(&text) {
             if output.generation() != since {
                 break;
             }
-            let spoken = guarded(|| tts.synthesize_in(piece.text, language, voice, settings.speed));
+            let spoken = guarded(|| tts.synthesize_in(piece.text, language, voice));
             // An interrupt during synthesis: nothing more reaches the speaker.
             if output.generation() != since {
                 break;
@@ -347,7 +347,7 @@ fn synthesise(
             } else {
                 CLAUSE_PAUSE
             };
-            let pcm = shaped(pcm, pause, settings.speed, settings.volume);
+            let pcm = shaped(pcm, pause, settings.volume);
             if ready.send(Synthesised::Piece { pcm, since }).is_err() {
                 return;
             }
@@ -390,7 +390,7 @@ fn play(synthesised: Receiver<Synthesised>, output: Arc<dyn Output>, recorder: A
     }
 }
 
-/// Silence after a sentence at speed 1.0: about what a voice leaves
+/// Silence after a sentence: about what a voice leaves
 /// between two sentences it speaks in one go.
 pub const SENTENCE_PAUSE: Duration = Duration::from_millis(400);
 /// Silence after a clause of a sentence spoken in pieces.
@@ -411,19 +411,19 @@ const FADE: Duration = Duration::from_millis(5);
 /// as loud as mastered music, and speech belongs under it.
 const LEVEL: f64 = 0.5;
 
-/// Samples in `pause` at `rate`, spoken at `speed`.
-fn silence(pause: Duration, rate: u32, speed: f64) -> usize {
-    (pause.as_secs_f64() * f64::from(rate) / speed).round() as usize
+/// Samples in `pause` at `rate`.
+fn silence(pause: Duration, rate: u32) -> usize {
+    (pause.as_secs_f64() * f64::from(rate)).round() as usize
 }
 
 /// `pcm` ready to follow the piece before it: the silence the engine
 /// leaves around its speech trimmed, its ends faded, scaled to `volume` of
-/// `LEVEL`, and `pause` of silence at `speed` after it, so every piece is
-/// spaced alike. Public for the round trips, which hear what say plays.
-pub fn shaped(pcm: Pcm, pause: Duration, speed: f64, volume: f64) -> Pcm {
+/// `LEVEL`, and `pause` of silence after it, so every piece is spaced
+/// alike. Public for the round trips, which hear what say plays.
+pub fn shaped(pcm: Pcm, pause: Duration, volume: f64) -> Pcm {
     let Pcm { samples, rate } = pcm;
-    let window = silence(WINDOW, rate, 1.0).max(1);
-    let margin = silence(MARGIN, rate, 1.0);
+    let window = silence(WINDOW, rate).max(1);
+    let margin = silence(MARGIN, rate);
     let loud: Vec<bool> = samples
         .chunks(window)
         .map(|w| crate::engine::rms(w) >= SILENCE_RMS)
@@ -450,14 +450,14 @@ pub fn shaped(pcm: Pcm, pause: Duration, speed: f64, volume: f64) -> Pcm {
         .iter()
         .map(|s| s * (LEVEL * volume) as f32)
         .collect();
-    let fade = silence(FADE, rate, 1.0).min(out.len() / 2);
+    let fade = silence(FADE, rate).min(out.len() / 2);
     let n = out.len();
     for i in 0..fade {
         let gain = i as f32 / fade as f32;
         out[i] *= gain;
         out[n - 1 - i] *= gain;
     }
-    out.resize(n + silence(pause, rate, speed), 0.0);
+    out.resize(n + silence(pause, rate), 0.0);
     Pcm { samples: out, rate }
 }
 
@@ -502,10 +502,10 @@ mod tests {
     /// 20 ms of tone per character at 24 kHz.
     const PER_CHAR: usize = 480;
 
-    /// What a sentence of `chars` characters queues at `speed`: its tone,
-    /// then the pause after it.
-    fn sentence(chars: usize, speed: f64) -> usize {
-        chars * PER_CHAR + silence(SENTENCE_PAUSE, 24_000, speed)
+    /// What a sentence of `chars` characters queues: its tone, then the
+    /// pause after it.
+    fn sentence(chars: usize) -> usize {
+        chars * PER_CHAR + silence(SENTENCE_PAUSE, 24_000)
     }
 
     const ENGLISH: Language = Language::English;
@@ -579,16 +579,15 @@ mod tests {
         let peak = |pcm: &Pcm| pcm.samples.iter().fold(0f32, |m, s| m.max(s.abs()));
         // Pocket peaks near full scale; at 1.0 a piece plays at half of it.
         let near = |got: f32, want: f32| (got - want).abs() < 1e-6;
-        let loud = peak(&shaped(tone.clone(), Duration::ZERO, 1.0, 1.0));
+        let loud = peak(&shaped(tone.clone(), Duration::ZERO, 1.0));
         assert!(near(loud, 0.4), "{loud}");
-        let half = peak(&shaped(tone, Duration::ZERO, 1.0, 0.5));
+        let half = peak(&shaped(tone, Duration::ZERO, 0.5));
         assert!(near(half, 0.2), "{half}");
     }
 
-    fn settings(voice: &str, speed: f64) -> Settings {
+    fn settings(voice: &str) -> Settings {
         Settings {
             voice: find(voice).unwrap(),
-            speed,
             ..Settings::default()
         }
     }
@@ -620,7 +619,7 @@ mod tests {
             say(&s, text).unwrap();
         }
         wait_until("the queue to drain", || !s.speaking());
-        let played = [1, 2, 3].map(|n| sentence(n, 1.0));
+        let played = [1, 2, 3].map(sentence);
         assert_eq!(output.played(), played);
     }
 
@@ -679,13 +678,13 @@ mod tests {
         wait_until("the first utterance", || !output.played().is_empty());
         output.interrupt();
         wait_until("the queue to clear", || !s.speaking());
-        assert_eq!(output.played(), vec![sentence(1, 1.0)]);
+        assert_eq!(output.played(), vec![sentence(1)]);
 
         say(&s, "dddd").unwrap();
         wait_until("the queue to drain", || !s.speaking());
         assert_eq!(
             output.played(),
-            vec![sentence(1, 1.0), sentence(4, 1.0)],
+            vec![sentence(1), sentence(4)],
             "speech after the interrupt plays"
         );
     }
@@ -699,14 +698,14 @@ mod tests {
         wait_until("the first utterance", || !output.played().is_empty());
         s.hush();
         wait_until("the queue to clear", || !s.speaking());
-        assert_eq!(output.played(), vec![sentence(1, 1.0)]);
+        assert_eq!(output.played(), vec![sentence(1)]);
         assert!(!s.muted());
 
         say(&s, "dddd").unwrap();
         wait_until("the queue to drain", || !s.speaking());
         assert_eq!(
             output.played(),
-            vec![sentence(1, 1.0), sentence(4, 1.0)],
+            vec![sentence(1), sentence(4)],
             "what is said next plays"
         );
     }
@@ -722,7 +721,7 @@ mod tests {
         s.mute(None);
         assert!(s.muted());
         wait_until("the queue to clear", || !s.speaking());
-        let first = vec![sentence(1, 1.0)];
+        let first = vec![sentence(1)];
         assert_eq!(output.played(), first, "the rest never played");
     }
 
@@ -734,7 +733,7 @@ mod tests {
         assert!(!s.muted());
         say(&s, "ccc").unwrap();
         wait_until("the queue to drain", || !s.speaking());
-        assert_eq!(output.played(), vec![sentence(3, 1.0)]);
+        assert_eq!(output.played(), vec![sentence(3)]);
     }
 
     #[test]
@@ -751,9 +750,9 @@ mod tests {
     /// An interrupt that comes while the engine is still synthesising.
     struct InterruptedDuringSynthesis(Arc<FakeSpeaker>);
     impl Tts for InterruptedDuringSynthesis {
-        fn synthesize(&self, text: &str, voice: &Voice, speed: f64) -> Result<Pcm> {
+        fn synthesize(&self, text: &str, voice: &Voice) -> Result<Pcm> {
             self.0.interrupt();
-            ToneTts.synthesize(text, voice, speed)
+            ToneTts.synthesize(text, voice)
         }
     }
 
@@ -773,11 +772,11 @@ mod tests {
     /// Fails on "fail", panics on "boom", and speaks anything else.
     struct FlakyTts;
     impl Tts for FlakyTts {
-        fn synthesize(&self, text: &str, voice: &Voice, speed: f64) -> Result<Pcm> {
+        fn synthesize(&self, text: &str, voice: &Voice) -> Result<Pcm> {
             match text {
                 "fail" => bail!("engine error"),
                 "boom" => panic!("engine bug"),
-                _ => ToneTts.synthesize(text, voice, speed),
+                _ => ToneTts.synthesize(text, voice),
             }
         }
     }
@@ -789,7 +788,7 @@ mod tests {
         wait_until("the queue to clear", || !s.speaking());
         say(&s, "ok").unwrap();
         wait_until("the queue to drain", || !s.speaking());
-        let ok = vec![sentence(2, 1.0)];
+        let ok = vec![sentence(2)];
         assert_eq!(output.played(), ok, "the worker survived");
     }
 
@@ -800,7 +799,7 @@ mod tests {
             say(&s, text).unwrap();
         }
         wait_until("the queue to drain", || !s.speaking());
-        assert_eq!(output.played(), vec![sentence(2, 1.0)]);
+        assert_eq!(output.played(), vec![sentence(2)]);
     }
 
     struct BrokenSpeaker;
@@ -829,16 +828,16 @@ mod tests {
     }
 
     #[test]
-    fn each_utterance_is_spoken_with_its_own_voice_and_speed() {
+    fn each_utterance_is_spoken_with_its_own_voice() {
         let tts = Arc::new(RecordingTts::default());
         let (s, output) = speech_with(tts.clone(), Duration::ZERO);
-        let american = settings("eve", 1.2);
-        let british = settings("paul", 0.8);
+        let american = settings("eve");
+        let british = settings("paul");
         for (text, settings) in [("one", american), ("two", british), ("three", american)] {
             s.speak(text, ENGLISH, settings).unwrap();
         }
         wait_until("the queue to drain", || !s.speaking());
-        assert_eq!(tts.calls(), [("eve", 1.2), ("paul", 0.8), ("eve", 1.2)]);
+        assert_eq!(tts.calls(), ["eve", "paul", "eve"]);
         assert_eq!(output.played().len(), 3);
     }
 
@@ -846,15 +845,15 @@ mod tests {
     fn a_voice_that_cannot_be_readied_falls_back_to_the_user_voice() {
         let tts = Arc::new(RecordingTts::missing(&["mary"]));
         let (s, output) = speech_with(tts.clone(), Duration::ZERO);
-        s.speak("one", ENGLISH, settings("mary", 1.3)).unwrap();
-        s.speak("two", ENGLISH, settings("eve", 1.1)).unwrap();
+        s.speak("one", ENGLISH, settings("mary")).unwrap();
+        s.speak("two", ENGLISH, settings("eve")).unwrap();
         wait_until("the queue to drain", || !s.speaking());
         assert_eq!(
             tts.calls(),
-            [("charles", 1.3), ("eve", 1.1)],
-            "the fallback keeps the utterance's speed"
+            ["charles", "eve"],
+            "the fallback for that utterance alone"
         );
-        assert_eq!(output.played(), [sentence(3, 1.3), sentence(3, 1.1)]);
+        assert_eq!(output.played(), [sentence(3), sentence(3)]);
     }
 
     #[test]
@@ -862,13 +861,10 @@ mod tests {
         let tts = Arc::new(RecordingTts::default());
         let (s, _) = speech_with(tts.clone(), Duration::ZERO);
         for id in ["estelle", "lola", "marius"] {
-            s.speak("hello", ENGLISH, settings(id, 1.0)).unwrap();
+            s.speak("hello", ENGLISH, settings(id)).unwrap();
         }
         wait_until("the queue to drain", || !s.speaking());
-        assert_eq!(
-            tts.calls(),
-            [("estelle", 1.0), ("lola", 1.0), ("marius", 1.0)]
-        );
+        assert_eq!(tts.calls(), ["estelle", "lola", "marius"]);
         assert_eq!(tts.languages(), [ENGLISH; 3]);
     }
 
@@ -883,18 +879,12 @@ mod tests {
             ("quatre", Language::French, "estelle"),
             ("cinque", Language::Italian, "eve"),
         ] {
-            s.speak(text, language, settings(voice, 1.2)).unwrap();
+            s.speak(text, language, settings(voice)).unwrap();
         }
         wait_until("the queue to drain", || !s.speaking());
         assert_eq!(
             tts.calls(),
-            [
-                ("giovanni", 1.2),
-                ("charles", 1.2),
-                ("lola", 1.2),
-                ("estelle", 1.2),
-                ("eve", 1.2),
-            ],
+            ["giovanni", "charles", "lola", "estelle", "eve",],
             "no voice is swapped for another"
         );
         assert_eq!(
@@ -914,10 +904,10 @@ mod tests {
     fn a_missing_voice_falls_back_to_the_daemon_voice_in_any_language() {
         let tts = Arc::new(RecordingTts::missing(&["javert"]));
         let (s, _) = speech_with(tts.clone(), Duration::ZERO);
-        s.speak("hallo", Language::German, settings("javert", 0.9))
+        s.speak("hallo", Language::German, settings("javert"))
             .unwrap();
         wait_until("the queue to drain", || !s.speaking());
-        assert_eq!(tts.calls(), [("charles", 0.9)]);
+        assert_eq!(tts.calls(), ["charles"]);
         assert_eq!(tts.languages(), [Language::German]);
     }
 
@@ -943,10 +933,10 @@ mod tests {
     }
 
     impl Tts for Slow {
-        fn synthesize(&self, text: &str, voice: &Voice, speed: f64) -> Result<Pcm> {
+        fn synthesize(&self, text: &str, voice: &Voice) -> Result<Pcm> {
             std::thread::sleep(self.per_char * text.chars().count() as u32);
             self.finished.lock().unwrap().push(Instant::now());
-            ToneTts.synthesize(text, voice, speed)
+            ToneTts.synthesize(text, voice)
         }
     }
 
@@ -1085,7 +1075,7 @@ mod tests {
         say(&s, REPLY).unwrap();
         wait_until("the reply to play", || !s.speaking());
         let lengths: Vec<usize> = output.arrived().iter().map(|&(_, n)| n).collect();
-        let sentences = [FIRST, SECOND].map(|t| sentence(t.chars().count(), 1.0));
+        let sentences = [FIRST, SECOND].map(|t| sentence(t.chars().count()));
         assert_eq!(lengths, sentences);
         assert!(
             output.gaps().is_empty(),
@@ -1100,22 +1090,22 @@ mod tests {
         say(&s, "One. Two.").unwrap();
         wait_until("the reply to play", || !s.speaking());
         let lengths: Vec<usize> = output.arrived().iter().map(|&(_, n)| n).collect();
-        assert_eq!(lengths, [sentence(4, 1.0); 2], "all of it, in order");
+        assert_eq!(lengths, [sentence(4); 2], "all of it, in order");
         assert_eq!(output.gaps().len(), 1, "one wait, in silence");
     }
 
     #[test]
-    fn a_reply_is_spoken_a_sentence_at_a_time_in_its_voice_speed_and_language() {
+    fn a_reply_is_spoken_a_sentence_at_a_time_in_its_voice_and_language() {
         let tts = Arc::new(RecordingTts::default());
         let (s, output) = speech_with(tts.clone(), Duration::ZERO);
-        let lola = settings("lola", 1.25);
+        let lola = settings("lola");
         let said = s.speak("¿Listo? Sí. Hecho.", Language::Spanish, lola);
         said.unwrap();
         wait_until("the reply to play", || !s.speaking());
         assert_eq!(tts.texts(), ["¿Listo?", "Sí.", "Hecho."]);
-        assert_eq!(tts.calls(), [("lola", 1.25); 3]);
+        assert_eq!(tts.calls(), ["lola"; 3]);
         assert_eq!(tts.languages(), [Language::Spanish; 3]);
-        let played = [7, 3, 6].map(|n| sentence(n, 1.25));
+        let played = [7, 3, 6].map(sentence);
         assert_eq!(output.played(), played, "each followed by a pause");
     }
 
@@ -1128,10 +1118,10 @@ mod tests {
         wait_until("the reply to play", || !s.speaking());
         let half = format!("{clause}, {clause}").chars().count() + 1;
         assert_eq!(tts.texts().len(), 2);
-        let clause_pause = silence(CLAUSE_PAUSE, 24_000, 1.0);
+        let clause_pause = silence(CLAUSE_PAUSE, 24_000);
         assert_eq!(
             output.played(),
-            [half * PER_CHAR + clause_pause, sentence(half, 1.0)]
+            [half * PER_CHAR + clause_pause, sentence(half)]
         );
     }
 
@@ -1139,8 +1129,8 @@ mod tests {
     /// after, as an engine may.
     struct Padded;
     impl Tts for Padded {
-        fn synthesize(&self, text: &str, voice: &Voice, speed: f64) -> Result<Pcm> {
-            let tone = ToneTts.synthesize(text, voice, speed)?;
+        fn synthesize(&self, text: &str, voice: &Voice) -> Result<Pcm> {
+            let tone = ToneTts.synthesize(text, voice)?;
             let mut samples = vec![0.0; 6_000];
             samples.extend(tone.samples);
             samples.extend([0.0; 15_600]);
@@ -1177,12 +1167,12 @@ mod tests {
         wait_until("the reply to play", || !s.speaking());
         let runs = output.runs.lock().unwrap().clone();
         let run = &runs[0];
-        let margin = silence(MARGIN, 24_000, 1.0);
-        let window = silence(WINDOW, 24_000, 1.0);
+        let margin = silence(MARGIN, 24_000);
+        let window = silence(WINDOW, 24_000);
         let sound = run.iter().position(|s| s.abs() > 0.01).unwrap();
         assert!(sound < margin + window, "sound starts {sound} samples in");
         let tone = 6 * PER_CHAR;
-        let pause = silence(SENTENCE_PAUSE, 24_000, 1.0);
+        let pause = silence(SENTENCE_PAUSE, 24_000);
         assert!(
             run.len() <= margin + tone + margin + pause && run.len() >= tone + pause,
             "{} samples",
@@ -1194,8 +1184,8 @@ mod tests {
     /// as Pocket's first frame opens with one.
     struct Clicked;
     impl Tts for Clicked {
-        fn synthesize(&self, text: &str, voice: &Voice, speed: f64) -> Result<Pcm> {
-            let mut pcm = Padded.synthesize(text, voice, speed)?;
+        fn synthesize(&self, text: &str, voice: &Voice) -> Result<Pcm> {
+            let mut pcm = Padded.synthesize(text, voice)?;
             let n = pcm.samples.len();
             pcm.samples[..96].fill(0.01);
             pcm.samples[n - 96..].fill(0.01);
@@ -1210,12 +1200,12 @@ mod tests {
         say(&s, "Hello.").unwrap();
         wait_until("the reply to play", || !s.speaking());
         let run = output.runs.lock().unwrap()[0].clone();
-        let margin = silence(MARGIN, 24_000, 1.0);
-        let window = silence(WINDOW, 24_000, 1.0);
+        let margin = silence(MARGIN, 24_000);
+        let window = silence(WINDOW, 24_000);
         let sound = run.iter().position(|s| s.abs() > 0.01).unwrap();
         assert!(sound < margin + window, "sound starts {sound} samples in");
         let tone = 6 * PER_CHAR;
-        let pause = silence(SENTENCE_PAUSE, 24_000, 1.0);
+        let pause = silence(SENTENCE_PAUSE, 24_000);
         assert!(
             run.len() <= margin + tone + margin + window + pause,
             "{} samples",
@@ -1227,7 +1217,7 @@ mod tests {
     /// to its last.
     struct Loud;
     impl Tts for Loud {
-        fn synthesize(&self, text: &str, _voice: &Voice, _speed: f64) -> Result<Pcm> {
+        fn synthesize(&self, text: &str, _voice: &Voice) -> Result<Pcm> {
             let samples = vec![0.5; text.chars().count() * PER_CHAR];
             Ok(Pcm {
                 samples,
@@ -1243,7 +1233,7 @@ mod tests {
         say(&s, "Hello.").unwrap();
         wait_until("the reply to play", || !s.speaking());
         let run = output.runs.lock().unwrap()[0].clone();
-        let fade = silence(FADE, 24_000, 1.0);
+        let fade = silence(FADE, 24_000);
         let sound = &run[..6 * PER_CHAR];
         // `Loud`'s 0.5, at the default volume.
         let full = 0.5 * (LEVEL * crate::config::DEFAULT_VOLUME) as f32;
@@ -1268,7 +1258,7 @@ mod tests {
         wait_until("the first sentence", || !output.played().is_empty());
         s.mute(None);
         wait_until("the queue to clear", || !s.speaking());
-        assert_eq!(output.played(), [sentence(4, 1.0)]);
+        assert_eq!(output.played(), [sentence(4)]);
         assert!(
             tts.texts().len() <= 2,
             "synthesis stopped: {:?}",
@@ -1295,7 +1285,7 @@ mod tests {
             .unwrap();
         wait_until("the queue to drain", || !s.speaking());
         assert_eq!(output.generation(), 1, "it interrupted");
-        assert_eq!(tts.calls(), [("charles", 1.0)]);
+        assert_eq!(tts.calls(), ["charles"]);
         assert_eq!(tts.languages(), [Language::Spanish]);
     }
 
@@ -1343,7 +1333,7 @@ mod tests {
     #[test]
     fn speak_for_queues_a_reply_with_its_agent_voice_language_and_characters() {
         let (s, _output, recorder) = speech_recording(Arc::new(ToneTts), Duration::ZERO);
-        let settings = settings("charles", 1.0);
+        let settings = settings("charles");
         s.speak_for("claude", "hi there", Language::English, settings)
             .unwrap();
         wait_until("the queue to drain", || !s.speaking());

@@ -216,7 +216,6 @@ mod tests {
             "speaking": false,
             "muted": false,
             "voice": "charles",
-            "speed": 1.0,
             "vocabulary_terms": 3,
             "vocabulary_pronunciations": 1,
             "config": "/Users/x/.config/voice/config.toml",

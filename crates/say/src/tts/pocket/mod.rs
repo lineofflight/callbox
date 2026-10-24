@@ -28,7 +28,7 @@ pub mod tokenizer;
 use crate::engine::{Pcm, Tts};
 use crate::language::Language;
 use crate::models::ModelFile;
-use crate::vocabulary::{Pronunciation, Vocabulary};
+use crate::vocabulary::{Pronunciation, Said, Vocabulary};
 use crate::voices::Voice;
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use packs::Format;
@@ -197,6 +197,9 @@ struct Shared {
 pub struct Pocket {
     shared: Arc<Shared>,
     vocabulary: Vocabulary,
+    /// The vocabulary's pronunciations as last read, so each term said
+    /// in phonemes is logged once a read.
+    seen: Mutex<Option<Arc<[Said]>>>,
     temperature: f32,
     rng: Mutex<Rng>,
 }
@@ -287,6 +290,7 @@ impl Pocket {
         Ok(Pocket {
             shared: Arc::new(shared),
             vocabulary: Vocabulary::default(),
+            seen: Mutex::default(),
             temperature: TEMPERATURE,
             rng: Mutex::new(Rng::from_clock()),
         })
@@ -479,10 +483,25 @@ impl Pocket {
     }
 
     /// The vocabulary's respellings, as of now; a term said in phonemes is
-    /// left to be read as written.
+    /// left to be read as written, and logged so once each time the file
+    /// is read.
     fn respellings(&self) -> Vec<(String, String)> {
-        self.vocabulary
-            .pronunciations()
+        let pronounced = self.vocabulary.pronunciations();
+        let mut seen = lock(&self.seen);
+        if !seen
+            .as_ref()
+            .is_some_and(|seen| Arc::ptr_eq(seen, &pronounced))
+        {
+            for (term, how) in pronounced.iter() {
+                if let Pronunciation::Phonemes(_) = how {
+                    tracing::debug!(
+                        "the pronunciation of {term} is phonemes, which Pocket cannot say"
+                    );
+                }
+            }
+            *seen = Some(pronounced.clone());
+        }
+        pronounced
             .iter()
             .filter_map(|(term, how)| match how {
                 Pronunciation::Respelling(said) => Some((term.clone(), said.clone())),
@@ -581,23 +600,17 @@ impl Pocket {
     }
 }
 
-/// say's engine. Pocket speaks at one pace, so `speed` is not heard.
+/// say's engine.
 impl Tts for Pocket {
     fn prepare(&self, voice: &Voice) -> Result<()> {
         self.prepare_voice(voice.id)
     }
 
-    fn synthesize(&self, text: &str, voice: &Voice, speed: f64) -> Result<Pcm> {
-        self.synthesize_in(text, Language::English, voice, speed)
+    fn synthesize(&self, text: &str, voice: &Voice) -> Result<Pcm> {
+        self.synthesize_in(text, Language::English, voice)
     }
 
-    fn synthesize_in(
-        &self,
-        text: &str,
-        language: Language,
-        voice: &Voice,
-        _speed: f64,
-    ) -> Result<Pcm> {
+    fn synthesize_in(&self, text: &str, language: Language, voice: &Voice) -> Result<Pcm> {
         self.synthesize_text(text, language, voice.id)
     }
 }
@@ -840,11 +853,6 @@ mod tests {
         assert!(
             pocket
                 .synthesize_text(" ,; ", Language::English, "charles")
-                .is_err()
-        );
-        assert!(
-            pocket
-                .synthesize_text("done", Language::Japanese, "charles")
                 .is_err()
         );
         assert!(
@@ -1172,14 +1180,73 @@ mod tests {
     fn a_respelling_is_what_pocket_reads() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("vocabulary.txt");
-        std::fs::write(&file, "README: reed me\nnginx: /ˌɛnʤɪnˈɛks/\n").unwrap();
+        std::fs::write(&file, "README: reed me\nk8s\n").unwrap();
         let (_cache, pocket, _) = pocket(126, vec![2], offline);
         let pocket = pocket.saying(Vocabulary::open(Some(file)));
         assert_eq!(
             pocket.respellings(),
-            [("README".to_string(), "reed me".to_string())],
-            "phonemes are not Pocket's"
+            [("README".to_string(), "reed me".to_string())]
         );
+    }
+
+    /// What `run` logs at debug and above. Tracing keeps whether a log
+    /// line is wanted for the whole process, so the line the test looks
+    /// for is logged by no other test, and that is worked out again once
+    /// this subscriber is there.
+    fn logged(run: impl FnOnce()) -> String {
+        #[derive(Clone)]
+        struct Sink(Arc<Mutex<Vec<u8>>>);
+        impl std::io::Write for Sink {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                lock(&self.0).extend_from_slice(buf);
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let sink = Sink(Arc::default());
+        let writer = sink.clone();
+        let subscriber = tracing_subscriber::fmt()
+            .with_writer(move || writer.clone())
+            .with_max_level(tracing::Level::DEBUG)
+            .with_ansi(false)
+            .finish();
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::callsite::rebuild_interest_cache();
+            run();
+        });
+        String::from_utf8(lock(&sink.0).clone()).unwrap()
+    }
+
+    /// A term said in phonemes is read as written, and the log says so
+    /// once each time the file is read, not at every piece.
+    #[test]
+    fn a_phoneme_form_is_skipped_with_one_debug_line() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("vocabulary.txt");
+        std::fs::write(&file, "nginx: /ˌɛnʤɪnˈɛks/\nmise: meez\n").unwrap();
+        let (_cache, pocket, _) = pocket(126, vec![2], offline);
+        let pocket = pocket.saying(Vocabulary::open(Some(file.clone())));
+        let line = "the pronunciation of nginx is phonemes, which Pocket cannot say";
+        let log = logged(|| {
+            for _ in 0..3 {
+                assert_eq!(
+                    pocket.respellings(),
+                    [("mise".to_string(), "meez".to_string())]
+                );
+            }
+        });
+        assert_eq!(log.matches(line).count(), 1, "{log}");
+        assert!(log.contains("DEBUG"), "{log}");
+
+        // Read again once it changes, and said again.
+        std::fs::write(&file, "nginx: /ˈɛnʤɪnɛks/\nmise: meez\nk9s: /keɪ naɪnz/\n").unwrap();
+        let log = logged(|| {
+            pocket.respellings();
+            pocket.respellings();
+        });
+        assert_eq!(log.matches(line).count(), 1, "{log}");
     }
 
     #[test]

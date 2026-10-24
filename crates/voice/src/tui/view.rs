@@ -1225,7 +1225,6 @@ mod tests {
     fn michael() -> Overrides {
         Overrides {
             voice: Some(voice("michael")),
-            speed: None,
             ..Overrides::default()
         }
     }
@@ -1267,11 +1266,7 @@ mod tests {
 
     #[test]
     fn the_screen_is_laid_out_like_agy_s() {
-        let app = project_tab(Overrides {
-            voice: None,
-            speed: Some(1.1),
-            ..Overrides::default()
-        });
+        let app = project_tab(Overrides::default());
         assert!(
             screen(&app, 100, 20)[0].ends_with(" ~/.config/voice/config.toml"),
             "the file flush right"
@@ -1288,11 +1283,10 @@ mod tests {
             rows[1]
         );
         assert_eq!(
-            rows[2..11],
+            rows[2..10],
             [
                 "",
                 "  > Voice    default (Charles)",
-                "    Speed    1.1",
                 "",
                 "",
                 "  The voice that speaks agents' replies, each in its own accent.",
@@ -1302,7 +1296,7 @@ mod tests {
             ],
             "no volume row, but its room kept"
         );
-        assert!(rows[11..].iter().all(String::is_empty), "{rows:#?}");
+        assert!(rows[10..].iter().all(String::is_empty), "{rows:#?}");
         assert!(modifiers_of(&app, "voice").contains(Modifier::BOLD));
         assert!(modifiers_of(&app, "Config").contains(Modifier::BOLD));
         assert!(modifiers_of(&app, "~/.config/voice/config.toml").contains(Modifier::DIM));
@@ -1322,11 +1316,10 @@ mod tests {
             rows[1]
         );
         assert_eq!(
-            rows[2..10],
+            rows[2..9],
             [
                 "",
                 "  > Voice    Charles",
-                "    Speed    1.0",
                 "    Volume   0.8",
                 "",
                 "  The voice that speaks agents' replies, each in its own accent.",
@@ -1334,27 +1327,26 @@ mod tests {
                 "  Enter/Space to change · ↑ to tabs · p to play · Esc to close",
             ]
         );
-        assert!(rows[10..].iter().all(String::is_empty), "{rows:#?}");
+        assert!(rows[9..].iter().all(String::is_empty), "{rows:#?}");
     }
 
     #[test]
     fn a_short_terminal_drops_blank_rows_before_content() {
-        let rows = screen(&app(), 100, 5);
+        let rows = screen(&app(), 100, 4);
         for (row, text) in rows.iter().zip([
             "Config",
             "  > Voice    Charles",
-            "    Speed    1.0",
             "    Volume   0.8",
             "  Enter/Space to change",
         ]) {
             assert!(row.starts_with(text), "{text:?} in {rows:#?}");
         }
-        let rows = screen(&app(), 100, 4);
+        let rows = screen(&app(), 100, 3);
         assert!(
             rows[0].starts_with("  > Voice"),
             "the list first: {rows:#?}"
         );
-        assert!(rows[3].starts_with("  Enter/Space to change"), "{rows:#?}");
+        assert!(rows[2].starts_with("  Enter/Space to change"), "{rows:#?}");
 
         // The picker keeps its title and five voices.
         let app = pressed(project_tab(michael()), &[Key::Enter]);
@@ -1373,23 +1365,19 @@ mod tests {
     fn the_list_shows_each_setting_with_its_value() {
         let rows = screen(&app(), 100, 20);
         let voice = row_with(&rows, "> Voice");
-        let speed = row_with(&rows, "  Speed");
         let volume = row_with(&rows, "  Volume");
-        assert_eq!((speed, volume), (voice + 1, voice + 2));
+        assert_eq!(volume, voice + 1);
         assert_eq!(
             rows[voice].trim_end(),
             "  > Voice    Charles",
             "the name alone"
         );
-        assert_eq!(rows[speed].trim_end(), "    Speed    1.0");
         assert_eq!(rows[volume].trim_end(), "    Volume   0.8");
-        for (row, value) in [(speed, "1.0"), (volume, "0.8")] {
-            assert_eq!(
-                column(&rows[voice], "Charles"),
-                column(&rows[row], value),
-                "values line up"
-            );
-        }
+        assert_eq!(
+            column(&rows[voice], "Charles"),
+            column(&rows[volume], "0.8"),
+            "values line up"
+        );
         let help = row_with(&rows, "  The voice that speaks agents' replies");
         assert_eq!(help, volume + 2, "the help follows the list");
         row_with(&rows, "~/.config/voice/config.toml");
@@ -1417,7 +1405,7 @@ mod tests {
             assert!(!cell.modifier.contains(Modifier::REVERSED), "{text}");
         }
         assert_eq!(
-            cell(&app, "Speed", "Speed").fg,
+            cell(&app, "Volume", "Volume").fg,
             Color::Reset,
             "other rows keep the terminal's colour"
         );
@@ -1432,11 +1420,11 @@ mod tests {
         let heading = row_with(&rows, "British");
         assert_eq!(rows[heading].trim(), "British", "the accent alone");
         assert!(heading > title, "{rows:?}");
-        assert!(!rows.iter().any(|r| r.contains("Speed")), "no list");
+        assert!(!rows.iter().any(|r| r.contains("Volume")), "no list");
         row_with(&rows, "  The voice that speaks agents' replies");
 
         let rows = screen(&pressed(app, &[Key::Esc]), 100, 20);
-        row_with(&rows, "Speed");
+        row_with(&rows, "Volume");
     }
 
     #[test]
@@ -1546,40 +1534,40 @@ mod tests {
     }
 
     #[test]
-    fn the_speed_picker_shows_the_value() {
+    fn the_volume_picker_shows_the_value() {
         let app = App::new(
             Settings {
-                speed: 1.25,
+                volume: 0.55,
                 ..Settings::default()
             },
             None,
             None,
         );
         let rows = screen(&app, 100, 20);
-        row_with(&rows, "Speed    1.25");
+        row_with(&rows, "Volume   0.55");
         let rows = screen(&pressed(app, &[Key::Down, Key::Enter]), 100, 20);
-        let title = row_with(&rows, "  Speed");
-        assert_eq!(rows[title].trim(), "Speed");
-        assert!(rows[title + 2].contains("1.25"), "{rows:?}");
+        let title = row_with(&rows, "  Volume");
+        assert_eq!(rows[title].trim(), "Volume");
+        assert!(rows[title + 2].contains("0.55"), "{rows:?}");
         assert!(!rows.iter().any(|r| r.contains("Voice")), "no list");
         assert!(!rows.iter().any(|r| r.contains('…')), "no range: {rows:?}");
     }
 
     #[test]
-    fn the_speed_slider_fills_up_to_the_value() {
-        let slider = |speed| {
+    fn the_volume_slider_fills_up_to_the_value() {
+        let slider = |volume| {
             let app = App::new(
                 Settings {
-                    speed,
+                    volume,
                     ..Settings::default()
                 },
                 None,
                 None,
             );
             let rows = screen(&pressed(app, &[Key::Down, Key::Enter]), 100, 20);
-            rows[row_with(&rows, "  Speed") + 2].clone()
+            rows[row_with(&rows, "  Volume") + 2].clone()
         };
-        let (low, mid, high) = (slider(0.7), slider(1.1), slider(1.5));
+        let (low, mid, high) = (slider(0.1), slider(0.55), slider(1.0));
         assert!(!low.contains('━') && low.contains('─'), "{low:?}");
         assert!(mid.contains('━') && mid.contains('─'), "{mid:?}");
         assert!(high.contains('━') && !high.contains('─'), "{high:?}");
@@ -1589,13 +1577,10 @@ mod tests {
     fn the_slider_shows_its_unsaved_value() {
         let gauge = |app: App| {
             let rows = screen(&pressed(app, &[Key::Down, Key::Enter, Key::Right]), 100, 20);
-            rows[row_with(&rows, "  Speed") + 2].clone()
+            rows[row_with(&rows, "  Volume") + 2].clone()
         };
         let moved = gauge(app());
-        assert!(moved.contains("1.05"), "{moved:?}");
-        let moved = gauge(project_tab(Overrides::default()));
-        assert!(moved.contains("1.05"), "{moved:?}");
-        assert!(!moved.contains("default"), "off the default: {moved:?}");
+        assert!(moved.contains("0.85"), "{moved:?}");
     }
 
     #[test]
@@ -1657,7 +1642,6 @@ mod tests {
         let app = project_tab(Overrides::default());
         let rows = screen(&app, 100, 30);
         row_with(&rows, "Voice    default (Charles)");
-        row_with(&rows, "Speed    default (1.0)");
         let under = cell(&app, "> Voice", "default (Charles)");
         assert_eq!(under.fg, Color::Blue, "under the cursor");
         assert!(under.modifier.contains(Modifier::DIM), "and still dim");
@@ -1668,8 +1652,6 @@ mod tests {
             rows[row_with(&rows, "> Voice")].trim_end(),
             "  > Voice    Michael"
         );
-        row_with(&rows, "Speed    default (1.0)");
-        assert!(modifiers_of(&app, "default (1.0)").contains(Modifier::DIM));
         assert!(!modifiers_of(&app, "Michael").contains(Modifier::DIM));
         for gone in ["(overridden)", "michael", "American"] {
             assert!(!rows.iter().any(|r| r.contains(gone)), "{gone}");
@@ -1680,7 +1662,7 @@ mod tests {
     fn the_default_tab_shows_the_default_settings_beside_a_project() {
         let rows = screen(&project_app(michael()), 100, 30);
         row_with(&rows, "Voice    Charles");
-        row_with(&rows, "Speed    1.0");
+        row_with(&rows, "Volume   0.8");
         for gone in ["default (", "(overridden)", "Only for agents", "British"] {
             assert!(!rows.iter().any(|r| r.contains(gone)), "{gone}");
         }
@@ -1705,7 +1687,7 @@ mod tests {
         let before = screen(&app, 100, 30);
         app.update(Key::Tab);
         let after = screen(&app, 100, 30);
-        for text in ["> Voice", "Speed", "Esc to close"] {
+        for text in ["> Voice", "Esc to close"] {
             assert_eq!(row_with(&before, text), row_with(&after, text), "{text}");
         }
     }
@@ -1738,26 +1720,6 @@ mod tests {
             !rows.iter().any(|r| r.contains(" *")),
             "the entry sets none"
         );
-    }
-
-    #[test]
-    fn a_project_speed_picker_shows_its_speed_or_the_default() {
-        for (overrides, want) in [
-            (Overrides::default(), "default (1.0)"),
-            (
-                Overrides {
-                    speed: Some(1.2),
-                    voice: None,
-                    ..Overrides::default()
-                },
-                "1.2",
-            ),
-        ] {
-            let app = pressed(project_tab(overrides), &[Key::Down, Key::Enter]);
-            let rows = screen(&app, 100, 30);
-            let gauge = row_with(&rows, "  Speed for ~/code/website") + 2;
-            assert!(rows[gauge].contains(want), "{want:?} in {:?}", rows[gauge]);
-        }
     }
 
     /// The default tab over `saved` on `os`, with the picker for the row
@@ -1820,21 +1782,13 @@ mod tests {
         app.update(Key::Tab);
         assert_eq!(
             hints(&app),
-            "Enter/Space to change · p to play · ⌫ to reset · Esc to close",
-            "on the project's speed row, not its first"
+            "Enter/Space to change · ↑ to tabs · p to play · ⌫ to reset · Esc to close",
+            "on the project's one row"
         );
-        app.update(Key::Up);
         app.update(Key::Enter);
         assert_eq!(
             hints(&app),
             "Enter/Space to choose · p to play · ⌫ to reset · Esc to cancel"
-        );
-        app.update(Key::Esc);
-        app.update(Key::Down);
-        app.update(Key::Enter);
-        assert_eq!(
-            hints(&app),
-            "←/→ to adjust · Enter/Space to save · p to play · ⌫ to reset · Esc to cancel"
         );
     }
 
@@ -2968,11 +2922,7 @@ mod tests {
             "{rows:#?}"
         );
         row_with(&rows, "Michael");
-        row_with(&rows, "Speed");
-        assert!(
-            !rows.iter().any(|r| r.contains("Volume")),
-            "voice and speed only"
-        );
+        assert!(!rows.iter().any(|r| r.contains("Volume")), "the voice only");
         assert_eq!(
             hints(&app),
             "Enter/Space to change · ↑ to tabs · p to play · ⌫ to reset · Esc to go back"

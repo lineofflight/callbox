@@ -329,7 +329,6 @@ fn shown(language: Language) -> &'static str {
         Language::Portuguese => "Pocket TTS, Portuguese",
         Language::Italian => "Pocket TTS, Italian",
         Language::Dutch => "Pocket TTS, Dutch",
-        Language::Hindi | Language::Japanese => "Pocket TTS",
     }
 }
 
@@ -426,8 +425,6 @@ mod tests {
                 ),
                 (Italian, Some((fluid, "italian")), Some((kevin, "italian"))),
                 (Dutch, Some((ours, "dutch")), Some((ours_onnx, "dutch"))),
-                (Hindi, None, None),
-                (Japanese, None, None),
             ]
         );
     }
@@ -630,7 +627,6 @@ mod tests {
                 );
                 assert!(format.voice_file(language, "../english/x").is_err());
             }
-            assert!(format.voice_file(Language::Hindi, "charles").is_err());
         }
         let charles = Format::Onnx
             .voice_file(Language::English, "charles")

@@ -491,8 +491,9 @@ pub fn starting(health: &serde_json::Value) -> Option<String> {
     ))
 }
 
-/// The daemon's state. `voice` and `speed` are the user's; each agent lists its own voice and speed and the directory of
-/// the project entry they come from, as the config file writes it, if any.
+/// The daemon's state. `voice` is the user's; each agent lists its own
+/// voice and the directory of the project entry it comes from, as the
+/// config file writes it, if any.
 /// `state` is `speaking` while anything is queued or playing, else `idle`.
 /// `vocabulary_terms` counts the user's vocabulary, and
 /// `vocabulary_pronunciations` its terms that say how they are pronounced
@@ -522,7 +523,6 @@ async fn health(State(state): State<AppState>) -> Response {
                     "via": a.via,
                     "voice": settings.voice.id,
                     "voice_source": voice_source.code(),
-                    "speed": settings.speed,
                     "project": project,
                 })
             })
@@ -550,7 +550,6 @@ async fn health(State(state): State<AppState>) -> Response {
         "speaking": speaking,
         "muted": state.speech.muted(),
         "voice": user.voice.id,
-        "speed": user.speed,
         "vocabulary_terms": vocabulary_terms,
         "vocabulary_pronunciations": vocabulary_pronunciations,
         "config": config,
@@ -566,13 +565,12 @@ async fn health(State(state): State<AppState>) -> Response {
 }
 
 /// A `/say` request: `text` and the language it is in, as `say` takes
-/// them, and the voice, speed and volume to speak it in over the user's.
+/// them, and the voice and volume to speak it in over the user's.
 #[derive(Debug, serde::Deserialize)]
 struct SayArgs {
     text: String,
     language: Option<String>,
     voice: Option<String>,
-    speed: Option<f64>,
     volume: Option<f64>,
     /// Stop what is playing and drop what is queued first.
     #[serde(default)]
@@ -592,14 +590,13 @@ async fn say(
         text,
         language: code,
         voice,
-        speed,
         volume,
         interrupt,
     } = match args {
         Ok(axum::Json(args)) => args,
         Err(e) => return refuse(StatusCode::BAD_REQUEST, e.body_text()),
     };
-    let settings = match Overrides::new(voice.as_deref(), speed, volume) {
+    let settings = match Overrides::new(voice.as_deref(), volume) {
         Ok(overrides) => state.projects.user().overlay(overrides),
         Err(e) => return refuse(StatusCode::BAD_REQUEST, e),
     };
@@ -977,7 +974,7 @@ mod tests {
         );
         assert_eq!(
             rule(&Language::ALL),
-            "Speak in the user's language when it is English, French, German, Spanish, Portuguese, Italian, Dutch, Hindi or Japanese, passing its code (en, fr, de, es, pt, it, nl, hi or ja) as `language`; otherwise speak English. Write in the conversation's language."
+            "Speak in the user's language when it is English, French, German, Spanish, Portuguese, Italian or Dutch, passing its code (en, fr, de, es, pt, it or nl) as `language`; otherwise speak English. Write in the conversation's language."
         );
     }
 

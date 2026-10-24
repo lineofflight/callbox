@@ -306,11 +306,10 @@ async fn pocket(config: &Config, startup: &Startup) -> anyhow::Result<Pocket> {
     })
     .await??;
     info!(
-        "models loaded in {:?} through {}; voice {} at speed {}",
+        "models loaded in {:?} through {}; voice {}",
         started.elapsed(),
         pocket.engine(),
-        voice.id,
-        config.speed
+        voice.id
     );
     Ok(pocket)
 }

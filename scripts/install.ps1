@@ -61,13 +61,12 @@ if (Test-Path $vswhere) {
     $vs = & $vswhere -latest -products * -property installationPath | Select-Object -First 1
 }
 
-# Visual Studio's own CMake, Ninja and clang are on no PATH but that of its
-# developer prompts: put them on this one, ahead of any others.
-if ($vs) {
-    $cmake = Join-Path $vs 'Common7\IDE\CommonExtensions\Microsoft\CMake'
-    foreach ($dir in "$vs\VC\Tools\Llvm\$arch\bin", "$cmake\Ninja", "$cmake\CMake\bin") {
-        if (Test-Path $dir) { $env:PATH = "$dir;$env:PATH" }
-    }
+# Visual Studio's own clang is on no PATH but that of its developer
+# prompts: on ARM64, where ring and aws-lc compile their C with it, put it
+# on this one, ahead of any other.
+if ($vs -and $arch -eq 'arm64') {
+    $llvm = "$vs\VC\Tools\Llvm\arm64\bin"
+    if (Test-Path $llvm) { $env:PATH = "$llvm;$env:PATH" }
 }
 
 function Have($program) { [bool](Get-Command $program -ErrorAction SilentlyContinue) }
@@ -102,23 +101,16 @@ $components = @(
         Name = 'Windows 11 SDK'
         Id   = 'Microsoft.VisualStudio.Component.Windows11SDK.26100'
         Here = $kits -and (Test-Path "$kits\Lib\*\um\$arch\kernel32.lib")
-    },
-    @{
-        # whisper.cpp, which the tests build, is built with CMake, and
-        # on ARM64 by the Ninja that comes with it.
-        Name = 'C++ CMake tools for Windows'
-        Id   = 'Microsoft.VisualStudio.Component.VC.CMake.Project'
-        Here = (Have cmake) -and ($arch -eq 'x64' -or (Have ninja))
-    },
-    @{
-        # Its libclang reads whisper.cpp's headers, and on ARM64 its
-        # clang-cl, which .cargo/config.toml names, compiles all the C
-        # there is.
-        Name = 'C++ Clang Compiler for Windows'
-        Id   = 'Microsoft.VisualStudio.Component.VC.Llvm.Clang'
-        Here = (Have clang-cl)
     }
 )
+if ($arch -eq 'arm64') {
+    # ring and aws-lc compile their C with clang on ARM64, not MSVC.
+    $components += @{
+        Name = 'C++ Clang Compiler for Windows'
+        Id   = 'Microsoft.VisualStudio.Component.VC.Llvm.Clang'
+        Here = (Have clang) -and (Have clang-cl)
+    }
+}
 $lacking = @($components | Where-Object { -not $_.Here })
 # With no Visual Studio, all of them, whatever else is on this machine:
 # the one command then installs the same on every one.
@@ -141,12 +133,6 @@ if ($missing) {
     $missing | ForEach-Object { [Console]::Error.WriteLine("  $_") }
     exit 1
 }
-
-# whisper.cpp wants clang on ARM64, and CMake's Visual Studio generator
-# cannot be told so through the cmake crate; Ninja takes the compiler
-# .cargo/config.toml names. x64 builds as the crate has it, with Visual
-# Studio's generator and MSVC.
-if ($arch -eq 'arm64') { $env:CMAKE_GENERATOR = 'Ninja' }
 
 'Building voice (release)...'
 & cargo build --release

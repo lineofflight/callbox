@@ -157,7 +157,6 @@ pub fn measuring(language: Language) -> &'static Voice {
         Language::Spanish => "lola",
         Language::Italian => "giovanni",
         Language::Dutch => "daan",
-        Language::Hindi | Language::Japanese => unreachable!("say does not speak it"),
     };
     say::voices::find(id).unwrap()
 }
@@ -199,17 +198,15 @@ pub fn round_trip_in(
             pocket.reseed(seed * 1_000 + i as u64);
             let mut joined = Vec::new();
             let mut alone = Vec::new();
-            let split = pieces(said, language);
+            let split = pieces(said);
             for piece in &split {
-                let pcm = pocket
-                    .synthesize_in(piece.text, language, voice, 1.0)
-                    .unwrap();
+                let pcm = pocket.synthesize_in(piece.text, language, voice).unwrap();
                 let pause = if piece.ends_sentence {
                     SENTENCE_PAUSE
                 } else {
                     CLAUSE_PAUSE
                 };
-                let pcm = shaped(pcm, pause, 1.0, 1.0);
+                let pcm = shaped(pcm, pause, 1.0);
                 if split.len() > 1 {
                     alone.push(ear.hear(&pcm.samples));
                 }
