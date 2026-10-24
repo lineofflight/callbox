@@ -664,12 +664,9 @@ jargon, such as API and JSON, in another language.
 | French     | `fr` | `estelle`  | 2.5%          | 3.1%      | 2.5%                | 2.4%            |
 | German     | `de` | `juergen`  | 1.8%          | 3.2%      | 1.8%                | 9.7%            |
 | Spanish    | `es` | `lola`     | 0%            | 2.7%      | 1.4%                | 2.7%            |
-| Portuguese | `pt` | `rafael`   | 1.4%          | 12.9%     | not yet             | not yet         |
+| Portuguese | `pt` | `rafael`   | 1.4%          | 12.9%     | 2.4%                | 14.6%           |
 | Italian    | `it` | `giovanni` | 0.8%          | 10.6%     | 3.8%                | 7.7%            |
 | Dutch      | `nl` | `daan`     | 1.0%          | 10.4%     | 2.7%                | 7.4%            |
-
-Portuguese is not measured elsewhere in `rafael` yet; in `charles`, who
-measured it before him, it was 2.3% and 19.8% there.
 
 ### Behavior
 

@@ -24,20 +24,20 @@ const HARD: [&str; 5] = [
     "Deixei as alterações no arquivo de configuração; dê uma olhada quando puder.",
 ];
 
-/// The rates measured through Core ML in rafael on Kyutai's 6-layer
-/// model, the mean of two runs, its digits read as words first (see
-/// `tts::pocket::text`): under charles's, 3.57% and 16.42%, who measured
-/// it before him. Not measured through ONNX in rafael yet; charles's
-/// there were 2.32% and 19.80%. Missed: testes heard as textes in both
-/// runs, the três of 3 testes, Docker, and API and JSON heard as other
-/// words in both runs.
+/// The rates measured in rafael on Kyutai's 6-layer model, through Core
+/// ML and through ONNX on Linux, the mean of two runs each, its digits
+/// read as words first (see `tts::pocket::text`): under charles's, who
+/// measured it before him, 3.57% and 16.42% through Core ML, and through
+/// ONNX 2.44% and 14.61% against his 2.32% and 19.80%. Missed: testes
+/// heard as textes in both runs, the três of 3 testes, Docker, and API
+/// and JSON heard as other words in both runs.
 const MAIN: Held = Held {
     coreml: 0.014285714285714285,
-    onnx: f64::NAN,
+    onnx: 0.024358974358974356,
 };
 const HARD_NOW: Held = Held {
     coreml: 0.12853146853146852,
-    onnx: f64::NAN,
+    onnx: 0.1461072261072261,
 };
 
 #[test]
