@@ -18,6 +18,9 @@ pub struct Paths {
     /// `$XDG_DATA_HOME/voice`, else `~/.local/share/voice`, on every
     /// system: history and stats, out of Caches, which a Mac may clear.
     pub data: PathBuf,
+    /// `voices` in the data directory: a directory for each of the user's
+    /// own voices, which say lists beside its own.
+    pub voices: PathBuf,
     /// The system's cache directory: `~/Library/Caches/voice` on a Mac,
     /// `$XDG_CACHE_HOME/voice` on Linux, `%LOCALAPPDATA%\voice\cache` on
     /// Windows.
@@ -74,6 +77,7 @@ impl Paths {
 
         Paths {
             config,
+            voices: data.join("voices"),
             data,
             cache,
             logs,
@@ -116,6 +120,11 @@ pub fn vocabulary_file() -> PathBuf {
 
 pub fn data_dir() -> PathBuf {
     Paths::here().data
+}
+
+/// The user's own voices, a directory each.
+pub fn voices_dir() -> PathBuf {
+    Paths::here().voices
 }
 
 pub fn db_file() -> PathBuf {
@@ -170,6 +179,7 @@ mod tests {
         let home = Path::new("/Users/me");
         assert_eq!(p.config, home.join(".config").join("voice"));
         assert_eq!(p.data, home.join(".local").join("share").join("voice"));
+        assert_eq!(p.voices, p.data.join("voices"));
         assert_eq!(p.cache, home.join("Library").join("Caches").join("voice"));
         assert_eq!(p.logs, home.join("Library").join("Logs").join("voice"));
         assert_eq!(p.socket, p.cache.join("voice.sock"));
@@ -189,6 +199,10 @@ mod tests {
         );
         assert_eq!(p.config, Path::new(&abs("/x/config")).join("voice"));
         assert_eq!(p.data, Path::new(&abs("/x/data")).join("voice"));
+        assert_eq!(
+            p.voices,
+            Path::new(&abs("/x/data")).join("voice").join("voices")
+        );
         assert_eq!(p.cache, Path::new(&abs("/x/cache")).join("voice"));
         assert_eq!(p.logs, p.cache.join("logs"));
         assert_eq!(p.socket, Path::new(&abs("/run/user/1")).join("voice.sock"));

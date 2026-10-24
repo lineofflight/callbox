@@ -111,6 +111,9 @@ pub struct Projects {
     loaded: Mutex<Loaded>,
     /// What `~` in the entries expands against.
     home: Option<PathBuf>,
+    /// The user's voices folder, scanned before each read of the file so
+    /// it can name a voice made since; `None` scans nothing.
+    voices: Option<PathBuf>,
     cwd: Box<CwdOf>,
 }
 
@@ -118,7 +121,10 @@ impl Projects {
     /// Starts from `config`, looks up each agent's real working directory,
     /// and reads the user file again whenever it changes.
     pub fn live(config: &Config) -> Self {
-        let projects = Self::new(config, crate::config::home(), os::cwd);
+        let projects = Self {
+            voices: Some(common::paths::voices_dir()),
+            ..Self::new(config, crate::config::home(), os::cwd)
+        };
         match crate::config::path() {
             Some(file) => projects.watching(file),
             None => projects,
@@ -141,6 +147,7 @@ impl Projects {
                 file: None,
             }),
             home,
+            voices: None,
             cwd: Box::new(cwd),
         }
     }
@@ -174,7 +181,7 @@ impl Projects {
             let now = Stamp::of(path);
             if *checked != Some(now) {
                 *checked = Some(now);
-                if let Some(fresh) = reload(path, self.home.as_deref()) {
+                if let Some(fresh) = reload(path, self.home.as_deref(), self.voices.as_deref()) {
                     tracing::info!("{}", reloaded(&fresh));
                     *settings = fresh.settings();
                     *projects = fresh.projects;
@@ -258,8 +265,10 @@ const KEPT: &str = "keeping the last settings";
 /// `None` to keep the last because the file cannot be read or is not
 /// valid TOML. No file means the defaults and no projects. Logs every
 /// problem. Besides the read, parsing canonicalises each entry's
-/// directory, one file system call per entry.
-fn reload(path: &Path, home: Option<&Path>) -> Option<Config> {
+/// directory, one file system call per entry; and `voices`, the user's
+/// voices folder, is scanned first, so the file can name a voice made
+/// since the last read.
+fn reload(path: &Path, home: Option<&Path>, voices: Option<&Path>) -> Option<Config> {
     let text = match crate::config::read_text(path) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Some(Config::default()),
@@ -275,6 +284,9 @@ fn reload(path: &Path, home: Option<&Path>) -> Option<Config> {
             crate::config::invalid(&text, e.span(), e.message())
         );
         return None;
+    }
+    if let Some(voices) = voices {
+        crate::voices::scan(voices);
     }
     let (config, warnings) = Config::parse(&text, home);
     for warning in warnings {
@@ -681,6 +693,23 @@ mod tests {
                 agent: None,
                 voice_source: Source::Default,
             }
+        );
+    }
+
+    #[test]
+    fn a_config_reload_sees_a_voice_cloned_since() {
+        let (dir, path) = user_file("");
+        let app = dir.path().join("app");
+        fs::create_dir_all(&app).unwrap();
+        fs::write(&path, file(&[(&app, "voice = \"reload-me\"")])).unwrap();
+        let voices = dir.path().join("voices");
+        let config = reload(&path, None, Some(&voices)).unwrap();
+        assert_eq!(config.projects[0].overrides.voice, None, "not a voice yet");
+        fs::create_dir_all(voices.join("reload-me")).unwrap();
+        let config = reload(&path, None, Some(&voices)).unwrap();
+        assert_eq!(
+            config.projects[0].overrides.voice.map(|v| v.id),
+            Some("reload-me")
         );
     }
 

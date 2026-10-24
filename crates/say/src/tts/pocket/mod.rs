@@ -31,7 +31,7 @@ use crate::engine::{Pcm, Tts};
 use crate::language::Language;
 use crate::models::ModelFile;
 use crate::vocabulary::{Pronunciation, Said, Vocabulary};
-use crate::voices::Voice;
+use crate::voices::{self, Voice};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use packs::Format;
 use std::collections::HashMap;
@@ -204,6 +204,8 @@ pub struct Pocket {
     seen: Mutex<Option<Arc<[Said]>>>,
     temperature: f32,
     rng: Mutex<Rng>,
+    /// The user's voices folder, a directory a voice; `None` reads none.
+    user_voices: Option<PathBuf>,
 }
 
 impl Shared {
@@ -295,6 +297,7 @@ impl Pocket {
             seen: Mutex::default(),
             temperature: TEMPERATURE,
             rng: Mutex::new(Rng::from_clock()),
+            user_voices: None,
         })
     }
 
@@ -302,6 +305,13 @@ impl Pocket {
     /// its file as it changes.
     pub fn saying(mut self, vocabulary: Vocabulary) -> Self {
         self.vocabulary = vocabulary;
+        self
+    }
+
+    /// Reads the user's own voices from `dir`, a directory each (see
+    /// `voices::scan`).
+    pub fn with_user_voices(mut self, dir: PathBuf) -> Self {
+        self.user_voices = Some(dir);
         self
     }
 
@@ -431,39 +441,57 @@ impl Pocket {
         Ok(())
     }
 
-    /// `voice`'s state for `pack`, read the first time it is asked for,
-    /// fetched first unless the cache holds it as pinned. A failure is
-    /// remembered for `VOICE_RETRY_AFTER`.
+    /// `voice`'s state for `pack`, read the first time it is asked for:
+    /// one of the user's from their folder (see `own_voice`), else one of
+    /// Kyutai's, fetched first unless the cache holds it as pinned. A
+    /// failure is remembered for `VOICE_RETRY_AFTER`.
     fn voice(&self, pack: &Pack, language: Language, voice: &str) -> Result<Arc<Snapshot>> {
         match lock(&pack.voices).get(voice) {
             Some(Slot::Ready(snapshot)) => return Ok(snapshot.clone()),
             Some(Slot::Failed(at, e)) if at.elapsed() < VOICE_RETRY_AFTER => bail!("{e}"),
             _ => {}
         }
-        let read = (|| {
-            let file = self.shared.format.voice_file(language, voice)?;
-            let path = self.shared.cache.join(file.file.as_ref());
-            // Fetching checks the file against its pin, and fetches it
-            // again only when it fails: missing, cut short or changed.
-            (self.shared.fetch)(std::slice::from_ref(&file))?;
-            let bytes = std::fs::read(&path).with_context(|| format!("read {}", path.display()))?;
-            let snapshot = safetensors::snapshot(&bytes)
-                .with_context(|| format!("the voice {voice} of the {} pack", language.name()))?;
-            ensure!(
-                snapshot.layers.len() == pack.backend.layers(),
-                "the voice {voice} has {} layers, the {} model {}",
-                snapshot.layers.len(),
-                language.name(),
-                pack.backend.layers()
-            );
-            Ok(Arc::new(snapshot))
-        })();
+        let read = match voices::find(voice) {
+            Some(own) if voices::is_own(own) => self.own_voice(pack, language, voice),
+            _ => (|| {
+                let file = self.shared.format.voice_file(language, voice)?;
+                // Fetching checks the file against its pin, and fetches it
+                // again only when it fails: missing, cut short or changed.
+                (self.shared.fetch)(std::slice::from_ref(&file))?;
+                snapshot_at(
+                    &self.shared.cache.join(file.file.as_ref()),
+                    pack,
+                    language,
+                    voice,
+                )
+            })(),
+        };
         let slot = match &read {
             Ok(snapshot) => Slot::Ready(snapshot.clone()),
             Err(e) => Slot::Failed(Instant::now(), format!("{e:#}")),
         };
         lock(&pack.voices).insert(voice.to_string(), slot);
         read
+    }
+
+    /// The user's `voice`'s state for `language`'s pack: the file named by
+    /// the pack in the voice's folder, else the default voice's, which the
+    /// log says once, as the state is then kept for the pack.
+    fn own_voice(&self, pack: &Pack, language: Language, voice: &str) -> Result<Arc<Snapshot>> {
+        let file = self
+            .user_voices
+            .as_ref()
+            .zip(self.shared.format.pack_name(language))
+            .map(|(dir, name)| dir.join(voice).join(format!("{name}.safetensors")));
+        if let Some(path) = file.filter(|path| path.is_file()) {
+            return snapshot_at(&path, pack, language, voice);
+        }
+        let name = language.name();
+        tracing::warn!(
+            "the voice {voice} has no {name} state; speaking {name} in {}",
+            voices::DEFAULT
+        );
+        self.voice(pack, language, voices::DEFAULT)
     }
 
     /// The vocabulary's respellings, as of now; a term said in phonemes is
@@ -598,6 +626,22 @@ impl Tts for Pocket {
     fn synthesize_in(&self, text: &str, language: Language, voice: &Voice) -> Result<Pcm> {
         self.synthesize_text(text, language, voice.id)
     }
+}
+
+/// The state of `voice` for `language`'s `pack` in the file at `path`,
+/// checked to be as deep as the pack's model.
+fn snapshot_at(path: &Path, pack: &Pack, language: Language, voice: &str) -> Result<Arc<Snapshot>> {
+    let bytes = std::fs::read(path).with_context(|| format!("read {}", path.display()))?;
+    let snapshot = safetensors::snapshot(&bytes)
+        .with_context(|| format!("the voice {voice} of the {} pack", language.name()))?;
+    ensure!(
+        snapshot.layers.len() == pack.backend.layers(),
+        "the voice {voice} has {} layers, the {} model {}",
+        snapshot.layers.len(),
+        language.name(),
+        pack.backend.layers()
+    );
+    Ok(Arc::new(snapshot))
 }
 
 /// Zeroes each of `samples` that is not finite, and says how many: a pack
@@ -1140,6 +1184,70 @@ mod tests {
         assert!(
             pocket
                 .synthesize_text("done the tests", Language::English, "charles")
+                .is_ok()
+        );
+    }
+
+    /// A voices folder holding the user's voice `id`, with a state for
+    /// each of `packs`, and `id` found by a scan of it. Each test names a
+    /// voice of its own, as what a scan finds is the whole process's.
+    fn own_voice(id: &str, packs: &[&str]) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        let voice = dir.path().join(id);
+        std::fs::create_dir(&voice).unwrap();
+        for pack in packs {
+            std::fs::write(
+                voice.join(format!("{pack}.safetensors")),
+                safetensors::fake::voice(1, 100),
+            )
+            .unwrap();
+        }
+        assert_eq!(crate::voices::scan(dir.path()), 1);
+        dir
+    }
+
+    #[test]
+    fn a_user_voice_speaks_from_its_folder() {
+        let voices = own_voice("speak-me", &["english_2026-10"]);
+        assert!(crate::voices::find("speak-me").is_some());
+        let cache = tempfile::tempdir().unwrap();
+        let fetches = Arc::new(AtomicUsize::new(0));
+        let counted = fetches.clone();
+        let (pocket, _) = pocket_in(cache.path(), 126, vec![4], move |_: &[ModelFile]| {
+            counted.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        });
+        let pocket = pocket.with_user_voices(voices.path().to_path_buf());
+        let pcm = pocket
+            .synthesize_text("done the tests", Language::English, "speak-me")
+            .unwrap();
+        assert_eq!(pcm.samples.len(), 9 * FRAME);
+        assert_eq!(
+            fetches.load(Ordering::SeqCst),
+            0,
+            "its own state, not charles's, which is fetched before it is read"
+        );
+    }
+
+    #[test]
+    fn a_user_voice_missing_a_language_speaks_in_the_default_with_one_line() {
+        let voices = own_voice("half-me", &["english_2026-10"]);
+        let cache = tempfile::tempdir().unwrap();
+        let pocket =
+            with_german(cache.path(), || Ok(())).with_user_voices(voices.path().to_path_buf());
+        let line = "the voice half-me has no German state; speaking German in charles";
+        let log = logged(|| {
+            for _ in 0..2 {
+                pocket
+                    .synthesize_text("Ich habe es.", Language::German, "half-me")
+                    .unwrap();
+            }
+        });
+        assert_eq!(log.matches(line).count(), 1, "{log}");
+        assert!(log.contains("WARN"), "{log}");
+        assert!(
+            pocket
+                .synthesize_text("done the tests", Language::English, "half-me")
                 .is_ok()
         );
     }

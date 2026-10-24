@@ -300,7 +300,9 @@ async fn pocket(config: &Config, startup: &Startup) -> anyhow::Result<Pocket> {
         // are fetched the first time they are spoken.
         let fetch =
             move |files: &[ModelFile]| runtime.block_on(models::ensure(files, &mut |_, _, _| {}));
-        let pocket = Pocket::load(&models::cache_dir()?, fetch)?.saying(vocabulary);
+        let pocket = Pocket::load(&models::cache_dir()?, fetch)?
+            .with_user_voices(common::paths::voices_dir())
+            .saying(vocabulary);
         pocket.prepare(voice)?;
         anyhow::Ok(pocket)
     })

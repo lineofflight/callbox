@@ -18,6 +18,7 @@
 use super::{lineofflight_files, onnx_files};
 use crate::language::Language;
 use crate::models::ModelFile;
+use crate::voices;
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
 
@@ -175,6 +176,13 @@ impl Format {
         })
     }
 
+    /// The name of `language`'s pack, its directory's, if Pocket speaks
+    /// it: `english_2026-10`, `french`... A user's voice keeps its state
+    /// for each pack in a file of this name.
+    pub fn pack_name(self, language: Language) -> Option<&'static str> {
+        self.pack_of(language).map(|pack| pack.dir)
+    }
+
     /// `pack`'s directory in its repository.
     fn path(self, pack: &Pack) -> String {
         match self {
@@ -258,8 +266,14 @@ impl Format {
         found.with_context(|| format!("{voice} is not a voice of the {} pack", language.name()))
     }
 
-    /// Every file say needs to speak `language` in `voice`.
+    /// Every file say needs to speak `language` in `voice`: for one of the
+    /// user's own, which comes from its folder, the default voice's state,
+    /// which speaks a language it has none of.
     pub fn required(self, language: Language, voice: &str) -> Result<Vec<ModelFile>> {
+        let voice = match voices::find(voice) {
+            Some(own) if voices::is_own(own) => voices::DEFAULT,
+            _ => voice,
+        };
         let mut files = self.pack(language);
         files.push(self.voice_file(language, voice)?);
         Ok(files)
@@ -746,6 +760,53 @@ mod tests {
             cache
                 .path()
                 .join("pocket-tts-coreml-lineofflight/v2.1/dutch")
+        );
+    }
+
+    /// As a user's voice keeps its state for each, in its folder.
+    #[test]
+    fn a_pack_is_named_by_its_directory() {
+        for format in [Format::CoreMl, Format::Onnx] {
+            let names: Vec<_> = Language::ALL
+                .into_iter()
+                .map(|l| format.pack_name(l).unwrap())
+                .collect();
+            assert_eq!(
+                names,
+                [
+                    "english_2026-10",
+                    "french",
+                    "german",
+                    "spanish",
+                    "portuguese",
+                    "italian",
+                    "dutch"
+                ],
+                "{format:?}"
+            );
+        }
+    }
+
+    /// A user's voice comes from its folder; the default voice's state is
+    /// what speaks a language it has none of.
+    #[test]
+    fn a_user_voice_needs_its_pack_and_the_default_voice() {
+        let voices = tempfile::tempdir().unwrap();
+        std::fs::create_dir(voices.path().join("required-me")).unwrap();
+        assert_eq!(crate::voices::scan(voices.path()), 1);
+        let files = |voice| -> Vec<_> {
+            Format::CoreMl
+                .required(Language::German, voice)
+                .unwrap()
+                .into_iter()
+                .map(|f| f.file)
+                .collect()
+        };
+        assert_eq!(files("required-me"), files("charles"));
+        assert!(
+            Format::CoreMl
+                .required(Language::German, "cosette")
+                .is_err()
         );
     }
 

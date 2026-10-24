@@ -20,7 +20,7 @@ use ratatui::widgets::{
     Paragraph,
 };
 use say::settings::{Kind, SETTINGS, Setting, VOICE, Value};
-use say::voices;
+use say::voices::{self, Gender};
 
 /// The cursor's mark, and the room it takes on every row of a list.
 const CURSOR: &str = "> ";
@@ -376,8 +376,9 @@ fn picker(frame: &mut Frame, app: &App, area: Rect) {
     }
 }
 
-/// The voices under their languages, each by name with its gender dim beside
-/// it in an aligned column; `*` on the tab's own and, on a project's tab,
+/// The voices under their languages, and the user's own under
+/// `OWN_HEADING`, each by name with its gender, if any, dim beside it in
+/// an aligned column; `*` on the tab's own and, on a project's tab,
 /// `default` on the voice it falls back to. The cursor's row also carries
 /// its id, dim, at the end, so it stays discoverable without cluttering
 /// every other row. Returns the rows and which one the cursor is on.
@@ -399,11 +400,15 @@ fn voice_rows(app: &App) -> (Vec<Line<'static>>, usize) {
     let gender_width = "female".len();
     let mut rows = Vec::new();
     let mut cursor = 0;
-    let mut language = None;
+    let mut heading = None;
     for (i, voice) in app.voices.iter().enumerate() {
-        if language != Some(voice.language) {
-            language = Some(voice.language);
-            rows.push(Line::from(voice.language.name()).bold());
+        let group = match voice.language {
+            Some(language) => language.name(),
+            None => voices::OWN_HEADING,
+        };
+        if heading != Some(group) {
+            heading = Some(group);
+            rows.push(Line::from(group).bold());
         }
         let on_cursor = i == app.voice_row;
         if on_cursor {
@@ -411,7 +416,7 @@ fn voice_rows(app: &App) -> (Vec<Line<'static>>, usize) {
         }
         let star = if chosen == Some(voice.id) { " *" } else { "" };
         let name = format!("{}{star}", voice.name);
-        let gender = voice.gender.word();
+        let gender = voice.gender.map_or("", Gender::word);
         let mut spans = vec![
             Span::raw(format!("  {name:<name_width$}  ")),
             Span::raw(format!("{gender:<gender_width$}")).dim(),
@@ -1452,6 +1457,29 @@ mod tests {
                 "Dutch"
             ]
         );
+    }
+
+    #[test]
+    fn the_picker_heads_the_user_s_voices_your_voices() {
+        let mut app = pressed(app(), &[Key::Enter]);
+        // One of the user's, leaked as `voices::scan` leaks one, but kept
+        // to this app, so no other test's picker has it.
+        let me: &'static Voice = Box::leak(Box::new(Voice {
+            id: "picker-me",
+            name: "Picker-me",
+            language: None,
+            gender: None,
+            origin: "yours",
+            license: "yours",
+        }));
+        app.voices.push(me);
+        let rows = voice_rows(&app).0;
+        let [.., heading, last] = &rows[..] else {
+            panic!("{rows:?}")
+        };
+        assert_eq!(heading.to_string(), voices::OWN_HEADING);
+        assert!(heading.style.add_modifier.contains(Modifier::BOLD));
+        assert_eq!(last.to_string().trim_end(), "  Picker-me", "no gender");
     }
 
     #[test]

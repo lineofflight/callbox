@@ -393,8 +393,10 @@ impl Config {
 
     /// The defaults with the config file's settings applied, logging every
     /// problem with it, and the user's vocabulary. No file means the
-    /// defaults.
+    /// defaults. The user's voices are found first, so the file can name
+    /// one.
     pub fn load() -> Self {
+        voices::scan(&common::paths::voices_dir());
         let vocabulary = Vocabulary::user();
         let config = path().map_or_else(Self::default, |path| {
             let (config, warnings) = Self::read(&path);
@@ -625,7 +627,17 @@ mod tests {
             assert!(warnings.is_empty(), "{warnings:?}");
         }
         let (c, _) = parse("voice = \"estelle\"");
-        assert_eq!(c.voice.language, crate::language::Language::French);
+        assert_eq!(c.voice.language, Some(crate::language::Language::French));
+    }
+
+    #[test]
+    fn a_user_voice_set_in_the_file_is_the_voice() {
+        let voices = tempfile::tempdir().unwrap();
+        std::fs::create_dir(voices.path().join("config-me")).unwrap();
+        assert_eq!(voices::scan(voices.path()), 1);
+        let (c, warnings) = parse("voice = \"config-me\"");
+        assert_eq!(c.settings().voice.id, "config-me");
+        assert!(warnings.is_empty(), "{warnings:?}");
     }
 
     #[test]

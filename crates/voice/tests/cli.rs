@@ -142,6 +142,27 @@ fn say_refuses_an_unknown_voice() {
     );
 }
 
+/// A voice in the voices folder is one `--voice` takes: refused only
+/// because no daemon runs to speak it.
+#[test]
+fn say_takes_a_voice_of_your_own() {
+    let home = tempfile::tempdir().unwrap();
+    let voices = Paths::resolve(Os::HERE, |name| {
+        (name == "HOME").then(|| home.path().as_os_str().to_owned())
+    })
+    .voices;
+    std::fs::create_dir_all(voices.join("me")).unwrap();
+    let output = voice(home.path(), free_port())
+        .args(["say", "--voice", "me", "hello"])
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert_eq!(
+        String::from_utf8(output.stderr).unwrap(),
+        "voice: say is not running; `voice start` starts it\n"
+    );
+}
+
 /// A daemon still downloading its models, on a free port, as `voice run
 /// say` serves one: over fakes, its speech waiting for an engine that
 /// never comes.
