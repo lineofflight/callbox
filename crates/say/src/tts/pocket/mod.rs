@@ -28,6 +28,7 @@ pub mod onnx_files;
 pub mod packs;
 pub mod prompt;
 pub mod safetensors;
+pub mod state;
 pub mod text;
 pub mod tokenizer;
 
@@ -77,6 +78,7 @@ const SILENCE_PEAK: f32 = 1e-4;
 
 /// A voice's K and V rows per layer, `positions` of them, `DIM` wide:
 /// what the model holds once it has heard the voice.
+#[derive(Debug, PartialEq)]
 pub struct Snapshot {
     pub layers: Vec<(Vec<f32>, Vec<f32>)>,
     pub positions: usize,
@@ -105,6 +107,9 @@ pub trait Backend: Send + Sync {
     fn session(&self, voice: &Snapshot, text: &[f32]) -> Result<Box<dyn Session + '_>>;
     /// The transformer's layers, which a voice's state must match.
     fn layers(&self) -> usize;
+    /// What the model holds once it has heard `conditioning`, rows of
+    /// `DIM`, from an empty cache: a voice's state, a position a row.
+    fn prefill(&self, conditioning: &[f32]) -> Result<Snapshot>;
 }
 
 /// xoshiro256**, the flow's source of noise.
@@ -171,6 +176,21 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 type Fetch = dyn Fn(&[ModelFile]) -> Result<()> + Send + Sync;
 /// Loads the backend of the pack in a directory.
 type Loader = dyn Fn(&Path) -> Result<Box<dyn Backend>> + Send + Sync;
+/// A pack's projection, by its name, from the cache, fetched there the
+/// first time.
+type Project = dyn Fn(&Path, &str) -> Result<hub::Projection> + Send + Sync;
+
+/// This system's backend of the pack in `dir`: Core ML on a Mac, ONNX
+/// Runtime elsewhere.
+pub fn load_backend(dir: &Path) -> Result<Box<dyn Backend>> {
+    #[cfg(target_os = "macos")]
+    return Ok(Box::new(coreml::CoreMl::load(dir)?));
+    #[cfg(not(target_os = "macos"))]
+    {
+        let environment = crate::tts::environment()?;
+        Ok(Box::new(onnx::Onnx::load(dir, &environment)?))
+    }
+}
 
 enum Slot<T> {
     Ready(T),
@@ -210,6 +230,9 @@ pub struct Pocket {
     rng: Mutex<Rng>,
     /// The user's voices folder, a directory a voice; `None` reads none.
     user_voices: Option<PathBuf>,
+    /// Each pack's projection, through which a user's voice is made a
+    /// state in a language it has none for yet.
+    project: Box<Project>,
 }
 
 impl Shared {
@@ -261,15 +284,7 @@ impl Pocket {
         cache: &Path,
         fetch: impl Fn(&[ModelFile]) -> Result<()> + Send + Sync + 'static,
     ) -> Result<Pocket> {
-        #[cfg(target_os = "macos")]
-        return Self::with_loader(cache, fetch, Format::CoreMl, |dir| {
-            Ok(Box::new(coreml::CoreMl::load(dir)?) as Box<dyn Backend>)
-        });
-        #[cfg(not(target_os = "macos"))]
-        Self::with_loader(cache, fetch, Format::Onnx, |dir| {
-            let environment = crate::tts::environment()?;
-            Ok(Box::new(onnx::Onnx::load(dir, &environment)?) as Box<dyn Backend>)
-        })
+        Self::with_loader(cache, fetch, packs::HERE, load_backend)
     }
 
     /// As `load`, from the packs of `format`, each pack's backend loaded by
@@ -302,6 +317,7 @@ impl Pocket {
             temperature: TEMPERATURE,
             rng: Mutex::new(Rng::from_clock()),
             user_voices: None,
+            project: Box::new(hub::ensure_projection),
         })
     }
 
@@ -316,6 +332,16 @@ impl Pocket {
     /// `voices::scan`).
     pub fn with_user_voices(mut self, dir: PathBuf) -> Self {
         self.user_voices = Some(dir);
+        self
+    }
+
+    /// Takes each pack's projection from `project`, not the cache.
+    #[cfg(test)]
+    fn projecting(
+        mut self,
+        project: impl Fn(&Path, &str) -> Result<hub::Projection> + Send + Sync + 'static,
+    ) -> Self {
+        self.project = Box::new(project);
         self
     }
 
@@ -479,16 +505,21 @@ impl Pocket {
     }
 
     /// The user's `voice`'s state for `language`'s pack: the file named by
-    /// the pack in the voice's folder, else the default voice's, which the
-    /// log says once, as the state is then kept for the pack.
+    /// the pack in the voice's folder; else, where the folder holds the
+    /// voice's latents, the state the pack makes of them, kept there for
+    /// next time; else the default voice's. The log says which once, as
+    /// the state is then kept for the pack.
     fn own_voice(&self, pack: &Pack, language: Language, voice: &str) -> Result<Arc<Snapshot>> {
-        let file = self
-            .user_voices
-            .as_ref()
-            .zip(self.shared.format.pack_name(language))
-            .map(|(dir, name)| dir.join(voice).join(format!("{name}.safetensors")));
-        if let Some(path) = file.filter(|path| path.is_file()) {
-            return snapshot_at(&path, pack, language, voice);
+        let own = self.user_voices.as_ref().map(|dir| dir.join(voice));
+        if let Some((dir, name)) = own.zip(self.shared.format.pack_name(language)) {
+            let file = dir.join(format!("{name}.safetensors"));
+            if file.is_file() {
+                return snapshot_at(&file, pack, language, voice);
+            }
+            let latents = dir.join(state::LATENTS);
+            if latents.is_file() {
+                return self.taught(pack, language, voice, &latents, name);
+            }
         }
         let name = language.name();
         tracing::warn!(
@@ -496,6 +527,34 @@ impl Pocket {
             voices::DEFAULT
         );
         self.voice(pack, language, voices::DEFAULT)
+    }
+
+    /// The state `language`'s pack, `name`, makes of the user's `voice`
+    /// from its latents in the file `at`, through the pack's projection,
+    /// fetched the first time; kept beside the latents, for the pack to
+    /// read from then on.
+    fn taught(
+        &self,
+        pack: &Pack,
+        language: Language,
+        voice: &str,
+        at: &Path,
+        name: &str,
+    ) -> Result<Arc<Snapshot>> {
+        let bytes = std::fs::read(at).with_context(|| format!("read {}", at.display()))?;
+        let latents = state::read_latents(&bytes)
+            .with_context(|| format!("the latents of the voice {voice}"))?;
+        let projection = (self.project)(&self.shared.cache, name)?;
+        let snapshot = crate::clone::state(&*pack.backend, &latents, &projection)?;
+        let file = at.with_file_name(format!("{name}.safetensors"));
+        if let Err(e) = state::save(&file, &state::write(&snapshot)) {
+            tracing::warn!(
+                "the voice {voice}'s {} state is not kept: {e:#}",
+                language.name()
+            );
+        }
+        tracing::info!("the voice {voice} now speaks {}", language.name());
+        Ok(Arc::new(snapshot))
     }
 
     /// The vocabulary's respellings, as of now; a term said in phonemes is
@@ -673,9 +732,21 @@ fn normalize_peak(samples: &mut [f32], target: f32) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn prefill_gives_the_rows_the_pack_heard() {
+        let fake = Fake::new(vec![], Arc::default());
+        let heard = fake.prefill(&[0.5; 3 * DIM]).unwrap();
+        assert_eq!(heard.positions, 3);
+        assert_eq!(heard.layers.len(), fake.layers());
+        let (k, v) = &heard.layers[0];
+        assert_eq!((k.len(), v.len()), (3 * DIM, 3 * DIM));
+        assert_eq!((k[0], k[2 * DIM], v[DIM]), (0.0, 2.0, 1.0));
+        assert!(fake.prefill(&[0.5; DIM + 1]).is_err(), "not whole rows");
+    }
 
     #[test]
     fn samples_that_are_not_finite_are_zeroed_and_counted() {
@@ -690,14 +761,14 @@ mod tests {
     /// A backend of one layer that embeds the first `pieces` tokens, whose
     /// transformer says it is done at the steps of `eos`, and whose Mimi
     /// makes frames of 0.5.
-    struct Fake {
+    pub(crate) struct Fake {
         eos: Vec<usize>,
         frames: Arc<AtomicUsize>,
         pieces: usize,
     }
 
     impl Fake {
-        fn new(eos: Vec<usize>, frames: Arc<AtomicUsize>) -> Fake {
+        pub(crate) fn new(eos: Vec<usize>, frames: Arc<AtomicUsize>) -> Fake {
             Fake {
                 eos,
                 frames,
@@ -742,6 +813,17 @@ mod tests {
         fn layers(&self) -> usize {
             1
         }
+
+        /// Each row the position it is at, in K and V.
+        fn prefill(&self, conditioning: &[f32]) -> Result<Snapshot> {
+            ensure!(conditioning.len().is_multiple_of(DIM), "not rows of {DIM}");
+            let positions = conditioning.len() / DIM;
+            let rows: Vec<f32> = (0..positions).flat_map(|p| [p as f32; DIM]).collect();
+            Ok(Snapshot {
+                layers: vec![(rows.clone(), rows)],
+                positions,
+            })
+        }
     }
 
     impl Session for FakeSession<'_> {
@@ -774,7 +856,7 @@ mod tests {
     /// Writes `language`'s pack of `format` into `cache`: every pinned file
     /// there, the models empty, a tokenizer of `WORDS` and a voice,
     /// `charles`, of `positions`.
-    fn write_pack(cache: &Path, format: Format, language: Language, positions: usize) {
+    pub(crate) fn write_pack(cache: &Path, format: Format, language: Language, positions: usize) {
         for file in format.required(language, "charles").unwrap() {
             let path = cache.join(file.file.as_ref());
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -1253,6 +1335,50 @@ mod tests {
             pocket
                 .synthesize_text("done the tests", Language::English, "half-me")
                 .is_ok()
+        );
+    }
+
+    #[test]
+    fn a_language_without_a_state_is_prefilled_from_the_latents_once() {
+        let voices = tempfile::tempdir().unwrap();
+        let dir = voices.path().join("latent-me");
+        std::fs::create_dir(&dir).unwrap();
+        let latents = state::write_latents(&[0.25; 4 * LATENT]);
+        std::fs::write(dir.join(state::LATENTS), latents).unwrap();
+        assert_eq!(crate::voices::scan(voices.path()), 1);
+        let cache = tempfile::tempdir().unwrap();
+        let projected = Arc::new(Mutex::new(Vec::new()));
+        let noted = projected.clone();
+        let pocket = with_german(cache.path(), || Ok(()))
+            .with_user_voices(voices.path().to_path_buf())
+            .projecting(move |at, pack| {
+                assert!(
+                    at.join("pocket-tts-coreml-lineofflight").is_dir(),
+                    "the cache"
+                );
+                noted.lock().unwrap().push(pack.to_string());
+                Ok(hub::Projection {
+                    speaker_proj: vec![0.0; DIM * LATENT],
+                    bos_before_voice: vec![0.0; DIM],
+                })
+            });
+        let line = "the voice latent-me now speaks German";
+        let log = logged(|| {
+            for _ in 0..2 {
+                pocket
+                    .synthesize_text("Ich habe es.", Language::German, "latent-me")
+                    .unwrap();
+            }
+        });
+        assert_eq!(*projected.lock().unwrap(), ["german"], "fetched once");
+        assert_eq!(log.matches(line).count(), 1, "{log}");
+        assert!(log.contains("INFO"), "{log}");
+        let german = std::fs::read(dir.join("german.safetensors")).unwrap();
+        let german = safetensors::snapshot(&german).unwrap();
+        assert_eq!(german.positions, 1 + 4, "BOS, then the 4 latents");
+        assert!(
+            !dir.join("english_2026-10.safetensors").exists(),
+            "English is not spoken"
         );
     }
 

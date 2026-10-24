@@ -373,6 +373,70 @@ impl Backend for Onnx {
     fn layers(&self) -> usize {
         self.layers
     }
+
+    /// The FlowLM over an empty sequence and `conditioning` as the text,
+    /// from the manifest's fresh state, as `session` takes a text in; and
+    /// the first rows of each layer's cache it gives back.
+    fn prefill(&self, conditioning: &[f32]) -> Result<Snapshot> {
+        ensure!(
+            conditioning.len().is_multiple_of(DIM),
+            "a conditioning of {} values, not rows of {DIM}",
+            conditioning.len()
+        );
+        let positions = conditioning.len() / DIM;
+        let manifest = &self.manifest;
+        let flowlm = manifest
+            .flowlm
+            .iter()
+            .map(|entry| tensor(&entry.shape, filled(entry)))
+            .collect::<Result<_>>()?;
+        let mut session = OnnxSession {
+            manifest,
+            graphs: lock(&self.graphs),
+            flowlm,
+            mimi: Vec::new(),
+        };
+        if positions > 0 {
+            let nothing = Tensor::from_array(([1, 0, LATENT], Vec::<f32>::new()))?;
+            let text = Tensor::from_array(([1, positions, DIM], conditioning.to_vec()))?;
+            session.flowlm(nothing, text).context("Pocket's prefill")?;
+        }
+        let mut layers = vec![None; self.layers];
+        for (entry, value) in manifest.flowlm.iter().zip(&session.flowlm) {
+            let Some(i) = layer(&entry.module).filter(|_| entry.key == "cache") else {
+                continue;
+            };
+            let (shape, cache) = value.try_extract_tensor::<f32>()?;
+            let shape: Vec<usize> = shape
+                .iter()
+                .map(|&d| usize::try_from(d))
+                .collect::<Result<_, _>>()?;
+            let slot = layers
+                .get_mut(i)
+                .with_context(|| format!("a cache for layer {i} of {}", self.layers))?;
+            *slot = Some(rows(cache, &shape, positions).with_context(|| format!("layer {i}"))?);
+        }
+        let layers = layers
+            .into_iter()
+            .enumerate()
+            .map(|(i, rows)| rows.with_context(|| format!("no cache for layer {i}")))
+            .collect::<Result<_>>()?;
+        Ok(Snapshot { layers, positions })
+    }
+}
+
+/// The first `positions` rows of K and of V in `cache`, a layer's of
+/// `shape`, `[2, 1, P, 16, 64]`: K's P rows, then V's.
+fn rows(cache: &[f32], shape: &[usize], positions: usize) -> Result<(Vec<f32>, Vec<f32>)> {
+    let [2, 1, p, 16, 64] = shape[..] else {
+        bail!("a cache of {shape:?}");
+    };
+    ensure!(
+        cache.len() == 2 * p * DIM && positions <= p,
+        "{positions} positions of a cache of {p}"
+    );
+    let (k, v) = cache.split_at(p * DIM);
+    Ok((k[..positions * DIM].to_vec(), v[..positions * DIM].to_vec()))
 }
 
 /// A chunk's state: the FlowLM's and Mimi's, each as the last call gave it.

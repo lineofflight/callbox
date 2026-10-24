@@ -412,50 +412,8 @@ impl Backend for CoreMl {
 
     fn session(&self, voice: &Snapshot, text: &[f32]) -> Result<Box<dyn Session + '_>> {
         let turn = self.turn.lock().unwrap_or_else(PoisonError::into_inner);
-        let names = &self.names;
-        let tokens = text.len() / DIM;
-        ensure!(
-            voice.layers.len() == names.layers.len(),
-            "a voice of {} layers for a model of {}",
-            voice.layers.len(),
-            names.layers.len()
-        );
-        ensure!(
-            tokens <= PREFILL && voice.positions + tokens <= KV_LEN,
-            "{tokens} tokens after {} positions overflow the cache",
-            voice.positions
-        );
         autoreleasepool(|_| {
-            let mut caches = Vec::with_capacity(voice.layers.len());
-            let mut spare = Vec::with_capacity(voice.layers.len());
-            let mut rows = vec![0.0f32; KV_LEN * DIM];
-            for (k, v) in &voice.layers {
-                rows.fill(0.0);
-                spare.push([
-                    ml::array_f32(&CACHE, &rows)?,
-                    ml::array_f32(&CACHE, &rows)?,
-                    ml::array_f32(&[1], &[0.0])?,
-                ]);
-                rows[..k.len()].copy_from_slice(k);
-                let k = ml::array_f32(&CACHE, &rows)?;
-                rows[..v.len()].copy_from_slice(v);
-                let v = ml::array_f32(&CACHE, &rows)?;
-                caches.push([k, v, ml::array_f32(&[1], &[voice.positions as f32])?]);
-            }
-            if tokens > 0 {
-                let mut padded = vec![0.0f32; PREFILL * DIM];
-                padded[..text.len()].copy_from_slice(text);
-                let conditioning = ml::array_f32(&[1, PREFILL, DIM], &padded)?;
-                let valid = ml::array_f32(&[1], &[tokens as f32])?;
-                let mut inputs: Vec<(&NSString, &MLMultiArray)> = vec![
-                    (&names.conditioning, &conditioning),
-                    (&names.valid_len, &valid),
-                ];
-                inputs.extend(inputs_of(names, &caches));
-                let into: Vec<_> = outputs_into(names, &spare).collect();
-                ml::predict_into(&self.prefill, &inputs, &into).context("Pocket's prefill")?;
-                std::mem::swap(&mut caches, &mut spare);
-            }
+            let (caches, spare) = self.prefilled(voice, text)?;
             let mimi = self
                 .mimi_start
                 .iter()
@@ -473,6 +431,92 @@ impl Backend for CoreMl {
 
     fn layers(&self) -> usize {
         self.names.layers.len()
+    }
+
+    /// `cond_prefill` on zeroed caches, and the first rows of each
+    /// layer's K and V it gives: at most `PREFILL`, as it is one call.
+    fn prefill(&self, conditioning: &[f32]) -> Result<Snapshot> {
+        ensure!(
+            conditioning.len().is_multiple_of(DIM),
+            "a conditioning of {} values, not rows of {DIM}",
+            conditioning.len()
+        );
+        let positions = conditioning.len() / DIM;
+        let empty = Snapshot {
+            layers: vec![(Vec::new(), Vec::new()); self.layers()],
+            positions: 0,
+        };
+        let _turn = self.turn.lock().unwrap_or_else(PoisonError::into_inner);
+        autoreleasepool(|_| {
+            let (caches, _) = self.prefilled(&empty, conditioning)?;
+            let rows = positions * DIM;
+            let first = |array: &MLMultiArray| -> Result<Vec<f32>> {
+                let (mut values, _) = ml::read_f32(array)?;
+                values.truncate(rows);
+                Ok(values)
+            };
+            let layers = caches
+                .iter()
+                .map(|[k, v, _]| Ok((first(k)?, first(v)?)))
+                .collect::<Result<_>>()?;
+            Ok(Snapshot { layers, positions })
+        })
+    }
+}
+
+/// Each layer's K, V and position arrays.
+type Caches = Vec<[Retained<MLMultiArray>; 3]>;
+
+impl CoreMl {
+    /// Each layer's cache once it holds `voice`, then `text`, rows of
+    /// `DIM`, which `cond_prefill` puts there in one call; and a spare set
+    /// for the step after to write into. Inside an autorelease pool, with
+    /// the turn held.
+    fn prefilled(&self, voice: &Snapshot, text: &[f32]) -> Result<(Caches, Caches)> {
+        let names = &self.names;
+        let tokens = text.len() / DIM;
+        ensure!(
+            voice.layers.len() == names.layers.len(),
+            "a voice of {} layers for a model of {}",
+            voice.layers.len(),
+            names.layers.len()
+        );
+        ensure!(
+            tokens <= PREFILL && voice.positions + tokens <= KV_LEN,
+            "{tokens} tokens after {} positions overflow the cache",
+            voice.positions
+        );
+        let mut caches = Vec::with_capacity(voice.layers.len());
+        let mut spare = Vec::with_capacity(voice.layers.len());
+        let mut rows = vec![0.0f32; KV_LEN * DIM];
+        for (k, v) in &voice.layers {
+            rows.fill(0.0);
+            spare.push([
+                ml::array_f32(&CACHE, &rows)?,
+                ml::array_f32(&CACHE, &rows)?,
+                ml::array_f32(&[1], &[0.0])?,
+            ]);
+            rows[..k.len()].copy_from_slice(k);
+            let k = ml::array_f32(&CACHE, &rows)?;
+            rows[..v.len()].copy_from_slice(v);
+            let v = ml::array_f32(&CACHE, &rows)?;
+            caches.push([k, v, ml::array_f32(&[1], &[voice.positions as f32])?]);
+        }
+        if tokens > 0 {
+            let mut padded = vec![0.0f32; PREFILL * DIM];
+            padded[..text.len()].copy_from_slice(text);
+            let conditioning = ml::array_f32(&[1, PREFILL, DIM], &padded)?;
+            let valid = ml::array_f32(&[1], &[tokens as f32])?;
+            let mut inputs: Vec<(&NSString, &MLMultiArray)> = vec![
+                (&names.conditioning, &conditioning),
+                (&names.valid_len, &valid),
+            ];
+            inputs.extend(inputs_of(names, &caches));
+            let into: Vec<_> = outputs_into(names, &spare).collect();
+            ml::predict_into(&self.prefill, &inputs, &into).context("Pocket's prefill")?;
+            std::mem::swap(&mut caches, &mut spare);
+        }
+        Ok((caches, spare))
     }
 }
 
@@ -783,6 +827,31 @@ mod tests {
                 &pcm.samples,
             );
         }
+    }
+
+    /// A clone's conditioning, 251 rows at most, heard in one call of the
+    /// prefill: as many layers as a catalogue voice's, a position a row.
+    #[test]
+    #[ignore = "needs the Pocket packs"]
+    fn prefill_matches_a_catalogue_voice_s_shape() {
+        let cache = linked();
+        let dir = crate::tts::pocket::packs::dir(cache.path(), Language::English).unwrap();
+        let ml = CoreMl::load(&dir).unwrap();
+        let charles = crate::tts::pocket::packs::voice_file(Language::English, "charles").unwrap();
+        let bytes = std::fs::read(cache.path().join(charles.file.as_ref())).unwrap();
+        let charles = crate::tts::pocket::safetensors::snapshot(&bytes).unwrap();
+        let heard = ml.prefill(&vec![0.0; 251 * DIM]).unwrap();
+        assert_eq!(heard.positions, 251);
+        assert_eq!(heard.layers.len(), 6);
+        assert_eq!(heard.layers.len(), charles.layers.len());
+        for (k, v) in &heard.layers {
+            assert_eq!((k.len(), v.len()), (251 * DIM, 251 * DIM));
+            assert!(k.iter().chain(v).all(|x| x.is_finite()));
+        }
+        assert!(
+            ml.prefill(&vec![0.0; (PREFILL + 1) * DIM]).is_err(),
+            "past one call"
+        );
     }
 
     #[test]

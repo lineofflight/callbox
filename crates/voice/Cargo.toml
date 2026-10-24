@@ -11,6 +11,9 @@ publish.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 common = { path = "../common" }
+# `voice clone --from` reads its WAV file; already in the build, through
+# listen.
+hound.workspace = true
 listen = { path = "../listen" }
 ratatui.workspace = true
 # The client say's `mcp::client` builds, named here so the screen and the

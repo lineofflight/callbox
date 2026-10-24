@@ -69,6 +69,15 @@ enum Command {
         #[arg(required = true)]
         text: Vec<String>,
     },
+    /// Make a voice of your own from a recording.
+    Clone {
+        /// Its id: lower-case letters, digits and hyphens, a letter first.
+        name: String,
+        /// The recording, a WAV file of any rate and channels: up to its
+        /// first 20 s of you speaking, 5 s at least.
+        #[arg(long, value_name = "WAV")]
+        from: Option<PathBuf>,
+    },
     /// Stop what is being said, and drop what is queued.
     Hush,
     /// Silence agents, for a while or until unmuted.
@@ -616,6 +625,9 @@ fn dispatch(command: Command) -> anyhow::Result<()> {
             voice,
             language,
         } => runtime.block_on(say(&Config::load(), &text, voice, language)),
+        Command::Clone { name, from } => {
+            voice::clone::run(&name, from.as_deref(), &common::paths::socket())
+        }
         Command::History { clear } => history(clear),
         Command::Copy { number } => copy(number),
         Command::Key { verb } => key(verb),
@@ -1010,6 +1022,32 @@ mod tests {
                 "voice": null,
                 "language": "es",
             })
+        );
+    }
+
+    #[test]
+    fn clone_takes_a_name_and_an_optional_file() {
+        let parse = |args: &[&str]| Cli::try_parse_from(args).map(|cli| cli.command);
+        assert!(matches!(
+            parse(&["voice", "clone", "me", "--from", "me.wav"]),
+            Ok(Command::Clone { name, from: Some(from) })
+                if name == "me" && from == Path::new("me.wav")
+        ));
+        assert!(matches!(
+            parse(&["voice", "clone", "me"]),
+            Ok(Command::Clone { from: None, .. })
+        ));
+        assert!(parse(&["voice", "clone"]).is_err(), "no name");
+        assert!(
+            parse(&["voice", "clone", "me", "--from"]).is_err(),
+            "no file"
+        );
+        let mut help = Vec::new();
+        Cli::command().write_long_help(&mut help).unwrap();
+        let help = String::from_utf8(help).unwrap();
+        assert!(
+            help.contains("  clone       Make a voice of your own from a recording\n"),
+            "{help}"
         );
     }
 

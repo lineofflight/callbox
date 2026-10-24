@@ -163,6 +163,40 @@ fn say_takes_a_voice_of_your_own() {
     );
 }
 
+/// A name that is no id, or a file that is not there, is refused before
+/// anything is fetched or written: Kyutai's line, then why.
+#[test]
+fn clone_refuses_a_bad_name_and_touches_nothing() {
+    let home = tempfile::tempdir().unwrap();
+    let clone = |args: &[&str]| {
+        voice(home.path(), free_port())
+            .current_dir(home.path())
+            .arg("clone")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let output = clone(&["Emma", "--from", "x.wav"]);
+    assert!(!output.status.success());
+    assert_eq!(
+        String::from_utf8(output.stdout).unwrap(),
+        format!("{}\n", say::clone::CONSENT)
+    );
+    assert_eq!(
+        String::from_utf8(output.stderr).unwrap(),
+        "voice: \"Emma\" is not a voice id: lower-case letters, digits and hyphens only\n"
+    );
+    let output = clone(&["me", "--from", "missing.wav"]);
+    assert!(!output.status.success());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.starts_with("voice: read missing.wav: "), "{stderr}");
+    assert_eq!(
+        std::fs::read_dir(home.path()).unwrap().count(),
+        0,
+        "no voices folder, nor anything else"
+    );
+}
+
 /// A daemon still downloading its models, on a free port, as `voice run
 /// say` serves one: over fakes, its speech waiting for an engine that
 /// never comes.

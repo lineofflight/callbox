@@ -10,6 +10,7 @@
 //! `cfg(windows)`.
 
 pub mod checklist;
+pub mod clone;
 pub mod daemon;
 pub mod hear;
 pub mod logging;

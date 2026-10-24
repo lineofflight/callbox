@@ -10,6 +10,7 @@
 //! declared so, as `proc_net` in `agents/os.rs` is for Linux.
 pub mod agents;
 pub mod audio;
+pub mod clone;
 pub mod config;
 pub mod db;
 pub mod engine;

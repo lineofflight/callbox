@@ -326,6 +326,10 @@ mod mac {
         fn layers(&self) -> usize {
             self.inner.layers()
         }
+
+        fn prefill(&self, conditioning: &[f32]) -> Result<Snapshot> {
+            self.inner.prefill(conditioning)
+        }
     }
 
     impl Session for TimedSession<'_> {

@@ -13,6 +13,7 @@
 #![allow(dead_code)]
 
 pub mod numbers;
+pub mod sentences;
 
 use anyhow::Context;
 use listen::engine::{Recognizer, SAMPLE_RATE as HEARS};
@@ -64,7 +65,7 @@ pub fn pocket() -> Pocket {
 
 /// A fetch that checks each file in `cache` against its pin, as a fetch
 /// does, and fetches nothing.
-fn pinned(cache: PathBuf) -> impl Fn(&[ModelFile]) -> anyhow::Result<()> + Send + Sync {
+pub fn pinned(cache: PathBuf) -> impl Fn(&[ModelFile]) -> anyhow::Result<()> + Send + Sync {
     move |files| {
         for file in files {
             common::verify::verify(&cache.join(file.file.as_ref()), file.sha256, file.min_bytes)
@@ -170,13 +171,17 @@ pub fn voice(language: Language) -> &'static Voice {
     }
 }
 
-/// Pocket and the ear, loaded once for every round trip of a test.
-fn loaded() -> (&'static Pocket, std::sync::MutexGuard<'static, Ear>) {
+/// Pocket from voice's cache, loaded once for every round trip of a test.
+fn loaded() -> &'static Pocket {
     static POCKET: OnceLock<Pocket> = OnceLock::new();
+    POCKET.get_or_init(pocket)
+}
+
+/// The ear, loaded once for every round trip of a test.
+fn ear() -> std::sync::MutexGuard<'static, Ear> {
     static EAR: OnceLock<Mutex<Ear>> = OnceLock::new();
-    let pocket = POCKET.get_or_init(pocket);
     let ear = EAR.get_or_init(|| Mutex::new(Ear::load()));
-    (pocket, ear.lock().unwrap_or_else(|e| e.into_inner()))
+    ear.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// The mean word error rate over `sentences` spoken in `language` by the
@@ -196,7 +201,19 @@ pub fn round_trip_in(
     sentences: &[&str],
     read: Read,
 ) -> f64 {
-    let (pocket, mut ear) = loaded();
+    round_trip_on(loaded(), voice, language, name, sentences, read)
+}
+
+/// As `round_trip_in`, through `pocket`.
+pub fn round_trip_on(
+    pocket: &Pocket,
+    voice: &Voice,
+    language: Language,
+    name: &str,
+    sentences: &[&str],
+    read: Read,
+) -> f64 {
+    let mut ear = ear();
     eprintln!("{name}: {} through {}", voice.id, pocket.engine());
     let dir = std::env::temp_dir().join(format!("say-{}", language.code()));
     std::fs::create_dir_all(&dir).unwrap();
