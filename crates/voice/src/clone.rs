@@ -1,22 +1,43 @@
 //! `voice clone`: a voice of your own, made from a recording of you (see
-//! `say::clone`), here a WAV file.
+//! `say::clone`): a WAV file, or you reading a passage, recorded through
+//! the daemon, which holds the Microphone grant.
 
-use anyhow::{Context, Result, anyhow, bail};
+use crate::daemon::protocol::{RECORD_RATE, RECORD_SECONDS, Request, outcome};
+use anyhow::{Context, Result, anyhow};
+use common::ipc;
 use say::clone::{CONSENT, clone_from_samples};
 use say::tts::pocket::hub;
+use std::io::{BufRead, BufReader, IsTerminal, Read, Write};
 use std::path::Path;
+use std::time::Duration;
+
+/// What you read as voice records you: about 20 s of plain speech.
+pub const PASSAGE: &str = "Here is a short passage to read in your normal voice, at your own pace. The morning train was late again, so I walked along the river and watched the rowers pass under the bridge. By the time I reached the office, the coffee was cold, the meeting had moved, and somebody had fixed the bug I was dreading. Not a bad start to a Tuesday.";
+
+/// Each step of the countdown; short in tests, which wait it out.
+const BEAT: Duration = if cfg!(test) {
+    Duration::from_millis(10)
+} else {
+    Duration::from_secs(1)
+};
+
+/// How long voice may take to answer, opening the microphone, and then
+/// between takes.
+const WITHIN: Duration = Duration::from_secs(5);
 
 /// Makes the voice `name` of the WAV file `from`, Kyutai's line first,
-/// then each step and how to use it. Without a file it is to record you
-/// through the daemon at `socket`, which is not here yet.
+/// then each step and how to use it; without a file, of you, recorded
+/// through the daemon at `socket`.
 pub fn run(name: &str, from: Option<&Path>, socket: &Path) -> Result<()> {
-    println!("{CONSENT}");
+    // A recording prints it with the passage, once the name is good.
+    if from.is_some() {
+        println!("{CONSENT}");
+    }
     say::voices::valid_id(name).map_err(|why| anyhow!(why))?;
-    let Some(wav) = from else {
-        let _ = socket;
-        bail!("recording is not here yet; pass --from <wav>");
+    let (samples, rate, channels) = match from {
+        Some(wav) => read(wav)?,
+        None => (record(socket, &mut std::io::stdout())?, RECORD_RATE, 1),
     };
-    let (samples, rate, channels) = read(wav)?;
     let token = hub::token(|name| std::env::var_os(name), &common::paths::home());
     clone_from_samples(
         &common::paths::cache_dir(),
@@ -32,6 +53,62 @@ pub fn run(name: &str, from: Option<&Path>, socket: &Path) -> Result<()> {
         "`{name}` is yours: set `voice = \"{name}\"` in `voice config`, or hear it with `voice say --voice {name} hello`; other languages are made the first time an agent speaks them."
     );
     Ok(())
+}
+
+/// Records you through the daemon at `socket`, `RECORD_SECONDS` of you
+/// reading `PASSAGE`, at `RECORD_RATE`: Kyutai's line, the passage and a
+/// countdown first, then the seconds as they come, on `out`, in place
+/// when stdout is a terminal. The samples, fewer should the microphone
+/// stop.
+pub fn record(socket: &Path, out: &mut dyn Write) -> Result<Vec<f32>> {
+    writeln!(
+        out,
+        "{CONSENT}\n\nRead this aloud once recording starts:\n\n{PASSAGE}\n"
+    )?;
+    for count in ["Recording in 3", "2", "1"] {
+        writeln!(out, "{count}")?;
+        out.flush()?;
+        std::thread::sleep(BEAT);
+    }
+    let connection = ipc::connect_within(socket, &Request::Record.line(), WITHIN)?;
+    let mut reader = BufReader::new(connection);
+    let mut answer = String::new();
+    reader
+        .read_line(&mut answer)
+        .map_err(|e| ipc::unanswered(e, WITHIN))?;
+    anyhow::ensure!(
+        !answer.is_empty(),
+        "voice closed the connection without answering"
+    );
+    outcome(answer.trim_end())?;
+    let in_place = std::io::stdout().is_terminal();
+    let per_second = (RECORD_RATE * 4) as usize;
+    let mut bytes = Vec::with_capacity(per_second * RECORD_SECONDS as usize);
+    let mut buffer = [0u8; 16_384];
+    let mut shown = None;
+    loop {
+        let seconds = bytes.len() / per_second;
+        if shown != Some(seconds) {
+            let line = format!("recording… {seconds} of {RECORD_SECONDS} s");
+            if in_place {
+                write!(out, "\r{line}")?;
+            } else {
+                writeln!(out, "{line}")?;
+            }
+            out.flush()?;
+            shown = Some(seconds);
+        }
+        match reader.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(n) => bytes.extend_from_slice(&buffer[..n]),
+            Err(e) => return Err(ipc::unanswered(e, WITHIN)),
+        }
+    }
+    if in_place {
+        writeln!(out)?;
+    }
+    let (whole, _) = bytes.as_chunks::<4>();
+    Ok(whole.iter().map(|b| f32::from_le_bytes(*b)).collect())
 }
 
 /// The WAV file at `path`, of any rate and channels, 8 to 32-bit integers
@@ -58,6 +135,65 @@ fn read(path: &Path) -> Result<(Vec<f32>, u32, usize)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use common::ipc::Connection;
+    use std::path::PathBuf;
+
+    /// A socket in `dir` whose daemon answers `record` with `play`.
+    fn daemon(dir: &Path, play: impl Fn(Box<dyn Connection>) + Send + Sync + 'static) -> PathBuf {
+        let socket = dir.join("d.sock");
+        let play = std::sync::Arc::new(play);
+        ipc::serve(&socket, move |line, connection| {
+            if line == "record" {
+                let play = play.clone();
+                std::thread::spawn(move || play(connection));
+            }
+        })
+        .unwrap();
+        socket
+    }
+
+    #[test]
+    fn the_client_prints_the_passage_and_counts_down_then_takes_the_samples() {
+        let dir = tempfile::tempdir().unwrap();
+        let sent: Vec<f32> = (0..2_400).map(|i| i as f32 / 2_400.0).collect();
+        let bytes: Vec<u8> = sent.iter().flat_map(|s| s.to_le_bytes()).collect();
+        let socket = daemon(dir.path(), move |mut client| {
+            let _ = writeln!(client, "ok");
+            // Split within a sample, as a stream may be.
+            let _ = client.write_all(&bytes[..4_802]);
+            std::thread::sleep(std::time::Duration::from_millis(20));
+            let _ = client.write_all(&bytes[4_802..]);
+        });
+        let mut out = Vec::new();
+        let samples = record(&socket, &mut out).unwrap();
+        assert_eq!(samples, sent);
+        let out = String::from_utf8(out).unwrap();
+        for said in [CONSENT, PASSAGE, "3", "2", "1", "20 s"] {
+            assert!(out.contains(said), "{said:?} not in {out:?}");
+        }
+        let (consent, passage, one) = (
+            out.find(CONSENT).unwrap(),
+            out.find(PASSAGE).unwrap(),
+            out.find("1").unwrap(),
+        );
+        assert!(consent < passage && passage < one, "{out}");
+    }
+
+    #[test]
+    fn a_refusal_from_the_daemon_is_the_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let socket = daemon(dir.path(), |mut client| {
+            let _ = writeln!(
+                client,
+                "error: voice has no Microphone grant; `voice start listen` asks for it"
+            );
+        });
+        let e = record(&socket, &mut Vec::new()).unwrap_err();
+        assert_eq!(
+            e.to_string(),
+            "voice has no Microphone grant; `voice start listen` asks for it"
+        );
+    }
 
     /// `samples` written to a WAV file of `spec` in `dir`.
     fn wav<S: hound::Sample + Copy>(

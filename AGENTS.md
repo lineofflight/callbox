@@ -222,8 +222,9 @@ The one binary, in `crates/voice/`.
 - `src/daemon/`: `voice run`, the one daemon (`mod.rs`): it serves the
   socket, runs say for as long as it runs, turns listen on and off,
   holds listen back until its grants are there, starts itself again
-  once for Accessibility, and starts listen again when its settings
-  change. `parts.rs` is `parts.toml`, whether listen is on;
+  once for Accessibility, starts listen again when its settings
+  change, and records a client for `voice clone` with its own
+  Microphone grant. `parts.rs` is `parts.toml`, whether listen is on;
   `protocol.rs` what is asked and answered over the socket.
 - `src/service/`: `voice start` and `voice stop`, clients of the daemon:
   `macos.rs` registers its one launchd job, `windows.rs` its one Task
@@ -234,6 +235,9 @@ The one binary, in `crates/voice/`.
   through the grants; a pure state machine `service` drives.
 - `src/hear.rs`: `voice listen`, a dictation whose words come back over
   the socket.
+- `src/clone.rs`: `voice clone`, a voice made of a WAV file, or of you
+  reading a passage, recorded by the daemon and sent back over the
+  socket.
 - `src/logging.rs`: the daemon's one daily `voice.log`, and what
   `RUST_LOG` lets through.
 - `src/status.rs`: what `voice status` says.

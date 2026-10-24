@@ -74,7 +74,8 @@ enum Command {
         /// Its id: lower-case letters, digits and hyphens, a letter first.
         name: String,
         /// The recording, a WAV file of any rate and channels: up to its
-        /// first 20 s of you speaking, 5 s at least.
+        /// first 20 s of you speaking, 5 s at least. Without it, voice
+        /// records you reading a passage for 20 s.
         #[arg(long, value_name = "WAV")]
         from: Option<PathBuf>,
     },
@@ -602,10 +603,18 @@ fn dispatch(command: Command) -> anyhow::Result<()> {
                 }),
             });
             let granter = listen::grants::system();
+            // A developer run of listen that hears a file records it too.
+            let capturer: Box<dyn listen::audio::Capturer> = match &forced {
+                Some(Forced::Listen(listen::part::Options {
+                    input: Some(wav), ..
+                })) => Box::new(listen::audio::File::open(wav.clone())?),
+                _ => Box::new(listen::audio::Mic),
+            };
             let ended = runtime.block_on(daemon::run(daemon::Options {
                 forced,
                 granter,
                 managed: log_files,
+                capturer,
             }));
             // Not waiting on a model still loading or downloading: it is
             // for nothing now.

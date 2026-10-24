@@ -3,7 +3,10 @@
 //! or `error: …`), but for `status`, whose reply is one line of JSON, and
 //! `hear`, whose `ok` is followed by the words as they are heard, then
 //! the close. Its client may write `stop`, which ends the dictation as a
-//! tap would; going away does the same.
+//! tap would; going away does the same. `record`'s `ok` is followed by
+//! `RECORD_SECONDS` of the microphone at `RECORD_RATE`, as little-endian
+//! f32 samples as they come, or less if the microphone stops, then the
+//! close.
 
 use clap::ValueEnum;
 use listen::grants::Grants;
@@ -46,6 +49,12 @@ impl Verb {
     }
 }
 
+/// How long `record` records for `voice clone`.
+pub const RECORD_SECONDS: u32 = 20;
+/// The rate `record` records at: a voice cloned of listen's 16 kHz would
+/// sound dull.
+pub const RECORD_RATE: u32 = 24_000;
+
 /// What `voice start listen` has the daemon ask macOS for: the daemon
 /// asks, so the grant is its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -69,6 +78,9 @@ pub enum Request {
     Hear,
     /// Show macOS's prompt for a grant listen waits for.
     Grant(Grant),
+    /// A recording for `voice clone`, whose samples come back to the
+    /// client.
+    Record,
 }
 
 impl Request {
@@ -83,6 +95,7 @@ impl Request {
             Request::Hear => "hear".into(),
             Request::Grant(Grant::Microphone) => "grant microphone".into(),
             Request::Grant(Grant::Accessibility) => "grant accessibility".into(),
+            Request::Record => "record".into(),
         }
     }
 
@@ -97,6 +110,7 @@ impl Request {
             Request::Hear,
             Request::Grant(Grant::Microphone),
             Request::Grant(Grant::Accessibility),
+            Request::Record,
         ]
         .into_iter()
         .chain(verbs.map(Request::Key))
@@ -227,6 +241,7 @@ mod tests {
             Request::Hear,
             Request::Grant(Grant::Microphone),
             Request::Grant(Grant::Accessibility),
+            Request::Record,
         ];
         let lines: Vec<String> = all.iter().map(Request::line).collect();
         assert_eq!(
@@ -242,7 +257,8 @@ mod tests {
                 "cancel",
                 "hear",
                 "grant microphone",
-                "grant accessibility"
+                "grant accessibility",
+                "record"
             ]
         );
         for request in all {
@@ -256,6 +272,7 @@ mod tests {
             "off say",
             "on",
             "grant",
+            "record now",
         ] {
             assert_eq!(Request::parse(line), None, "{line:?}");
         }

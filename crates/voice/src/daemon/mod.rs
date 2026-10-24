@@ -17,7 +17,9 @@
 //!
 //! A client can have listen hear it once, `voice listen`: the words go
 //! back over its connection as they come, never typed, and the daemon
-//! logs only that a dictation started and stopped.
+//! logs only that a dictation started and stopped. `voice clone` has it
+//! record the client, whose samples go back the same way, with the
+//! Microphone voice holds; it logs only that it recorded, and how long.
 
 pub mod parts;
 pub mod protocol;
@@ -26,18 +28,23 @@ use crate::hear::{self, SocketOutput};
 use crate::part::Part;
 use crate::status::pronoun;
 use common::ipc::{self, Connection};
-use listen::grants::{Granter, Grants, Needs};
+use listen::audio::{Capturer, Recorded};
+use listen::grants::{Granter, Grants, Microphone, Needs};
 use listen::keys::KeyEvent;
 use listen::part::Listen;
 use parts::Parts;
-use protocol::{DaemonStatus, Grant, PartState, PartStatus, Request, Verb, error, refused};
+use protocol::{
+    DaemonStatus, Grant, PartState, PartStatus, RECORD_RATE, RECORD_SECONDS, Request, Verb, error,
+    refused,
+};
 use say::part::{Say, State};
 use say::speech::Speech;
 use std::io::Write;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 use tracing::{info, warn};
 
@@ -50,6 +57,8 @@ const RECHECK: Duration = Duration::from_secs(1);
 const FETCHING: &str = "fetching the speech model";
 const LOADING: &str = "loading the recogniser";
 const RESTARTING: &str = "starting again to watch the key";
+/// How often a recording for `voice clone` is taken and sent.
+const TAKE: Duration = Duration::from_millis(250);
 
 /// Held while listen's model is fetched: a load started while another
 /// still fetches would write the same files at once.
@@ -71,6 +80,9 @@ pub struct Options {
     /// which starts it again after an exit that is not clean: as
     /// `--log-files` says.
     pub managed: bool,
+    /// What `voice clone` records with: the microphone, or the file a
+    /// developer run of listen hears. listen opens its own.
+    pub capturer: Box<dyn Capturer>,
 }
 
 /// Set on voice run again in place for Accessibility, which, still
@@ -123,6 +135,13 @@ enum ListenPart {
     Failed(String),
 }
 
+/// A recording for `voice clone`, on a thread of its own; `stop` ends it
+/// early, as voice ends.
+struct Recorder {
+    stop: Arc<AtomicBool>,
+    thread: std::thread::JoinHandle<()>,
+}
+
 /// The daemon, until a `stop`, a `/shutdown` to say, Ctrl+C or, on unix,
 /// SIGTERM, which turn listen off, then say. say runs from the start, and
 /// listen too when it is saved on; a part that fails is kept as failed,
@@ -144,6 +163,7 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
     let ended = daemon.serve(&mut received).await;
     // A client that asks while voice ends is let go at once, not kept.
     drop(received);
+    daemon.record_off().await;
     daemon.listen_off().await;
     daemon.say_off().await;
     #[cfg(unix)]
@@ -245,6 +265,55 @@ pub(crate) fn forced_outcome(part: &PartStatus) -> Option<anyhow::Result<()>> {
     }
 }
 
+/// Why `record` is refused, if it is: a dictation is `dictating`, or the
+/// Microphone this run `needs`, on a Mac unless it hears a file, is not
+/// in the `grants`.
+pub(crate) fn refuse_record(dictating: bool, grants: Grants, needs: Needs) -> Option<String> {
+    if dictating {
+        return Some(error("listen is busy: a dictation is running"));
+    }
+    if needs.microphone && grants.microphone != Microphone::Granted {
+        return Some(error(
+            "voice has no Microphone grant; `voice start listen` asks for it",
+        ));
+    }
+    None
+}
+
+/// Writes `RECORD_SECONDS` of `recording` to `client` as it comes, a take
+/// every `TAKE`, as little-endian f32, then stops it; less, should the
+/// microphone fail, the client go or voice end (`stop`).
+fn send_recording(
+    mut recording: Box<dyn Recorded>,
+    client: &mut dyn Write,
+    stop: &AtomicBool,
+) -> anyhow::Result<()> {
+    let mut left = (RECORD_SECONDS * RECORD_RATE) as usize;
+    while left > 0 && !stop.load(Ordering::SeqCst) {
+        std::thread::sleep(TAKE);
+        let sent = recording
+            .take_new()
+            .and_then(|samples| Ok(send(client, &samples, &mut left)?));
+        if let Err(e) = sent {
+            recording.cancel();
+            return Err(e);
+        }
+    }
+    let rest = recording.stop()?;
+    send(client, &rest, &mut left)?;
+    Ok(())
+}
+
+/// Writes what `left` allows of `samples` to `client`, and counts it off.
+fn send(client: &mut dyn Write, samples: &[f32], left: &mut usize) -> std::io::Result<()> {
+    let samples = &samples[..samples.len().min(*left)];
+    let bytes: Vec<u8> = samples.iter().flat_map(|s| s.to_le_bytes()).collect();
+    client.write_all(&bytes)?;
+    client.flush()?;
+    *left -= samples.len();
+    Ok(())
+}
+
 /// listen's hush: say, in this process, stops speaking; in a run of
 /// listen alone, nothing.
 fn hush_for(slot: Hush) -> impl Fn() + Send + 'static {
@@ -290,12 +359,19 @@ struct Daemon {
     stopping: bool,
     /// To end, then run again: Accessibility came after voice started.
     restarting: bool,
+    /// What `voice clone` records with.
+    capturer: Arc<dyn Capturer>,
+    /// The last recording for `voice clone`, running or done.
+    recording: Option<Recorder>,
 }
 
 impl Daemon {
     fn new(options: Options, messages: mpsc::Sender<Message>, restarted: bool) -> Daemon {
         let Options {
-            forced, granter, ..
+            forced,
+            granter,
+            capturer,
+            ..
         } = options;
         let trusted_at_start = granter.check().accessibility;
         let (forced, options) = match forced {
@@ -322,6 +398,8 @@ impl Daemon {
             messages,
             stopping: false,
             restarting: false,
+            capturer: Arc::from(capturer),
+            recording: None,
         };
         daemon.read_config();
         daemon
@@ -412,6 +490,7 @@ impl Daemon {
             Request::Key(verb) => self.key(verb),
             Request::Hear => self.hear(connection),
             Request::Grant(which) => grant(self.granter.as_ref(), which),
+            Request::Record => self.record(connection),
         }
     }
 
@@ -642,6 +721,68 @@ impl Daemon {
                 "ok".to_string()
             }
             Err(e) => error(&format!("{e:#}")),
+        }
+    }
+
+    /// A recording for the client on `connection`, for `voice clone`: say
+    /// hushed and the speakers turned down, as for a dictation, its
+    /// samples go back on it from a thread of its own, then it closes.
+    /// `ok`, or why not: the thread waits a `TAKE` before it first writes,
+    /// by when the reply is written.
+    fn record(&mut self, connection: &dyn Connection) -> String {
+        if self
+            .recording
+            .as_ref()
+            .is_some_and(|r| !r.thread.is_finished())
+        {
+            return error("voice is recording already");
+        }
+        let dictating =
+            matches!(&self.listen, ListenPart::On { listen, .. } if listen.status().recording);
+        if let Some(why) = refuse_record(dictating, self.grants(), Needs::of(&self.options)) {
+            return why;
+        }
+        let mut client = match connection.try_clone() {
+            Ok(client) => client,
+            Err(e) => return error(&format!("cannot record: {e}")),
+        };
+        hush_for(self.hush.clone())();
+        let recording = match self.capturer.start_at(RECORD_RATE) {
+            Ok(recording) => recording,
+            Err(e) => return error(&format!("cannot record: {e:#}")),
+        };
+        let volume = self.listen_config.volume;
+        let lowered = (volume < 100).then(|| self.capturer.lower(volume as f32 / 100.0));
+        let stop = Arc::new(AtomicBool::new(false));
+        let stopping = stop.clone();
+        let thread = std::thread::Builder::new()
+            .name("voice-record".into())
+            .spawn(move || {
+                info!("recording for a clone");
+                let started = Instant::now();
+                let sent = send_recording(recording, &mut client, &stopping);
+                drop(lowered);
+                let took = started.elapsed().as_secs_f32();
+                match sent {
+                    Ok(()) => info!("recorded for {took:.1} s"),
+                    Err(e) => warn!("recorded for {took:.1} s, then: {e:#}"),
+                }
+            });
+        match thread {
+            Ok(thread) => {
+                self.recording = Some(Recorder { stop, thread });
+                "ok".to_string()
+            }
+            Err(e) => error(&format!("cannot record: {e}")),
+        }
+    }
+
+    /// Ends a recording still running, as voice ends, so the speakers come
+    /// back up.
+    async fn record_off(&mut self) {
+        if let Some(recorder) = self.recording.take() {
+            recorder.stop.store(true, Ordering::SeqCst);
+            let _ = tokio::task::spawn_blocking(move || recorder.thread.join()).await;
         }
     }
 
@@ -912,7 +1053,7 @@ async fn terminated() {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use listen::grants::{Fake, Microphone};
+    use listen::grants::Fake;
     use say::config::Settings;
     use say::engine::{Output, ToneTts};
     use say::language::Language;
@@ -941,7 +1082,315 @@ mod tests {
             messages: mpsc::channel(1).0,
             stopping: false,
             restarting: false,
+            capturer: Arc::new(Tone::default()),
+            recording: None,
         }
+    }
+
+    /// Records a 1 kHz tone at any rate, `take` of it at each take, and
+    /// keeps the rates asked and how far the speakers are turned down.
+    #[derive(Clone)]
+    struct Tone {
+        take: Duration,
+        rates: Arc<Mutex<Vec<u32>>>,
+        lowered: Arc<Mutex<Option<f32>>>,
+    }
+
+    impl Default for Tone {
+        /// 10 s a take, so a test records 20 s in two.
+        fn default() -> Tone {
+            Tone::taking(Duration::from_secs(10))
+        }
+    }
+
+    impl Tone {
+        fn taking(take: Duration) -> Tone {
+            Tone {
+                take,
+                rates: Arc::default(),
+                lowered: Arc::default(),
+            }
+        }
+
+        fn rates(&self) -> Vec<u32> {
+            self.rates.lock().unwrap().clone()
+        }
+
+        fn lowered(&self) -> Option<f32> {
+            *self.lowered.lock().unwrap()
+        }
+    }
+
+    impl Capturer for Tone {
+        fn start(&self) -> anyhow::Result<Box<dyn Recorded>> {
+            self.start_at(listen::engine::SAMPLE_RATE)
+        }
+
+        fn start_at(&self, rate: u32) -> anyhow::Result<Box<dyn Recorded>> {
+            self.rates.lock().unwrap().push(rate);
+            Ok(Box::new(Tones {
+                rate,
+                take: (self.take.as_secs_f64() * f64::from(rate)) as usize,
+                at: 0,
+            }))
+        }
+
+        fn lower(&self, to: f32) -> listen::audio::Lowered {
+            *self.lowered.lock().unwrap() = Some(to);
+            let level = self.lowered.clone();
+            listen::audio::Lowered::new(move |then| {
+                *level.lock().unwrap() = None;
+                if let Some(then) = then {
+                    then();
+                }
+            })
+        }
+    }
+
+    struct Tones {
+        rate: u32,
+        take: usize,
+        at: usize,
+    }
+
+    impl Tones {
+        /// The tone's sample `i`.
+        fn sample(rate: u32, i: usize) -> f32 {
+            let turn = 1000.0 * i as f32 / rate as f32;
+            0.5 * (std::f32::consts::TAU * turn).sin()
+        }
+    }
+
+    impl Recorded for Tones {
+        fn take_new(&mut self) -> anyhow::Result<Vec<f32>> {
+            let from = self.at;
+            self.at += self.take;
+            Ok((from..self.at)
+                .map(|i| Tones::sample(self.rate, i))
+                .collect())
+        }
+
+        fn stop(mut self: Box<Self>) -> anyhow::Result<Vec<f32>> {
+            self.take_new()
+        }
+
+        fn cancel(self: Box<Self>) {}
+    }
+
+    /// A client that sends nothing and keeps what it is sent; every handle
+    /// to it gone, it is closed.
+    #[derive(Clone, Default)]
+    struct Kept(Arc<Mutex<Vec<u8>>>);
+
+    impl Kept {
+        fn bytes(&self) -> Vec<u8> {
+            self.0.lock().unwrap().clone()
+        }
+
+        /// Whether the daemon has let go of every handle to it.
+        fn closed(&self) -> bool {
+            Arc::strong_count(&self.0) == 1
+        }
+    }
+
+    impl std::io::Read for Kept {
+        fn read(&mut self, _buf: &mut [u8]) -> std::io::Result<usize> {
+            Ok(0)
+        }
+    }
+
+    impl Write for Kept {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Connection for Kept {
+        fn try_clone(&self) -> std::io::Result<Box<dyn Connection>> {
+            Ok(Box::new(self.clone()))
+        }
+
+        fn close_read(&self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// say, speaking into `Endless`, in the daemon's hush: the output, for
+    /// its interruptions.
+    fn speaking(d: &mut Daemon) -> Arc<Endless> {
+        let output = Arc::new(Endless::default());
+        let speech = Speech::new(
+            Arc::new(ToneTts),
+            output.clone(),
+            600,
+            say::voices::default_voice(),
+        );
+        *d.hush.lock().unwrap() = Some(Arc::new(speech));
+        output
+    }
+
+    /// The samples of a recording's stream, after its `ok`.
+    fn samples(bytes: &[u8]) -> Vec<f32> {
+        assert_eq!(&bytes[..3], b"ok\n");
+        let (whole, rest) = bytes[3..].as_chunks::<4>();
+        assert!(rest.is_empty(), "a sample cut short");
+        whole.iter().map(|b| f32::from_le_bytes(*b)).collect()
+    }
+
+    #[test]
+    fn record_streams_20_s_of_samples_and_closes() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let tone = Tone::default();
+        let mut d = daemon(ListenPart::Off, Grants::BOTH, true);
+        d.capturer = Arc::new(tone.clone());
+        let said = speaking(&mut d);
+        let client = Kept::default();
+        runtime.block_on(d.answer("record", Box::new(client.clone())));
+        assert_eq!(tone.lowered(), Some(0.2), "as a dictation turns them");
+        d.recording.take().unwrap().thread.join().unwrap();
+        let bytes = client.bytes();
+        assert_eq!(bytes.len(), 3 + 480_000 * 4);
+        let samples = samples(&bytes);
+        for i in [0, 1, 7, 479_999] {
+            assert_eq!(samples[i], Tones::sample(24_000, i), "sample {i}");
+        }
+        assert!(client.closed());
+        assert_eq!(tone.rates(), [24_000]);
+        assert_eq!(tone.lowered(), None, "the speakers back up");
+        assert_eq!(said.generation(), 1, "say hushed once");
+    }
+
+    /// Hears no words, for a dictation that need only run.
+    struct Deaf;
+
+    impl listen::engine::Recognizer for Deaf {
+        fn name(&self) -> &'static str {
+            "deaf"
+        }
+
+        fn reset(&mut self) {}
+
+        fn push(&mut self, _samples: &[f32]) -> anyhow::Result<String> {
+            Ok(String::new())
+        }
+
+        fn finish(&mut self) -> anyhow::Result<String> {
+            Ok(String::new())
+        }
+    }
+
+    #[test]
+    fn record_is_refused_while_a_dictation_runs() {
+        let busy = "error: listen is busy: a dictation is running";
+        assert_eq!(
+            refuse_record(true, Grants::BOTH, Needs::of(&Default::default())).as_deref(),
+            Some(busy)
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let config = listen::config::Config {
+            sounds: false,
+            history: false,
+            ..listen::config::Config::default()
+        };
+        let files = listen::session::Files {
+            vocabulary: dir.path().join("vocabulary.txt"),
+            history: dir.path().join("history.txt"),
+        };
+        let listen = Listen::on_with(
+            config.clone(),
+            Box::new(Deaf),
+            Box::new(Tone::default()),
+            Box::new(SocketOutput(Box::new(Nowhere))),
+            files,
+            false,
+            || {},
+        )
+        .unwrap();
+        listen
+            .hear(Box::new(SocketOutput(Box::new(Nowhere))))
+            .unwrap();
+        assert!(listen.status().recording);
+        let tone = Tone::default();
+        let mut d = daemon(ListenPart::On { listen, config }, Grants::BOTH, true);
+        d.capturer = Arc::new(tone.clone());
+        let said = speaking(&mut d);
+        assert_eq!(d.record(&Nowhere), busy);
+        assert!(tone.rates().is_empty(), "nothing recorded");
+        assert_eq!(said.generation(), 0, "say left alone");
+        if let ListenPart::On { listen, .. } = std::mem::replace(&mut d.listen, ListenPart::Off) {
+            listen.off();
+        }
+    }
+
+    /// On a Mac voice records only with the Microphone granted; elsewhere
+    /// there is nothing to grant, as there is nothing for a file heard
+    /// instead.
+    #[test]
+    fn record_without_the_microphone_grant_points_at_voice_start_listen() {
+        let refused = "error: voice has no Microphone grant; `voice start listen` asks for it";
+        let unheard = Grants {
+            accessibility: true,
+            microphone: Microphone::NotAsked,
+        };
+        let needs = |microphone| Needs {
+            accessibility: true,
+            microphone,
+        };
+        assert_eq!(
+            refuse_record(false, unheard, needs(true)).as_deref(),
+            Some(refused)
+        );
+        assert_eq!(refuse_record(false, unheard, needs(false)), None);
+        assert_eq!(refuse_record(false, Grants::BOTH, needs(true)), None);
+        if cfg!(target_os = "macos") {
+            let tone = Tone::default();
+            let mut d = daemon(ListenPart::Off, unheard, true);
+            d.capturer = Arc::new(tone.clone());
+            assert_eq!(d.record(&Nowhere), refused);
+            assert!(tone.rates().is_empty(), "nothing recorded");
+        }
+    }
+
+    /// One recording at a time: a second would turn the speakers down
+    /// from where the first left them.
+    #[test]
+    fn a_second_recording_is_refused_while_one_runs() {
+        let mut d = daemon(ListenPart::Off, Grants::BOTH, true);
+        assert_eq!(d.record(&Nowhere), "ok");
+        assert_eq!(d.record(&Nowhere), "error: voice is recording already");
+        d.recording.take().unwrap().thread.join().unwrap();
+        assert_eq!(d.record(&Nowhere), "ok", "once the first is done");
+        d.recording.take().unwrap().thread.join().unwrap();
+    }
+
+    /// voice ending mid-recording ends it, the speakers back up, rather
+    /// than leave them down with the thread.
+    #[test]
+    fn voice_ending_ends_a_recording_and_turns_the_speakers_back_up() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let tone = Tone::taking(TAKE);
+        let mut d = daemon(ListenPart::Off, Grants::BOTH, true);
+        d.capturer = Arc::new(tone.clone());
+        let client = Kept::default();
+        runtime.block_on(d.answer("record", Box::new(client.clone())));
+        std::thread::sleep(TAKE * 2);
+        let ending = Instant::now();
+        runtime.block_on(d.record_off());
+        assert!(
+            ending.elapsed() < Duration::from_secs(1),
+            "{:?}",
+            ending.elapsed()
+        );
+        assert!(d.recording.is_none());
+        assert_eq!(tone.lowered(), None, "the speakers back up");
+        assert!(client.closed());
+        let samples = samples(&client.bytes());
+        assert!(samples.len() < 480_000 / 4, "{} samples", samples.len());
     }
 
     /// A fake the test keeps hold of, to change under the daemon.

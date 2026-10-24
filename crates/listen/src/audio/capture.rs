@@ -1,4 +1,5 @@
-//! Default input device capture into 16 kHz mono f32.
+//! Default input device capture into mono f32, at 16 kHz for a dictation
+//! or at the rate asked.
 
 use anyhow::{Context, Result, bail};
 use common::resample::StreamResampler;
@@ -41,7 +42,15 @@ impl Errors {
 /// channels.
 type CaptureSetup = (cpal::Stream, Arc<Mutex<Vec<f32>>>, u32, usize);
 
+/// Records the default input device at `TARGET_RATE`, as a dictation
+/// hears it.
 pub fn start() -> Result<Recording> {
+    start_at(TARGET_RATE)
+}
+
+/// As `start`, resampled to `target` instead: a voice cloned of a 16 kHz
+/// recording would sound dull.
+pub fn start_at(target: u32) -> Result<Recording> {
     let (cmd_tx, cmd_rx) = channel::<Cmd>();
     let (ready_tx, ready_rx) = channel::<Result<()>>();
     std::thread::Builder::new()
@@ -59,7 +68,7 @@ pub fn start() -> Result<Recording> {
                 }
                 let rate = supported.sample_rate();
                 let channels = supported.channels() as usize;
-                let resampler = StreamResampler::new(rate, TARGET_RATE)?;
+                let resampler = StreamResampler::new(rate, target)?;
                 // Grows as needed; seeded with one second so the audio
                 // callback rarely reallocates between polls. The callback
                 // only copies the frames: they are mixed down off its
@@ -188,7 +197,7 @@ pub fn connected() -> bool {
 }
 
 pub trait Recorded: Send {
-    /// 16 kHz audio captured since the last call.
+    /// Audio captured since the last call, at the rate it was started at.
     fn take_new(&mut self) -> Result<Vec<f32>>;
     /// Stops and returns the audio not yet taken.
     fn stop(self: Box<Self>) -> Result<Vec<f32>>;
@@ -196,7 +205,16 @@ pub trait Recorded: Send {
 }
 
 pub trait Capturer: Send + Sync {
+    /// Records at `TARGET_RATE`.
     fn start(&self) -> Result<Box<dyn Recorded>>;
+    /// Records at `rate`: one that records at `TARGET_RATE` alone refuses
+    /// any other.
+    fn start_at(&self, rate: u32) -> Result<Box<dyn Recorded>> {
+        if rate != TARGET_RATE {
+            bail!("cannot record at {rate} Hz");
+        }
+        self.start()
+    }
     /// Turn the speakers down to `to` of their volume, 0 to 1, while
     /// recording; a file hears nothing else anyway.
     fn lower(&self, _to: f32) -> super::Lowered {
@@ -210,6 +228,10 @@ pub struct Mic;
 impl Capturer for Mic {
     fn start(&self) -> Result<Box<dyn Recorded>> {
         Ok(Box::new(start()?))
+    }
+
+    fn start_at(&self, rate: u32) -> Result<Box<dyn Recorded>> {
+        Ok(Box::new(start_at(rate)?))
     }
 
     fn lower(&self, to: f32) -> super::Lowered {
@@ -250,5 +272,40 @@ impl Recording {
             .send(cmd(tx))
             .map_err(|_| anyhow::anyhow!("capture thread gone"))?;
         rx.recv().context("capture thread died before replying")?
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Records at 16 kHz alone, as a dictation's capturer may.
+    struct Sixteen;
+
+    impl Capturer for Sixteen {
+        fn start(&self) -> Result<Box<dyn Recorded>> {
+            Ok(Box::new(Silent))
+        }
+    }
+
+    struct Silent;
+
+    impl Recorded for Silent {
+        fn take_new(&mut self) -> Result<Vec<f32>> {
+            Ok(Vec::new())
+        }
+
+        fn stop(self: Box<Self>) -> Result<Vec<f32>> {
+            Ok(Vec::new())
+        }
+
+        fn cancel(self: Box<Self>) {}
+    }
+
+    #[test]
+    fn a_capturer_of_16_khz_alone_refuses_another_rate_by_name() {
+        assert!(Sixteen.start_at(TARGET_RATE).is_ok());
+        let e = Sixteen.start_at(24_000).err().unwrap();
+        assert_eq!(e.to_string(), "cannot record at 24000 Hz");
     }
 }

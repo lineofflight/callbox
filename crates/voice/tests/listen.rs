@@ -1,6 +1,7 @@
 //! listen end to end: a recording heard as if spoken, dictations started
 //! and stopped over the socket as a key would, and what it types written
-//! to a file, or what `voice listen` prints. Needs the models: `cargo
+//! to a file, or what `voice listen` prints; and the recording `voice
+//! clone` takes of the same file. Needs the models: `cargo
 //! test --release -p voice --test listen -- --ignored`. Each daemon's
 //! home is a temporary directory whose cache links to the real cache's
 //! Parakeet folders, read-only; its `VOICE_PORT` names a port nothing
@@ -324,6 +325,26 @@ fn a_client_that_goes_away_ends_its_dictation_and_the_key_still_works() {
     }
     assert_eq!(d.typed(), "", "the client's words were typed");
     held_key_types_as_you_speak(&d);
+}
+
+/// `voice clone`'s recording, of the file the daemon hears in place of
+/// the microphone: 20 s of it at 24 kHz, the file and then silence, its
+/// `ok` before them and the close after.
+#[test]
+#[ignore = "needs the models"]
+fn a_recording_for_a_clone_is_20_s_of_the_file_at_24_khz() {
+    let d = Daemon::start("short");
+    let socket = Paths::resolve(Os::HERE, |name| {
+        (name == "HOME").then(|| d.home.path().as_os_str().to_owned())
+    })
+    .socket;
+    let samples = voice::clone::record(&socket, &mut Vec::new()).unwrap();
+    assert_eq!(samples.len(), 480_000);
+    let file = listen::engine::read_wav(&fixtures().join("short.wav")).unwrap();
+    let heard = file.len() * 3 / 2;
+    let energy = |s: &[f32]| s.iter().map(|x| x * x).sum::<f32>();
+    assert!(energy(&samples[..heard]) > 1.0, "the file");
+    assert_eq!(energy(&samples[heard + 10..]), 0.0, "then silence");
 }
 
 #[test]
