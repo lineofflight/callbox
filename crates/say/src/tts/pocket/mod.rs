@@ -17,8 +17,10 @@
 
 #[cfg(test)]
 mod clips;
+pub mod clone_files;
 #[cfg(target_os = "macos")]
 pub mod coreml;
+pub mod hub;
 pub mod lineofflight_files;
 pub mod onnx;
 pub mod onnx_files;
@@ -1269,7 +1271,7 @@ mod tests {
     /// line is wanted for the whole process, so the line the test looks
     /// for is logged by no other test, and that is worked out again once
     /// this subscriber is there.
-    fn logged(run: impl FnOnce()) -> String {
+    pub(super) fn logged(run: impl FnOnce()) -> String {
         #[derive(Clone)]
         struct Sink(Arc<Mutex<Vec<u8>>>);
         impl std::io::Write for Sink {

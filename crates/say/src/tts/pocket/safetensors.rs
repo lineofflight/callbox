@@ -8,8 +8,32 @@ use anyhow::{Context, Result, bail, ensure};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Dtype {
     F32,
+    /// Kyutai's weights: the top half of an F32.
+    Bf16,
     I64,
     Other(String),
+}
+
+impl Dtype {
+    /// The type a header names.
+    pub fn parse(name: &str) -> Self {
+        match name {
+            "F32" => Self::F32,
+            "BF16" => Self::Bf16,
+            "I64" => Self::I64,
+            _ => Self::Other(name.to_string()),
+        }
+    }
+
+    /// Its name in a header.
+    pub fn name(&self) -> &str {
+        match self {
+            Self::F32 => "F32",
+            Self::Bf16 => "BF16",
+            Self::I64 => "I64",
+            Self::Other(name) => name,
+        }
+    }
 }
 
 /// A tensor in a file: its name, type, shape and bytes.
@@ -38,14 +62,67 @@ pub fn read(bytes: &[u8]) -> Result<Vec<Tensor<'_>>> {
         let Some(bytes) = (start <= end).then(|| data.get(start..end)).flatten() else {
             bail!("the tensor {name} runs past the end of its file");
         };
-        let dtype = match entry.dtype.as_str() {
-            "F32" => Dtype::F32,
-            "I64" => Dtype::I64,
-            _ => Dtype::Other(entry.dtype),
-        };
-        tensors.push((name, dtype, entry.shape, bytes));
+        tensors.push((name, Dtype::parse(&entry.dtype), entry.shape, bytes));
     }
     Ok(tensors)
+}
+
+/// A safetensors file of `tensors`, each `(name, dtype, shape, bytes)`:
+/// the header's keys sorted, and the bytes in that order.
+pub fn write(tensors: &[(&str, Dtype, &[usize], &[u8])]) -> Vec<u8> {
+    let mut sorted: Vec<_> = tensors.iter().collect();
+    sorted.sort_by_key(|(name, ..)| *name);
+    let mut header = serde_json::Map::new();
+    header.insert("__metadata__".into(), serde_json::json!({"format": "pt"}));
+    let mut data = Vec::new();
+    for (name, dtype, shape, bytes) in sorted {
+        let start = data.len();
+        data.extend_from_slice(bytes);
+        header.insert(
+            name.to_string(),
+            serde_json::json!({"dtype": dtype.name(), "shape": shape, "data_offsets": [start, data.len()]}),
+        );
+    }
+    let header = serde_json::Value::Object(header).to_string().into_bytes();
+    let mut out = (header.len() as u64).to_le_bytes().to_vec();
+    out.extend(header);
+    out.extend(data);
+    out
+}
+
+/// BF16 values as F32, exactly: each is an F32's top 16 bits.
+pub fn bf16_to_f32(bytes: &[u8]) -> Vec<f32> {
+    bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|b| f32::from_bits(u32::from(u16::from_le_bytes(*b)) << 16))
+        .collect()
+}
+
+/// A tensor's values as F32, from F32 or BF16.
+pub fn f32_of(tensor: &Tensor) -> Result<Vec<f32>> {
+    let (name, dtype, shape, bytes) = tensor;
+    let size = match dtype {
+        Dtype::F32 => 4,
+        Dtype::Bf16 => 2,
+        _ => bail!("the tensor {name} is {}, not F32 or BF16", dtype.name()),
+    };
+    let wanted = size * shape.iter().product::<usize>();
+    ensure!(
+        bytes.len() == wanted,
+        "the tensor {name} is {} bytes, not the {wanted} of its shape",
+        bytes.len()
+    );
+    Ok(match dtype {
+        Dtype::F32 => bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|b| f32::from_le_bytes(*b))
+            .collect(),
+        _ => bf16_to_f32(bytes),
+    })
 }
 
 #[derive(serde::Deserialize)]
@@ -113,24 +190,17 @@ pub fn snapshot(bytes: &[u8]) -> Result<Snapshot> {
 
 #[cfg(test)]
 pub(crate) mod fake {
+    use super::Dtype;
+
     /// A safetensors file of `tensors`, each `(name, dtype, shape, bytes)`.
     pub fn file(tensors: &[(&str, &str, &[usize], Vec<u8>)]) -> Vec<u8> {
-        let mut header = serde_json::Map::new();
-        let mut data = Vec::new();
-        for (name, dtype, shape, bytes) in tensors {
-            let start = data.len();
-            data.extend_from_slice(bytes);
-            header.insert(
-                name.to_string(),
-                serde_json::json!({"dtype": dtype, "shape": shape, "data_offsets": [start, data.len()]}),
-            );
-        }
-        header.insert("__metadata__".into(), serde_json::json!({"format": "pt"}));
-        let header = serde_json::to_vec(&header).unwrap();
-        let mut out = (header.len() as u64).to_le_bytes().to_vec();
-        out.extend(header);
-        out.extend(data);
-        out
+        let tensors: Vec<_> = tensors
+            .iter()
+            .map(|(name, dtype, shape, bytes)| {
+                (*name, Dtype::parse(dtype), *shape, bytes.as_slice())
+            })
+            .collect();
+        super::write(&tensors)
     }
 
     /// A voice's state of `layers` layers and `seq` positions, each K row
@@ -213,6 +283,76 @@ mod tests {
         let mut long = bytes.clone();
         long[..8].copy_from_slice(&u64::MAX.to_le_bytes());
         assert!(read(&long).is_err(), "a header past the end");
+    }
+
+    #[test]
+    fn write_then_read_gives_the_tensors_back() {
+        let a: Vec<u8> = [1.5f32, -2.0]
+            .iter()
+            .flat_map(|x| x.to_le_bytes())
+            .collect();
+        let b = [0x80, 0x3f, 0x00, 0xc0, 0x00, 0x00];
+        let c = 7i64.to_le_bytes();
+        let tensors: [(&str, Dtype, &[usize], &[u8]); 3] = [
+            ("a", Dtype::F32, &[2], &a),
+            ("b.weight", Dtype::Bf16, &[1, 3], &b),
+            ("c", Dtype::I64, &[1], &c),
+        ];
+        let bytes = write(&tensors);
+        let read: Vec<_> = read(&bytes).unwrap();
+        let back: Vec<(&str, Dtype, &[usize], &[u8])> = read
+            .iter()
+            .map(|(name, dtype, shape, data)| {
+                (name.as_str(), dtype.clone(), shape.as_slice(), *data)
+            })
+            .collect();
+        assert_eq!(back, tensors);
+        let length = u64::from_le_bytes(bytes[..8].try_into().unwrap()) as usize;
+        let header: serde_json::Value = serde_json::from_slice(&bytes[8..8 + length]).unwrap();
+        assert_eq!(header["__metadata__"], serde_json::json!({"format": "pt"}));
+        assert_eq!(header["b.weight"]["dtype"], "BF16");
+        assert_eq!(
+            header["c"]["data_offsets"],
+            serde_json::json!([14, 22]),
+            "offsets run on in the names' order"
+        );
+        assert_eq!(bytes.len(), 8 + length + 22);
+    }
+
+    #[test]
+    fn write_sorts_the_tensors_by_name() {
+        let tensors: [(&str, Dtype, &[usize], &[u8]); 2] = [
+            ("z", Dtype::I64, &[1], &[1; 8]),
+            ("a", Dtype::I64, &[1], &[2; 8]),
+        ];
+        let names: Vec<_> = read(&write(&tensors))
+            .unwrap()
+            .into_iter()
+            .map(|(name, _, _, data)| (name, data[0]))
+            .collect();
+        assert_eq!(names, [("a".to_string(), 2), ("z".to_string(), 1)]);
+    }
+
+    #[test]
+    fn bf16_converts_exactly() {
+        assert_eq!(
+            bf16_to_f32(&[0x80, 0x3f, 0x00, 0xc0, 0x00, 0x00]),
+            [1.0, -2.0, 0.0]
+        );
+    }
+
+    #[test]
+    fn f32_of_refuses_an_i64() {
+        let bytes = write(&[
+            ("f", Dtype::F32, &[1], &0.25f32.to_le_bytes()),
+            ("h", Dtype::Bf16, &[2], &[0x80, 0x3f, 0x00, 0xc0]),
+            ("i", Dtype::I64, &[1], &7i64.to_le_bytes()),
+        ]);
+        let tensors = read(&bytes).unwrap();
+        assert_eq!(f32_of(&tensors[0]).unwrap(), [0.25]);
+        assert_eq!(f32_of(&tensors[1]).unwrap(), [1.0, -2.0]);
+        let error = f32_of(&tensors[2]).unwrap_err().to_string();
+        assert!(error.contains("I64"), "{error}");
     }
 
     #[test]

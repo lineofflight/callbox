@@ -34,10 +34,24 @@ pub fn verify(path: &Path, sha256: &str, min_bytes: u64) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The sha256 of `bytes`, in lower-case hex: a pin's, for bytes already
+/// in memory.
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[test]
+    fn sha256_hex_is_lower_case_hex() {
+        assert_eq!(
+            sha256_hex(b"hello"),
+            "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"
+        );
+    }
 
     #[test]
     fn verify_rejects_short_and_mismatched_files() {
