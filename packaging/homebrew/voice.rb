@@ -28,9 +28,9 @@ cask "voice" do
   ]
 
   caveats <<~EOS
-    Start voice; the first start downloads say's Kokoro, about 330 MB:
+    Start voice; the first start downloads say's Pocket TTS, about 370 MB:
       voice start
-    For dictation, turn listen on too: it downloads Parakeet, about 1.2 GB,
+    For dictation, turn listen on too: it downloads Parakeet, about 480 MB,
     and walks you through the Microphone and Accessibility:
       voice start listen
   EOS

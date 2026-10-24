@@ -2,13 +2,14 @@
 
 voice is a Rust workspace, MIT-licensed, macOS first, that builds one
 binary, `voice`, with 2 parts: `say`, an MCP server coding agents speak
-through, and `listen`, a key that types what you say into an agent's
-prompt, Parakeet on the Neural Engine on a Mac and through ONNX Runtime
-elsewhere. Both run in one daemon, `voice run`, which launchd runs as
-one job: say is on whenever it runs, listen turns on and off inside it,
-and the commands reach it over its socket or say's port. It merges
-PSST, which was say, and dictation, which was listen. The README
-describes what it does; this file is how to change it.
+through, in Kyutai's Pocket TTS, and `listen`, a key that types what you
+say into an agent's prompt, heard by NVIDIA's Parakeet TDT v3. Both
+models run on Core ML on a Mac and through ONNX Runtime elsewhere. Both
+parts run in one daemon, `voice run`, which launchd runs as one job: say
+is on whenever it runs, listen turns on and off inside it, and the
+commands reach it over its socket or say's port. It merges PSST, which
+was say, and dictation, which was listen. The README describes what it
+does; this file is how to change it.
 
 ## Before you finish
 
@@ -28,26 +29,24 @@ describes what it does; this file is how to change it.
   example `cargo test --release -p say --test <language> -- --ignored`,
   `cargo test --release -p listen --test coreml -- --ignored`, `cargo
   test --release -p voice --test daemon -- --ignored` and `cargo test
-  --release -p voice --test listen -- --ignored`. say also
-  has ignored tests in `tests/mcp.rs`, `speech.rs` and `tagger.rs`, and
-  in its lib's `tts::g2p`, `tts::japanese`, `tts::kokoro` and, on a Mac,
-  `tts::coreml`. A language's round trip runs on the engine of the
-  system, Core ML on a Mac, and is held to that engine's own rates;
-  `SAY_ENGINE=onnx` runs it through ONNX Runtime on a Mac too, once the
-  ONNX model (its URL is in `crates/say/src/models.rs`) has been put in
-  the cache by hand, as `voice models` no longer fetches it there. `voice
-  models --fetch` gets the models; `scripts/make-fixtures.sh` remakes
-  listen's test recordings (macOS only). The ignored tests in
-  `audio::playback` (say) and `audio::speakers` (listen) play sound or
-  turn the volume down: run them only when the user asks.
-- Each language's Whisper round trip (`crates/say/tests/<language>.rs`)
-  is held to the error rate it last measured; never loosen one to make
-  it pass. Japanese's hard sentences are held at the 9.76% both engines
-  measure, Whisper's spellings rather than a regression, as the comment
-  on the constant says. Whisper is the ear
-  of those tests alone, a dev-dependency of say only: nothing under
-  `src/` may use it, and voice downloads no model for it
-  (`crates/say/tests/common/mod.rs` says where its model goes).
+  --release -p voice --test listen -- --ignored`. say also has ignored
+  tests in `tests/speech.rs` and in its lib's `tts::pocket` (`cargo test
+  --release -p say --lib tts::pocket -- --ignored --test-threads=1`),
+  its Core ML backend's on a Mac and its ONNX one's elsewhere; listen's
+  `tests/onnx.rs` runs off the Mac, in the Linux VM. `voice models say
+  --fetch` gets English's pack and the default voice, and `voice models
+  listen --fetch` Parakeet; another language's pack lands in the cache
+  the first time voice speaks it, and the tests fetch nothing.
+  `scripts/make-fixtures.sh` remakes listen's test recordings (macOS
+  only). The ignored tests in `audio::playback` (say) and
+  `audio::speakers` (listen) play sound or turn the volume down: run
+  them only when the user asks.
+- Each language's round trip (`crates/say/tests/<language>.rs`) hears
+  say's speech back through listen's own Parakeet v3, as say plays it,
+  and is held per engine to the error rate it last measured: Core ML's
+  on a Mac, ONNX Runtime's in the Linux VM, `f64::NAN` until it is
+  measured there. Never loosen one to make it pass. `VOICE=<id>` runs
+  one in another voice, whose rates are printed, not held.
 
 ## Never
 
@@ -113,12 +112,15 @@ What say, listen and voice share, in `crates/common/src/`.
 - `ipc.rs`: the socket itself, a Unix socket or on Windows a localhost
   port with a secret, one request line a connection; what is asked is
   the caller's.
-- `onnx.rs`: the process's one ONNX Runtime environment, which say's
-  models and, off the Mac, listen's share.
+- `onnx.rs`, off the Mac: the process's one ONNX Runtime environment,
+  which say's Pocket and listen's Parakeet share. A Mac builds no ONNX
+  Runtime.
 - `vocabulary.rs`: the vocabulary file's format; what a way of saying a
   term means is each part's to decide.
 - `resample.rs`: resampling, for say's speaker and listen's microphone.
-- `coreml.rs`, on a Mac: the little of Core ML say's Kokoro and listen's
+- `verify.rs`: a download checked against its pinned size and sha256,
+  for both parts' models.
+- `coreml.rs`, on a Mac: the little of Core ML say's Pocket and listen's
   Parakeet both need: loading a compiled model, multi-arrays in single
   and half precision, a prediction, and a model's compute plan.
 
@@ -134,21 +136,26 @@ PSST's speech, in `crates/say/`.
 - `src/config.rs`: say's settings from `config.toml`, past the
   `[listen]` table; `src/project.rs`: the file, re-read when it changes,
   and its `[projects."<dir>"]` and `[agents.<name>]` entries.
-- `src/vocabulary.rs`: the pronunciations say takes from the vocabulary.
-- `src/language.rs`: the languages say speaks. `Language::ready()` is
+- `src/vocabulary.rs`: the pronunciations say takes from the vocabulary:
+  a respelling is what it speaks; a phoneme form is listen's, skipped
+  with one debug line.
+- `src/language.rs`: the 7 languages say speaks. `Language::ready()` is
   the one switch that offers a language everywhere.
-- `src/tts/`: Kokoro, misaki for English with a BART fallback for
-  unknown words, Charsiu plus a per-language mapping for es, fr, it, pt
-  and hi, and jpreprocess for Japanese. `kokoro.rs` turns phonemes into
-  token ids and speaks them through one of 2 engines: on a Mac the Core
-  ML chain in `coreml.rs`, FluidInference's 7-stage conversion ported
-  from FluidAudio as listen's Parakeet was, its vocoder on the Neural
-  Engine; elsewhere ONNX Runtime, which the Mac still builds for the
-  round trips. English is tagged by spaCy's
-  small English tagger, ported to Rust in `src/tts/tagger.rs`. misaki-rs
-  comes from lineofflight's fork, pinned in the workspace `Cargo.toml` to
-  a commit of it, which adds the hooks and the dictionary say needs until
-  they are upstream.
+- `src/voices.rs`: the 20 voices, each one's accent, source and license;
+  only CC BY and CC0 voices are in it.
+- `src/tts/pocket/`: Pocket TTS, ported from FluidAudio's
+  `PocketTtsSynthesizer`. `mod.rs` runs a chunk frame by frame and
+  fetches a pack the first time its language is spoken; `text.rs` makes
+  the text plain and cuts it into chunks; `tokenizer.rs` and
+  `safetensors.rs` read a pack's tokenizer and a voice's state;
+  `coreml.rs` is the backend on a Mac and `onnx.rs` elsewhere.
+  `packs.rs` is the one table of which pack each language speaks from;
+  `lineofflight_files.rs` and `onnx_files.rs` pin their files, made by
+  `scripts/pin-models.py`.
+- `src/tts/numbers/`: digits read as words, a reader a language, for the
+  languages whose packs read digits astray: all but English.
+- `src/tts/sentences.rs`: where an utterance breaks into the pieces
+  synthesized one at a time.
 - `src/mcp.rs`: the `say` tool, its instructions, which Pi reads in
   `say`'s description or from the `guide` tool, and the HTTP endpoints.
 - `src/speech.rs`: the queue an utterance waits in, synthesized and
@@ -157,16 +164,13 @@ PSST's speech, in `crates/say/`.
   the Stats tab. `src/db.rs` keeps the schema a PSST that dictated
   shared the file with.
 - `src/agents/`: the agents connected and the apps hosting them.
-- `src/models.rs`: Kokoro, as a Mac has it (the Core ML chain) or the
-  others do (the ONNX model), its voices and naist-jdic, downloaded and
-  verified, each file pinned to a revision and a hash.
+- `src/models.rs`: what `voice models` lists, and the download that
+  fetches a pack or a voice into the cache, resumed when cut off and
+  verified against its pin.
 - Windows' answers, each beside what it stands in for:
   `src/agents/os/win.rs` (processes, and whose a connection is) and
   `src/windows.rs` (the system directory, where every program say runs
   there is named by its full path).
-- `assets/`: the models embedded in the binary, each with its README and
-  license. `scripts/export-*.py`, at the repository's root, regenerate
-  them from pinned upstream revisions; Python is only needed for that.
 
 ### listen
 
@@ -178,16 +182,19 @@ dictation's key, in `crates/listen/`.
   Microphone, checked without prompting; `Granter` asks only when told
   to, and `Fake` stands in for it in tests. macOS answers a process's
   Accessibility as it was when the process started, so a grant given
-  since is checked in a fresh one, `voice trusted`.
+  since is checked in a fresh one, the hidden `voice trusted`, once a
+  second while listen waits for it.
 - `src/session.rs`: a dictation from key to typed text: when it records,
   hushes say and runs `on_start`, types (live, or after the release where
   a held modifier would reach the keys), stops, and what it keeps in
   history; or, for a client, its words sent back instead of typed.
 - `src/trigger.rs`: the key's tap-or-hold state machine.
-- `src/engine/coreml/`: the Mac recognizer, FluidAudio's streaming
-  Parakeet Unified ported to Rust; `src/engine/onnx.rs` the one
-  elsewhere. The latency names the encoder window: 640 ms by default,
-  320 ms the option.
+- `src/engine/`: Parakeet TDT v3, streamed. `tdt.rs` decodes each window
+  afresh and types a word once it is whole, after FluidAudio's
+  `TdtDecoderV3` and `AsrManager`; `window.rs` says which audio each
+  step hears (`CHUNK` and `HOLDBACK` in `mod.rs`, 12 frames each, picked
+  by `examples/sweep.rs`); `coreml.rs` is the backend on a Mac and
+  `onnx.rs` elsewhere.
 - `src/text.rs` and `src/vocabulary.rs`: fillers dropped, words held
   until whole, the user's names put right.
 - `src/keys/` and `src/output/`: watching the key and typing, per
@@ -195,7 +202,7 @@ dictation's key, in `crates/listen/`.
 - `src/audio/`: the microphone, and in `speakers.rs` the Mac's volume,
   turned down while you dictate.
 - `src/config.rs`: the `[listen]` table. `src/models.rs`: Parakeet,
-  fetched with `curl`.
+  fetched with `curl` and pinned file by file.
 - `src/tui/`: listen's tab in `voice config`.
 
 ### voice
@@ -239,17 +246,20 @@ The one binary, in `crates/voice/`.
   release; `packaging/homebrew/voice.rb` is the cask.
 - `scripts/install.ps1` and `scripts/uninstall.ps1`: what
   `scripts/install.sh` and `scripts/uninstall.sh` are on the Mac, for
-  Windows. `.cargo/config.toml` names clang-cl for Windows on ARM, where
-  whisper.cpp, which the tests build, refuses MSVC; the install script
-  and CI add Ninja there.
+  Windows. On Windows on ARM the install script asks for Visual Studio's
+  Clang and puts it on the `PATH`, as ring and aws-lc compile their C
+  with it there.
 - `scripts/fetch-models.sh`: listen's model, for the Linux VM.
+- `scripts/pocket-reference.sh`: Pocket through Kyutai's own PyTorch,
+  the reference say's port is checked against by level.
+- `scripts/pin-models.py`: a model repository's files pinned as a Rust
+  table of `(path, sha256, size)`, the tables `tts/pocket/` reads.
 - `scripts/notices.sh`, `about.toml` and `about.hbs`: the release's
   THIRD_PARTY_NOTICES.md.
 - `integrations/agy/`: the Antigravity plugin, the one agent that needs
   files; every other agent's setup is a few lines in the README.
-- `evals/`: in `cases/` the suite measuring how well agents follow the
-  speak instructions, and in `persona/` the conversation the persona
-  test runs.
+- `evals/cases/`: the suite measuring how well agents follow the speak
+  instructions.
 
 ## Evals
 
@@ -261,13 +271,13 @@ realistic prompt; each grader, one rule of the instructions. The tool is
 `mcp__plugin_voice_voice__say`.
 
 - Run it after changing the instructions in `crates/say/src/mcp.rs`
-  (`BEFORE_PERSONA`, `persona()`, `rule()`) or `say`'s description, and
-  before a release; compare with the last run. Only when the user asks:
-  runs are real Claude Code sessions.
+  (`BEFORE_PERSONA`, `PERSONA`, `AFTER_PERSONA`, `rule()`) or `say`'s
+  description, and before a release; compare with the last run. Only
+  when the user asks: runs are real Claude Code sessions.
 - 3 runs a case on sonnet, with and without the plugin; `--runs`,
   `--case`, `--tag`, `--model` and `--ablation none` pass through.
-  `VOICE_EVAL_VOICE` sets the voice, and so the persona, `bf_emma`
-  unless given; `VOICE_EVAL_OUT` the results directory.
+  `VOICE_EVAL_VOICE` sets the voice, `charles` unless given;
+  `VOICE_EVAL_OUT` the results directory.
 - Reading it: `target/evals/<timestamp>/report.html`. WITH is a case's
   score with the plugin, W/OUT without it, Δ what the tool and its
   instructions add. Graders forbidding something in speech (length,
@@ -278,32 +288,6 @@ realistic prompt; each grader, one rule of the instructions. The tool is
   the grader, unless the grader is wrong.
 - Not covered: speech failing, since the silent daemon always answers
   `Queued.`
-
-`scripts/eval-persona.sh` is a blind test of `persona()`. It runs the
-conversation in `evals/persona/` (after a scripted greeting, a
-production crisis, an escalation, each turn a case continuing the one
-before from its `history.jsonl`) once per persona, against a silent
-daemon whose voice sets it, the voices coming from `voice prompt
---personas`. Then opus, shown only the spoken lines, shuffled, and the
-8 persona descriptions with the nationality stripped out and
-labeled A to H, labels each line; the label-to-persona mapping stays in
-the script, for scoring only, so a "French" or "Ciao" never reaches the
-judge as a shortcut.
-
-- Run it after changing `persona()` or the tone the instructions ask
-  for, or to see how a new model plays the personas. Only when the user
-  asks, as above. `--personas n` runs n of the 8 at random, `--runs
-  n` repeats each turn, and other options go on to `eval.sh`.
-- Reading it: `target/evals/persona-<timestamp>/report.md`, beside
-  `lines.jsonl` and `judgements.json`. Accuracy well above chance (1 in
-  8: the judge always chooses among all 8) means the persona line
-  measurably changes speech; the tone-only accuracy beside it re-judges
-  the same lines with foreign words and greetings masked, so a giveaway
-  word can't carry the score. Recall per persona shows which ones don't
-  come through, the confusion matrix what they pass for, and the
-  recurring-phrase list which phrases blur 2 or more personas
-  together, a finding about the persona texts rather than the test. At
-  1 run a persona has 3 lines, so compare runs of the same size.
 
 ## Releasing
 
@@ -342,7 +326,9 @@ may hang until the user allows it, while `curl` and `cargo` are allowed.
 Fetch with `curl`. If something hangs on the network, stop and say so;
 don't work around it.
 
-The `ort` crate's build script downloads ONNX Runtime from `cdn.pyke.io`
-on first build, and stalls with no error when that is blocked. The
-README's "If the build stalls" fetches it by hand with `curl` into
-`~/Library/Caches/ort.pyke.io/dfbin/<target>/<hash>/`.
+On Linux and Windows the `ort` crate's build script downloads ONNX
+Runtime from `cdn.pyke.io` on first build, and stalls with no error
+when that is blocked. The README's "If the build stalls" fetches it by
+hand with `curl` into ort's cache, on Linux
+`~/.cache/ort.pyke.io/dfbin/<target>/<hash>/`. A Mac builds no ONNX
+Runtime, so it never fetches it.

@@ -15,64 +15,95 @@ one. The app icon alone is shared under its own license, CC BY-SA 3.0
 
 | What | License | Copyright | How voice gets it |
 | --- | --- | --- | --- |
-| [Kokoro-82M v1.0](https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX) (weights and per-voice style tensors) | Apache-2.0 | hexgrad (Kokoro-82M); ONNX Community (this conversion) | Downloaded to the cache: the shared model on say's first start on Linux and Windows, each voice the first time it speaks on every system. |
-| The same Kokoro-82M v1.0 in FluidInference's Core ML conversion, [`kokoro-82m-coreml`](https://huggingface.co/FluidInference/kokoro-82m-coreml), its `ANE/` chain of 7 compiled models at revision `e61d9ee79a01ad4ebf6b3d8bcfe2a03f6b8da105`, after laishere's split of the model ([kokoro-coreml](https://github.com/laishere/kokoro-coreml), MIT) | Apache-2.0 (the repository); MIT (laishere's conversion); Apache-2.0 (the weights) | hexgrad (Kokoro-82M); Lai Yongkang (the 7-stage conversion); FluidInference (this build) | Downloaded to the cache on a Mac, on say's first start, in place of the ONNX model. Not shipped. |
-| [`graphemes_to_phonemes_en_us`](https://huggingface.co/PeterReid/graphemes_to_phonemes_en_us) and [`_en_gb`](https://huggingface.co/PeterReid/graphemes_to_phonemes_en_gb) (the BART G2P fallback) | Apache-2.0 | Peter Reid | Embedded (`crates/say/assets/g2p/*.onnx`, `*.vocab.json`); license text at [`crates/say/assets/g2p/LICENSE`](crates/say/assets/g2p/LICENSE). |
-| [CharsiuG2P](https://github.com/lingjzhu/CharsiuG2P) `g2p_multilingual_byT5_tiny_12_layers_100`, int8 | MIT | (c) 2022 jzhu | Embedded (`crates/say/assets/charsiu/*.onnx`); license text at [`crates/say/assets/charsiu/LICENSE`](crates/say/assets/charsiu/LICENSE). |
-| [en_core_web_sm](https://github.com/explosion/spacy-models/releases/tag/en_core_web_sm-3.8.0) 3.8.0, spaCy's small English pipeline: its tok2vec and part-of-speech tagger weights, its `lexeme_norm` table, and spaCy's own norm exceptions and symbol names | MIT | (c) 2021 ExplosionAI GmbH | Embedded (`crates/say/assets/tagger/weights.bin`, `model.json`); license text at [`crates/say/assets/tagger/LICENSE`](crates/say/assets/tagger/LICENSE). See the note below. |
-| naist-jdic, jpreprocess's build | BSD-3-Clause, with the notices of NAIST, UniDic, OpenJTalk and Lindera | (c) 2009 NAIST; (c) 2011-2017 UniDic Consortium; (c) 2008-2016 Nagoya Institute of Technology; (c) 2019 the Lindera project authors | Downloaded to the cache the first time Japanese is spoken. Its notices are embedded in the binary (`crates/say/assets/jpreprocess/NOTICE-naist-jdic.txt`) and written beside the unpacked dictionary as `NOTICE.txt`. |
-| The English pronunciation dictionaries of [`misaki-rs`](https://github.com/lineofflight/misaki-rs) (`data/us_gold.json`, `us_silver.json`, `gb_gold.json`, `gb_silver.json`), lineofflight's fork at the commit the workspace `Cargo.toml` pins | Apache-2.0 for the entries from [hexgrad/misaki](https://github.com/hexgrad/misaki); the other entries are eSpeak NG's output, see the note on the dictionary below | hexgrad (misaki's entries) | Embedded: `misaki-rs` compiles all 4 files into the binary. The crate itself is MIT, (c) 2026 Michele Yin (see Rust crates below). |
-| The averaged perceptron part-of-speech tagger model `misaki-rs` embeds (`src/resources/tagger/weights.json`, `tags.json`, `classes.txt`) | None stated: `misaki-rs` names no source or license for these files, see the note on the tagger model below | None stated | Embedded with `misaki-rs`, which builds it for each phonemizer. say replaces it with spaCy's tagger (above) before any text is tagged, so it tags nothing say speaks. |
-| NVIDIA's Parakeet Unified 0.6B (`parakeet-unified-en-0.6b`), in FluidInference's Core ML conversion, [`parakeet-unified-en-0.6b-coreml`](https://huggingface.co/FluidInference/parakeet-unified-en-0.6b-coreml), at revision `d32e972dd4315f1dc3f6be28fb2aab0ab3e80358` | CC-BY-4.0 | NVIDIA (the model); FluidInference (this conversion) | Downloaded to the cache on a Mac, on listen's first start. Not shipped. |
-| The same model in bobNight's ONNX export, [`parakeet-unified-en-0.6b-onnx`](https://huggingface.co/bobNight/parakeet-unified-en-0.6b-onnx), at revision `09e9060322d99c5f070010724786e6ee090fd51d` | CC-BY-4.0 | NVIDIA (the model); bobNight (this export) | Downloaded to the cache on Linux and Windows, on listen's first start. Not shipped. |
+| [Pocket TTS](https://huggingface.co/kyutai/pocket-tts-without-voice-cloning), Kyutai's text-to-speech model, in its 6-layer models of English (`english_2026-10`), French, German, Spanish, Portuguese, Italian and Dutch, at revision `a7056f505a4a8ca72d8b5fb1440071d6f1a35739` of `kyutai/pocket-tts-without-voice-cloning` | CC BY 4.0, with Kyutai's terms of use (below) | Kyutai | The weights are not fetched as published: say speaks lineofflight's conversions of them (the next 2 rows). |
+| The same models in lineofflight's Core ML conversion, [`lineofflight/pocket-tts-coreml`](https://huggingface.co/lineofflight/pocket-tts-coreml), at revision `51b5dae8f14312a6f67e046519c0700be8f9a2d4`, made with FluidInference's [mobius](https://github.com/FluidInference/mobius) recipe (`models/tts/pocket_tts/coreml`, on its branch `feat/pocket-tts-flowlm-ane` at `210d6b6d21177115babfece0de5e1795cffec2a2`) | CC BY 4.0 (the weights); Apache-2.0 (the recipe) | Kyutai (the models); FluidInference (the recipe) | Downloaded to the cache on a Mac: English's pack on say's first start, another language's the first time it is spoken. Not shipped. |
+| The same models in lineofflight's ONNX export, [`lineofflight/pocket-tts-onnx`](https://huggingface.co/lineofflight/pocket-tts-onnx), at revision `959ee14b983838980cd248dcee348bc002214125`, made with [lomotron/pocket-tts-onnx-export](https://github.com/lomotron/pocket-tts-onnx-export) at `8f52199533098963fe1cbd90bed35bb20d871b5e`, in the layout of KevinAHM's [`pocket-tts-onnx`](https://huggingface.co/KevinAHM/pocket-tts-onnx) | CC BY 4.0 (the weights); MIT (the exporter) | Kyutai (the models); lomotron (the exporter) | Downloaded to the cache on Linux and Windows, as on a Mac. Not shipped. |
+| The voices' states, Kyutai's `languages/<model>/embeddings/<voice>.safetensors` at the revision above, which the Core ML packs also carry | Each voice's own (see Pocket TTS's voices below) | See below | Downloaded to the cache with a pack, the state of the voice in use; another voice's the first time it speaks. Not shipped. |
+| NVIDIA's [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), in FluidInference's Core ML conversion, [`parakeet-tdt-0.6b-v3-coreml`](https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v3-coreml), at revision `7dd20fe6b1797d35f5e3307e8b1732d9a178edfe` | CC BY 4.0 | NVIDIA (the model); FluidInference (this conversion) | Downloaded to the cache on a Mac, on listen's first start. Not shipped. |
+| The same model in istupakov's ONNX export for [onnx-asr](https://github.com/istupakov/onnx-asr), [`parakeet-tdt-0.6b-v3-onnx`](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx), at revision `8f23f0c03c8761650bdb5b40aaf3e40d2c15f1ce` | CC BY 4.0 | NVIDIA (the model); istupakov (this export) | Downloaded to the cache on Linux and Windows, on listen's first start. Not shipped. |
 
-**Note:** the dictionary is a hybrid. By `misaki-rs`'s account, in its
-README and `scripts/build_hybrid_dictionary.py`, every word hexgrad/misaki
-has, at its commit `e820629`, about 184,000 American and 197,000 British,
-keeps misaki's entry under Apache-2.0, changed only in notation: its
-one-letter diphthongs and affricates are written as pairs joined by
-U+200D. Every word misaki lacks, about 206,000 American and 194,000
-British, all in the silver files, has the pronunciation eSpeak NG printed
-for it when `misaki-rs`'s `expand_dicts.py` was run over a word list.
-Those entries are eSpeak NG's output, not its code: eSpeak NG itself,
-which is GPL-3.0-or-later, is neither linked nor shipped. Apache-2.0's
-text appears with the Rust crates below.
+**Kyutai's terms of use.** Pocket TTS's model card sets these terms
+beside its license, quoted as it gives them:
 
-**Note:** the tagger model's 3 files are unchanged from `misaki-rs`
-0.6.0 as published on crates.io, which names no source or license for
-them either. They have the form of NLTK's averaged perceptron tagger, the
-same feature names over 45 Penn Treebank tags, but that they are NLTK's
-own files, and so under whose copyright and what license, is not
-confirmed.
+> Prohibited use: Use of our model must comply with all applicable laws
+> and regulations and must not result in, involve, or facilitate any
+> illegal, harmful, deceptive, fraudulent, or unauthorized activity.
+> Prohibited uses include, without limitation, voice impersonation or
+> cloning without explicit and lawful consent; misinformation,
+> disinformation, or deception (including fake news, fraudulent calls,
+> or presenting generated content as genuine recordings of real people
+> or events); and the generation of unlawful, harmful, libelous,
+> abusive, harassing, discriminatory, hateful, or privacy-invasive
+> content. We disclaim all liability for any non-compliant use.
 
-**Note:** Explosion trained en_core_web_sm on OntoNotes 5, which it
-licenses commercially, and releases the model under MIT. say runs the
-tagger itself (`crates/say/src/tts/tagger.rs`), rebuilding spaCy's and
-thinc's network, attributes and hashes (both MIT, (c) ExplosionAI GmbH)
-from their source; neither library is linked or embedded.
+## Pocket TTS's voices
 
-kokoro-vocab.json (`crates/say/assets/kokoro-vocab.json`,
-hexgrad/Kokoro-82M's own `config.json` vocabulary) is embedded and
-covered by Kokoro's Apache-2.0 above; it carries no separate notice.
+A voice is a state Kyutai made of its model from a speaker's recording.
+voice ships only the voices Kyutai offers under CC BY 4.0 or CC0, 20 of
+them, as `crates/say/src/voices.rs` lists them. Their sources and
+licenses are as Kyutai gives them; its model card points to
+[kyutai/tts-voices](https://huggingface.co/kyutai/tts-voices) for each
+voice's license. The accents of VCTK's speakers are VCTK's own speaker
+information, and the others' are Kyutai's model card's.
+
+| Voice | Accent | Source | License |
+| --- | --- | --- | --- |
+| `alba` | Scottish | Alba MacKenna | CC BY 4.0 |
+| `anna` | British | VCTK, speaker p228 | CC BY 4.0 |
+| `vera` | British | VCTK, speaker p229 | CC BY 4.0 |
+| `fantine` | British | VCTK, speaker p244 | CC BY 4.0 |
+| `charles` | British | VCTK, speaker p254 | CC BY 4.0 |
+| `paul` | British | VCTK, speaker p259 | CC BY 4.0 |
+| `eponine` | Scottish | VCTK, speaker p262 | CC BY 4.0 |
+| `azelma` | Canadian | VCTK, speaker p303 | CC BY 4.0 |
+| `george` | American | VCTK, speaker p315 | CC BY 4.0 |
+| `mary` | American | VCTK, speaker p333 | CC BY 4.0 |
+| `jane` | American | VCTK, speaker p339 | CC BY 4.0 |
+| `michael` | American | VCTK, speaker p360 | CC BY 4.0 |
+| `eve` | American | VCTK, speaker p361 | CC BY 4.0 |
+| `marius` | Not stated | Kyutai's voice donations | CC0 |
+| `javert` | Not stated | Kyutai's voice donations | CC0 |
+| `estelle` | French | Unmute | CC0 |
+| `lola` | Spanish | Common Voice | CC0 |
+| `giovanni` | Italian | Common Voice | CC0 |
+| `juergen` | German | None stated: Kyutai names no source for it, and it ships on Hakan's instruction | CC BY 4.0, as Kyutai offers it |
+| `daan` | Dutch | CML-TTS | CC BY 4.0 |
 
 ## FluidAudio
 
-`crates/listen/src/engine/coreml/` is a Rust port of the streaming
-Parakeet Unified code in FluidAudio,
+Parts of voice are Rust ports of FluidAudio,
 <https://github.com/FluidInference/FluidAudio>, by FluidInference, under
 the Apache License 2.0, whose text is in
 [licenses/FluidAudio-Apache-2.0.txt](licenses/FluidAudio-Apache-2.0.txt).
-The port is changed from the original: rewritten in Rust, without
-vocabulary boosting, and adapted to listen's recognizer interface.
-`crates/say/src/tts/coreml.rs` likewise ports FluidAudio's
-`KokoroAneSynthesizer`, the chain of Kokoro's 7 Core ML stages, to Rust,
-fed by say's own text-to-phoneme front end instead of FluidAudio's.
+
+- `crates/listen/src/engine/tdt.rs`, `window.rs` and `coreml.rs` port its
+  Parakeet TDT v3 code: `TdtDecoderV3` and `AsrManager`, with
+  `TdtModelInference` and `UnifiedStreamingWindower`. The port is changed
+  from the original: rewritten in Rust, each window decoded afresh and a
+  word typed once whole, and without vocabulary boosting, the language
+  filter, the English blocklist or the recovery for a window decoded to
+  nothing.
+- `crates/say/src/tts/pocket/` ports its Pocket TTS code:
+  `PocketTtsSynthesizer`, its text preparation (`normalizeText`,
+  `chunkTextWithMetadata`), `SentencePieceTokenizer` and
+  `PocketTtsConstantsLoader`. The port is changed from the original:
+  rewritten in Rust, at Kyutai's temperature of 0.3, a short text not
+  padded, and the transformer on the CPU.
+
+## Other code followed
+
+- `crates/say/src/tts/pocket/onnx.rs` runs lineofflight's ONNX bundles,
+  which have the layout of KevinAHM's, as KevinAHM's `pocket_tts_onnx.py`,
+  <https://huggingface.co/KevinAHM/pocket-tts-onnx>, runs its own; that
+  repository gives its code as Apache-2.0.
+- `crates/listen/src/engine/onnx.rs` runs istupakov's Parakeet export as
+  onnx-asr, <https://github.com/istupakov/onnx-asr>, runs it.
 
 ## Native code built into the binary
 
 | What | License | Copyright | Linking |
 | --- | --- | --- | --- |
-| [ONNX Runtime](https://github.com/microsoft/onnxruntime) 1.31 (via the `ort`/`ort-sys` crates, which fetch a prebuilt archive from `cdn.pyke.io` at build time), which runs say's models everywhere and listen's off the Mac, through `parakeet-rs` | MIT | (c) Microsoft Corporation | Statically linked on the Mac: the archive fetched for `aarch64-apple-darwin` is `libonnxruntime.a`, not a `.dylib`, and the release binary loads no ONNX Runtime library. |
+| [ONNX Runtime](https://github.com/microsoft/onnxruntime) 1.31 (via the `ort`/`ort-sys` crates, which fetch a prebuilt archive from `cdn.pyke.io` at build time), which runs say's and listen's models on Linux and Windows | MIT | (c) Microsoft Corporation | Linked into the binary on Linux and Windows only. A Mac builds none: there both parts run on Core ML. |
 | [SQLite](https://sqlite.org) (via `rusqlite`'s and `libsqlite3-sys`'s `bundled` feature) | Public domain | None claimed; the authors' own text: "The author disclaims copyright to this source code. In place of a legal notice, here is a blessing: may you do good and not evil; may you find forgiveness for yourself and forgive others; may you share freely, never taking more than you give." ([sqlite.org/copyright.html](https://sqlite.org/copyright.html)) | Compiled from bundled source and statically linked. |
 
 `ort` and `ort-sys` are also ordinary Rust crates under their own
@@ -83,9 +114,6 @@ cover.
 On Windows, built from source, the archive `ort-sys` fetches also holds
 Microsoft's `DirectML.dll`, which `scripts/install.ps1` copies beside
 `voice.exe`. No release ships it.
-
-Whisper is not in the binary: say's tests alone build whisper.cpp, to
-hear back what say speaks.
 
 ONNX Runtime's license text (Microsoft's upstream `LICENSE`; not vendored
 in any crate's source since `ort-sys` fetches a prebuilt archive, so it is
@@ -127,11 +155,12 @@ is shared under the same license, CC BY-SA 3.0, not voice's MIT license.
 
 ## Rust crates
 
-The release binary also compiles in about 340 Rust crates, all under the
-permissive licenses `about.toml` accepts. `scripts/notices.sh` lists
-each one with its license text, from `Cargo.lock`, and the release runs
-it: the copy of this file in every release carries them all here, in
-place of this paragraph. A release is for the Mac only, so it leaves out
-what only Linux and Windows link, such as `parakeet-rs` (MIT), through
-which listen runs ONNX Runtime there; `cargo about` lists those for
-another target.
+The release binary also compiles in about 270 Rust crates, all under the
+permissive licenses `about.toml` accepts; the count is an estimate from
+`cargo tree`, and each release regenerates the list. `scripts/notices.sh`
+lists each one with its license text, from `Cargo.lock`, and the release
+runs it: the copy of this file in every release carries them all here,
+in place of this paragraph. A release is for the Mac only, so it leaves
+out what only Linux and Windows link, such as `ort` and `ort-sys` (MIT
+or Apache-2.0), through which say and listen run ONNX Runtime there;
+`cargo about` lists those for another target.

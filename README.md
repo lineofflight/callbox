@@ -13,8 +13,8 @@ voice has 2 parts:
   prompt. It never presses Enter, so you read it over before you send
   it.
 
-Kokoro speaks and Parakeet hears, both on your own machine, and nothing
-said either way leaves it. Each agent and each project can have its own
+Pocket TTS speaks and Parakeet hears, both on your own machine, and
+nothing said either way leaves it. Each agent and each project can have its own
 voice, so you can tell by ear who is talking.
 
 voice runs in the background as one process: `voice start` runs it,
@@ -48,10 +48,11 @@ That registers voice with launchd, so it starts at login, and starts it
 now, with say on. If `voice` isn't found afterwards, put `~/.local/bin`
 on your `PATH`.
 
-The first start downloads say's model, Kokoro, about 80 MB on a Mac and
-330 MB elsewhere, and `voice start` says how far it has got:
+The first start downloads say's model, Pocket TTS: its English pack,
+about 360 MB on a Mac and 170 MB elsewhere, and the voice, about 6 MB.
+`voice start` says how far it has got, a file at a time:
 
-    voice is starting: downloading the kokoro model, 30 of 48 MB
+    voice is starting: downloading Pocket TTS, English (90 of 144 MB)
     ...
     voice is starting: loading the models
     voice running (pid 4242).
@@ -60,11 +61,12 @@ listen stays off until you turn it on:
 
     voice start listen
 
-The first time, that fetches listen's model, Parakeet, about 1.2 GB.
-Then it walks you through what macOS must grant voice for listen: the
-Microphone, to hear you, and Accessibility, to see its key and type.
+The first time, that fetches listen's model, Parakeet, about 480 MB on a
+Mac and 670 MB elsewhere. Then it walks you through what macOS must
+grant voice for listen: the Microphone, to hear you, and Accessibility,
+to see its key and type.
 
-    fetching the speech model first, once: about 1.2 GB on a Mac, 0.7 GB elsewhere
+    fetching the speech model first, once: about 480 MB on a Mac, 670 MB elsewhere
     ...
     listen: waiting for the Microphone and Accessibility
       Microphone     asking macOS: allow it in the dialog
@@ -73,10 +75,10 @@ Microphone, to hear you, and Accessibility, to see its key and type.
       Accessibility  granted
     listen ready: hold Right Command to dictate
 
-Once you grant Accessibility, voice starts itself again so it can see
-the key: say goes quiet for a few seconds, that one time. If you denied
-the Microphone before, it opens the Microphone's pane in System Settings
-instead of the dialog.
+Once you grant Accessibility, voice sees it within a second and starts
+itself again so it can watch the key: say goes quiet for a few seconds,
+that one time. If you denied the Microphone before, it opens the
+Microphone's pane in System Settings instead of the dialog.
 
 voice never asks macOS for anything on its own: only `voice start
 listen` has it ask. Ctrl+C leaves listen on, waiting, and it comes on by
@@ -103,18 +105,20 @@ instead, in `/Applications`:
 
 ### If the build stalls
 
-The `ort` crate's build script downloads ONNX Runtime from
-`cdn.pyke.io` on first build. An outbound firewall such as Little
-Snitch must allow that host, or the build stalls with no error. If you
-can't allow it, fetch the archive by hand:
+On Linux and Windows, the `ort` crate's build script downloads ONNX
+Runtime from `cdn.pyke.io` on first build. An outbound firewall must
+allow that host, or the build stalls with no error. A Mac builds no ONNX
+Runtime, so this never happens there. If you can't allow it, fetch the
+archive by hand:
 
-1. Find the row for your target and feature set (`coreml` on macOS) in
+1. Find the row for your target and feature set in
    `~/.cargo/registry/src/.../ort-sys-<version>/build/download/dist.tsv`.
 2. Download it with `curl -4 -sSL -o ort.tar.lzma2 <url>`.
-3. Check `shasum -a 256 ort.tar.lzma2` against that row's hash.
-4. Create `~/Library/Caches/ort.pyke.io/dfbin/<target>/<hash>/` and
-   extract into it with `xz -dc --format=raw --lzma2=dict=64MiB
-   ort.tar.lzma2 | tar -x -C <that directory>`.
+3. Check `sha256sum ort.tar.lzma2` against that row's hash.
+4. Create `dfbin/<target>/<hash>/` in ort's cache,
+   `~/.cache/ort.pyke.io` on Linux or `%LOCALAPPDATA%\ort.pyke.io` on
+   Windows, and extract into it with `xz -dc --format=raw
+   --lzma2=dict=64MiB ort.tar.lzma2 | tar -x -C <that directory>`.
 
 The archive is a tar stream, so decompressing alone leaves a blob
 instead of the files ort-sys expects.
@@ -170,7 +174,7 @@ What differs from the Mac:
 voice builds on Linux, and `scripts/check-linux.sh` builds and tests it
 in an Ubuntu VM. To build it you need Rust and, on Ubuntu:
 
-    sudo apt-get install build-essential cmake pkg-config libclang-dev libasound2-dev libssl-dev libxkbcommon-dev
+    sudo apt-get install build-essential pkg-config libasound2-dev libssl-dev libxkbcommon-dev
     cargo build --release
 
 Nothing starts voice at login on Linux, so run it from your
@@ -256,8 +260,19 @@ append what it would type to a file instead of typing it, and
 like start a dictation. With all 3 it needs no grant.
 
 `voice models` lists each part's models, present or missing, and
-`--fetch` downloads what is missing. Each part also fetches its own the
-first time it starts.
+`--fetch` downloads what is missing: say's English pack and voice, and
+listen's model. Each part also fetches its own the first time it
+starts, and say fetches another language's pack the first time it
+speaks it. Before the first start, `voice models say` reads:
+
+    Pocket TTS, English    missing: run `voice models say --fetch`
+    Pocket TTS, French     missing: fetched the first time it is spoken
+    Pocket TTS, German     missing: fetched the first time it is spoken
+    Pocket TTS, Spanish    missing: fetched the first time it is spoken
+    Pocket TTS, Portuguese missing: fetched the first time it is spoken
+    Pocket TTS, Italian    missing: fetched the first time it is spoken
+    Pocket TTS, Dutch      missing: fetched the first time it is spoken
+    voice                  missing: run `voice models say --fetch`
 
 ### Files
 
@@ -291,14 +306,16 @@ plain and still.
 
 ## say
 
-say is an MCP server agents speak through. Kokoro speaks, in one of its
-voices, each with its own accent. say asks for no permissions: it plays
-audio and answers on a local port, and that is all it does.
+say is an MCP server agents speak through. Kyutai's Pocket TTS speaks,
+in one of 20 voices, each with its own accent. say asks for no
+permissions: it plays audio and answers on a local port, and that is
+all it does.
 
-On a Mac Kokoro runs through Core ML, its vocoder on the Neural Engine,
-for a tenth of the processor time and 3 times the speed of ONNX Runtime,
-which runs it on the CPU elsewhere. The 2 differ by a word here and
-there in what Whisper hears back (see [Other languages](#other-languages)).
+On a Mac, Pocket runs through Core ML, its flow on the Neural Engine: a
+second of speech takes about 140 ms to make and 120 ms of processor
+time. With English loaded it holds about 620 MB, and each other
+language adds about 480 MB once it has been spoken. Elsewhere, ONNX
+Runtime runs it on the CPU.
 
 ### Agent integrations
 
@@ -359,11 +376,10 @@ them.
 The instructions ask the agent to speak first in every turn, a sentence
 or two, and once more at the end when it began by saying what it would
 do. It speaks in your language when say speaks it and in English
-otherwise (see [Other languages](#other-languages)), in a persona to
-suit the voice's accent: dry British for `bf_emma`, upbeat can-do
-American for `af_heart`, faintly unimpressed French for `ff_siwis`, and
-so on for each of the 8 accents. Models drift now and then, and nothing
-enforces it.
+otherwise (see [Other languages](#other-languages)), in one persona
+whatever the voice: upbeat and dry at once, every problem fixable, said
+with understatement and never hype. Models drift now and then, and
+nothing enforces it.
 
 Not yet: Cursor, and the ChatGPT desktop app, which does not speak.
 
@@ -398,9 +414,9 @@ ran `ssh` from.
     voice mute [FOR]     silence agents, for 30m, 1h, ... or until unmuted
     voice unmute         let agents speak again
 
-`voice say` takes `--voice ID`, `--speed N` and `--language CODE` over
-your settings. `voice hush` is the one to bind to a key: it cuts an
-agent off mid-sentence, and the next thing an agent says plays as usual.
+`voice say` takes `--voice ID` and `--language CODE` over your
+settings. `voice hush` is the one to bind to a key: it cuts an agent
+off mid-sentence, and the next thing an agent says plays as usual.
 
 ### Configuration
 
@@ -409,26 +425,40 @@ setting under the cursor, Enter again saves the choice, and Esc goes
 back without saving.
 
 Voices are listed by name under their accents, each with its id beside
-it; ←→ move the speed and volume sliders, and `p` plays a preview. Tab
-moves between its tabs: Say, Project, Agents, Listen, Status and Stats.
+it; ←→ move the volume slider, and `p` plays a preview. Tab moves
+between its tabs: Say, Project, Agents, Listen, Status and Stats.
 
 It saves to `~/.config/voice/config.toml` (or under
 `$XDG_CONFIG_HOME`), which you can also edit by hand. say's settings sit
 at the top of the file:
 
-    voice = "bf_emma"   # a voice id, as voice config lists them
-    speed = 1.0         # 0.7 to 1.5
+    voice = "charles"   # a voice id, as voice config lists them
     volume = 0.8        # 0.1 to 1.0, under your computer's volume
 
-Those are the defaults. Every voice speaks English, each with its own
-accent: `ff_siwis` sounds French, `jf_alpha` Japanese. Spanish, French,
-Italian, Portuguese, Hindi and Japanese are spoken natively too, in
-whatever voice you use (see [Other languages](#other-languages)).
+Those are the defaults. Pocket speaks at one pace, so there is no
+speed: a `speed` left in the file is logged as `speed is no longer a
+setting: Pocket speaks at one pace` and ignored.
+
+These are the voices, by the speaker's own accent. Every voice speaks
+every language say speaks, in that accent (see
+[Other languages](#other-languages)).
+
+| Accent | Female | Male |
+| --- | --- | --- |
+| British | `anna`, `fantine`, `vera` | `charles`, `paul` |
+| Scottish | `alba`, `eponine` | |
+| American | `eve`, `jane`, `mary` | `george`, `michael` |
+| Canadian | `azelma` | |
+| French | `estelle` | |
+| German | | `juergen` |
+| Dutch | | `daan` |
+| Spanish | `lola` | |
+| Italian | | `giovanni` |
+| Other | | `javert`, `marius` |
 
 say reads the file again when it changes, so a change applies from the
 next reply without a restart. A new voice downloads when it first
-speaks. The persona is fixed when an agent connects, so restart the
-agent after switching to a voice with another accent.
+speaks, a few MB.
 
 A bad value or an unknown key is logged and ignored, and a number out
 of range is moved to the nearest limit. A file that is not valid TOML is
@@ -441,41 +471,39 @@ one running `voice config`, they read different files; `voice
 config` warns when say watches another file than the one on screen.
 
 The Status and Stats tabs are read-only. Status shows voice and its
-parts, the connected agents, the config file and the cached models.
-Stats shows a heatmap of replies over the last year, and reply,
-listening and streak figures, overall and per agent; `r` cycles All
-time, Last 7 days and Last 30 days.
+parts, the connected agents, the config file and the cached models; a
+language's pack reads `fetched when first spoken` until it is. Stats
+shows a heatmap of replies over the last year, and reply, listening and
+streak figures, overall and per agent; `r` cycles All time, Last 7 days
+and Last 30 days.
 
 ### Per project
 
 Agents working in a directory can sound different. Give it an entry in
 the same `config.toml`:
 
-    voice = "bf_emma"
+    voice = "charles"
 
     [projects."~/code/website"]
-    voice = "am_fenrir"
-    speed = 1.1
+    voice = "estelle"
 
-An entry sets `voice`, `speed`, or both. Volume is user-wide, and an
-entry that sets it is warned about and ignored.
+An entry sets `voice`. Volume is user-wide, and an entry that sets it,
+or anything else, is warned about and ignored.
 
 The directory starts with `~/` or `/` and covers everything under it,
 so subfolders and worktrees inside the repository count; a worktree
 elsewhere needs its own entry. When entries nest, the nearest directory
 wins.
 
-Each key comes from the entry if it sets it, else the top of the file,
-else the default, so an entry that sets only `voice` keeps your `speed`.
-Agents in 2 different repositories can speak in different voices,
-each with the persona that fits its voice. If an entry's voice fails to
-download, the voice say started with speaks instead.
+Agents in 2 different repositories can speak in different voices. If
+an entry's voice fails to download, the voice say started with speaks
+instead.
 
 Run `voice config` inside a project and its Project tab edits the
-nearest entry, else one for the repository's root. A row the entry
-leaves out reads `default (<value>)`; setting one writes the entry, and
-⌫ sets a row back to default. `voice status` shows each agent's voice
-and project directory (`--json` adds its speed).
+nearest entry, else one for the repository's root. Its Voice row reads
+`default (Charles)`, or whichever voice is yours, while the entry
+leaves it out; setting it writes the entry, and ⌫ sets it back to
+default. `voice status` shows each agent's voice and project directory.
 
 ### Per agent
 
@@ -483,21 +511,21 @@ An agent can sound the same wherever it works. Give it an entry keyed by
 its name, exactly as `voice status` shows it (the MCP client name, else
 the command's, else its process name):
 
-    voice = "bf_emma"
+    voice = "charles"
 
     [agents.codex]
-    voice = "bm_george"
+    voice = "george"
 
     [agents.claude]
-    voice = "bf_isabella"
+    voice = "alba"
 
-An entry sets `voice`, `speed`, or both, by the same rules as a
-project's, and is not nested inside one. Precedence, key by key: the
-agent's own entry, then its project's, then yours.
+An entry sets `voice`, by the same rules as a project's, and is not
+nested inside one. Precedence: the agent's own entry, then its
+project's, then yours.
 
 The Agents tab in `voice config` lists the agents connected now and any
-named in the file, those not connected dim. Enter opens one's Voice and
-Speed rows, which work like a project's, and Esc goes back to the list.
+named in the file, those not connected dim. Enter opens one's Voice
+row, which works like a project's, and Esc goes back to the list.
 
 ### Other languages
 
@@ -507,40 +535,39 @@ to `say` as `language`, and the written reply stays in the
 conversation's language. `voice say --language es` does the same from
 the command line.
 
-English is spoken in your voice and its accent. Another language is
-phonemized by Charsiu (see [Credits](#credits)) and spoken in that same
-voice: `bf_emma` speaks Spanish in Emma's own, English-accented
-Spanish, just as `em_alex` speaks it in his. The table shows how much
-Whisper mishears when say speaks test sentences in each language, on a
-Mac through Core ML and elsewhere through ONNX Runtime:
+say speaks 7 languages, each from a Pocket TTS pack of its own, Kyutai's
+model of that language. Every voice speaks each in its own accent:
+`charles` speaks German in his English-accented German, `juergen` in his
+own. Portuguese is Brazilian.
 
-| Language   | Code | Words misheard, Mac | Elsewhere                  |
-|------------|------|---------------------|----------------------------|
-| Spanish    | `es` | 1.4%                | 1.4%                       |
-| French     | `fr` | 0%                  | 1.3%                       |
-| Italian    | `it` | 1.7%                | 0%                         |
-| Portuguese | `pt` | 1.5%                | 0%                         |
-| Hindi      | `hi` | 10.4%               | 7.9% (espeak's own: 10.4%) |
-| Japanese   | `ja` | 2.0% of characters  | 2.0% of characters         |
+The first time an agent speaks a language other than English, say
+fetches its pack in the background, about 360 MB on a Mac and 170 MB
+elsewhere. Until it is there, what is said in that language is left
+unspoken, and the written reply carries on; a fetch that fails is tried
+again 10 minutes later.
 
-Portuguese is Brazilian, as Kokoro's `p*` voices speak it. Speed applies
-as set, and the persona still follows the agent's voice.
+The table shows how many words listen's Parakeet mishears when say
+speaks each language's test sentences, as the round trips hold them:
+everyday ones, and hard ones with versions, acronyms and numbers, in
+the voice named. Much of what goes wrong is English jargon, such as API
+and JSON, in another language.
 
-Japanese is read with a dictionary instead, which is too big to embed.
-It downloads to the cache (29 MB, 76 MB unpacked) in the background the
-first time Japanese is spoken, and `voice models say --fetch` fetches it
-too.
-
-No reply waits for the dictionary: until it is there, or if the
-download fails, kana are read as written and kanji left out, and say
-tries again 10 minutes later. A word in Latin script is spoken in
-English, unless the dictionary knows it: GB is read ギガバイト.
+| Language   | Code | Voice      | Everyday, Mac | Hard, Mac | Elsewhere                   |
+|------------|------|------------|---------------|-----------|-----------------------------|
+| English    | `en` | `charles`  | 3.0%          | 3.6%      | measured on Linux in Task 8 |
+| French     | `fr` | `estelle`  | 2.5%          | 3.1%      | measured on Linux in Task 8 |
+| German     | `de` | `juergen`  | 1.8%          | 3.2%      | measured on Linux in Task 8 |
+| Spanish    | `es` | `lola`     | 0%            | 2.7%      | measured on Linux in Task 8 |
+| Portuguese | `pt` | `charles`  | 3.6%          | 16.4%     | measured on Linux in Task 8 |
+| Italian    | `it` | `giovanni` | 0.8%          | 10.6%     | measured on Linux in Task 8 |
+| Dutch      | `nl` | `daan`     | 1.0%          | 10.4%     | measured on Linux in Task 8 |
 
 ### Behavior
 
 - `say` returns at once and the audio plays in the background, a
-  sentence at a time, so the first plays while the next is synthesized;
-  consecutive calls play in order.
+  sentence at a time: a reply starts as soon as its first sentence is
+  synthesized, the next made while it plays, and its sentences play
+  400 ms apart. Consecutive calls play in order.
 - `voice hush` stops speech in progress and clears the queue. Nothing is
   muted: the next `say` plays.
 - `voice mute` silences agents, for when other sound should play
@@ -551,18 +578,23 @@ English, unless the dictionary knows it: GB is read ギガバイト.
 - Agents only reconnect on their next request, so say remembers them
   across restarts in `agents.json` in the cache. An agent that exits is
   forgotten within 2 s.
-- A word missing from misaki's lexicon, such as Zustand or Ghostty, is
-  pronounced as a small model trained on that lexicon guesses it, in
-  American or British English to match the voice. One in capitals, such
-  as MCP or JSON, is spelled out, and so is its plural, as in APIs.
+- say reads digits as words itself in French, German, Spanish,
+  Portuguese, Italian and Dutch, whose packs read them astray, and
+  leaves English's to Pocket, which reads them well.
+- A word your vocabulary respells is said as the respelling (see
+  [Vocabulary](#vocabulary)); any other is read as Pocket reads it.
 - Nothing on screen while it speaks. The log is there if you need it.
 
 ## listen
 
 listen types what you say into whatever has focus, as you speak.
-NVIDIA's Parakeet hears you, on your own machine: on a Mac it runs on
-the Neural Engine through Core ML, elsewhere on the CPU through ONNX
-Runtime.
+NVIDIA's Parakeet TDT v3 hears you, on your own machine: on a Mac it
+runs on the Neural Engine through Core ML, elsewhere on the CPU through
+ONNX Runtime.
+
+It hears 25 European languages, English, French, German, Spanish,
+Swedish and Ukrainian among them, and tells them apart itself, so there
+is no language to set.
 
 It does nothing else. It doesn't rewrite what you said, format it, or
 read your screen: an agent reads a misheard word in context, and for the
@@ -578,8 +610,8 @@ The key is Right Command unless you set another.
 - Tap it and speak. Tap again to stop, or it stops after 15 seconds of
   silence.
 
-Either way the words are typed as you go, half a second or so behind
-you.
+Either way the words are typed as you go, about 2 seconds behind you:
+listen hears each word again with what follows it before it types it.
 
 - Esc cancels: nothing more is typed, and Esc doesn't reach the agent.
 - Pressed with another key, as in ⌘C, the key is a shortcut: you hear
@@ -602,7 +634,6 @@ on the Listen tab of `voice config`. These are the defaults:
 
     [listen]
     key = "right-command"   # right-option, right-control, right-shift, fn, f13 to f19
-    latency = 640           # or 320: snappier, for 3 times the work
     sounds = true           # macOS's recording sounds as a dictation starts and stops
     volume = 20             # the Mac's volume while you dictate, as a percentage of yours
     history = true          # keep the last 10 dictations
@@ -621,7 +652,10 @@ leave it alone for now.
 A change applies in place: voice reads the file again within 2 seconds
 and starts listen again with the new settings, once any dictation in
 progress has ended, while say and your agents carry on. `voice config`
-restarts nothing. A bad value is logged and its default used.
+restarts nothing. A bad value is logged and its default used. listen
+hears at one pace, so a `latency` left from before is logged as
+`latency is no longer a setting: listen hears at one pace now` and
+ignored.
 
 ### History
 
@@ -655,13 +689,12 @@ turns it on. While another dictation runs, it says listen is busy.
 
 ### Hearing a file
 
-    voice transcribe WAV [--latency MS] [--chunk-ms MS]
+    voice transcribe WAV [--chunk-ms MS]
 
 hears a WAV file as listen would and prints the text, then the timings:
 how fast it heard, how long the model took to load and warm up, and how
-long after the audio ended the last words came. `--latency` is 640 or
-320, your setting by default; `--chunk-ms` is how much audio is pushed
-at a time, 80 ms as a microphone would deliver it.
+long after the audio ended the last words came. `--chunk-ms` is how much
+audio is pushed at a time, 80 ms as a microphone would deliver it.
 
 ### The key on Linux
 
@@ -699,8 +732,8 @@ it is said, split by commas:
 
     Herdr: herder, hurder
     mise: meez
-    nginx: /ˌɛnʤɪnˈɛks/
-    Ghostty, Kokoro
+    nginx: engine x
+    Ghostty, Zustand
 
 With several terms before a colon, as in `Ghostty, Herdr: herder`, the
 ways after it are the last term's. Lines starting with `#` are comments,
@@ -711,19 +744,21 @@ term wherever it hears the term itself, or any of its ways, as whole
 words, whatever their case. A term with nothing after it changes
 nothing for say, and helps listen only by its spelling.
 
-For say, a respelling such as `meez` is ordinary words: the term is
-said as say would say them, joined into one word with the stress on the
-first, so `Adweek: ad week` gives AD-week. Phonemes go between slashes,
-in IPA as you or an agent would write it. The word is then said that way
-in any case, in its plural and possessive, and in every language,
-whatever say's own dictionary says.
+For say, a respelling such as `meez` is what it speaks: wherever the
+term stands as a word of its own, in any case, say reads the respelling
+in its place, in every language. A respelling is plain words, so
+`nginx: engine x` is said as those 2 words.
 
 A pronunciation is for a single word in letters. On a term with digits
-such as `k8s`, or in phonemes with a sound Kokoro lacks, say ignores it
-and logs a warning naming the term, once each time it reads the file
-again. On a term of several words it is ignored quietly (logged at
-debug): `Claude Code: cloud code` is listen's line, and leaves say as it
-was.
+such as `k8s`, say ignores it and logs a warning naming the term, once
+each time it reads the file again. On a term of several words it is
+ignored quietly (logged at debug): `Claude Code: cloud code` is listen's
+line, and leaves say as it was.
+
+Phonemes between slashes, as in `nginx: /ˌɛnʤɪnˈɛks/`, are no longer
+spoken: Pocket reads text alone, so say skips them, with one line in
+the log at debug, and reads the term as written. Respell the word
+instead.
 
 For listen, the other ways are what Parakeet mishears the term as. A
 real word you also say, like "herder", is replaced too, so list only
@@ -732,18 +767,19 @@ in them, are never heard.
 
 The vocabulary is user-wide; a project can't set one. say checks the
 file each time it speaks and listen reads it at each dictation, so an
-edit needs no restart. `voice status --json` shows how many terms carry
-a pronunciation say can use, as `vocabulary_pronunciations`.
+edit needs no restart. `voice status --json` shows how many terms say
+how they are pronounced, as `vocabulary_pronunciations`.
 
 ## Privacy
 
-Everything runs on your machine. Kokoro speaks and Parakeet hears there,
-and nothing said, typed or spoken leaves it or is written to the logs.
+Everything runs on your machine. Pocket TTS speaks and Parakeet hears
+there, and nothing said, typed or spoken leaves it or is written to the
+logs.
 
-The only network traffic is fetching the models, each once: Kokoro from
-Hugging Face on the first start and Parakeet on the first `voice start
-listen`, a voice from there the first time it speaks, and the Japanese
-dictionary from GitHub the first time Japanese is spoken.
+The only network traffic is fetching the models from Hugging Face, each
+once: Pocket's English pack and your voice on the first start, another
+language's pack the first time it is spoken, a voice the first time it
+speaks, and Parakeet on the first `voice start listen`.
 
 On a Mac, voice holds the Microphone and Accessibility for listen
 alone, and say uses neither. It checks them without asking, and asks
@@ -799,56 +835,37 @@ The idea of agents speaking comes from [PerIPan](https://github.com/PerIPan)'s
 [OpenWhisperer](https://github.com/PerIPan/OpenWhisperer). The
 tap-or-hold key follows VoiceInk's hybrid mode.
 
-[Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) is hexgrad's,
-under Apache-2.0, in the ONNX Community's conversion, and on a Mac in
-FluidInference's Core ML conversion,
-[kokoro-82m-coreml](https://huggingface.co/FluidInference/kokoro-82m-coreml)
-(Apache-2.0), after Lai Yongkang's
-[split of the model into 7 stages](https://github.com/laishere/kokoro-coreml)
-(MIT), run as FluidAudio's Swift runs it. English is read
-by [misaki](https://github.com/hexgrad/misaki) (Apache-2.0), through
-Michele Yin's misaki-rs (MIT), in
-[lineofflight's fork](https://github.com/lineofflight/misaki-rs), and tagged
-by spaCy's small English tagger,
-[en_core_web_sm](https://github.com/explosion/spacy-models/releases/tag/en_core_web_sm-3.8.0)
-(MIT), run in Rust ([license](crates/say/assets/tagger/LICENSE)).
+[Pocket TTS](https://huggingface.co/kyutai/pocket-tts-without-voice-cloning)
+is Kyutai's, under CC BY 4.0, with terms in its model card that forbid,
+among other things, voice impersonation or cloning without consent and
+passing speech off as a real recording (quoted in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)). say speaks Kyutai's
+6-layer model of each language, from lineofflight's conversions:
+[pocket-tts-coreml](https://huggingface.co/lineofflight/pocket-tts-coreml)
+on a Mac, made with FluidInference's
+[mobius](https://github.com/FluidInference/mobius) recipe (Apache-2.0),
+and [pocket-tts-onnx](https://huggingface.co/lineofflight/pocket-tts-onnx)
+elsewhere, made with lomotron's
+[pocket-tts-onnx-export](https://github.com/lomotron/pocket-tts-onnx-export)
+(MIT). say runs them as [FluidAudio](https://github.com/FluidInference/FluidAudio)'s
+Swift runs Pocket (Apache-2.0), and as KevinAHM's
+[pocket-tts-onnx](https://huggingface.co/KevinAHM/pocket-tts-onnx) runs
+its bundles (Apache-2.0).
 
-Unknown words are guessed by Peter Reid's
-[graphemes_to_phonemes_en_us](https://huggingface.co/PeterReid/graphemes_to_phonemes_en_us)
-and
-[graphemes_to_phonemes_en_gb](https://huggingface.co/PeterReid/graphemes_to_phonemes_en_gb),
-licensed under Apache-2.0 ([license](crates/say/assets/g2p/LICENSE)).
-`scripts/export-g2p.py` converts them to the ONNX files in
-`crates/say/assets/g2p/`, which are embedded in the binary.
+The 20 voices are Kyutai's, and only those under CC BY 4.0 or CC0 ship:
+12 speakers from VCTK, `alba` from Alba MacKenna, `marius` and `javert`
+from Kyutai's voice donations, `estelle` from Unmute, `lola` and
+`giovanni` from Common Voice, and `daan` from CML-TTS. Kyutai states no
+source for `juergen`, which it offers under CC BY 4.0.
 
-Words in other languages are phonemized by Charsiu's
-[g2p_multilingual_byT5_tiny_12_layers_100](https://huggingface.co/charsiu/g2p_multilingual_byT5_tiny_12_layers_100),
-from [CharsiuG2P](https://github.com/lingjzhu/CharsiuG2P), MIT-licensed
-(its license ships beside the model); the Hugging Face weights carry no
-tag of their own. `scripts/export-charsiu.py` converts it to the int8
-ONNX files in `crates/say/assets/charsiu/`, also embedded. Spanish,
-French, Italian, Brazilian Portuguese and Hindi each read numbers as
-words first and map Charsiu's IPA onto the phonemes their Kokoro voices
-were trained on.
-
-Japanese is read by [jpreprocess](https://github.com/jpreprocess/jpreprocess),
-OpenJTalk's frontend in Rust, under BSD-3-Clause with OpenJTalk's notice
-([license](crates/say/assets/jpreprocess/LICENSE)), with its build of the
-naist-jdic dictionary, downloaded on first use under BSD-3-Clause with
-the notices of NAIST, UniDic, OpenJTalk and Lindera
-([notice](crates/say/assets/jpreprocess/NOTICE-naist-jdic.txt), also
-written beside the dictionary). Its kana are mapped onto Kokoro's
-phonemes as misaki (Apache-2.0) maps them in its adaptation of
-[cutlet](https://github.com/polm/cutlet) (MIT).
-
-Parakeet Unified 0.6B is NVIDIA's (CC-BY-4.0). The Core ML conversion
-and the streaming code ported to Rust are
-[FluidAudio](https://github.com/FluidInference/FluidAudio)'s
-(Apache-2.0); the ONNX export is bobNight's, run through the
-[parakeet-rs](https://crates.io/crates/parakeet-rs) crate (MIT). The
-tests hear say's speech back with
-[Whisper](https://github.com/ggml-org/whisper.cpp) (MIT), which never
-ships in voice.
+[Parakeet TDT v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) is
+NVIDIA's (CC BY 4.0), on a Mac in FluidInference's Core ML conversion,
+[parakeet-tdt-0.6b-v3-coreml](https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v3-coreml),
+and elsewhere in istupakov's ONNX export,
+[parakeet-tdt-0.6b-v3-onnx](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx),
+run as [onnx-asr](https://github.com/istupakov/onnx-asr) runs it. The
+streaming code ported to Rust is FluidAudio's. The tests hear say's
+speech back through listen's own Parakeet.
 
 The icon is made from a photo by Holger Ellgaard (CC BY-SA 3.0), and
 shared under that license.
@@ -862,18 +879,25 @@ itself is MIT-licensed ([LICENSE](LICENSE)).
 
     cargo test --workspace                                      # no hardware or models needed
     cargo test --release -p say --test spanish -- --ignored     # a language's round trip, with the models
+    cargo test --release -p say --lib tts::pocket -- --ignored --test-threads=1
+                                                                # Pocket's own checks, with the packs
     cargo test --release -p listen --test coreml -- --ignored   # listen's recognizer on the test recordings
     cargo test --release -p voice --test daemon -- --ignored    # voice end to end, with say's models
     cargo test --release -p voice --test listen -- --ignored    # listen end to end, through voice's socket
-    cargo run -p say --example kokoro_wav                       # writes kokoro.wav
+    cargo run --release -p say --example pocket_bench -- --only en,de
+                                                                # what Pocket costs on a Mac
+    cargo run --release -p listen --example sweep -- crates/listen/tests/fixtures
+                                                                # listen's windows on recordings
     cargo run -p say --example agent_hosts -- <pid>...          # the apps hosting those agents
     scripts/make-fixtures.sh                                    # remake listen's test recordings (macOS)
     scripts/check-windows.sh                                    # type-checks the Windows code on a Mac
     scripts/check-linux.sh                                      # builds and tests in a Lima VM
 
-The round trips hear say's speech back with Whisper, which they build
-with `cmake` (`brew install cmake`); voice itself has no Whisper in it.
-Each language's round trip names where to put Whisper's model if it is
-missing.
+A language's round trip speaks its test sentences through Pocket and
+hears them back through listen's Parakeet, as say plays them, and fails
+if more words are misheard than it last measured on that engine. It
+reads the models from voice's cache and fetches nothing: `voice models
+--fetch` gets English's pack and listen's model, and another language's
+pack lands there the first time voice speaks it.
 
 [AGENTS.md](AGENTS.md) covers how to change voice.
