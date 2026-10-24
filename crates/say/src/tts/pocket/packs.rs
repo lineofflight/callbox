@@ -46,13 +46,13 @@ impl Source {
     }
 }
 
-/// The commit the upload of `target/pocket-packs/coreml` made to
-/// lineofflight's Core ML repository.
-pub const LINEOFFLIGHT_REVISION: &str = "51b5dae8f14312a6f67e046519c0700be8f9a2d4";
+/// The commit the second upload of `target/pocket-packs/coreml` made to
+/// lineofflight's Core ML repository, the one with every pack.
+pub const LINEOFFLIGHT_REVISION: &str = "42cc204db38d7b450dda6e8e3638ae52ca17739f";
 /// lineofflight's Core ML packs' directory in the cache.
 pub const LINEOFFLIGHT_DIR: &str = "pocket-tts-coreml-lineofflight";
 /// As `LINEOFFLIGHT_REVISION`, for `target/pocket-packs/onnx`.
-pub const LINEOFFLIGHT_ONNX_REVISION: &str = "959ee14b983838980cd248dcee348bc002214125";
+pub const LINEOFFLIGHT_ONNX_REVISION: &str = "704521943bc157d135221615882cd09420688324";
 /// lineofflight's ONNX bundles' directory in the cache.
 pub const LINEOFFLIGHT_ONNX_DIR: &str = "pocket-tts-onnx-lineofflight";
 
@@ -550,16 +550,17 @@ mod tests {
         }
     }
 
-    /// The commits the upload of `target/pocket-packs/` made.
+    /// The commits the second upload of `target/pocket-packs/` made, the
+    /// one with every pack.
     #[test]
-    fn lineofflight_s_revisions_are_their_first_upload() {
+    fn lineofflight_s_revisions_are_their_second_upload() {
         assert_eq!(
             LINEOFFLIGHT_REVISION,
-            "51b5dae8f14312a6f67e046519c0700be8f9a2d4"
+            "42cc204db38d7b450dda6e8e3638ae52ca17739f"
         );
         assert_eq!(
             LINEOFFLIGHT_ONNX_REVISION,
-            "959ee14b983838980cd248dcee348bc002214125"
+            "704521943bc157d135221615882cd09420688324"
         );
         assert_eq!(
             (LINEOFFLIGHT_DIR, LINEOFFLIGHT_ONNX_DIR),
