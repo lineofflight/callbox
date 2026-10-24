@@ -7,6 +7,7 @@
 //! straight from `say::models`, since that works without the daemon.
 
 use crate::daemon::protocol::DaemonStatus;
+use say::language::Language;
 use say::models;
 use say::voices::Voice;
 use serde::Deserialize;
@@ -95,16 +96,21 @@ pub fn listen_daemon(daemon: Option<&DaemonStatus>) -> Option<Vec<String>> {
 pub struct ModelRow {
     pub label: String,
     pub present: bool,
+    /// Fetched the first time its language is spoken, not with what say
+    /// starts with: English's pack and the voice.
+    pub when_spoken: bool,
 }
 
 /// Every model `voice` needs to speak, and whether each is cached whole
 /// in `dir`; every row reads missing without a cache directory.
 pub fn model_rows(voice: &Voice, dir: Option<&Path>) -> Vec<ModelRow> {
+    let first = models::required(Language::English, voice.id).unwrap_or_default();
     models::listed(voice, dir.unwrap_or(Path::new("")))
         .into_iter()
         .map(|(name, _, present)| ModelRow {
             label: model_label(name, voice),
             present: dir.is_some() && present,
+            when_spoken: !first.iter().any(|file| file.name == name),
         })
         .collect()
 }
@@ -121,7 +127,6 @@ fn model_label(name: &str, voice: &Voice) -> String {
 mod tests {
     use super::*;
     use crate::daemon::protocol::{PartState, PartStatus};
-    use say::language::Language;
     use say::voices;
 
     fn parse(body: &str) -> Option<Info> {
@@ -332,6 +337,12 @@ mod tests {
             ]
         );
         assert!(rows.iter().all(|r| !r.present), "{rows:?}");
+        let when_spoken: Vec<_> = rows.iter().map(|r| r.when_spoken).collect();
+        assert_eq!(
+            when_spoken,
+            [false, true, true, true, true, true, true, false],
+            "English's pack and the voice come first"
+        );
     }
 
     /// A pack is one row, present once every file of it is there.

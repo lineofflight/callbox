@@ -731,17 +731,21 @@ fn config_lines(app: &App, file: &str) -> Vec<Line<'static>> {
 }
 
 /// Whether each model the current voice needs is cached, from
-/// `say::models`: works without the daemon.
+/// `say::models`: works without the daemon. A pack fetched the first time
+/// its language is spoken is not missing until then.
 fn model_lines(app: &App) -> Vec<Line<'static>> {
     let rows = status::model_rows(app.saved.voice, app.cache_dir.as_deref());
     let width = rows.iter().map(|r| r.label.len()).max().unwrap_or(0) + 2;
     rows.into_iter()
         .map(|r| {
-            status_row(
-                width,
-                &r.label,
-                if r.present { "present" } else { "missing" },
-            )
+            let state = if r.present {
+                "present"
+            } else if r.when_spoken {
+                "fetched when first spoken"
+            } else {
+                "missing"
+            };
+            status_row(width, &r.label, state)
         })
         .collect()
 }
@@ -2100,12 +2104,12 @@ mod tests {
                 "",
                 "  Models",
                 "    Pocket TTS, English     missing",
-                "    Pocket TTS, French      missing",
-                "    Pocket TTS, German      missing",
-                "    Pocket TTS, Spanish     missing",
-                "    Pocket TTS, Portuguese  missing",
-                "    Pocket TTS, Italian     missing",
-                "    Pocket TTS, Dutch       missing",
+                "    Pocket TTS, French      fetched when first spoken",
+                "    Pocket TTS, German      fetched when first spoken",
+                "    Pocket TTS, Spanish     fetched when first spoken",
+                "    Pocket TTS, Portuguese  fetched when first spoken",
+                "    Pocket TTS, Italian     fetched when first spoken",
+                "    Pocket TTS, Dutch       fetched when first spoken",
                 "    Voice (Charles)         missing",
             ]
         );
@@ -2459,6 +2463,8 @@ mod tests {
         assert!(english.contains("present"), "{english:?}");
         let voice = &rows[row_with(&rows, "Voice (Charles)")];
         assert!(voice.contains("missing"), "{voice:?}");
+        let french = &rows[row_with(&rows, "Pocket TTS, French")];
+        assert!(french.contains("fetched when first spoken"), "{french:?}");
     }
 
     #[test]
