@@ -3,9 +3,9 @@
 
 mod common;
 
-use common::{Held, assert_no_worse, round_trip, wer};
+use common::numbers::spanish::read_numbers;
+use common::{Held, assert_held, round_trip, wer};
 use say::language::Language;
-use say::tts::numbers::spanish::read_numbers;
 
 const SENTENCES: [&str; 5] = [
     "Listo, he corregido la prueba y subido el cambio a la rama de staging.",
@@ -24,16 +24,16 @@ const HARD: [&str; 5] = [
     "He dejado los cambios en el archivo de configuración; échale un vistazo cuando puedas.",
 ];
 
-/// The rates first measured through Core ML, the mean of two runs; Task 8
-/// fills in ONNX. FluidInference's April pack breaks there: its FlowLM
-/// gives NaN partway through a longer sentence, which plays as silence,
-/// so most sentences stop at a comma.
+/// The rates measured through Core ML on Kyutai's 6-layer model, the mean
+/// of two runs; Task 8 fills in ONNX. Missed: API and JSON, and the 3 of
+/// 3 pruebas, dropped in both runs, Spanish's one digit, which Pocket reads
+/// itself.
 const MAIN: Held = Held {
-    coreml: 0.39920168067226897,
+    coreml: 0.0,
     onnx: f64::NAN,
 };
 const HARD_NOW: Held = Held {
-    coreml: 0.45097402597402597,
+    coreml: 0.043333333333333335,
     onnx: f64::NAN,
 };
 
@@ -54,6 +54,6 @@ fn word_error_rate_counts_edits_per_word_said() {
 fn spanish_round_trips_no_worse_than_measured() {
     let main = round_trip(Language::Spanish, "es", &SENTENCES, read_numbers);
     let hard = round_trip(Language::Spanish, "es_hard", &HARD, read_numbers);
-    assert_no_worse(main, MAIN);
-    assert_no_worse(hard, HARD_NOW);
+    assert_held(Language::Spanish, main, MAIN);
+    assert_held(Language::Spanish, hard, HARD_NOW);
 }

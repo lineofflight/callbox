@@ -341,10 +341,12 @@ mod tests {
         assert!(Tokenizer::from_model(&bytes[..bytes.len() - 2]).is_err());
     }
 
-    fn english() -> Tokenizer {
-        let path = crate::models::cache_dir()
-            .unwrap()
-            .join("pocket-tts-coreml/v2.1/english/constants_bin/tokenizer.model");
+    /// `language`'s tokenizer, from the pack say speaks it from.
+    fn of(language: crate::language::Language) -> Tokenizer {
+        use crate::tts::pocket::packs;
+        let cache = crate::tts::pocket::clips::linked();
+        let dir = packs::dir(cache.path(), language).unwrap();
+        let path = dir.join(packs::HERE.tokenizer());
         Tokenizer::from_model(&std::fs::read(path).unwrap()).unwrap()
     }
 
@@ -352,7 +354,7 @@ mod tests {
     #[test]
     #[ignore = "needs the Pocket packs"]
     fn encodes_as_sentencepiece_does() {
-        let t = english();
+        let t = of(crate::language::Language::English);
         assert_eq!(
             t.encode("Done. The tests pass."),
             [1201, 336, 263, 364, 1115, 261, 823, 263]
@@ -378,23 +380,22 @@ mod tests {
         assert_eq!(t.decode(&t.encode("€5 → ok")), "€5 → ok");
     }
 
+    /// As above, for the 6-layer German's tokenizer, from SentencePiece in
+    /// `target/pocket-packs/env-onnx`.
     #[test]
     #[ignore = "needs the Pocket packs"]
     fn german_encodes_as_sentencepiece_does() {
-        let path = crate::models::cache_dir()
-            .unwrap()
-            .join("pocket-tts-coreml/v2.1/german/constants_bin/tokenizer.model");
-        let t = Tokenizer::from_model(&std::fs::read(path).unwrap()).unwrap();
+        let t = of(crate::language::Language::German);
         assert_eq!(
             t.encode("Ich habe den Fehler gefunden, und die Tests laufen wieder durch."),
             [
-                322, 323, 292, 260, 1769, 284, 1354, 261, 266, 265, 2238, 269, 260, 912, 260, 360,
-                422, 262
+                337, 408, 275, 260, 3204, 278, 1243, 261, 264, 266, 432, 1042, 265, 260, 1627, 260,
+                356, 338, 269
             ]
         );
         assert_eq!(
             t.encode("Größe über Äpfel"),
-            [3561, 333, 260, 199, 136, 898, 429]
+            [3188, 318, 260, 199, 136, 2443]
         );
     }
 }

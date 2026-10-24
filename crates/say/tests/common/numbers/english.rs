@@ -5,8 +5,8 @@
 //! group one in thousands; then money owns the `$` and decimal, then
 //! percent, then bare decimals, then remaining integers and ordinals.
 
-use super::thousands;
 use regex::{Captures, Regex};
+use say::tts::numbers::thousands;
 use std::sync::LazyLock;
 
 // A hyphen or minus sign that begins a word, before a number or its `$`.

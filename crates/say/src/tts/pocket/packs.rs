@@ -1,27 +1,21 @@
 //! Pocket's packs, one per language, in the two conversions say speaks
-//! through, each pinned file by file (`files`, `onnx_files` and
-//! `lineofflight_files`, by `scripts/pin-models.py`). On a Mac, Core ML:
-//! under `v2.1/<pack>/`, the four models and the constants, and a state
-//! file per voice; Mimi's initial state at the root, which every pack
-//! shares. FluidInference's (`FluidInference/pocket-tts-coreml`, CC BY 4.0)
-//! for the languages it converted, of April 2026, and lineofflight's
-//! (`lineofflight/pocket-tts-coreml`), converted with FluidInference's
-//! recipe, for Kyutai's newer models. Elsewhere, ONNX: under
-//! `onnx/<bundle>/`, four graphs, the tokenizer and `bundle.json`;
-//! KevinAHM's export (`KevinAHM/pocket-tts-onnx`, CC BY 4.0) of the April
-//! models, and lineofflight's (`lineofflight/pocket-tts-onnx`) of the
-//! newer ones, through the same exporter.
+//! through, each pinned file by file (`lineofflight_files` and
+//! `onnx_files`, by `scripts/pin-models.py`), of Kyutai's newer models. On
+//! a Mac, Core ML: lineofflight's (`lineofflight/pocket-tts-coreml`),
+//! converted with FluidInference's recipe, under `v2.1/<pack>/` the four
+//! models and the constants, and a state file per voice; Mimi's initial
+//! state at the root, which every pack shares. Elsewhere, ONNX:
+//! lineofflight's (`lineofflight/pocket-tts-onnx`), by lomotron's exporter
+//! in KevinAHM's layout, under `onnx/<bundle>/` four graphs, the tokenizer
+//! and `bundle.json`.
 //!
 //! A voice is a state of the model its pack is: the Core ML pack's own
-//! file where it has one; else Kyutai's
-//! (`kyutai/pocket-tts-without-voice-cloning`) for the models it has states
-//! of, the newer ones and English of April 2026; else, for the other April
-//! models, which Kyutai has since replaced, FluidInference's. The cache
-//! mirrors each repository's paths under its directory, but for a voice
-//! from another repository than its pack's, kept as
-//! `voices/<pack>/<voice>.safetensors` beside the packs.
+//! file where it has one, else Kyutai's
+//! (`kyutai/pocket-tts-without-voice-cloning`), the same files, kept as
+//! `voices/<pack>/<voice>.safetensors` beside the packs. The cache mirrors
+//! each repository's paths under its directory.
 
-use super::{files, lineofflight_files, onnx_files};
+use super::{lineofflight_files, onnx_files};
 use crate::language::Language;
 use crate::models::ModelFile;
 use anyhow::{Context, Result};
@@ -36,22 +30,22 @@ struct Source {
     repo: &'static str,
     revision: &'static str,
     dir: &'static str,
-    files: &'static [Pin],
+    /// Its pins, in a table or more.
+    tables: &'static [&'static [Pin]],
 }
 
 impl Source {
+    /// Every file pinned.
+    fn files(&self) -> impl Iterator<Item = &'static Pin> {
+        self.tables.iter().flat_map(|table| table.iter())
+    }
+
     /// The pin of the file at `path`, if it is one.
     fn pin(&self, path: &str) -> Option<&'static Pin> {
-        self.files.iter().find(|(p, ..)| *p == path)
+        self.files().find(|(p, ..)| *p == path)
     }
 }
 
-pub const REVISION: &str = "b51c4854305532b182026259092cc53e4b600f49";
-/// The Core ML packs' directory in the cache.
-pub const DIR: &str = "pocket-tts-coreml";
-pub const ONNX_REVISION: &str = "58a6d00cf13d239b6748cb0769f35c580a8f606c";
-/// The ONNX bundles' directory in the cache, and their voices'.
-pub const ONNX_DIR: &str = "pocket-tts-onnx";
 /// The commit the upload of `target/pocket-packs/coreml` made to
 /// lineofflight's Core ML repository.
 pub const LINEOFFLIGHT_REVISION: &str = "51b5dae8f14312a6f67e046519c0700be8f9a2d4";
@@ -62,101 +56,62 @@ pub const LINEOFFLIGHT_ONNX_REVISION: &str = "959ee14b983838980cd248dcee348bc002
 /// lineofflight's ONNX bundles' directory in the cache.
 pub const LINEOFFLIGHT_ONNX_DIR: &str = "pocket-tts-onnx-lineofflight";
 
-/// FluidInference's Core ML packs.
+/// lineofflight's Core ML packs.
 static COREML: Source = Source {
-    repo: "FluidInference/pocket-tts-coreml",
-    revision: REVISION,
-    dir: DIR,
-    files: files::FILES,
-};
-/// KevinAHM's ONNX bundles.
-static ONNX: Source = Source {
-    repo: "KevinAHM/pocket-tts-onnx",
-    revision: ONNX_REVISION,
-    dir: ONNX_DIR,
-    files: onnx_files::BUNDLES,
-};
-/// lineofflight's Core ML packs, of Kyutai's newer models.
-static LINEOFFLIGHT: Source = Source {
     repo: "lineofflight/pocket-tts-coreml",
     revision: LINEOFFLIGHT_REVISION,
     dir: LINEOFFLIGHT_DIR,
-    files: lineofflight_files::COREML,
+    tables: &[lineofflight_files::COREML],
 };
 /// lineofflight's ONNX bundles, of the same models.
-static LINEOFFLIGHT_ONNX: Source = Source {
+static ONNX: Source = Source {
     repo: "lineofflight/pocket-tts-onnx",
     revision: LINEOFFLIGHT_ONNX_REVISION,
     dir: LINEOFFLIGHT_ONNX_DIR,
-    files: lineofflight_files::ONNX,
+    tables: &[lineofflight_files::ONNX],
 };
-/// Kyutai's states of the voices, a set for each model it has them for.
-/// Kept beside the pack that reads them, not under a directory of its own.
+/// Kyutai's states of the voices, a set for each model: pinned from its
+/// repository, and for the models Task 4b-iii converted from the copy it
+/// fetched. Kept beside the pack that reads them, not under a directory
+/// of its own.
 static KYUTAI: Source = Source {
     repo: "kyutai/pocket-tts-without-voice-cloning",
     revision: "a7056f505a4a8ca72d8b5fb1440071d6f1a35739",
     dir: "",
-    files: onnx_files::VOICES,
+    tables: &[onnx_files::VOICES, lineofflight_files::VOICES],
 };
 
-/// A language's pack in one format: its repository and its directory
-/// there, and the model of Kyutai's it is, whose states of the voices are
-/// Kyutai's, if Kyutai still has states for it.
+/// A language's pack in one format: its repository, and its directory
+/// there, which is the model's in Kyutai's.
 struct Pack {
     source: &'static Source,
     dir: &'static str,
-    kyutai: Option<&'static str>,
 }
 
-/// A model of April 2026: FluidInference's Core ML pack `dir` and
-/// KevinAHM's bundle of it, with FluidInference's states of the voices, as
-/// Kyutai has replaced it.
-const fn april(dir: &'static str) -> (Pack, Pack) {
+/// Kyutai's model `dir`: lineofflight's pack and bundle of it.
+const fn lineofflight(dir: &'static str) -> (Pack, Pack) {
     (
         Pack {
             source: &COREML,
             dir,
-            kyutai: None,
         },
-        Pack {
-            source: &ONNX,
-            dir,
-            kyutai: None,
-        },
-    )
-}
-
-/// One of Kyutai's newer models, `dir` in its repository: lineofflight's
-/// pack and bundle of it, with Kyutai's states of the voices.
-const fn lineofflight(dir: &'static str) -> (Pack, Pack) {
-    (
-        Pack {
-            source: &LINEOFFLIGHT,
-            dir,
-            kyutai: Some(dir),
-        },
-        Pack {
-            source: &LINEOFFLIGHT_ONNX,
-            dir,
-            kyutai: Some(dir),
-        },
+        Pack { source: &ONNX, dir },
     )
 }
 
 /// The pack each language is spoken from, on Core ML and on ONNX: the one
-/// table to change to speak a language from another. English is Kyutai's
-/// 2026-10 model and French its 6-layer one, which hold the round trip as
-/// well as the April packs did, French at half the 24-layer model's cost.
-/// The April English and 24-layer French stay pinned, to go back to:
-/// English's Core ML pack `english` and ONNX bundle `english_2026-04`, its
-/// voices Kyutai's too, as Kyutai kept that model; French `april("french_24l")`.
+/// table to change to speak a language from another. Each is Kyutai's
+/// newer model of it, English's of 2026-10 and the others' with 6 layers,
+/// which hold the round trips at least as well as FluidInference's and
+/// KevinAHM's conversions of its April models did, and Spanish and
+/// Portuguese where those broke.
 static PACKS: [(Language, (Pack, Pack)); 7] = [
     (Language::English, lineofflight("english_2026-10")),
     (Language::French, lineofflight("french")),
-    (Language::German, april("german")),
-    (Language::Spanish, april("spanish")),
-    (Language::Portuguese, april("portuguese")),
-    (Language::Italian, april("italian")),
+    (Language::German, lineofflight("german")),
+    (Language::Spanish, lineofflight("spanish")),
+    (Language::Portuguese, lineofflight("portuguese")),
+    (Language::Italian, lineofflight("italian")),
     (Language::Dutch, lineofflight("dutch")),
 ];
 
@@ -189,9 +144,9 @@ pub const MANIFEST: &str = "bundle.json";
 /// Which conversion of Pocket a pack is: what speaks it, and so its files.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
-    /// Through Core ML: FluidInference's packs, and lineofflight's.
+    /// Through Core ML: lineofflight's packs.
     CoreMl,
-    /// Through ONNX Runtime: KevinAHM's bundles, and lineofflight's.
+    /// Through ONNX Runtime: lineofflight's bundles.
     Onnx,
 }
 
@@ -252,8 +207,7 @@ impl Format {
         let root = format!("{}/", self.path(pack));
         let source = pack.source;
         source
-            .files
-            .iter()
+            .files()
             .filter(|(path, ..)| {
                 let rest = path.strip_prefix(&root);
                 match self {
@@ -283,30 +237,23 @@ impl Format {
     }
 
     /// `voice`'s state for `language`'s pack, if one is pinned: the Core ML
-    /// pack's own, else Kyutai's for its model, else FluidInference's for
-    /// an April model.
+    /// pack's own, else Kyutai's for its model.
     pub fn voice_file(self, language: Language, voice: &str) -> Result<ModelFile> {
         let found = self.pack_of(language).and_then(|pack| {
-            let theirs = format!("v2.1/{}/constants_bin/{voice}.safetensors", pack.dir);
+            let own = format!("v2.1/{}/constants_bin/{voice}.safetensors", pack.dir);
             if self == Format::CoreMl
-                && let Some(row) = pack.source.pin(&theirs)
+                && let Some(row) = pack.source.pin(&own)
             {
-                let cached = format!("{}/{theirs}", pack.source.dir);
+                let cached = format!("{}/{own}", pack.source.dir);
                 return Some(file(pack.source, "voice", row, &cached));
             }
-            let (source, path) = match pack.kyutai {
-                Some(model) => (
-                    &KYUTAI,
-                    format!("languages/{model}/embeddings/{voice}.safetensors"),
-                ),
-                None => (&COREML, theirs),
-            };
-            let row = source.pin(&path)?;
+            let path = format!("languages/{}/embeddings/{voice}.safetensors", pack.dir);
+            let row = KYUTAI.pin(&path)?;
             let cached = format!(
                 "{}/voices/{}/{voice}.safetensors",
                 pack.source.dir, pack.dir
             );
-            Some(file(source, "voice", row, &cached))
+            Some(file(&KYUTAI, "voice", row, &cached))
         });
         found.with_context(|| format!("{voice} is not a voice of the {} pack", language.name()))
     }
@@ -398,8 +345,6 @@ mod tests {
     /// What the pack table says, language by language.
     #[test]
     fn each_language_is_spoken_from_its_pack_in_each_format() {
-        let fluid = "FluidInference/pocket-tts-coreml";
-        let kevin = "KevinAHM/pocket-tts-onnx";
         let ours = "lineofflight/pocket-tts-coreml";
         let ours_onnx = "lineofflight/pocket-tts-onnx";
         let table: Vec<_> = Language::ALL
@@ -416,14 +361,22 @@ mod tests {
                     Some((ours_onnx, "english_2026-10"))
                 ),
                 (French, Some((ours, "french")), Some((ours_onnx, "french"))),
-                (German, Some((fluid, "german")), Some((kevin, "german"))),
-                (Spanish, Some((fluid, "spanish")), Some((kevin, "spanish"))),
+                (German, Some((ours, "german")), Some((ours_onnx, "german"))),
+                (
+                    Spanish,
+                    Some((ours, "spanish")),
+                    Some((ours_onnx, "spanish"))
+                ),
                 (
                     Portuguese,
-                    Some((fluid, "portuguese")),
-                    Some((kevin, "portuguese"))
+                    Some((ours, "portuguese")),
+                    Some((ours_onnx, "portuguese"))
                 ),
-                (Italian, Some((fluid, "italian")), Some((kevin, "italian"))),
+                (
+                    Italian,
+                    Some((ours, "italian")),
+                    Some((ours_onnx, "italian"))
+                ),
                 (Dutch, Some((ours, "dutch")), Some((ours_onnx, "dutch"))),
             ]
         );
@@ -509,6 +462,92 @@ mod tests {
                 .chain(&onnx)
                 .all(|f| f.name == "Pocket TTS, Dutch")
         );
+    }
+
+    /// Kyutai's 6-layer Spanish, Portuguese, German and Italian, converted
+    /// in Task 4b-iii: each pack and bundle from lineofflight's
+    /// repositories, its measuring voice the pack's own state, and on ONNX
+    /// Kyutai's, the same file.
+    #[test]
+    fn spanish_portuguese_german_and_italian_come_from_lineofflight_s_repositories() {
+        for (language, dir, voice, state, main) in [
+            (
+                Language::Spanish,
+                "spanish",
+                "lola",
+                "967b8f08639345ff5ad1a912a5542fe421518c3f80b87d52078c6726348ab1e7",
+                "6ac12c7e93729bf63262c4c687cc8f475f7218ab41121575bb92a316f77e84c0",
+            ),
+            (
+                Language::Portuguese,
+                "portuguese",
+                "charles",
+                "26654297467c0a3541a37c8e64be9cbad7a78d86bc8f8b51e58874e7eecfd800",
+                "a3e04c7aeb7bb15897c22280be70d96d297dcc3d0a291fa2b3d164e1f6336978",
+            ),
+            (
+                Language::German,
+                "german",
+                "juergen",
+                "65104a25b2aa797c50b2cee555cb75deb6abba10169168b95857227a054126d1",
+                "6f1854a443dafd96773263a420b9dc140083c4ed75d6c55e541c4ab69b7b1790",
+            ),
+            (
+                Language::Italian,
+                "italian",
+                "giovanni",
+                "5cede7852c7076f611750e4a8d3c95d19c6386852abc55940b3279f775fc5f9b",
+                "e30718f322128d550ebf38ca4c808c93d068e5bcb92f1158673f13136e599fd1",
+            ),
+        ] {
+            let coreml = Format::CoreMl.pack(language);
+            assert!(
+                coreml.iter().all(|f| {
+                    f.file.starts_with("pocket-tts-coreml-lineofflight/")
+                        && f.url.starts_with(&format!(
+                            "https://huggingface.co/lineofflight/pocket-tts-coreml/resolve/{LINEOFFLIGHT_REVISION}/"
+                        ))
+                }),
+                "{language:?}"
+            );
+            let model = format!(
+                "pocket-tts-coreml-lineofflight/v2.1/{dir}/flowlm_step_ane.mlmodelc/weights/weight.bin"
+            );
+            assert!(coreml.iter().any(|f| f.file == model), "{model}");
+            let own = Format::CoreMl.voice_file(language, voice).unwrap();
+            assert_eq!(
+                own.file,
+                format!(
+                    "pocket-tts-coreml-lineofflight/v2.1/{dir}/constants_bin/{voice}.safetensors"
+                )
+            );
+            assert_eq!(own.sha256, state, "{language:?}");
+
+            let onnx = Format::Onnx.pack(language);
+            let int8 = onnx
+                .iter()
+                .find(|f| f.file.ends_with("/flow_lm_main_int8.onnx"))
+                .unwrap();
+            assert_eq!(
+                int8.url,
+                format!(
+                    "https://huggingface.co/lineofflight/pocket-tts-onnx/resolve/{LINEOFFLIGHT_ONNX_REVISION}/onnx/{dir}/flow_lm_main_int8.onnx"
+                )
+            );
+            assert_eq!(int8.sha256, main, "{language:?}");
+            let kyutai = Format::Onnx.voice_file(language, voice).unwrap();
+            assert_eq!(
+                kyutai.file,
+                format!("pocket-tts-onnx-lineofflight/voices/{dir}/{voice}.safetensors")
+            );
+            assert_eq!(
+                kyutai.url,
+                format!(
+                    "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/a7056f505a4a8ca72d8b5fb1440071d6f1a35739/languages/{dir}/embeddings/{voice}.safetensors"
+                )
+            );
+            assert_eq!(kyutai.sha256, state, "{language:?}");
+        }
     }
 
     /// The commits the upload of `target/pocket-packs/` made.
@@ -602,7 +641,7 @@ mod tests {
         }
         assert_eq!(
             Format::Onnx.dir(Path::new("/c"), Language::German),
-            Some(PathBuf::from("/c/pocket-tts-onnx/onnx/german"))
+            Some(PathBuf::from("/c/pocket-tts-onnx-lineofflight/onnx/german"))
         );
         assert_eq!(
             Format::Onnx.dir(Path::new("/c"), Language::English),
@@ -649,21 +688,15 @@ mod tests {
         );
     }
 
-    /// Kyutai made daan's states for the models it has now, and replaced
-    /// the other April models since: FluidInference's packs and KevinAHM's
-    /// bundles of them have none. A Core ML pack without his state takes
-    /// Kyutai's.
+    /// Kyutai made daan's states for its newer models, every pack's: a
+    /// Core ML pack without his state, English's, takes Kyutai's.
     #[test]
-    fn daan_speaks_the_languages_kyutai_has_a_state_of_him_for() {
+    fn daan_speaks_every_language() {
         for format in [Format::CoreMl, Format::Onnx] {
             let speaks: Vec<_> = Language::offered()
                 .filter(|&l| format.voice_file(l, "daan").is_ok())
                 .collect();
-            assert_eq!(
-                speaks,
-                [Language::English, Language::French, Language::Dutch],
-                "{format:?}"
-            );
+            assert_eq!(speaks, Language::ALL, "{format:?}");
         }
         let english = Format::CoreMl
             .voice_file(Language::English, "daan")
@@ -676,36 +709,10 @@ mod tests {
             english.url,
             "https://huggingface.co/kyutai/pocket-tts-without-voice-cloning/resolve/a7056f505a4a8ca72d8b5fb1440071d6f1a35739/languages/english_2026-10/embeddings/daan.safetensors"
         );
-        let e = Format::CoreMl
-            .voice_file(Language::German, "daan")
-            .unwrap_err();
-        assert_eq!(e.to_string(), "daan is not a voice of the German pack");
-    }
-
-    /// KevinAHM's bundles of the April models take FluidInference's states
-    /// of their voices, made for those models: Kyutai's are of the models
-    /// that replaced them, but English's, which it kept.
-    #[test]
-    fn the_april_bundles_speak_in_fluidinference_s_voices() {
-        let juergen = Format::Onnx
-            .voice_file(Language::German, "juergen")
-            .unwrap();
+        let german = Format::CoreMl.voice_file(Language::German, "daan").unwrap();
         assert_eq!(
-            juergen.file,
-            "pocket-tts-onnx/voices/german/juergen.safetensors"
-        );
-        assert_eq!(
-            juergen.url,
-            format!(
-                "https://huggingface.co/FluidInference/pocket-tts-coreml/resolve/{REVISION}/v2.1/german/constants_bin/juergen.safetensors"
-            )
-        );
-        assert_eq!(
-            juergen.sha256,
-            Format::CoreMl
-                .voice_file(Language::German, "juergen")
-                .unwrap()
-                .sha256
+            german.file,
+            "pocket-tts-coreml-lineofflight/v2.1/german/constants_bin/daan.safetensors"
         );
     }
 
@@ -723,11 +730,15 @@ mod tests {
         assert!(!present(cache.path(), Language::English, "juergen"));
         assert_eq!(
             Format::CoreMl.dir(cache.path(), Language::German).unwrap(),
-            cache.path().join("pocket-tts-coreml/v2.1/german")
+            cache
+                .path()
+                .join("pocket-tts-coreml-lineofflight/v2.1/german")
         );
         assert_eq!(
             Format::Onnx.dir(cache.path(), Language::German).unwrap(),
-            cache.path().join("pocket-tts-onnx/onnx/german")
+            cache
+                .path()
+                .join("pocket-tts-onnx-lineofflight/onnx/german")
         );
         assert_eq!(
             Format::CoreMl.dir(cache.path(), Language::Dutch).unwrap(),

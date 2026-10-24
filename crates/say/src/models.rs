@@ -17,12 +17,10 @@ use std::time::Duration;
 
 /// Pocket's pins, beside the download that fetches them.
 pub use crate::tts::pocket::packs::{
-    DIR as POCKET_DIR, LINEOFFLIGHT_DIR as POCKET_LINEOFFLIGHT_DIR,
+    LINEOFFLIGHT_DIR as POCKET_LINEOFFLIGHT_DIR,
     LINEOFFLIGHT_ONNX_DIR as POCKET_LINEOFFLIGHT_ONNX_DIR,
     LINEOFFLIGHT_ONNX_REVISION as POCKET_LINEOFFLIGHT_ONNX_REVISION,
-    LINEOFFLIGHT_REVISION as POCKET_LINEOFFLIGHT_REVISION, ONNX_DIR as POCKET_ONNX_DIR,
-    ONNX_REVISION as POCKET_ONNX_REVISION, REVISION as POCKET_REVISION, pack, present, required,
-    voice_file,
+    LINEOFFLIGHT_REVISION as POCKET_LINEOFFLIGHT_REVISION, pack, present, required, voice_file,
 };
 
 #[derive(Debug, Clone)]
@@ -629,12 +627,12 @@ mod tests {
     fn here() -> (&'static str, &'static str) {
         if cfg!(target_os = "macos") {
             (
-                "pocket-tts-coreml/v2.1/german",
+                "pocket-tts-coreml-lineofflight/v2.1/german",
                 "pocket-tts-coreml-lineofflight/v2.1/english_2026-10/constants_bin/charles.safetensors",
             )
         } else {
             (
-                "pocket-tts-onnx/onnx/german",
+                "pocket-tts-onnx-lineofflight/onnx/german",
                 "pocket-tts-onnx-lineofflight/voices/english_2026-10/charles.safetensors",
             )
         }

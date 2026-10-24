@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{Held, assert_no_worse, round_trip, wer};
+use common::{Held, assert_held, round_trip, wer};
 use say::language::Language;
 use say::tts::numbers::dutch::read_numbers;
 
@@ -51,6 +51,6 @@ fn numbers_count_as_the_speech_says_them() {
 fn dutch_round_trips_no_worse_than_measured() {
     let main = round_trip(Language::Dutch, "nl", &SENTENCES, read_numbers);
     let hard = round_trip(Language::Dutch, "nl_hard", &HARD, read_numbers);
-    assert_no_worse(main, MAIN);
-    assert_no_worse(hard, HARD_NOW);
+    assert_held(Language::Dutch, main, MAIN);
+    assert_held(Language::Dutch, hard, HARD_NOW);
 }

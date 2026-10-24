@@ -8,72 +8,50 @@ is allowed on the network where a new program may not be.
 
 Run it from the repository root with the standard library alone:
 
-    python3 -I scripts/pin-models.py <repo> <revision> <path>... > <file.rs>
     python3 -I scripts/pin-models.py --table <NAME> <repo> <revision> <path>... \\
       [--table <NAME> <repo> <revision> <path>...]... > <file.rs>
     python3 -I scripts/pin-models.py --local <NAME> <repo> <root> <path>... \\
       [--local <NAME> <repo> <root> <path>...]... > <file.rs>
 
-say's Pocket TTS pins, `crates/say/src/tts/pocket/files.rs`, are the six
-packs' four models, their tokenizer, embeddings and BOS latent, the voices
-voice ships, and Mimi's initial state, which the packs share:
+Each `--table` or `--local` is a table of its own, named after it, so
+several repositories go in one file. `crates/say/src/tts/pocket/onnx_files.rs`
+holds Kyutai's state of each voice, daan's too, for the models Task 4b-i
+converted:
 
-    packs=(english french_24l german spanish portuguese italian)
     voices=(alba anna vera fantine charles paul eponine azelma george mary
             jane michael eve marius javert estelle lola giovanni juergen)
-    paths=(constants_bin/mimi_init_state)
-    for pack in "${packs[@]}"; do
-      for model in cond_prefill_ane flowlm_step_ane flow_decoder_fused mimi_decoder; do
-        paths+=("v2.1/$pack/$model.mlmodelc")
-      done
-      for file in tokenizer.model text_embed_table.bin bos_emb.bin; do
-        paths+=("v2.1/$pack/constants_bin/$file")
-      done
-      for voice in "${voices[@]}"; do
-        paths+=("v2.1/$pack/constants_bin/$voice.safetensors")
-      done
-    done
-    python3 -I scripts/pin-models.py FluidInference/pocket-tts-coreml \\
-      b51c4854305532b182026259092cc53e4b600f49 "${paths[@]}" \\
-      > crates/say/src/tts/pocket/files.rs
-
-Several repositories go in one file as tables of their own, each named
-after `--table`. The ONNX pins, `crates/say/src/tts/pocket/onnx_files.rs`,
-which every system but the Mac speaks through, are KevinAHM's export of the
-six packs, and Kyutai's state of each voice, with `voices` as above and
-daan, for the models Kyutai has states of them for: English of April 2026,
-whose model it has kept, and the models of lineofflight's packs. Kyutai has
-since replaced the other April models, so their voices are FluidInference's,
-pinned above:
-
-    bundles=(english_2026-04 french_24l german spanish portuguese italian)
-    paths=() states=()
-    for bundle in "${bundles[@]}"; do
-      for file in bundle.json tokenizer.model flow_lm_main_int8.onnx \\
-          flow_lm_flow.onnx mimi_decoder.onnx text_conditioner.onnx; do
-        paths+=("onnx/$bundle/$file")
-      done
-    done
-    for model in english_2026-04 dutch french english_2026-10; do
+    states=()
+    for model in dutch french english_2026-10; do
       for voice in "${voices[@]}" daan; do
         states+=("languages/$model/embeddings/$voice.safetensors")
       done
     done
     python3 -I scripts/pin-models.py \\
-      --table BUNDLES KevinAHM/pocket-tts-onnx \\
-      58a6d00cf13d239b6748cb0769f35c580a8f606c "${paths[@]}" \\
       --table VOICES kyutai/pocket-tts-without-voice-cloning \\
       a7056f505a4a8ca72d8b5fb1440071d6f1a35739 "${states[@]}" \\
       > crates/say/src/tts/pocket/onnx_files.rs
 
-`--local` hashes a tree on disk in place of a repository's: one made here
-to be uploaded, whose revision is not known until it is. The pins of
-lineofflight's repositories, `crates/say/src/tts/pocket/lineofflight_files.rs`,
-are the trees `target/pocket-packs/coreml` and `onnx` (see their READMEs),
-the files of each pack say fetches, as above:
+It was last made when every system but the Mac spoke KevinAHM's export of
+Kyutai's April models, with a `BUNDLES` table of them
+(`--table BUNDLES KevinAHM/pocket-tts-onnx
+58a6d00cf13d239b6748cb0769f35c580a8f606c onnx/<bundle>/...`) and English of
+April 2026's states among the `VOICES`, which say no longer reads.
 
-    packs=(dutch french english_2026-10)
-    coreml=(constants_bin/mimi_init_state) onnx=()
+`--local` hashes a copy of a repository on disk in place of the
+repository: a tree made here and uploaded from, or files fetched from it
+and checked. The pins of lineofflight's repositories,
+`crates/say/src/tts/pocket/lineofflight_files.rs`, are the trees
+`target/pocket-packs/coreml` and `onnx` (see their READMEs), the files of
+each pack say fetches (a Core ML pack's four models, its tokenizer,
+embeddings, BOS latent and voices, and Mimi's initial state, which the
+packs share; an ONNX bundle's graphs, tokenizer and manifest), and
+Kyutai's states of the voices for the models Task 4b-iii converted, which
+it fetched into `target/pocket-packs/sources` and checked against Kyutai's
+tree:
+
+    packs=(dutch french english_2026-10 spanish portuguese german italian)
+    kyutai=target/pocket-packs/sources/kyutai/pocket-tts-without-voice-cloning
+    coreml=(constants_bin/mimi_init_state) onnx=() states=()
     for pack in "${packs[@]}"; do
       for model in cond_prefill_ane flowlm_step_ane flow_decoder_fused mimi_decoder; do
         coreml+=("v2.1/$pack/$model.mlmodelc")
@@ -90,14 +68,20 @@ the files of each pack say fetches, as above:
         onnx+=("onnx/$pack/$file")
       done
     done
+    for model in spanish portuguese german italian; do
+      for voice in "${voices[@]}" daan; do
+        states+=("languages/$model/embeddings/$voice.safetensors")
+      done
+    done
     python3 -I scripts/pin-models.py \\
       --local COREML lineofflight/pocket-tts-coreml target/pocket-packs/coreml "${coreml[@]}" \\
       --local ONNX lineofflight/pocket-tts-onnx target/pocket-packs/onnx "${onnx[@]}" \\
+      --local VOICES kyutai/pocket-tts-without-voice-cloning "$kyutai" "${states[@]}" \\
       > crates/say/src/tts/pocket/lineofflight_files.rs
 
-Once a tree is uploaded, its pins can be checked against the repository's
-by the first form at the upload's revision, which should print the same
-rows.
+Its pins can be checked against the repositories' with `--table`, at
+the upload's revision for lineofflight's and at Kyutai's for its voices,
+which should print the same rows.
 """
 
 import hashlib
@@ -142,9 +126,7 @@ def tree(repo, revision, path):
 def groups(args):
     """Each table asked for: its name, repository, revision (or, with
     `--local`, the tree on disk standing in for it) and paths, and whether
-    it is local. A lone table, without `--table`, is `FILES`."""
-    if args[:1] not in (["--table"], ["--local"]):
-        args = ["--table", "FILES"] + args
+    it is local."""
     found = []
     while args:
         if args[0] not in ("--table", "--local") or len(args) < 5:
@@ -225,7 +207,7 @@ def main():
         rows = hashed(revision, wanted) if local else pins(repo, revision, wanted)
         print()
         if local:
-            print(f"/// `{repo}`, as the tree `{revision}` to be uploaded to it.")
+            print(f"/// `{repo}`, hashed from its copy in `{revision}`.")
         elif len(tables) > 1:
             print(f"/// `{repo}`, at revision `{revision}`.")
         print(f"pub const {name}: &[(&str, &str, u64)] = &[")

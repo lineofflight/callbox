@@ -3,7 +3,9 @@
 //! `target/pocket-parakeet/`, and links to the packs.
 
 use super::SAMPLE_RATE;
-use super::packs::{DIR, LINEOFFLIGHT_DIR, LINEOFFLIGHT_ONNX_DIR, ONNX_DIR};
+use super::packs::{LINEOFFLIGHT_DIR, LINEOFFLIGHT_ONNX_DIR};
+#[cfg(target_os = "macos")]
+use crate::language::Language;
 use crate::models::ModelFile;
 use anyhow::{Context, Result};
 use std::path::{Path, PathBuf};
@@ -36,6 +38,40 @@ pub const FRENCH: [&str; 5] = [
     "Veux-tu que je fusionne les modifications dans la branche principale, ou préfères-tu les relire d'abord ?",
 ];
 
+/// The bake-off's Spanish and German sentences, and its sentence said in
+/// Portuguese and Italian, each in the voice Kyutai's PyTorch speaks it in
+/// for the references Task 4b-iii made of the four languages it converted
+/// (`target/pocket-packs/scripts/pocket-reference.sh`).
+#[cfg(target_os = "macos")]
+pub const CONVERTED: [(Language, &str, &str); 4] = [
+    (
+        Language::Spanish,
+        "lola",
+        "Encontré el error y las pruebas vuelven a pasar.",
+    ),
+    (
+        Language::Portuguese,
+        "charles",
+        "Encontrei o erro e os testes voltam a passar.",
+    ),
+    (
+        Language::German,
+        "juergen",
+        "Ich habe den Fehler gefunden, und die Tests laufen wieder durch.",
+    ),
+    (
+        Language::Italian,
+        "giovanni",
+        "Ho trovato l'errore e i test passano di nuovo.",
+    ),
+];
+
+/// Kyutai's PyTorch clips of `CONVERTED`, beside the packs converted.
+#[cfg(target_os = "macos")]
+pub fn converted_references() -> PathBuf {
+    target("pocket-packs").join("reference")
+}
+
 /// The repository's `target/<dir>`.
 fn target(dir: &str) -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -43,25 +79,28 @@ fn target(dir: &str) -> PathBuf {
         .join(dir)
 }
 
-/// A cache of links, read and never written: FluidInference's packs and
-/// KevinAHM's bundles from the real cache, with their voices there, and
-/// lineofflight's from `target/pocket-packs/`, where they were converted;
-/// their ONNX bundles' voices are Kyutai's files the conversion fetched.
+/// A cache of links, read and never written: lineofflight's packs from
+/// `target/pocket-packs/`, where they were converted; their ONNX bundles'
+/// voices are Kyutai's files the conversion fetched.
 pub fn linked() -> tempfile::TempDir {
-    let real = crate::models::cache_dir().unwrap();
     let packs = target("pocket-packs");
     let cache = tempfile::tempdir().unwrap();
     let at = |dir: &str| cache.path().join(dir);
-    for dir in [DIR, ONNX_DIR] {
-        link(&real.join(dir), &at(dir));
-    }
     link(&packs.join("coreml"), &at(LINEOFFLIGHT_DIR));
     link(
         &packs.join("onnx/onnx"),
         &at(LINEOFFLIGHT_ONNX_DIR).join("onnx"),
     );
     let kyutai = packs.join("sources/kyutai/pocket-tts-without-voice-cloning/languages");
-    for model in ["dutch", "french", "english_2026-10"] {
+    for model in [
+        "dutch",
+        "french",
+        "english_2026-10",
+        "spanish",
+        "portuguese",
+        "german",
+        "italian",
+    ] {
         link(
             &kyutai.join(model).join("embeddings"),
             &at(LINEOFFLIGHT_ONNX_DIR).join("voices").join(model),

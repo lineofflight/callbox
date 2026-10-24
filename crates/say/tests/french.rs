@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{Held, assert_no_worse, round_trip};
+use common::{Held, assert_held, round_trip};
 use say::language::Language;
 use say::tts::numbers::french::read_numbers;
 
@@ -40,6 +40,6 @@ const HARD_NOW: Held = Held {
 fn french_round_trips_no_worse_than_measured() {
     let main = round_trip(Language::French, "fr", &SENTENCES, read_numbers);
     let hard = round_trip(Language::French, "fr_hard", &HARD, read_numbers);
-    assert_no_worse(main, MAIN);
-    assert_no_worse(hard, HARD_NOW);
+    assert_held(Language::French, main, MAIN);
+    assert_held(Language::French, hard, HARD_NOW);
 }

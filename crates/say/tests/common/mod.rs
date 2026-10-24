@@ -10,6 +10,8 @@
 // Each test takes what it needs.
 #![allow(dead_code)]
 
+pub mod numbers;
+
 use anyhow::Context;
 use listen::engine::{Recognizer, SAMPLE_RATE as HEARS};
 use say::engine::Tts;
@@ -74,11 +76,6 @@ fn pinned(cache: PathBuf) -> impl Fn(&[ModelFile]) -> anyhow::Result<()> + Send 
 /// speech says them, since the ear writes forty two where the text says
 /// 42.
 pub type Read = fn(&str) -> String;
-
-/// For a language whose sentences hold no digits.
-pub fn as_is(text: &str) -> String {
-    text.to_string()
-}
 
 /// Lowercase words, numbers read out, punctuation gone and accents kept.
 pub fn words(text: &str, read: Read) -> Vec<String> {
@@ -161,6 +158,15 @@ pub fn measuring(language: Language) -> &'static Voice {
     say::voices::find(id).unwrap()
 }
 
+/// The voice `language`'s round trip measures: its measuring voice, or
+/// the one `VOICE` names, whose rates are printed, not held.
+pub fn voice(language: Language) -> &'static Voice {
+    match std::env::var("VOICE") {
+        Ok(id) => say::voices::find(&id).unwrap_or_else(|| panic!("{id} is not a voice")),
+        Err(_) => measuring(language),
+    }
+}
+
 /// Pocket and the ear, loaded once for every round trip of a test.
 fn loaded() -> (&'static Pocket, std::sync::MutexGuard<'static, Ear>) {
     static POCKET: OnceLock<Pocket> = OnceLock::new();
@@ -170,10 +176,10 @@ fn loaded() -> (&'static Pocket, std::sync::MutexGuard<'static, Ear>) {
     (pocket, ear.lock().unwrap_or_else(|e| e.into_inner()))
 }
 
-/// The mean word error rate over `sentences` spoken in `language` by its
-/// measuring voice, as `name`.
+/// The mean word error rate over `sentences` spoken in `language` by the
+/// voice it measures (see `voice`), as `name`.
 pub fn round_trip(language: Language, name: &str, sentences: &[&str], read: Read) -> f64 {
-    round_trip_in(measuring(language), language, name, sentences, read)
+    round_trip_in(voice(language), language, name, sentences, read)
 }
 
 /// As `round_trip`, in `voice`: the mean of `RUNS`, each sentence heard
@@ -268,6 +274,18 @@ fn write_wav(path: &std::path::Path, samples: &[f32]) {
         writer.write_sample(s).unwrap();
     }
     writer.finalize().unwrap();
+}
+
+/// Fails unless `rate`, `language`'s in the voice it measures, is no
+/// worse than what `held` measured on this engine; passes where it is not
+/// measured yet, or in a voice other than the measuring one.
+pub fn assert_held(language: Language, rate: f64, held: Held) {
+    let voice = voice(language);
+    if voice != measuring(language) {
+        eprintln!("{:.2}% in {}: not held", rate * 100.0, voice.id);
+        return;
+    }
+    assert_no_worse(rate, held);
 }
 
 /// Fails unless `rate` is no worse than what `held` measured on this

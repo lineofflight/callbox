@@ -49,15 +49,19 @@ pub fn prepare(text: &str, language: Language, respellings: &[(String, String)])
     finish(&numbers(&respell(&plain, respellings), language))
 }
 
-/// `text` with its digits read as words, for French and Dutch, whose
-/// packs, Kyutai's newer models, say 12 as other words, as its PyTorch
-/// does. The round trips hear English, Spanish and Italian read their own
-/// well enough; German has no reader.
+/// `text` with its digits read as words, where the language's pack, of
+/// one of Kyutai's newer models, says 12 as other words, as its PyTorch
+/// does. The round trips hear English read its own, and Spanish slip on
+/// one digit in 10 sentences.
 fn numbers(text: &str, language: Language) -> String {
+    use crate::tts::numbers::{dutch, french, german, italian, portuguese};
     match language {
-        Language::French => crate::tts::numbers::french::read_numbers(text),
-        Language::Dutch => crate::tts::numbers::dutch::read_numbers(text),
-        _ => text.to_string(),
+        Language::French => french::read_numbers(text),
+        Language::German => german::read_numbers(text),
+        Language::Portuguese => portuguese::read_numbers(text),
+        Language::Italian => italian::read_numbers(text),
+        Language::Dutch => dutch::read_numbers(text),
+        Language::English | Language::Spanish => text.to_string(),
     }
 }
 
@@ -382,25 +386,41 @@ mod tests {
         );
     }
 
-    /// French's and Dutch's packs read 12 as other words, Kyutai's PyTorch
-    /// too; the others read their own digits.
+    /// The packs of Kyutai's 6-layer models read 12 as other words, its
+    /// PyTorch too, but Spanish's, which slips once in 10 sentences, and
+    /// English's, which reads its own.
     #[test]
-    fn french_and_dutch_digits_are_read_as_words_first() {
-        assert_eq!(
-            prepare("Le script tourne en 12 secondes.", French, &[]),
-            "Le script tourne en douze secondes."
-        );
-        assert_eq!(
-            prepare("Er zijn 3 tests mislukt.", Language::Dutch, &[]),
-            "Er zijn drie tests mislukt."
-        );
-        for language in [
-            English,
-            Language::German,
-            Language::Spanish,
-            Language::Portuguese,
-            Language::Italian,
+    fn digits_are_read_as_words_first_but_in_english_and_spanish() {
+        for (language, text, want) in [
+            (
+                French,
+                "Le script tourne en 12 secondes.",
+                "Le script tourne en douze secondes.",
+            ),
+            (
+                Language::Dutch,
+                "Er zijn 3 tests mislukt.",
+                "Er zijn drie tests mislukt.",
+            ),
+            (
+                Language::German,
+                "In den Protokollen stehen 42 Anfragen.",
+                "In den Protokollen stehen zweiundvierzig Anfragen.",
+            ),
+            (
+                Language::Portuguese,
+                "Há 3 testes falhando.",
+                "Há três testes falhando.",
+            ),
+            (
+                Language::Italian,
+                "I log mostrano 42 richieste.",
+                "I log mostrano quarantadue richieste.",
+            ),
         ] {
+            assert_eq!(prepare(text, language, &[]), want, "{language:?}");
+        }
+        for language in [English, Language::Spanish] {
             assert_eq!(
                 prepare("3 tests", language, &[]),
                 "3 tests.",

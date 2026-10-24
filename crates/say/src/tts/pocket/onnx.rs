@@ -1,7 +1,7 @@
-//! Pocket through ONNX Runtime, everywhere but the Mac: KevinAHM's export
-//! of each pack (`KevinAHM/pocket-tts-onnx`, CC BY 4.0), or lineofflight's,
-//! by the same exporter (`lineofflight/pocket-tts-onnx`), run as KevinAHM's
-//! wrapper, `pocket_tts_onnx.py`, runs it. `text_conditioner` looks up each
+//! Pocket through ONNX Runtime, everywhere but the Mac: lineofflight's
+//! export of each pack (`lineofflight/pocket-tts-onnx`), by lomotron's
+//! exporter in KevinAHM's layout, run as KevinAHM's wrapper,
+//! `pocket_tts_onnx.py`, runs it. `text_conditioner` looks up each
 //! token's embedding; `flow_lm_main`, the transformer, takes the voice's
 //! state and the text into its cache with an empty sequence, then steps a
 //! latent at a time, a NaN latent standing for its own BOS, as in Kyutai's

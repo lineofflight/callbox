@@ -2,12 +2,13 @@
 //!
 //! cargo run --release -p say --example pocket_bench -- [--temperature 0.3] [--runs 5]
 //!     [--flowlm cpu|gpu|ane] [--label <dir>] [--all-languages]
-//!     [--cache <dir>] [--only en,de,nl,fr] [--more]
+//!     [--cache <dir>] [--only en,de,nl,fr,es,pt,it] [--more]
 //!
 //! Speaks the bake-off's 5 English sentences in charles and alba (with
 //! `--more`, 10 more, with numbers, acronyms and numbers that end a
-//! sentence), its German one in juergen, and its Dutch and French ones and
-//! 4 more of each in daan and estelle, or the languages `--only` names, a
+//! sentence), its Dutch and French ones and 4 more of each in daan and
+//! estelle, and the German, Spanish, Portuguese and Italian round trips' 5
+//! in juergen, lola, charles and giovanni, or the languages `--only` names, a
 //! piece at a time as say does (`sentences::pieces`), a warm-up and then
 //! `--runs` times each. For each: the audio made; the wall time for all of
 //! it; until the first frame was decoded, which a player taking frames
@@ -39,8 +40,9 @@ mod mac {
     use std::time::{Duration, Instant};
 
     /// The bake-off's sentences (`target/tts-bakeoff/sentences.json`), each
-    /// language's first, and the others `scripts/pocket-reference.sh` has.
-    const SENTENCES: [(&str, Language, &str); 26] = [
+    /// language's first, the others `scripts/pocket-reference.sh` has, and
+    /// for German, Spanish, Portuguese and Italian their round trips' 5.
+    const SENTENCES: [(&str, Language, &str); 45] = [
         ("1", Language::English, "Done. The tests pass."),
         (
             "2",
@@ -118,6 +120,26 @@ mod mac {
             "Ich habe den Fehler gefunden, und die Tests laufen wieder durch.",
         ),
         (
+            "2",
+            Language::German,
+            "Die neue Version ist fertig, aber ich möchte zuerst die Dokumentation aktualisieren.",
+        ),
+        (
+            "3",
+            Language::German,
+            "Das Skript läuft jetzt in 12 Sekunden statt in fast einer ganzen Minute.",
+        ),
+        (
+            "4",
+            Language::German,
+            "Der Fehler war ein Wettlauf zwischen zwei Threads, nicht der Parser.",
+        ),
+        (
+            "5",
+            Language::German,
+            "Soll ich die Änderungen in den Hauptzweig übernehmen, oder willst du sie zuerst selbst ansehen?",
+        ),
+        (
             "1",
             Language::Dutch,
             "Ik heb de bug gevonden en de tests slagen weer.",
@@ -167,15 +189,93 @@ mod mac {
             Language::French,
             "Veux-tu que je fusionne les modifications dans la branche principale, ou préfères-tu les relire d'abord ?",
         ),
+        (
+            "1",
+            Language::Spanish,
+            "Listo, he corregido la prueba y subido el cambio a la rama de staging.",
+        ),
+        (
+            "2",
+            Language::Spanish,
+            "He revisado el código y encontré un error en la función que calcula los impuestos.",
+        ),
+        (
+            "3",
+            Language::Spanish,
+            "Las pruebas pasan ahora, pero el despliegue tarda más de lo habitual.",
+        ),
+        (
+            "4",
+            Language::Spanish,
+            "¿Quieres que actualice las dependencias antes de abrir la solicitud de cambios?",
+        ),
+        (
+            "5",
+            Language::Spanish,
+            "No he podido conectar con la base de datos, así que voy a reintentarlo en un minuto.",
+        ),
+        (
+            "1",
+            Language::Portuguese,
+            "Pronto, corrigi o teste e enviei a alteração para o ramo principal.",
+        ),
+        (
+            "2",
+            Language::Portuguese,
+            "Revisei o código e encontrei um erro na função que calcula os impostos.",
+        ),
+        (
+            "3",
+            Language::Portuguese,
+            "Os testes passam agora, mas a implantação está demorando mais do que o normal.",
+        ),
+        (
+            "4",
+            Language::Portuguese,
+            "Você quer que eu atualize as dependências antes de abrir o pedido de mudança?",
+        ),
+        (
+            "5",
+            Language::Portuguese,
+            "Não consegui me conectar ao banco de dados, então vou tentar de novo em um minuto.",
+        ),
+        (
+            "1",
+            Language::Italian,
+            "Fatto, ho corretto il test e caricato la modifica sul ramo principale.",
+        ),
+        (
+            "2",
+            Language::Italian,
+            "Ho controllato il codice e ho trovato un errore nella funzione che calcola le tasse.",
+        ),
+        (
+            "3",
+            Language::Italian,
+            "I test ora passano, ma il rilascio richiede più tempo del solito.",
+        ),
+        (
+            "4",
+            Language::Italian,
+            "Vuoi che aggiorni le dipendenze prima di aprire la richiesta di modifica?",
+        ),
+        (
+            "5",
+            Language::Italian,
+            "Non sono riuscito a connettermi al database, quindi riprovo tra un minuto.",
+        ),
     ];
 
     /// Who speaks each language, in the order they are measured.
-    const SPEAKERS: [(Language, &str); 5] = [
+    const SPEAKERS: [(Language, &str); 8] = [
         (Language::English, "charles"),
         (Language::English, "alba"),
         (Language::German, "juergen"),
         (Language::Dutch, "daan"),
         (Language::French, "estelle"),
+        (Language::Spanish, "lola"),
+        (Language::Portuguese, "charles"),
+        (Language::Italian, "giovanni"),
     ];
 
     /// Time spent in each stage since the last `take`, and when the first

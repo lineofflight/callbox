@@ -2,11 +2,10 @@
 
 mod common;
 
-use common::{Held, assert_no_worse, measuring, round_trip_in, wer};
+use common::numbers::english::normalize;
+use common::{Held, assert_held, round_trip, wer};
 use regex::Regex;
 use say::language::Language;
-use say::tts::numbers::english::normalize;
-use say::voices::Voice;
 use std::sync::LazyLock;
 
 /// As an agent speaks: counts, durations, a date, a race and a lock, and a
@@ -70,15 +69,6 @@ fn read(text: &str) -> String {
     normalize(&DATE.replace_all(&text, "$1 ${2}th, $3 $4"))
 }
 
-/// The voice measured: English's, or the one `VOICE` names, as the default
-/// was picked; another voice's rates are printed, not held.
-fn voice() -> &'static Voice {
-    match std::env::var("VOICE") {
-        Ok(id) => say::voices::find(&id).unwrap_or_else(|| panic!("{id} is not a voice")),
-        Err(_) => measuring(Language::English),
-    }
-}
-
 #[test]
 fn numbers_count_as_the_speech_says_them() {
     let wer = |said, heard| wer(said, heard, read);
@@ -104,13 +94,8 @@ fn numbers_count_as_the_speech_says_them() {
 #[test]
 #[ignore = "needs the Pocket packs and listen's model"]
 fn english_round_trips_no_worse_than_measured() {
-    let voice = voice();
-    let main = round_trip_in(voice, Language::English, "en", &SENTENCES, read);
-    let hard = round_trip_in(voice, Language::English, "en_hard", &HARD, read);
-    if voice != measuring(Language::English) {
-        eprintln!("{}: not held", voice.id);
-        return;
-    }
-    assert_no_worse(main, MAIN);
-    assert_no_worse(hard, HARD_NOW);
+    let main = round_trip(Language::English, "en", &SENTENCES, read);
+    let hard = round_trip(Language::English, "en_hard", &HARD, read);
+    assert_held(Language::English, main, MAIN);
+    assert_held(Language::English, hard, HARD_NOW);
 }

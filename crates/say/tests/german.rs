@@ -2,15 +2,15 @@
 
 mod common;
 
-use common::{Held, as_is, assert_no_worse, round_trip};
+use common::{Held, assert_held, round_trip, wer};
 use say::language::Language;
+use say::tts::numbers::german::read_numbers;
 
-/// As an agent speaks, the bake-off's sentence first; numbers in words, as
-/// German has no reader of its own.
+/// As an agent speaks, the bake-off's sentence first, one with a number.
 const SENTENCES: [&str; 5] = [
     "Ich habe den Fehler gefunden, und die Tests laufen wieder durch.",
     "Die neue Version ist fertig, aber ich möchte zuerst die Dokumentation aktualisieren.",
-    "Das Skript läuft jetzt in zwölf Sekunden statt in fast einer ganzen Minute.",
+    "Das Skript läuft jetzt in 12 Sekunden statt in fast einer ganzen Minute.",
     "Der Fehler war ein Wettlauf zwischen zwei Threads, nicht der Parser.",
     "Soll ich die Änderungen in den Hauptzweig übernehmen, oder willst du sie zuerst selbst ansehen?",
 ];
@@ -19,29 +19,41 @@ const SENTENCES: [&str; 5] = [
 const HARD: [&str; 5] = [
     "Ich habe den Docker-Container neu gestartet, und der Server antwortet wieder.",
     "Der API-Aufruf liefert ein leeres JSON, wenn der Benutzer keine Rechte hat.",
-    "In den Protokollen stehen zweiundvierzig fehlgeschlagene Anfragen seit gestern Abend.",
+    "In den Protokollen stehen 42 fehlgeschlagene Anfragen seit gestern Abend.",
     "Die Konfigurationsdatei liegt im Hauptverzeichnis, neben dem Startskript.",
-    "Drei Tests im Zahlungsmodul schlagen fehl; ich kümmere mich sofort darum.",
+    "3 Tests im Zahlungsmodul schlagen fehl; ich kümmere mich sofort darum.",
 ];
 
-/// The rates first measured through Core ML, the mean of two runs; Task 8
-/// fills in ONNX. Most of what is missed is the first sentence of each set
-/// in the first run, which the pack says as 11 s of hum and never ends;
-/// then JSON and a word dropped at a sentence's start.
+/// The rates measured through Core ML on Kyutai's 6-layer model, the mean
+/// of two runs, its digits read as words first (see `tts::pocket::text`);
+/// Task 8 fills in ONNX. Missed: Threads and JSON, and Docker-Container,
+/// which the ear writes as one word.
 const MAIN: Held = Held {
-    coreml: 0.1290909090909091,
+    coreml: 0.01818181818181818,
     onnx: f64::NAN,
 };
 const HARD_NOW: Held = Held {
-    coreml: 0.1959265734265734,
+    coreml: 0.03205128205128205,
     onnx: f64::NAN,
 };
 
 #[test]
+fn numbers_count_as_the_speech_says_them() {
+    let wer = |said, heard| wer(said, heard, read_numbers);
+    assert_eq!(wer("in 12 Sekunden", "in zwölf Sekunden"), 0.0);
+    assert_eq!(
+        wer("42 fehlgeschlagene", "zweiundvierzig fehlgeschlagene"),
+        0.0
+    );
+    assert_eq!(wer("42 fehlgeschlagene", "42 fehlgeschlagene"), 0.0);
+    assert_eq!(wer("in 12 Sekunden", "in einer Sekunde"), 2.0 / 3.0);
+}
+
+#[test]
 #[ignore = "needs the Pocket packs and listen's model"]
 fn german_round_trips_no_worse_than_measured() {
-    let main = round_trip(Language::German, "de", &SENTENCES, as_is);
-    let hard = round_trip(Language::German, "de_hard", &HARD, as_is);
-    assert_no_worse(main, MAIN);
-    assert_no_worse(hard, HARD_NOW);
+    let main = round_trip(Language::German, "de", &SENTENCES, read_numbers);
+    let hard = round_trip(Language::German, "de_hard", &HARD, read_numbers);
+    assert_held(Language::German, main, MAIN);
+    assert_held(Language::German, hard, HARD_NOW);
 }

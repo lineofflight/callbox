@@ -3,7 +3,7 @@
 
 mod common;
 
-use common::{Held, assert_no_worse, round_trip, wer};
+use common::{Held, assert_held, round_trip, wer};
 use say::language::Language;
 use say::tts::numbers::portuguese::read_numbers;
 
@@ -24,17 +24,16 @@ const HARD: [&str; 5] = [
     "Deixei as alterações no arquivo de configuração; dê uma olhada quando puder.",
 ];
 
-/// The rates first measured through Core ML, the mean of two runs; Task 8
-/// fills in ONNX. FluidInference's April pack says nothing there: its
-/// models give NaN from the first step, whatever the voice or the text,
-/// so every sentence is silence and what Pocket makes of the Brazilian
-/// wording is not heard yet.
+/// The rates measured through Core ML on Kyutai's 6-layer model, the mean
+/// of two runs, its digits read as words first (see `tts::pocket::text`);
+/// Task 8 fills in ONNX. Missed: API and JSON, Docker, the três of 3
+/// testes, and in two sentences of the first run a phrase said twice.
 const MAIN: Held = Held {
-    coreml: 1.0,
+    coreml: 0.03566849816849817,
     onnx: f64::NAN,
 };
 const HARD_NOW: Held = Held {
-    coreml: 1.0,
+    coreml: 0.1641841491841492,
     onnx: f64::NAN,
 };
 
@@ -52,6 +51,6 @@ fn numbers_count_as_the_speech_said_them() {
 fn portuguese_round_trips_no_worse_than_measured() {
     let main = round_trip(Language::Portuguese, "pt", &SENTENCES, read_numbers);
     let hard = round_trip(Language::Portuguese, "pt_hard", &HARD, read_numbers);
-    assert_no_worse(main, MAIN);
-    assert_no_worse(hard, HARD_NOW);
+    assert_held(Language::Portuguese, main, MAIN);
+    assert_held(Language::Portuguese, hard, HARD_NOW);
 }

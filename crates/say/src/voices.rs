@@ -1,11 +1,9 @@
 //! Pocket TTS's voices: the 20 of Kyutai's `pocket-tts-without-voice-cloning`
 //! under CC BY 4.0 or CC0, each a state the model is put in before it
 //! reads (see `tts::pocket`). Every pack has a state of every voice, so any
-//! voice speaks any language say speaks, in its own accent; but daan, whom
-//! Kyutai made states of for its newer models alone, so that a pack of an
-//! older model speaks in the default voice for him. The VCTK speakers'
-//! accents and genders are VCTK's `speaker-info.txt`'s, England's English
-//! as British; the others' are Kyutai's model card's.
+//! voice speaks any language say speaks, in its own accent. The VCTK
+//! speakers' accents and genders are VCTK's `speaker-info.txt`'s, England's
+//! English as British; the others' are Kyutai's model card's.
 
 /// The speaker's own accent, as `voice config` groups the voices.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -250,22 +248,17 @@ mod tests {
         }
     }
 
-    /// But daan, whom Kyutai made states of for its newer models alone:
-    /// a language whose pack has none is spoken in the default voice.
     #[test]
     fn every_voice_speaks_every_language() {
         use crate::language::Language;
         for language in Language::offered() {
-            for v in VOICES.iter().filter(|v| v.id != "daan") {
+            for v in VOICES {
                 assert!(
                     crate::tts::pocket::packs::voice_file(language, v.id).is_ok(),
                     "{} in {language:?}",
                     v.id
                 );
             }
-        }
-        for language in [Language::English, Language::French, Language::Dutch] {
-            assert!(crate::tts::pocket::packs::voice_file(language, "daan").is_ok());
         }
     }
 

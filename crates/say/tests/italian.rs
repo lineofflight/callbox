@@ -2,7 +2,7 @@
 
 mod common;
 
-use common::{Held, assert_no_worse, round_trip};
+use common::{Held, assert_held, round_trip};
 use say::language::Language;
 use say::tts::numbers::italian::read_numbers;
 
@@ -24,15 +24,16 @@ const HARD: [&str; 5] = [
     "Le pagine si caricano lentamente; dagli un'occhiata al file di configurazione quando puoi.",
 ];
 
-/// The rates first measured through Core ML, the mean of two runs; Task 8
-/// fills in ONNX. Missed: 42, said as quanta due, JSON, and a word or two
-/// dropped at a sentence's start.
+/// The rates measured through Core ML on Kyutai's 6-layer model, the mean
+/// of two runs, its digits read as words first (see `tts::pocket::text`);
+/// Task 8 fills in ONNX. Missed: JSON, 3 test heard as one word, file, and
+/// a word dropped at a sentence's start.
 const MAIN: Held = Held {
-    coreml: 0.058333333333333334,
+    coreml: 0.008333333333333333,
     onnx: f64::NAN,
 };
 const HARD_NOW: Held = Held {
-    coreml: 0.18136363636363634,
+    coreml: 0.10590409590409591,
     onnx: f64::NAN,
 };
 
@@ -41,6 +42,6 @@ const HARD_NOW: Held = Held {
 fn italian_round_trips_no_worse_than_measured() {
     let main = round_trip(Language::Italian, "it", &SENTENCES, read_numbers);
     let hard = round_trip(Language::Italian, "it_hard", &HARD, read_numbers);
-    assert_no_worse(main, MAIN);
-    assert_no_worse(hard, HARD_NOW);
+    assert_held(Language::Italian, main, MAIN);
+    assert_held(Language::Italian, hard, HARD_NOW);
 }

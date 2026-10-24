@@ -30,7 +30,7 @@ sh_vm 'command -v cargo >/dev/null || {
 }'
 rsync -a --delete --exclude target/ --exclude dist/ --exclude .worktrees/ --exclude .git/ --exclude .superpowers/ \
   -e "ssh -F $HOME/.lima/$vm/ssh.config" "$root/" "lima-$vm:voice/"
-for models in parakeet-tdt-0.6b-v3-onnx pocket-tts-onnx pocket-tts-onnx-lineofflight; do
+for models in parakeet-tdt-0.6b-v3-onnx pocket-tts-onnx-lineofflight; do
   if [ -d "$HOME/Library/Caches/voice/$models" ]; then
     sh_vm "mkdir -p ~/.cache/voice && ln -sfn '$HOME/Library/Caches/voice/$models' ~/.cache/voice/$models"
   fi
