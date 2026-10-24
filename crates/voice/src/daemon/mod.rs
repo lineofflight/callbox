@@ -59,6 +59,9 @@ const LOADING: &str = "loading the recogniser";
 const RESTARTING: &str = "starting again to watch the key";
 /// How often a recording for `voice clone` is taken and sent.
 const TAKE: Duration = Duration::from_millis(250);
+/// The longest agents are kept quiet for a recording, should its thread
+/// somehow never end: its `RECORD_SECONDS`, and some.
+const QUIET: Duration = Duration::from_secs(RECORD_SECONDS as u64 + 10);
 
 /// Held while listen's model is fetched: a load started while another
 /// still fetches would write the same files at once.
@@ -273,9 +276,7 @@ pub(crate) fn refuse_record(dictating: bool, grants: Grants, needs: Needs) -> Op
         return Some(error("listen is busy: a dictation is running"));
     }
     if needs.microphone && grants.microphone != Microphone::Granted {
-        return Some(error(
-            "voice has no Microphone grant; `voice start listen` asks for it",
-        ));
+        return Some(error(protocol::NO_MICROPHONE));
     }
     None
 }
@@ -724,11 +725,12 @@ impl Daemon {
         }
     }
 
-    /// A recording for the client on `connection`, for `voice clone`: say
-    /// hushed and the speakers turned down, as for a dictation, its
-    /// samples go back on it from a thread of its own, then it closes.
-    /// `ok`, or why not: the thread waits a `TAKE` before it first writes,
-    /// by when the reply is written.
+    /// A recording for the client on `connection`, for `voice clone`: once
+    /// the microphone is open, say cut off and agents kept quiet until it
+    /// ends, and the speakers turned down, as for a dictation, its samples
+    /// go back on it from a thread of its own, then it closes. `ok`, or
+    /// why not: the thread waits a `TAKE` before it first writes, by when
+    /// the reply is written.
     fn record(&mut self, connection: &dyn Connection) -> String {
         if self
             .recording
@@ -746,11 +748,16 @@ impl Daemon {
             Ok(client) => client,
             Err(e) => return error(&format!("cannot record: {e}")),
         };
-        hush_for(self.hush.clone())();
         let recording = match self.capturer.start_at(RECORD_RATE) {
             Ok(recording) => recording,
             Err(e) => return error(&format!("cannot record: {e:#}")),
         };
+        let speech = self
+            .hush
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        let quiet = speech.map(|speech| speech.hold(QUIET));
         let volume = self.listen_config.volume;
         let lowered = (volume < 100).then(|| self.capturer.lower(volume as f32 / 100.0));
         let stop = Arc::new(AtomicBool::new(false));
@@ -761,7 +768,7 @@ impl Daemon {
                 info!("recording for a clone");
                 let started = Instant::now();
                 let sent = send_recording(recording, &mut client, &stopping);
-                drop(lowered);
+                drop((lowered, quiet));
                 let took = started.elapsed().as_secs_f32();
                 match sent {
                     Ok(()) => info!("recorded for {took:.1} s"),
@@ -1249,10 +1256,13 @@ mod tests {
         let mut d = daemon(ListenPart::Off, Grants::BOTH, true);
         d.capturer = Arc::new(tone.clone());
         let said = speaking(&mut d);
+        let speech = d.hush.lock().unwrap().clone().unwrap();
         let client = Kept::default();
         runtime.block_on(d.answer("record", Box::new(client.clone())));
         assert_eq!(tone.lowered(), Some(0.2), "as a dictation turns them");
+        assert!(speech.muted(), "agents kept quiet while it records");
         d.recording.take().unwrap().thread.join().unwrap();
+        assert!(!speech.muted(), "and speaking again after");
         let bytes = client.bytes();
         assert_eq!(bytes.len(), 3 + 480_000 * 4);
         let samples = samples(&bytes);
@@ -1262,7 +1272,35 @@ mod tests {
         assert!(client.closed());
         assert_eq!(tone.rates(), [24_000]);
         assert_eq!(tone.lowered(), None, "the speakers back up");
-        assert_eq!(said.generation(), 1, "say hushed once");
+        assert_eq!(said.generation(), 1, "say cut off once");
+    }
+
+    /// A microphone that will not open.
+    struct Unopened;
+
+    impl Capturer for Unopened {
+        fn start(&self) -> anyhow::Result<Box<dyn Recorded>> {
+            anyhow::bail!("no input device")
+        }
+
+        fn start_at(&self, _rate: u32) -> anyhow::Result<Box<dyn Recorded>> {
+            self.start()
+        }
+
+        fn lower(&self, _to: f32) -> listen::audio::Lowered {
+            unreachable!("nothing to turn down for")
+        }
+    }
+
+    #[test]
+    fn a_microphone_that_will_not_open_leaves_say_speaking() {
+        let mut d = daemon(ListenPart::Off, Grants::BOTH, true);
+        d.capturer = Arc::new(Unopened);
+        let said = speaking(&mut d);
+        let speech = d.hush.lock().unwrap().clone().unwrap();
+        assert_eq!(d.record(&Nowhere), "error: cannot record: no input device");
+        assert_eq!(said.generation(), 0, "say not cut off");
+        assert!(!speech.muted());
     }
 
     /// Hears no words, for a dictation that need only run.
@@ -1376,9 +1414,12 @@ mod tests {
         let tone = Tone::taking(TAKE);
         let mut d = daemon(ListenPart::Off, Grants::BOTH, true);
         d.capturer = Arc::new(tone.clone());
+        speaking(&mut d);
+        let speech = d.hush.lock().unwrap().clone().unwrap();
         let client = Kept::default();
         runtime.block_on(d.answer("record", Box::new(client.clone())));
         std::thread::sleep(TAKE * 2);
+        assert!(speech.muted());
         let ending = Instant::now();
         runtime.block_on(d.record_off());
         assert!(
@@ -1388,6 +1429,7 @@ mod tests {
         );
         assert!(d.recording.is_none());
         assert_eq!(tone.lowered(), None, "the speakers back up");
+        assert!(!speech.muted(), "say speaking again");
         assert!(client.closed());
         let samples = samples(&client.bytes());
         assert!(samples.len() < 480_000 / 4, "{} samples", samples.len());

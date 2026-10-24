@@ -22,7 +22,8 @@ fn emma(file: &str) -> PathBuf {
 
 /// A cache of links to voice's own, which a test reads and never writes:
 /// lineofflight's packs, as `clips::linked` links them, and each file of
-/// Mimi's encoder and the projections, so a file fetched would land here.
+/// Mimi's encoder and the projections, so a file fetched would land here;
+/// their directories empty where voice's cache has none.
 fn linked() -> tempfile::TempDir {
     let cache = say::models::cache_dir().unwrap();
     let linked = tempfile::tempdir().unwrap();
@@ -33,7 +34,10 @@ fn linked() -> tempfile::TempDir {
     }
     for dir in [hub::ENCODER_DIR, hub::CLONE_DIR] {
         std::fs::create_dir(linked.path().join(dir)).unwrap();
-        for file in std::fs::read_dir(cache.join(dir)).unwrap() {
+        let Ok(files) = std::fs::read_dir(cache.join(dir)) else {
+            continue;
+        };
+        for file in files {
             let file = file.unwrap();
             link(
                 &file.path(),
@@ -84,7 +88,7 @@ fn apart(ours: &Path, theirs: &Path) -> (usize, usize, f64) {
 }
 
 #[test]
-#[ignore = "needs the gated encoder in the cache, English's pack and listen's model"]
+#[ignore = "needs Mimi's encoder and English's projection in the cache, as a voice clone leaves them, English's pack and listen's model"]
 fn a_clone_of_emma_is_heard_about_as_well_as_kyutai_s_state() {
     let cache = linked();
     let voices = tempfile::tempdir().unwrap();

@@ -47,7 +47,7 @@ does; this file is how to change it.
   --release -p say --test clone -- --ignored` clones Emma's 20 s prompt
   in `target/emma-clone/` with no token and hears it back beside
   Kyutai's state of her, held to within 2 points of it; it needs the
-  encoder too, English's pack and Parakeet.
+  encoder and English's projection too, English's pack and Parakeet.
   `scripts/make-fixtures.sh` remakes listen's test recordings (macOS
   only). The ignored tests in `audio::playback` (say) and
   `audio::speakers` (listen) play sound or turn the volume down: run

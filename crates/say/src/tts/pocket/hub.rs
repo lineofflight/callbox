@@ -18,6 +18,7 @@ use std::fmt;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// What a refused or missing token comes to.
 pub const TERMS: &str = "the weights with voice cloning are gated: accept Kyutai's terms at https://huggingface.co/kyutai/pocket-tts and run `hf auth login`, then try again";
@@ -33,18 +34,24 @@ impl fmt::Debug for Token {
 }
 
 /// The token the `hf` CLI keeps, from the environment `env` and the home
-/// directory `home`: `HF_TOKEN`, else the file `$HF_HOME/token`, else
-/// `~/.cache/huggingface/token`. Each is trimmed, and one that is empty
-/// or holds a space or anything but ASCII is passed over.
+/// directory `home`: `HF_TOKEN`, else the file `HF_TOKEN_PATH` names,
+/// else the file `$HF_HOME/token`, else `~/.cache/huggingface/token`.
+/// Each is trimmed, and one that is empty or holds a space or anything
+/// but ASCII is passed over.
 pub fn token(env: impl Fn(&str) -> Option<OsString>, home: &Path) -> Option<Token> {
     let file = |path: PathBuf| std::fs::read_to_string(path).ok();
     let variable = env("HF_TOKEN").and_then(|token| token.into_string().ok());
+    let path = || {
+        let path = env("HF_TOKEN_PATH").filter(|path| !path.is_empty())?;
+        file(PathBuf::from(path))
+    };
     let hf_home = || {
         let dir = env("HF_HOME").filter(|dir| !dir.is_empty())?;
         file(PathBuf::from(dir).join("token"))
     };
     [
         variable,
+        path(),
         hf_home(),
         file(home.join(".cache/huggingface/token")),
     ]
@@ -197,6 +204,12 @@ pub fn ensure_encoder(cache: &Path, token: Option<&Token>) -> Result<PathBuf> {
     ensure_encoder_from(cache, token, &HUB)
 }
 
+/// Whether `cache` holds Mimi's encoder as pinned, so a clone needs no
+/// token: told before a recording, not after it. Fetches nothing.
+pub fn encoder_cached(cache: &Path) -> bool {
+    encoder_held(cache, &HUB)
+}
+
 /// A pack's own weights a voice's conditioning goes through.
 pub struct Projection {
     /// `speaker_proj_weight`, `[1024, 32]`: 32,768 values.
@@ -238,12 +251,16 @@ const HUB: Source<'static> = Source {
     projection: PROJECTION,
 };
 
+fn encoder_held(cache: &Path, source: &Source) -> bool {
+    let pins: Vec<&Pin> = source.encoder.iter().chain([source.downsample.1]).collect();
+    holds(&cache.join(ENCODER_DIR).join(ENCODER_FILE), &pins)
+}
+
 fn ensure_encoder_from(cache: &Path, token: Option<&Token>, source: &Source) -> Result<PathBuf> {
     let dir = cache.join(ENCODER_DIR);
     let file = dir.join(ENCODER_FILE);
     let (open, downsample) = source.downsample;
-    let pins: Vec<&Pin> = source.encoder.iter().chain([downsample]).collect();
-    if holds(&file, &pins) {
+    if encoder_held(cache, source) {
         return Ok(file);
     }
     let Some(token) = token else { bail!(TERMS) };
@@ -256,14 +273,14 @@ fn ensure_encoder_from(cache: &Path, token: Option<&Token>, source: &Source) -> 
         range: (first.start, last.end),
         token: Some(token),
     };
-    let encoder = take(&encoder, &dir.join("encoder.range"), source.encoder)?;
+    let encoder = take(&encoder, &scratch(&dir, "encoder"), source.encoder)?;
     let (repo, revision) = source.open;
     let downsampling = Fetch {
         url: source.url(repo, revision, open),
         range: (downsample.start, downsample.end),
         token: None,
     };
-    let downsampling = take(&downsampling, &dir.join("downsample.range"), [downsample])?;
+    let downsampling = take(&downsampling, &scratch(&dir, "downsample"), [downsample])?;
     let tensors: Vec<_> = encoder.iter().chain(&downsampling).map(tensor).collect();
     keep(&file, &safetensors::write(&tensors))?;
     tracing::info!("fetched Mimi's encoder into {}", dir.display());
@@ -291,7 +308,7 @@ fn ensure_projection_from(cache: &Path, pack: &str, source: &Source) -> Result<P
                 range: (pin.start, pin.end),
                 token: None,
             };
-            tensors.extend(take(&range, &dir.join(format!("{pack}.range")), [pin])?);
+            tensors.extend(take(&range, &scratch(&dir, pack), [pin])?);
         }
         let tensors: Vec<_> = tensors.iter().map(tensor).collect();
         keep(&file, &safetensors::write(&tensors))?;
@@ -339,6 +356,15 @@ fn holds(path: &Path, pins: &[&Pin]) -> bool {
                 && sha256_hex(data) == pin.sha256
         })
     })
+}
+
+/// A scratch file in `dir` for a range of `what`, named for this process
+/// and this fetch, so `voice clone` and the daemon fetching the same
+/// pack's at once never share one.
+fn scratch(dir: &Path, what: &str) -> PathBuf {
+    static FETCHES: AtomicU64 = AtomicU64::new(0);
+    let n = FETCHES.fetch_add(1, Ordering::Relaxed);
+    dir.join(format!("{what}.{}-{n}.range", std::process::id()))
 }
 
 /// `fetch`'s range by way of the file `scratch`, which is removed, then
@@ -510,19 +536,35 @@ mod tests {
     }
 
     #[test]
-    fn the_token_comes_from_the_variable_then_hf_home_then_the_default_file() {
+    fn the_token_comes_from_the_variable_then_its_path_then_hf_home_then_the_default_file() {
         let home = tempfile::tempdir().unwrap();
         let hf_home = home.path().join("hf");
         let default = home.path().join(".cache/huggingface/token");
+        let path = home.path().join("elsewhere/token");
         std::fs::create_dir_all(default.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::create_dir_all(&hf_home).unwrap();
         std::fs::write(&default, "hf_default\n").unwrap();
+        std::fs::write(&path, "hf_path\n").unwrap();
         std::fs::write(hf_home.join("token"), " hf_home \n").unwrap();
-        let hf_home = hf_home.to_str().unwrap();
+        let (hf_home, path) = (hf_home.to_str().unwrap(), path.to_str().unwrap());
         let home = home.path();
 
-        let both = vars(&[("HF_TOKEN", "hf_variable"), ("HF_HOME", hf_home)]);
-        assert_eq!(secret(home, both).as_deref(), Some("hf_variable"));
+        let all = vars(&[
+            ("HF_TOKEN", "hf_variable"),
+            ("HF_TOKEN_PATH", path),
+            ("HF_HOME", hf_home),
+        ]);
+        assert_eq!(secret(home, all).as_deref(), Some("hf_variable"));
+        let both = vars(&[("HF_TOKEN_PATH", path), ("HF_HOME", hf_home)]);
+        assert_eq!(secret(home, both).as_deref(), Some("hf_path"));
+        let missing = home.join("missing").to_str().unwrap().to_string();
+        let missing = vars(&[("HF_TOKEN_PATH", &missing), ("HF_HOME", hf_home)]);
+        assert_eq!(
+            secret(home, missing).as_deref(),
+            Some("hf_home"),
+            "a path to no file falls back to HF_HOME's"
+        );
         let hf = vars(&[("HF_HOME", hf_home)]);
         assert_eq!(secret(home, hf).as_deref(), Some("hf_home"));
         assert_eq!(secret(home, vars(&[])).as_deref(), Some("hf_default"));
@@ -731,6 +773,20 @@ mod tests {
     }
 
     #[test]
+    fn each_fetch_has_a_scratch_file_of_its_own() {
+        let dir = Path::new("cache");
+        let (one, two) = (scratch(dir, "german"), scratch(dir, "german"));
+        assert_ne!(one, two);
+        for path in [&one, &two] {
+            assert_eq!(path.parent(), Some(dir));
+            let name = path.file_name().unwrap().to_str().unwrap();
+            let pid = std::process::id();
+            assert!(name.starts_with(&format!("german.{pid}-")), "{name}");
+            assert!(name.ends_with(".range"), "{name}");
+        }
+    }
+
+    #[test]
     fn a_ranged_fetch_takes_the_bytes_asked_for() {
         let body: Vec<u8> = (0..=255).collect();
         let server = Server::start(Answer::Ranged(body.clone()));
@@ -809,8 +865,10 @@ mod tests {
         let error = ensure_encoder_from(cache, None, &source).unwrap_err();
         assert_eq!(error.to_string(), TERMS, "no token");
         assert!(server.asked().is_empty());
+        assert!(!encoder_held(cache, &source));
 
         let path = ensure_encoder_from(cache, Some(&token), &source).unwrap();
+        assert!(encoder_held(cache, &source), "a clone needs no token now");
         assert_eq!(path, cache.join(ENCODER_DIR).join(ENCODER_FILE));
         let written = std::fs::read(&path).unwrap();
         let tensors = safetensors::read(&written).unwrap();
@@ -857,6 +915,7 @@ mod tests {
         let mut flipped = written.clone();
         *flipped.last_mut().unwrap() ^= 1;
         std::fs::write(&path, flipped).unwrap();
+        assert!(!encoder_held(cache, &source), "a byte flipped");
         ensure_encoder_from(cache, Some(&token), &source).unwrap();
         assert_eq!(std::fs::read(&path).unwrap(), written);
         assert_eq!(server.asked().len(), 4, "a byte flipped, fetched again");

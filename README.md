@@ -538,6 +538,11 @@ at least 5 s of speech:
 
     voice: the prompt is 3.2 s; 5 s to 20 s of speech are needed
 
+A recording with nothing in it louder than -50 dBFS, as from a muted
+microphone, is refused too:
+
+    voice: nothing was heard: check the microphone, or the file
+
 Kyutai's terms forbid cloning a voice without explicit and lawful
 consent (quoted in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)),
 which is why `voice clone` prints that first line before it records or
@@ -546,15 +551,17 @@ reads anything.
 Mimi's encoder, the model that hears the recording, is in Kyutai's
 gated repository. Before your first clone, accept Kyutai's terms at
 https://huggingface.co/kyutai/pocket-tts and log in with Hugging Face's
-`hf` CLI, as voice only looks for the token once it has your recording:
+`hf` CLI:
 
     hf auth login
 
-voice reads the token from `HF_TOKEN`, else from the file `hf` keeps it
-in, `$HF_HOME/token` or `~/.cache/huggingface/token`. It sends it to
+voice reads the token from `HF_TOKEN`, else from the file
+`HF_TOKEN_PATH` names, else from the file `hf` keeps it in,
+`$HF_HOME/token` or `~/.cache/huggingface/token`. It sends it to
 Hugging Face alone, on curl's standard input rather than a command
-line, and never shows or logs it. Without a token, or before you accept
-the terms, a clone stops with:
+line, and never shows or logs it. Without a token, a first clone stops
+before it records or reads anything; before you accept the terms, it
+stops once it has your recording. Either way it says:
 
     voice: the weights with voice cloning are gated: accept Kyutai's terms at https://huggingface.co/kyutai/pocket-tts and run `hf auth login`, then try again
 
@@ -566,10 +573,12 @@ time a voice of yours needs it. Nothing goes the other way: the
 recording and the voice made of it stay on your machine.
 
 Recording needs voice running and, on a Mac, the Microphone grant
-`voice start listen` asks for, though listen itself may be off. As a
-dictation does, it stops what an agent is saying and turns the Mac's
-sound down while it records; while a dictation runs, it says listen is
-busy. `--from` needs neither voice nor the grant.
+`voice start listen` asks for, though listen itself may be off; `voice
+clone` checks both before it counts down. As a dictation does, it stops
+what an agent is saying and turns the Mac's sound down while it
+records, and agents stay quiet until it is done; while a dictation
+runs, it says listen is busy. `--from` needs neither voice nor the
+grant.
 
 On a Mac with all 7 languages' packs fetched, a clone takes about 20 s:
 1 to 2 s to hear the recording, and the rest to load each pack and make

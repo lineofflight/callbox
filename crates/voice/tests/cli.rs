@@ -18,6 +18,9 @@ const XDG: [&str; 4] = [
     "XDG_RUNTIME_DIR",
 ];
 
+/// Where `voice clone` finds a Hugging Face token, but under home.
+const HF: [&str; 3] = ["HF_TOKEN", "HF_TOKEN_PATH", "HF_HOME"];
+
 /// A port nothing listens on: bound and released at once.
 fn free_port() -> u16 {
     std::net::TcpListener::bind("127.0.0.1:0")
@@ -34,8 +37,9 @@ fn voice(home: &Path, port: u16) -> Command {
     command
         .env("HOME", home)
         .env("VOICE_PORT", port.to_string());
-    // What would move voice's files out from under home.
-    for xdg in XDG {
+    // What would move voice's files out from under home, or hand it the
+    // user's Hugging Face token.
+    for xdg in XDG.iter().chain(&HF) {
         command.env_remove(xdg);
     }
     #[cfg(windows)]
@@ -163,19 +167,31 @@ fn say_takes_a_voice_of_your_own() {
     );
 }
 
-/// A name that is no id, or a file that is not there, is refused before
-/// anything is fetched or written: Kyutai's line, then why.
+/// A name that is no id, no token, or a file that is not there, is
+/// refused before anything is fetched or written: Kyutai's line, then
+/// why.
 #[test]
 fn clone_refuses_a_bad_name_and_touches_nothing() {
     let home = tempfile::tempdir().unwrap();
-    let clone = |args: &[&str]| {
-        voice(home.path(), free_port())
+    let clone_with = |token: Option<&str>, args: &[&str]| {
+        let mut command = voice(home.path(), free_port());
+        if let Some(token) = token {
+            command.env("HF_TOKEN", token);
+        }
+        command
             .current_dir(home.path())
             .arg("clone")
             .args(args)
             .output()
             .unwrap()
     };
+    let clone = |args: &[&str]| clone_with(Some("hf_test"), args);
+    let output = clone_with(None, &["me", "--from", "x.wav"]);
+    assert!(!output.status.success());
+    assert_eq!(
+        String::from_utf8(output.stderr).unwrap(),
+        format!("voice: {}\n", say::tts::pocket::hub::TERMS)
+    );
     let output = clone(&["Emma", "--from", "x.wav"]);
     assert!(!output.status.success());
     assert_eq!(

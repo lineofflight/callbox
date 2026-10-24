@@ -2,11 +2,12 @@
 //! `say::clone`): a WAV file, or you reading a passage, recorded through
 //! the daemon, which holds the Microphone grant.
 
-use crate::daemon::protocol::{RECORD_RATE, RECORD_SECONDS, Request, outcome};
-use anyhow::{Context, Result, anyhow};
+use crate::daemon::protocol::{self, NO_MICROPHONE, RECORD_RATE, RECORD_SECONDS, Request, outcome};
+use anyhow::{Context, Result, anyhow, bail};
 use common::ipc;
+use listen::grants::Microphone;
 use say::clone::{CONSENT, clone_from_samples};
-use say::tts::pocket::hub;
+use say::tts::pocket::hub::{self, Token};
 use std::io::{BufRead, BufReader, IsTerminal, Read, Write};
 use std::path::Path;
 use std::time::Duration;
@@ -29,18 +30,18 @@ const WITHIN: Duration = Duration::from_secs(5);
 /// then each step and how to use it; without a file, of you, recorded
 /// through the daemon at `socket`.
 pub fn run(name: &str, from: Option<&Path>, socket: &Path) -> Result<()> {
-    // A recording prints it with the passage, once the name is good.
-    if from.is_some() {
-        println!("{CONSENT}");
-    }
-    say::voices::valid_id(name).map_err(|why| anyhow!(why))?;
-    let (samples, rate, channels) = match from {
-        Some(wav) => read(wav)?,
-        None => (record(socket, &mut std::io::stdout())?, RECORD_RATE, 1),
-    };
+    let cache = common::paths::cache_dir();
     let token = hub::token(|name| std::env::var_os(name), &common::paths::home());
+    let (samples, rate, channels) = take(
+        name,
+        from,
+        socket,
+        &cache,
+        token.as_ref(),
+        &mut std::io::stdout(),
+    )?;
     clone_from_samples(
-        &common::paths::cache_dir(),
+        &cache,
         &common::paths::voices_dir(),
         name,
         &samples,
@@ -52,6 +53,51 @@ pub fn run(name: &str, from: Option<&Path>, socket: &Path) -> Result<()> {
     println!(
         "`{name}` is yours: set `voice = \"{name}\"` in `voice config`, or hear it with `voice say --voice {name} hello`; other languages are made the first time an agent speaks them."
     );
+    Ok(())
+}
+
+/// What `run` makes the voice `name` of: its samples, rate and channels,
+/// written about on `out`. Refused before anything is read or recorded
+/// where the clone could not finish: with no `token` while Mimi's
+/// encoder is not in `cache`, or, to record, with voice at `socket` not
+/// running or unable to hear you.
+fn take(
+    name: &str,
+    from: Option<&Path>,
+    socket: &Path,
+    cache: &Path,
+    token: Option<&Token>,
+    out: &mut dyn Write,
+) -> Result<(Vec<f32>, u32, usize)> {
+    // A recording prints it with the passage, once the name is good.
+    if from.is_some() {
+        writeln!(out, "{CONSENT}")?;
+    }
+    say::voices::valid_id(name).map_err(|why| anyhow!(why))?;
+    if token.is_none() && !hub::encoder_cached(cache) {
+        bail!(hub::TERMS);
+    }
+    match from {
+        Some(wav) => read(wav),
+        None => {
+            hearing(socket)?;
+            Ok((record(socket, out)?, RECORD_RATE, 1))
+        }
+    }
+}
+
+/// Why voice at `socket` cannot record you, if it cannot: it is not
+/// running, or it has no Microphone grant, which a Mac's status alone
+/// reports.
+fn hearing(socket: &Path) -> Result<()> {
+    let status =
+        protocol::status(socket).context("voice is not running; `voice start` starts it")?;
+    if status
+        .grants
+        .is_some_and(|grants| grants.microphone != Microphone::Granted)
+    {
+        bail!(NO_MICROPHONE);
+    }
     Ok(())
 }
 
@@ -135,8 +181,11 @@ fn read(path: &Path) -> Result<(Vec<f32>, u32, usize)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::daemon::protocol::{DaemonStatus, PartStatus};
     use common::ipc::Connection;
+    use listen::grants::{Grants, Microphone};
     use std::path::PathBuf;
+    use std::sync::{Arc, Mutex};
 
     /// A socket in `dir` whose daemon answers `record` with `play`.
     fn daemon(dir: &Path, play: impl Fn(Box<dyn Connection>) + Send + Sync + 'static) -> PathBuf {
@@ -177,6 +226,77 @@ mod tests {
             out.find("1").unwrap(),
         );
         assert!(consent < passage && passage < one, "{out}");
+    }
+
+    /// A socket in `dir` whose daemon answers `status` with `grants`, and
+    /// nothing else; and the lines it is sent.
+    fn status_of(dir: &Path, grants: Option<Grants>) -> (PathBuf, Arc<Mutex<Vec<String>>>) {
+        let socket = dir.join("s.sock");
+        let asked = Arc::<Mutex<Vec<String>>>::default();
+        let noted = asked.clone();
+        let status = DaemonStatus {
+            version: "0".into(),
+            pid: 1,
+            say: PartStatus::default(),
+            listen: PartStatus::default(),
+            grants,
+        };
+        let status = serde_json::to_string(&status).unwrap();
+        ipc::serve(&socket, move |line, mut connection| {
+            if line == "status" {
+                let _ = writeln!(connection, "{status}");
+            }
+            noted.lock().unwrap().push(line);
+        })
+        .unwrap();
+        (socket, asked)
+    }
+
+    /// A token, though no real one.
+    fn token(home: &Path) -> Option<hub::Token> {
+        hub::token(|name| (name == "HF_TOKEN").then(|| "hf_test".into()), home)
+    }
+
+    #[test]
+    fn with_no_token_and_no_encoder_a_clone_is_refused_before_it_records() {
+        let dir = tempfile::tempdir().unwrap();
+        let (socket, asked) = status_of(dir.path(), Some(Grants::BOTH));
+        let cache = dir.path().join("cache");
+        let mut out = Vec::new();
+        let e = take("me", None, &socket, &cache, None, &mut out).unwrap_err();
+        assert_eq!(e.to_string(), hub::TERMS);
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "",
+            "no passage, no countdown"
+        );
+        assert!(asked.lock().unwrap().is_empty(), "voice not asked");
+    }
+
+    #[test]
+    fn a_voice_that_cannot_record_you_is_found_out_before_the_countdown() {
+        let dir = tempfile::tempdir().unwrap();
+        let (cache, token) = (dir.path().join("cache"), token(dir.path()));
+        let mut out = Vec::new();
+        let none = dir.path().join("none.sock");
+        let e = take("me", None, &none, &cache, token.as_ref(), &mut out).unwrap_err();
+        assert_eq!(
+            e.to_string(),
+            "voice is not running; `voice start` starts it"
+        );
+        let unheard = Grants {
+            accessibility: true,
+            microphone: Microphone::NotAsked,
+        };
+        let (socket, asked) = status_of(dir.path(), Some(unheard));
+        let e = take("me", None, &socket, &cache, token.as_ref(), &mut out).unwrap_err();
+        assert_eq!(e.to_string(), NO_MICROPHONE);
+        assert_eq!(
+            String::from_utf8(out).unwrap(),
+            "",
+            "no passage, no countdown"
+        );
+        assert_eq!(*asked.lock().unwrap(), ["status"], "no recording asked for");
     }
 
     #[test]

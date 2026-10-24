@@ -69,11 +69,23 @@ pub struct Speech {
     max_chars: usize,
     /// Whether agents' `say` is muted; `/say` ignores it.
     mute: Mute,
+    /// Agents' `say` muted as well, apart from `mute`, while a `Held`
+    /// lasts: for a recording, which leaves the user's own mute as it was.
+    held: Arc<Mute>,
     /// Where a queued reply's row goes, shared with the synth and play
     /// threads.
     recorder: Arc<dyn Recorder>,
     /// Where every agent reply is also written out, if anywhere.
     log: Option<Transcript>,
+}
+
+/// Agents' speech kept muted by `Speech::hold`: dropped, it speaks again.
+pub struct Held(Arc<Mute>);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        self.0.clear();
+    }
 }
 
 /// Every agent reply, appended to a file as a line of JSON with its agent,
@@ -142,6 +154,7 @@ impl Speech {
             queue,
             max_chars,
             mute: Mute::default(),
+            held: Arc::default(),
             recorder,
             log: None,
         }
@@ -273,9 +286,18 @@ impl Speech {
         self.mute.clear();
     }
 
-    /// Whether agent speech is muted.
+    /// Mutes agent speech as `mute` does until the `Held` is dropped, or
+    /// for `span` at most, should it never be; the user's own mute, and
+    /// `unmute`, leave it alone.
+    pub fn hold(&self, span: Duration) -> Held {
+        self.held.set(Some(span));
+        self.output.interrupt();
+        Held(self.held.clone())
+    }
+
+    /// Whether agent speech is muted, by the user or a `Held`.
     pub fn muted(&self) -> bool {
-        self.mute.is_on()
+        self.mute.is_on() || self.held.is_on()
     }
 
     /// How long a timed mute has left.
@@ -743,6 +765,35 @@ mod tests {
         assert!(s.muted());
         s.unmute();
         s.unmute();
+        assert!(!s.muted());
+    }
+
+    #[test]
+    fn a_hold_mutes_until_it_is_dropped_and_leaves_the_user_s_mute_alone() {
+        let (s, output) = speech(Duration::from_millis(500));
+        say(&s, "a").unwrap();
+        wait_until("the first utterance", || !output.played().is_empty());
+        let held = s.hold(Duration::from_secs(60));
+        assert!(s.muted());
+        wait_until("the queue to clear", || !s.speaking());
+        drop(held);
+        assert!(!s.muted());
+
+        s.mute(Some(Duration::from_secs(3600)));
+        drop(s.hold(Duration::from_secs(60)));
+        assert!(s.muted(), "the user's own mute");
+        assert!(s.unmute_in().unwrap() > Duration::from_secs(3500));
+        s.unmute();
+        let _held = s.hold(Duration::from_secs(60));
+        assert!(s.muted(), "unmuting leaves a hold");
+    }
+
+    #[test]
+    fn a_hold_ends_by_itself_after_its_span() {
+        let (s, _output) = speech(Duration::ZERO);
+        let _held = s.hold(Duration::from_millis(50));
+        assert!(s.muted());
+        std::thread::sleep(Duration::from_millis(80));
         assert!(!s.muted());
     }
 

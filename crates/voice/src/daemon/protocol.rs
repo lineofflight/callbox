@@ -118,6 +118,10 @@ impl Request {
     }
 }
 
+/// Why `record` is refused on a Mac without the Microphone, and why
+/// `voice clone` will not count down there.
+pub const NO_MICROPHONE: &str = "voice has no Microphone grant; `voice start listen` asks for it";
+
 /// Why `on say` and `off say` are refused.
 pub const SAY_ALWAYS: &str =
     "say is on whenever voice runs; `voice mute` silences it, `voice stop` stops voice";

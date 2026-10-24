@@ -17,6 +17,9 @@ pub const MIN_SECONDS: f32 = 5.0;
 const LEVEL_FRAME: usize = 480;
 /// A frame this far below the loudest is silence.
 const FLOOR_DB: f32 = 35.0;
+/// A recording whose loudest frame is below this, in dBFS, holds nothing
+/// heard: a muted microphone, the wrong input, a file of silence.
+const HEARD_DB: f32 = -50.0;
 /// The fade before the pause, 20 ms, and the pause, 80 ms.
 const FADE: usize = 480;
 const PAUSE: usize = 1920;
@@ -26,6 +29,8 @@ const TAIL: usize = 3 * RATE as usize;
 /// Interleaved frames of `channels` at `rate` made a prompt: mixed to
 /// mono, resampled to `RATE`, the first `MAX_SECONDS`, cut back to a
 /// pause in the last 3 s where it was that long, and `end_on_pause`.
+/// Refused when nothing in it reaches `HEARD_DB`, as a voice made of
+/// silence would only be found out when an agent next speaks.
 pub fn prepare(samples: &[f32], rate: u32, channels: usize) -> Result<Vec<f32>> {
     ensure!(channels > 0, "a recording of no channels");
     let mono: Vec<f32> = samples
@@ -45,6 +50,10 @@ pub fn prepare(samples: &[f32], rate: u32, channels: usize) -> Result<Vec<f32>> 
             wav.truncate((i + 1) * LEVEL_FRAME);
         }
     }
+    ensure!(
+        loudest(&levels(&wav)) >= HEARD_DB,
+        "nothing was heard: check the microphone, or the file"
+    );
     let wav = end_on_pause(&wav);
     let seconds = wav.len() as f32 / RATE as f32;
     ensure!(
@@ -136,6 +145,26 @@ mod tests {
             "the prompt is 3.1 s; 5 s to 20 s of speech are needed"
         );
         assert!(prepare(&tone(6.0, RATE, |_| false), RATE, 1).is_ok());
+    }
+
+    #[test]
+    fn a_recording_of_near_silence_is_refused() {
+        let at = |gain: f32| -> Vec<f32> {
+            tone(8.0, RATE, |_| false)
+                .iter()
+                .map(|s| s * gain)
+                .collect()
+        };
+        // A tone of 0.5 at 0.002 is 0.001, -63 dBFS; at 0.02, -43 dBFS.
+        for quiet in [at(0.0), at(0.002)] {
+            let error = prepare(&quiet, RATE, 1).unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                "nothing was heard: check the microphone, or the file"
+            );
+        }
+        assert!(prepare(&at(0.02), RATE, 1).is_ok(), "quiet, but heard");
+        assert!(prepare(&at(1.0), RATE, 1).is_ok());
     }
 
     #[test]
