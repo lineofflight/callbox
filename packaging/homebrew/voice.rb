@@ -30,8 +30,8 @@ cask "voice" do
   caveats <<~EOS
     Start voice; the first start downloads say's Pocket TTS, about 370 MB:
       voice start
-    For dictation, turn listen on too: it downloads Parakeet, about 480 MB,
-    and walks you through the Microphone and Accessibility:
+    For dictation, turn listen on too: it downloads Parakeet, about 610 MB
+    for English, and walks you through the Microphone and Accessibility:
       voice start listen
   EOS
 end
