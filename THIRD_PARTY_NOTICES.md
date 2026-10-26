@@ -20,8 +20,10 @@ one. The app icon alone is shared under its own license, CC BY-SA 3.0
 | The same models in lineofflight's ONNX export, [`lineofflight/pocket-tts-onnx`](https://huggingface.co/lineofflight/pocket-tts-onnx), at revision `04dd84550ccd927050ab770cb3281779d218b178`, made with [lomotron/pocket-tts-onnx-export](https://github.com/lomotron/pocket-tts-onnx-export) at `8f52199533098963fe1cbd90bed35bb20d871b5e`, in the layout of KevinAHM's [`pocket-tts-onnx`](https://huggingface.co/KevinAHM/pocket-tts-onnx) | CC BY 4.0 (the weights); MIT (the exporter) | Kyutai (the models); lomotron (the exporter) | Downloaded to the cache on Linux and Windows, as on a Mac. Not shipped. |
 | The voices' states, Kyutai's `languages/<model>/embeddings/<voice>.safetensors` at the revision above, which the Core ML packs also carry, and `emma`'s, which only lineofflight's 2 repositories above carry | Each voice's own (see Pocket TTS's voices below) | See below | Downloaded to the cache with a pack, the state of the voice in use; another voice's the first time it speaks. Not shipped. |
 | [Pocket TTS with voice cloning](https://huggingface.co/kyutai/pocket-tts), Kyutai's gated `kyutai/pocket-tts`, at revision `db04f0e653473e5c7333c69686ac92b7460b0c1d`: the 42 tensors of Mimi's encoder in `languages/english_2026-10/model.safetensors`, which the open repository above holds as zeros | CC BY 4.0, with Kyutai's terms of use (below) | Kyutai | The user's own download: `voice clone` fetches the 42 tensors of Mimi's encoder into the cache with the user's token, once they accept Kyutai's terms on Hugging Face; never shipped or uploaded. |
-| NVIDIA's [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), in FluidInference's Core ML conversion, [`parakeet-tdt-0.6b-v3-coreml`](https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v3-coreml), at revision `7dd20fe6b1797d35f5e3307e8b1732d9a178edfe` | CC BY 4.0 | NVIDIA (the model); FluidInference (this conversion) | Downloaded to the cache on a Mac, on listen's first start. Not shipped. |
-| The same model in istupakov's ONNX export for [onnx-asr](https://github.com/istupakov/onnx-asr), [`parakeet-tdt-0.6b-v3-onnx`](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx), at revision `8f23f0c03c8761650bdb5b40aaf3e40d2c15f1ce` | CC BY 4.0 | NVIDIA (the model); istupakov (this export) | Downloaded to the cache on Linux and Windows, on listen's first start. Not shipped. |
+| NVIDIA's [Parakeet Unified 0.6B](https://huggingface.co/nvidia/parakeet-unified-en-0.6b) (`parakeet-unified-en-0.6b`), in FluidInference's Core ML conversion, [`parakeet-unified-en-0.6b-coreml`](https://huggingface.co/FluidInference/parakeet-unified-en-0.6b-coreml), at revision `d32e972dd4315f1dc3f6be28fb2aab0ab3e80358`: its decoder, joint and streaming int8 encoder at 70/7/1 | NVIDIA Open Model License (the model, see the note below); the conversion's repository is labeled CC BY 4.0 | NVIDIA (the model); FluidInference (this conversion) | Downloaded to the cache on a Mac, on listen's first start with `language = "english"`, the default. Not shipped. |
+| The same model in bobNight's ONNX export, [`parakeet-unified-en-0.6b-onnx`](https://huggingface.co/bobNight/parakeet-unified-en-0.6b-onnx), at revision `09e9060322d99c5f070010724786e6ee090fd51d` | NVIDIA Open Model License (the model); the export's repository is labeled CC BY 4.0 | NVIDIA (the model); bobNight (this export) | Downloaded to the cache on Linux and Windows, as on a Mac. Not shipped. |
+| NVIDIA's [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), in FluidInference's Core ML conversion, [`parakeet-tdt-0.6b-v3-coreml`](https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v3-coreml), at revision `7dd20fe6b1797d35f5e3307e8b1732d9a178edfe` | CC BY 4.0 | NVIDIA (the model); FluidInference (this conversion) | Downloaded to the cache on a Mac, on listen's first start with `language = "any"`. Not shipped. |
+| The same model in istupakov's ONNX export for [onnx-asr](https://github.com/istupakov/onnx-asr), [`parakeet-tdt-0.6b-v3-onnx`](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx), at revision `8f23f0c03c8761650bdb5b40aaf3e40d2c15f1ce` | CC BY 4.0 | NVIDIA (the model); istupakov (this export) | Downloaded to the cache on Linux and Windows, as on a Mac. Not shipped. |
 
 **Kyutai's terms of use.** Pocket TTS's model card sets these terms
 beside its license, quoted as it gives them:
@@ -36,6 +38,13 @@ beside its license, quoted as it gives them:
 > or events); and the generation of unlawful, harmful, libelous,
 > abusive, harassing, discriminatory, hateful, or privacy-invasive
 > content. We disclaim all liability for any non-compliant use.
+
+**NVIDIA's Open Model License.** Parakeet Unified is licensed by NVIDIA
+Corporation under the NVIDIA Open Model License,
+<https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/>.
+It lets the model be used, changed and passed on, commercially too, as
+long as whoever passes it on includes the license and this notice; voice
+passes on no copy, as each one is fetched from Hugging Face.
 
 ## Pocket TTS's voices
 
@@ -87,6 +96,12 @@ Parts of voice are Rust ports of FluidAudio,
 the Apache License 2.0, whose text is in
 [licenses/FluidAudio-Apache-2.0.txt](licenses/FluidAudio-Apache-2.0.txt).
 
+- `crates/listen/src/engine/unified/coreml/` ports its streaming Parakeet
+  Unified code: `StreamingUnifiedAsrManager`, with
+  `UnifiedStreamingWindower`, `UnifiedRnntDecoder`, `UnifiedMelExtractor`
+  and `AudioMelSpectrogram`. The port is changed from the original:
+  rewritten in Rust, without vocabulary boosting, and adapted to listen's
+  recognizer interface.
 - `crates/listen/src/engine/tdt.rs`, `window.rs` and `coreml.rs` port its
   Parakeet TDT v3 code: `TdtDecoderV3` and `AsrManager`, with
   `TdtModelInference` and `UnifiedStreamingWindower`. The port is changed
@@ -123,6 +138,7 @@ the Apache License 2.0, whose text is in
 | What | License | Copyright | Linking |
 | --- | --- | --- | --- |
 | [ONNX Runtime](https://github.com/microsoft/onnxruntime) 1.31 (via the `ort`/`ort-sys` crates, which fetch a prebuilt archive from `cdn.pyke.io` at build time), which runs say's and listen's models on Linux and Windows | MIT | (c) Microsoft Corporation | Linked into the binary on Linux and Windows only, statically on Linux, where the binary needs no ONNX Runtime library beside it. A Mac builds none: there both parts run on Core ML. |
+| [Oniguruma](https://github.com/kkos/oniguruma) (via `onig_sys`, which `tokenizers` pulls in for `parakeet-rs`), linked off the Mac for listen's Parakeet Unified | BSD-2-Clause | (c) 2002-2021 K.Kosako | Compiled from the source `onig_sys` bundles and statically linked, on Linux and Windows only. |
 | [SQLite](https://sqlite.org) (via `rusqlite`'s and `libsqlite3-sys`'s `bundled` feature) | Public domain | None claimed; the authors' own text: "The author disclaims copyright to this source code. In place of a legal notice, here is a blessing: may you do good and not evil; may you find forgiveness for yourself and forgive others; may you share freely, never taking more than you give." ([sqlite.org/copyright.html](https://sqlite.org/copyright.html)) | Compiled from bundled source and statically linked. |
 
 `ort` and `ort-sys` are also ordinary Rust crates under their own
@@ -181,5 +197,6 @@ lists each one with its license text, from `Cargo.lock`, and the release
 runs it: the copy of this file in every release carries them all here,
 in place of this paragraph. A release is for the Mac only, so it leaves
 out what only Linux and Windows link, such as `ort` and `ort-sys` (MIT
-or Apache-2.0), through which say and listen run ONNX Runtime there;
-`cargo about` lists those for another target.
+or Apache-2.0), through which say and listen run ONNX Runtime there, and
+`parakeet-rs` (MIT or Apache-2.0), through which listen runs Parakeet
+Unified; `cargo about` lists those for another target.

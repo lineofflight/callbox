@@ -170,11 +170,13 @@ impl Config {
         };
         let mut config = Config::default();
         for (name, value) in table {
-            // listen hears through one window now; a file that chose
-            // between two is told so, not that the key is unknown.
+            // Each language's model hears through one window; a file
+            // that chose between two is told so, not that the key is
+            // unknown.
             if name == "latency" {
-                warnings
-                    .push("latency is no longer a setting: listen hears at one pace now".into());
+                warnings.push(
+                    "latency is no longer a setting: listen hears each language at one pace".into(),
+                );
                 continue;
             }
             let one = toml::Table::from_iter([(name.clone(), value)]);
@@ -286,7 +288,7 @@ mod tests {
         assert_eq!(config, Config::default());
         assert_eq!(
             warnings,
-            ["latency is no longer a setting: listen hears at one pace now"]
+            ["latency is no longer a setting: listen hears each language at one pace"]
         );
     }
 

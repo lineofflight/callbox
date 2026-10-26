@@ -61,12 +61,13 @@ listen stays off until you turn it on:
 
     voice start listen
 
-The first time, that fetches listen's model, Parakeet, about 480 MB on a
-Mac and 670 MB elsewhere. Then it walks you through what macOS must
+The first time, that fetches listen's model, Parakeet Unified for
+English, about 610 MB on a Mac and 660 MB elsewhere. Then it walks you
+through what macOS must
 grant voice for listen: the Microphone, to hear you, and Accessibility,
 to see its key and type.
 
-    fetching the speech model first, once: about 480 MB on a Mac, 670 MB elsewhere
+    fetching the speech model first, once: about 610 MB
     ...
     listen: waiting for the Microphone and Accessibility
       Microphone     asking macOS: allow it in the dialog
@@ -587,7 +588,7 @@ its state.
 Emma is a voice made the same way, with Kyutai's own package, from 20 s
 of Kokoro's output. Cloned from those 20 s with `voice clone`, she reads
 10 English sentences with 1.0% of their words misheard by listen's
-Parakeet, against 3.7% for Kyutai's state of her. voice's encoder makes
+Parakeet TDT v3, against 3.7% for Kyutai's state of her. voice's encoder makes
 the same latents as Kyutai's PyTorch, to within a millionth of their
 level.
 
@@ -660,8 +661,8 @@ elsewhere. Until it is there, what is said in that language is left
 unspoken, and the written reply carries on; a fetch that fails is tried
 again 10 minutes later.
 
-The table shows how many words listen's Parakeet mishears when say
-speaks each language's test sentences, as the round trips hold them:
+The table shows how many words listen's Parakeet TDT v3, its model for
+any language, mishears when say speaks each language's test sentences, as the round trips hold them:
 everyday ones, and hard ones with versions, acronyms and numbers, in
 the voice named, through Core ML on a Mac and through ONNX Runtime
 elsewhere, as measured on Linux. Much of what goes wrong is English
@@ -703,13 +704,20 @@ jargon, such as API and JSON, in another language.
 ## listen
 
 listen types what you say into whatever has focus, as you speak.
-NVIDIA's Parakeet TDT v3 hears you, on your own machine: on a Mac it
-runs on the Neural Engine through Core ML, elsewhere on the CPU through
-ONNX Runtime.
+NVIDIA's Parakeet hears you, on your own machine: on a Mac it runs on
+the Neural Engine through Core ML, elsewhere on the CPU through ONNX
+Runtime.
 
-It hears 25 European languages, English, French, German, Spanish,
-Swedish and Ukrainian among them, and tells them apart itself, so there
-is no language to set.
+It hears English unless you set `language = "any"` (see
+[Settings](#settings)). English is heard by Parakeet Unified, which was
+made to stream: on clean English it mishears about 2% of words and
+types each one about 0.6 s after you say it.
+
+Any language is heard by Parakeet TDT v3, which hears 25 European
+languages, English, French, German, Spanish, Swedish and Ukrainian among
+them, and tells them apart itself, so there is no list to pick from. It
+was made to hear whole recordings, so it mishears English a little
+more, about 4% of words, and types it about 2 s behind you.
 
 It does nothing else. It doesn't rewrite what you said, format it, or
 read your screen: an agent reads a misheard word in context, and for the
@@ -725,8 +733,9 @@ The key is Right Command unless you set another.
 - Tap it and speak. Tap again to stop, or it stops after 15 seconds of
   silence.
 
-Either way the words are typed as you go, about 2 seconds behind you:
-listen hears each word again with what follows it before it types it.
+Either way the words are typed as you go: in English about 0.6 seconds
+behind you, in any language about 2, as listen hears each word again
+with what follows it before it types it.
 
 - Esc cancels: nothing more is typed, and Esc doesn't reach the agent.
 - Pressed with another key, as in ⌘C, the key is a shortcut: you hear
@@ -749,6 +758,7 @@ on the Listen tab of `voice config`. These are the defaults:
 
     [listen]
     key = "right-command"   # right-option, right-control, right-shift, fn, f13 to f19
+    language = "english"    # or "any", any of 25 languages
     sounds = true           # macOS's recording sounds as a dictation starts and stops
     volume = 20             # the Mac's volume while you dictate, as a percentage of yours
     history = true          # keep the last 10 dictations
@@ -764,13 +774,19 @@ leave it alone for now.
 
 `on_start` runs without waiting, as each dictation starts.
 
+`language` picks the model, and only that one is fetched: Unified for
+`"english"`, about 610 MB on a Mac and 660 MB elsewhere, or v3 for
+`"any"`, about 480 MB and 670 MB. Changing it starts listen again with
+the other model, fetching it first if it isn't there yet; `voice models
+listen --fetch` fetches it ahead.
+
 A change applies in place: voice reads the file again within 2 seconds
 and starts listen again with the new settings, once any dictation in
 progress has ended, while say and your agents carry on. `voice config`
 restarts nothing. A bad value is logged and its default used. listen
-hears at one pace, so a `latency` left from before is logged as
-`latency is no longer a setting: listen hears at one pace now` and
-ignored.
+hears each language at one pace, so a `latency` left from before is
+logged as `latency is no longer a setting: listen hears each language at
+one pace` and ignored.
 
 ### History
 
@@ -894,7 +910,8 @@ logs.
 The only network traffic is fetching the models from Hugging Face, each
 once: Pocket's English pack and your voice on the first start, another
 language's pack the first time it is spoken, a voice the first time it
-speaks, and Parakeet on the first `voice start listen`. `voice clone`
+speaks, and Parakeet on the first `voice start listen`, for the
+language listen is set to. `voice clone`
 adds Mimi's encoder on the first clone, and 66 KB of each language's
 model the first time a voice of yours needs it.
 
@@ -994,14 +1011,23 @@ fetches with your own token under Kyutai's terms. The encoder is ported
 to Rust from Kyutai's
 [pocket-tts package](https://github.com/kyutai-labs/pocket-tts) (MIT).
 
+[Parakeet Unified](https://huggingface.co/nvidia/parakeet-unified-en-0.6b)
+is NVIDIA's (NVIDIA Open Model License), on a Mac in FluidInference's
+Core ML conversion,
+[parakeet-unified-en-0.6b-coreml](https://huggingface.co/FluidInference/parakeet-unified-en-0.6b-coreml),
+and elsewhere in bobNight's ONNX export,
+[parakeet-unified-en-0.6b-onnx](https://huggingface.co/bobNight/parakeet-unified-en-0.6b-onnx),
+run by [parakeet-rs](https://github.com/altunenes/parakeet-rs) (MIT or
+Apache-2.0).
+
 [Parakeet TDT v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) is
 NVIDIA's (CC BY 4.0), on a Mac in FluidInference's Core ML conversion,
 [parakeet-tdt-0.6b-v3-coreml](https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v3-coreml),
 and elsewhere in istupakov's ONNX export,
 [parakeet-tdt-0.6b-v3-onnx](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx),
 run as [onnx-asr](https://github.com/istupakov/onnx-asr) runs it. The
-streaming code ported to Rust is FluidAudio's. The tests hear say's
-speech back through listen's own Parakeet.
+streaming code of both models ported to Rust is FluidAudio's. The tests
+hear say's speech back through listen's own Parakeet TDT v3.
 
 The icon is made from a photo by Holger Ellgaard (CC BY-SA 3.0), and
 shared under that license.
@@ -1031,11 +1057,12 @@ itself is MIT-licensed ([LICENSE](LICENSE)).
     scripts/check-linux.sh                                      # builds and tests in a Lima VM
 
 A language's round trip speaks its test sentences through Pocket and
-hears them back through listen's Parakeet, as say plays them, and fails
-if more words are misheard than it last measured on that engine. It
-reads the models from voice's cache and fetches nothing: `voice models
---fetch` gets English's pack and listen's model, and another language's
-pack lands there the first time voice speaks it.
+hears them back through listen's Parakeet TDT v3, as say plays them,
+and fails if more words are misheard than it last measured on that
+engine. It reads the models from voice's cache and fetches nothing:
+`voice models --fetch` gets English's pack and listen's model for the
+language set, `scripts/fetch-models.sh` both of listen's models, and
+another language's pack lands there the first time voice speaks it.
 
 Pocket's own checks read the packs from the same cache: English's once
 fetched, another language's once voice has spoken it. The level check,

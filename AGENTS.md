@@ -3,8 +3,9 @@
 voice is a Rust workspace, MIT-licensed, macOS first, that builds one
 binary, `voice`, with 2 parts: `say`, an MCP server coding agents speak
 through, in Kyutai's Pocket TTS, and `listen`, a key that types what you
-say into an agent's prompt, heard by NVIDIA's Parakeet TDT v3. Both
-models run on Core ML on a Mac and through ONNX Runtime elsewhere. Both
+say into an agent's prompt, heard by NVIDIA's Parakeet Unified in
+English, the default, or Parakeet TDT v3 in any language. Every model
+runs on Core ML on a Mac and through ONNX Runtime elsewhere. Both
 parts run in one daemon, `voice run`, which launchd runs as one job: say
 is on whenever it runs, listen turns on and off inside it, and the
 commands reach it over its socket or say's port. It merges PSST, which
@@ -27,15 +28,19 @@ does; this file is how to change it.
 - Tests that need the models or hardware are `#[ignore]`d. Run them one
   target at a time, never as a bare `cargo test -- --ignored`: for
   example `cargo test --release -p say --test <language> -- --ignored`,
-  `cargo test --release -p listen --test coreml -- --ignored`, `cargo
-  test --release -p voice --test daemon -- --ignored` and `cargo test
-  --release -p voice --test listen -- --ignored`. say also has ignored
+  `cargo test --release -p listen --test unified -- --ignored` (Unified,
+  on either backend), `cargo test --release -p listen --test coreml --
+  --ignored` (v3 on a Mac), `cargo test --release -p voice --test daemon
+  -- --ignored` and `cargo test --release -p voice --test listen --
+  --ignored`. say also has ignored
   tests in `tests/speech.rs` and in its lib's `tts::pocket` (`cargo test
   --release -p say --lib tts::pocket -- --ignored --test-threads=1`),
   its Core ML backend's on a Mac and its ONNX one's elsewhere; listen's
-  `tests/onnx.rs` runs off the Mac, in the Linux VM. `voice models say
-  --fetch` gets English's pack and the default voice, and `voice models
-  listen --fetch` Parakeet; another language's pack lands in the cache
+  `tests/onnx.rs`, v3's, runs off the Mac, in the Linux VM, as does
+  `tests/unified.rs` there. `voice models say --fetch` gets English's
+  pack and the default voice, `voice models listen --fetch` the Parakeet
+  of the language set, and `scripts/fetch-models.sh` both Parakeets,
+  which the tests need; another language's pack lands in the cache
   the first time voice speaks it, and the tests fetch nothing. The
   `tts::pocket` checks read the packs in the cache, or the conversion
   tree under `target/pocket-packs` where it exists, and its level check,
@@ -47,7 +52,7 @@ does; this file is how to change it.
   --release -p say --test clone -- --ignored` clones Emma's 20 s prompt
   in `target/emma-clone/` with no token and hears it back beside
   Kyutai's state of her, held to within 2 points of it; it needs the
-  encoder and English's projection too, English's pack and Parakeet.
+  encoder and English's projection too, English's pack and Parakeet v3.
   `scripts/make-fixtures.sh` remakes listen's test recordings (macOS
   only). The ignored tests in `audio::playback` (say) and
   `audio::speakers` (listen) play sound or turn the volume down: run
@@ -220,20 +225,27 @@ dictation's key, in `crates/listen/`.
   a held modifier would reach the keys), stops, and what it keeps in
   history; or, for a client, its words sent back instead of typed.
 - `src/trigger.rs`: the key's tap-or-hold state machine.
-- `src/engine/`: Parakeet TDT v3, streamed. `tdt.rs` decodes each window
-  afresh and types a word once it is whole, after FluidAudio's
-  `TdtDecoderV3` and `AsrManager`; `window.rs` says which audio each
-  step hears (`CHUNK` and `HOLDBACK` in `mod.rs`, 12 frames each, picked
-  by `examples/sweep.rs`); `coreml.rs` is the backend on a Mac and
-  `onnx.rs` elsewhere.
+- `src/engine/`: the recognisers, one for each `language`, which `load`
+  and `model` choose between. Parakeet TDT v3, for any language,
+  streamed: `tdt.rs` decodes each window afresh and types a word once it
+  is whole, after FluidAudio's `TdtDecoderV3` and `AsrManager`;
+  `window.rs` says which audio each step hears (`CHUNK` and `HOLDBACK`
+  in `mod.rs`, 12 frames each, picked by `examples/sweep.rs`);
+  `coreml.rs` is the backend on a Mac and `onnx.rs` elsewhere.
+  `unified/`: Parakeet Unified, for English, trained to stream, at one
+  window, `LAYOUT` (70/7/1 frames, 0.64 s); `unified/coreml/` is the
+  backend on a Mac, ported from FluidAudio's `StreamingUnifiedAsrManager`
+  with its mel front end and RNN-T decoder, and `unified/onnx.rs`
+  elsewhere, through parakeet-rs.
 - `src/text.rs` and `src/vocabulary.rs`: fillers dropped, words held
   until whole, the user's names put right.
 - `src/keys/` and `src/output/`: watching the key and typing, per
   system. `src/history.rs`: the last 10 dictations.
 - `src/audio/`: the microphone, and in `speakers.rs` the Mac's volume,
   turned down while you dictate.
-- `src/config.rs`: the `[listen]` table. `src/models.rs`: Parakeet,
-  fetched with `curl` and pinned file by file.
+- `src/config.rs`: the `[listen]` table, `language` among it.
+  `src/models.rs`: each language's Parakeet, fetched with `curl` and
+  pinned file by file, only the one the language set needs.
 - `src/tui/`: listen's tab in `voice config`.
 
 ### voice
@@ -284,7 +296,8 @@ The one binary, in `crates/voice/`.
   Windows. On Windows on ARM the install script asks for Visual Studio's
   Clang and puts it on the `PATH`, as ring and aws-lc compile their C
   with it there.
-- `scripts/fetch-models.sh`: listen's model, for the Linux VM.
+- `scripts/fetch-models.sh`: both of listen's models, for the tests and
+  the Linux VM.
 - `scripts/pocket-reference.sh`: Pocket through Kyutai's own PyTorch,
   the reference say's port is checked against by level.
 - `scripts/pin-models.py`: a model repository's files pinned as a Rust
