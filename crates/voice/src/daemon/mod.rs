@@ -135,7 +135,12 @@ enum ListenPart {
         listen: Listen,
         config: listen::config::Config,
     },
-    Failed(String),
+    /// It could not load, or its session ended: why, and the settings it
+    /// had, so a change to them tries again.
+    Failed {
+        why: String,
+        config: listen::config::Config,
+    },
 }
 
 /// A recording for `voice clone`, on a thread of its own; `stop` ends it
@@ -177,8 +182,8 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
 }
 
 /// Whether listen starts again with changed settings: only while it is
-/// on, and not in the middle of a dictation, which the next tick waits
-/// out.
+/// on, or failed, and not in the middle of a dictation, which the next
+/// tick waits out.
 pub(crate) fn reload_due(changed: bool, listen_on: bool, recording: bool) -> bool {
     changed && listen_on && !recording
 }
@@ -669,7 +674,11 @@ impl Daemon {
             Err(e) if wanted => {
                 let why = format!("{e:#}");
                 warn!("listen failed: {why}");
-                self.listen = ListenPart::Failed(why);
+                if let ListenPart::Starting { config, .. } =
+                    std::mem::replace(&mut self.listen, ListenPart::Off)
+                {
+                    self.listen = ListenPart::Failed { why, config };
+                }
             }
             Err(e) => tracing::debug!("a listen no longer wanted did not load: {e:#}"),
         }
@@ -683,7 +692,9 @@ impl Daemon {
                 off(listen).await;
                 true
             }
-            ListenPart::Starting { .. } | ListenPart::Waiting(_) | ListenPart::Failed(_) => true,
+            ListenPart::Starting { .. } | ListenPart::Waiting(_) | ListenPart::Failed { .. } => {
+                true
+            }
             ListenPart::Off => false,
         }
     }
@@ -700,7 +711,7 @@ impl Daemon {
                     pronoun(missing)
                 ));
             }
-            ListenPart::Off | ListenPart::Failed(_) => {
+            ListenPart::Off | ListenPart::Failed { .. } => {
                 return error("listen is off; `voice start listen` turns it on");
             }
         };
@@ -815,7 +826,7 @@ impl Daemon {
             }
             ListenPart::Starting { .. } => error("listen is starting"),
             ListenPart::Waiting(missing) => error(&format!("listen is waiting for {missing}")),
-            ListenPart::Off | ListenPart::Failed(_) => {
+            ListenPart::Off | ListenPart::Failed { .. } => {
                 error("listen is off; `voice start listen` turns it on")
             }
         }
@@ -825,19 +836,27 @@ impl Daemon {
     async fn tick(&mut self) {
         self.check_parts().await;
         self.read_config();
+        if self.reload_wanted() {
+            info!("listen settings changed; starting listen again");
+            self.listen_off().await;
+            self.listen_on();
+        }
+    }
+
+    /// Whether listen, on or failed, is to start again with the settings
+    /// last read, which differ from its own: once no dictation is in
+    /// progress.
+    fn reload_wanted(&self) -> bool {
         let (on, changed, recording) = match &self.listen {
             ListenPart::On { listen, config } => (
                 true,
                 *config != self.listen_config,
                 listen.status().recording,
             ),
+            ListenPart::Failed { config, .. } => (true, *config != self.listen_config, false),
             _ => (false, false, false),
         };
-        if reload_due(changed, on, recording) {
-            info!("listen settings changed; starting listen again");
-            self.listen_off().await;
-            self.listen_on();
-        }
+        reload_due(changed, on, recording)
     }
 
     /// A part that ended on its own since it was last looked at: one that
@@ -860,13 +879,13 @@ impl Daemon {
             Some(State::Starting(_) | State::On) | None => {}
         }
         let ended = match &self.listen {
-            ListenPart::On { listen, .. } => listen.ended(),
+            ListenPart::On { listen, config } => listen.ended().map(|why| (why, config.clone())),
             _ => None,
         };
-        if let Some(why) = ended {
+        if let Some((why, config)) = ended {
             warn!("listen failed: {why}");
             self.listen_off().await;
-            self.listen = ListenPart::Failed(why);
+            self.listen = ListenPart::Failed { why, config };
         }
     }
 
@@ -945,7 +964,7 @@ impl Daemon {
                     ..PartStatus::default()
                 }
             }
-            ListenPart::Failed(why) => part(PartState::Failed, Some(why.clone())),
+            ListenPart::Failed { why, .. } => part(PartState::Failed, Some(why.clone())),
         }
     }
 }
@@ -1533,7 +1552,11 @@ mod tests {
         let refused = |part| daemon(part, Grants::BOTH, true).hear(&Nowhere);
         let off = "error: listen is off; `voice start listen` turns it on";
         assert_eq!(refused(ListenPart::Off), off);
-        assert_eq!(refused(ListenPart::Failed("listen panicked".into())), off);
+        let failed = ListenPart::Failed {
+            why: "listen panicked".into(),
+            config: listen::config::Config::default(),
+        };
+        assert_eq!(refused(failed), off);
         assert_eq!(
             refused(ListenPart::Waiting("Accessibility".into())),
             "error: listen is waiting for Accessibility; `voice start listen` asks for it"
@@ -1777,6 +1800,25 @@ mod tests {
             .get_envs()
             .any(|(key, value)| key == RESTARTED && value.is_some());
         assert!(marked, "{:?}", again.get_envs().collect::<Vec<_>>());
+    }
+
+    /// A listen that failed, as when the other language's model could
+    /// not be fetched, starts again once its settings change, as one that
+    /// is on does: switching back to a model that is there brings it back.
+    #[test]
+    fn a_failed_listen_starts_again_once_its_settings_change() {
+        let english = listen::config::Config::default();
+        let failed = ListenPart::Failed {
+            why: "could not fetch the model".into(),
+            config: english.clone(),
+        };
+        let mut daemon = daemon(failed, Grants::BOTH, true);
+        assert!(!daemon.reload_wanted(), "nothing changed");
+        daemon.listen_config.language = listen::config::Language::Any;
+        assert!(daemon.reload_wanted());
+        let mut off = self::daemon(ListenPart::Off, Grants::BOTH, true);
+        off.listen_config.language = listen::config::Language::Any;
+        assert!(!off.reload_wanted(), "off stays off");
     }
 
     #[test]

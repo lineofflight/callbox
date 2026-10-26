@@ -215,7 +215,7 @@ options.
         none connected
       Config: /Users/you/.config/voice/config.toml
     listen: on
-      recogniser  Core ML
+      recogniser  Parakeet Unified on Core ML
       key         right-command
       now         idle
       dictations  3

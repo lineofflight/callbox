@@ -34,7 +34,7 @@ serde_json.workspace = true
 # models share.
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 ort.workspace = true
-parakeet-rs = "0.4.2"
+parakeet-rs = "0.4.3"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true
