@@ -1123,9 +1123,9 @@ mod tests {
     }
 
     impl Default for Tone {
-        /// 10 s a take, so a test records 20 s in two.
+        /// 5 s a take, so a test records 10 s in two.
         fn default() -> Tone {
-            Tone::taking(Duration::from_secs(10))
+            Tone::taking(Duration::from_secs(5))
         }
     }
 
@@ -1269,7 +1269,7 @@ mod tests {
     }
 
     #[test]
-    fn record_streams_20_s_of_samples_and_closes() {
+    fn record_streams_10_s_of_samples_and_closes() {
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let tone = Tone::default();
         let mut d = daemon(ListenPart::Off, Grants::BOTH, true);
@@ -1283,9 +1283,9 @@ mod tests {
         d.recording.take().unwrap().thread.join().unwrap();
         assert!(!speech.muted(), "and speaking again after");
         let bytes = client.bytes();
-        assert_eq!(bytes.len(), 3 + 480_000 * 4);
+        assert_eq!(bytes.len(), 3 + 240_000 * 4);
         let samples = samples(&bytes);
-        for i in [0, 1, 7, 479_999] {
+        for i in [0, 1, 7, 239_999] {
             assert_eq!(samples[i], Tones::sample(24_000, i), "sample {i}");
         }
         assert!(client.closed());

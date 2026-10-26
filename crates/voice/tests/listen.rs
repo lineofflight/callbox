@@ -333,18 +333,18 @@ fn a_client_that_goes_away_ends_its_dictation_and_the_key_still_works() {
 }
 
 /// `voice clone`'s recording, of the file the daemon hears in place of
-/// the microphone: 20 s of it at 24 kHz, the file and then silence, its
+/// the microphone: 10 s of it at 24 kHz, the file and then silence, its
 /// `ok` before them and the close after.
 #[test]
 #[ignore = "needs the models"]
-fn a_recording_for_a_clone_is_20_s_of_the_file_at_24_khz() {
+fn a_recording_for_a_clone_is_10_s_of_the_file_at_24_khz() {
     let d = Daemon::start("short");
     let socket = Paths::resolve(Os::HERE, |name| {
         (name == "HOME").then(|| d.home.path().as_os_str().to_owned())
     })
     .socket;
     let samples = voice::clone::record(&socket, &mut Vec::new()).unwrap();
-    assert_eq!(samples.len(), 480_000);
+    assert_eq!(samples.len(), 240_000);
     let file = listen::engine::read_wav(&fixtures().join("short.wav")).unwrap();
     let heard = file.len() * 3 / 2;
     let energy = |s: &[f32]| s.iter().map(|x| x * x).sum::<f32>();

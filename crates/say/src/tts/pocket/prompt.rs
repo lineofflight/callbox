@@ -1,15 +1,16 @@
 //! A recording made a voice prompt as Kyutai's model was trained on: mono,
-//! 24 kHz, at most 20 s, and ending on a short pause, since a prompt that
+//! 24 kHz, at most 10 s, and ending on a short pause, since a prompt that
 //! ends on speech makes the model carry on that utterance.
 
 use anyhow::{Result, ensure};
 
 /// The prompt's rate, Mimi's.
 pub const RATE: u32 = 24_000;
-/// The most of a recording a prompt takes: with the 80 ms pause after it,
-/// 251 latents, which with `bos_before_voice` fit the Core ML prefill's
-/// 256 in one call.
-pub const MAX_SECONDS: f32 = 20.0;
+/// The most of a recording a prompt takes, about the length of Kyutai's
+/// own voices: from a 20 s prompt Kyutai's Spanish model ends a sentence
+/// at its semicolon, and its Portuguese one at times. With the 80 ms pause
+/// after it, 126 latents, well inside the Core ML prefill's 256.
+pub const MAX_SECONDS: f32 = 10.0;
 /// The least speech a prompt needs.
 pub const MIN_SECONDS: f32 = 5.0;
 /// `end_on_pause`'s frame, 20 ms; a prompt keeps at least one, so the
@@ -119,11 +120,11 @@ mod tests {
 
     #[test]
     fn a_file_of_any_shape_is_made_a_prompt() {
-        let mono = tone(25.0, 48_000, |t| (19.5..19.8).contains(&t));
+        let mono = tone(25.0, 48_000, |t| (9.5..9.8).contains(&t));
         let stereo: Vec<f32> = mono.iter().flat_map(|&s| [s, 0.5 * s]).collect();
         let prompt = prepare(&stereo, 48_000, 2).unwrap();
-        let gap = (19.5 * RATE as f32) as usize;
-        // Cut back from 20 s into the gap, and ending on the gap's start.
+        let gap = (9.5 * RATE as f32) as usize;
+        // Cut back from 10 s into the gap, and ending on the gap's start.
         assert!(
             (gap - 480 + 1920..=gap + 480 + 1920).contains(&prompt.len()),
             "{} samples",
@@ -137,12 +138,24 @@ mod tests {
         assert!(prompt[prompt.len() - 1920..].iter().all(|&s| s == 0.0));
     }
 
+    /// From a 20 s prompt Kyutai's Spanish model ends a sentence at its
+    /// semicolon, and its Portuguese one at times; from 10 s, about the
+    /// length of Kyutai's own voices, neither does.
+    #[test]
+    fn a_prompt_is_at_most_10_s_and_its_pause() {
+        let speech = tone(20.0, RATE, |t| t % 2.0 > 1.8);
+        let prompt = prepare(&speech, RATE, 1).unwrap();
+        let most = 10 * RATE as usize + PAUSE;
+        assert!(prompt.len() <= most, "{} samples", prompt.len());
+        assert!(prompt.len() > most - TAIL, "{} samples", prompt.len());
+    }
+
     #[test]
     fn a_prompt_under_5_s_is_refused() {
         let error = prepare(&tone(3.0, RATE, |_| false), RATE, 1).unwrap_err();
         assert_eq!(
             error.to_string(),
-            "the prompt is 3.1 s; 5 s to 20 s of speech are needed"
+            "the prompt is 3.1 s; 5 s to 10 s of speech are needed"
         );
         assert!(prepare(&tone(6.0, RATE, |_| false), RATE, 1).is_ok());
     }

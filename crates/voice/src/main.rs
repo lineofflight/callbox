@@ -74,8 +74,8 @@ enum Command {
         /// Its id: lower-case letters, digits and hyphens, a letter first.
         name: String,
         /// The recording, a WAV file of any rate and channels: up to its
-        /// first 20 s of you speaking, 5 s at least. Without it, voice
-        /// records you reading a passage for 20 s.
+        /// first 10 s of you speaking, 5 s at least. Without it, voice
+        /// records you reading a passage for 10 s.
         #[arg(long, value_name = "WAV")]
         from: Option<PathBuf>,
     },

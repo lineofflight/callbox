@@ -49,9 +49,9 @@ does; this file is how to change it.
   Among them the encoder's, `the_encoder_matches_kyutai_s_latents`, reads
   Mimi's encoder from the cache, where a `voice clone` puts it, and
   Kyutai's latents in `target/emma-clone/reference/`. `cargo test
-  --release -p say --test clone -- --ignored` clones Emma's 20 s prompt
+  --release -p say --test clone -- --ignored` clones Emma's 10 s prompt
   in `target/emma-clone/` with no token and hears it back beside
-  Kyutai's state of her, held to within 2 points of it; it needs the
+  Kyutai's state of it, held to within 2 points of it; it needs the
   encoder and English's projection too, English's pack and Parakeet v3.
   `scripts/make-fixtures.sh` remakes listen's test recordings (macOS
   only). The ignored tests in `audio::playback` (say) and

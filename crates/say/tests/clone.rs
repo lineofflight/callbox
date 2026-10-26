@@ -1,6 +1,6 @@
 //! A voice cloned from a recording, heard back by listen's Parakeet v3
 //! beside Kyutai's own state of the voice from the same recording: Emma's
-//! 20 s prompt and the state Kyutai's package made of it, in
+//! 10 s prompt and the state Kyutai's package made of it, in
 //! `target/emma-clone/`.
 
 mod common;
@@ -92,7 +92,7 @@ fn apart(ours: &Path, theirs: &Path) -> (usize, usize, f64) {
 fn a_clone_of_emma_is_heard_about_as_well_as_kyutai_s_state() {
     let cache = linked();
     let voices = tempfile::tempdir().unwrap();
-    let (samples, rate, channels) = wav(&emma("emma-prompt-20s.wav"));
+    let (samples, rate, channels) = wav(&emma("emma-prompt-10s.wav"));
     let started = Instant::now();
     // No token: an encoder in the cache that fails its pins is an error,
     // never a fetch.
@@ -115,7 +115,7 @@ fn a_clone_of_emma_is_heard_about_as_well_as_kyutai_s_state() {
     assert!(made.languages.contains(&Language::English));
     let reference = voices.path().join("emma-ref");
     std::fs::create_dir(&reference).unwrap();
-    let kyutai = emma("states/english_2026-10.safetensors");
+    let kyutai = emma("states-10s/english_2026-10.safetensors");
     std::fs::copy(&kyutai, reference.join("english_2026-10.safetensors")).unwrap();
     let (positions, theirs, off) = apart(&made.dir.join("english_2026-10.safetensors"), &kyutai);
     eprintln!(

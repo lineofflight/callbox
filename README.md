@@ -512,19 +512,19 @@ a language in `charles` instead, with a line in the log.
 
 makes a voice of your own, named NAME, from a recording. Without
 `--from`, voice prints a passage, counts down from 3, records you
-reading it for 20 s, and makes the voice:
+reading it for 10 s, and makes the voice:
 
     Clone only your own voice, or one you have explicit consent to use (Kyutai's terms).
 
     Read this aloud once recording starts:
 
-    Here is a short passage to read in your normal voice, at your own pace. The morning train was late again, so I walked along the river and watched the rowers pass under the bridge. By the time I reached the office, the coffee was cold, the meeting had moved, and somebody had fixed the bug I was dreading. Not a bad start to a Tuesday.
+    Here is a short passage to read in your normal voice, at your own pace. The morning train was late again, so I walked along the river and watched the rowers pass under the bridge.
 
     Recording in 3
     2
     1
-    recording… 20 of 20 s
-    encoding 19.4 s of speech
+    recording… 10 of 10 s
+    encoding 9.6 s of speech
     English's state made
     `me` is yours: set `voice = "me"` in `voice config`, or hear it with `voice say --voice me hello`; other languages are made the first time an agent speaks them.
 
@@ -534,10 +534,14 @@ others the first time an agent speaks them (see
 that voice, and agents speak in the new one from their next sentence.
 
 `--from` takes a WAV file instead, of any rate, channels and bit depth.
-voice uses up to its first 20 s, cut back to end on a pause, and needs
+voice uses up to its first 10 s, cut back to end on a pause, and needs
 at least 5 s of speech:
 
-    voice: the prompt is 3.2 s; 5 s to 20 s of speech are needed
+    voice: the prompt is 3.2 s; 5 s to 10 s of speech are needed
+
+10 s is about the length of Kyutai's own voices; from 20 s, Kyutai's
+Spanish model ends a sentence at its semicolon, and its Portuguese one
+at times.
 
 A recording with nothing in it louder than -50 dBFS, as from a muted
 microphone, is refused too:
@@ -587,9 +591,9 @@ its state.
 
 Emma is a voice made the same way, with Kyutai's own package, from 20 s
 of Kokoro's output (her Spanish and Portuguese from the first 10 s of
-it). Cloned from those 20 s with `voice clone`, she reads
-10 English sentences with 1.0% of their words misheard by listen's
-Parakeet TDT v3, against 3.7% for Kyutai's state of her. voice's encoder makes
+it). Cloned from those 10 s with `voice clone`, she reads 10 English
+sentences with 0.6% of their words misheard by listen's Parakeet TDT
+v3, as does Kyutai's state of the same 10 s. voice's encoder makes
 the same latents as Kyutai's PyTorch, to within a millionth of their
 level.
 
@@ -1077,8 +1081,8 @@ fetched, another language's once voice has spoken it. The level check,
 makes.
 
 The clone's check, and the encoder's among Pocket's, read Mimi's
-encoder from the cache, where a `voice clone` puts it, and Emma's 20 s
-prompt, with Kyutai's own state and latents of it, from
-`target/emma-clone/`. Neither has a token to fetch with.
+encoder from the cache, where a `voice clone` puts it, and Emma's
+prompts, her first 10 s with Kyutai's own state of it and her 20 s with
+its latents, from `target/emma-clone/`. Neither has a token to fetch with.
 
 [AGENTS.md](AGENTS.md) covers how to change voice.

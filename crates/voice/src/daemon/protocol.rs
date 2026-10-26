@@ -50,7 +50,7 @@ impl Verb {
 }
 
 /// How long `record` records for `voice clone`.
-pub const RECORD_SECONDS: u32 = 20;
+pub const RECORD_SECONDS: u32 = 10;
 /// The rate `record` records at: a voice cloned of listen's 16 kHz would
 /// sound dull.
 pub const RECORD_RATE: u32 = 24_000;

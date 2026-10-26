@@ -12,8 +12,9 @@ use std::io::{BufRead, BufReader, IsTerminal, Read, Write};
 use std::path::Path;
 use std::time::Duration;
 
-/// What you read as voice records you: about 20 s of plain speech.
-pub const PASSAGE: &str = "Here is a short passage to read in your normal voice, at your own pace. The morning train was late again, so I walked along the river and watched the rowers pass under the bridge. By the time I reached the office, the coffee was cold, the meeting had moved, and somebody had fixed the bug I was dreading. Not a bad start to a Tuesday.";
+/// What you read as voice records you: a little over 10 s of plain
+/// speech, so the recording ends mid-passage and is cut back to a pause.
+pub const PASSAGE: &str = "Here is a short passage to read in your normal voice, at your own pace. The morning train was late again, so I walked along the river and watched the rowers pass under the bridge.";
 
 /// Each step of the countdown; short in tests, which wait it out.
 const BEAT: Duration = if cfg!(test) {
@@ -217,7 +218,7 @@ mod tests {
         let samples = record(&socket, &mut out).unwrap();
         assert_eq!(samples, sent);
         let out = String::from_utf8(out).unwrap();
-        for said in [CONSENT, PASSAGE, "3", "2", "1", "20 s"] {
+        for said in [CONSENT, PASSAGE, "3", "2", "1", "10 s"] {
             assert!(out.contains(said), "{said:?} not in {out:?}");
         }
         let (consent, passage, one) = (
