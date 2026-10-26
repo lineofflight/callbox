@@ -8,7 +8,7 @@
 //! lineofflight's (`lineofflight/pocket-tts-onnx`), by lomotron's exporter
 //! in KevinAHM's layout, under `onnx/<bundle>/` four graphs, the tokenizer
 //! and `bundle.json`, and under `voices/<bundle>/` the states of
-//! lineofflight's own voices, Emma's.
+//! lineofflight's own voices, those cloned from Kokoro's.
 //!
 //! A voice is a state of the model its pack is: the pack's own file where
 //! its repository has one, else Kyutai's
@@ -49,13 +49,14 @@ impl Source {
     }
 }
 
-/// The commit the third upload of `target/pocket-packs/coreml` made to
-/// lineofflight's Core ML repository, the one with Emma.
-pub const LINEOFFLIGHT_REVISION: &str = "2f16a549eec56e9960de46cd0d785aa80a80bb89";
+/// The commit the fourth upload of `target/pocket-packs/coreml` made to
+/// lineofflight's Core ML repository, the one with every voice cloned from
+/// Kokoro's.
+pub const LINEOFFLIGHT_REVISION: &str = "689a7e321f65109ccbc51869bb6a73f16268ca95";
 /// lineofflight's Core ML packs' directory in the cache.
 pub const LINEOFFLIGHT_DIR: &str = "pocket-tts-coreml-lineofflight";
 /// As `LINEOFFLIGHT_REVISION`, for `target/pocket-packs/onnx`.
-pub const LINEOFFLIGHT_ONNX_REVISION: &str = "04dd84550ccd927050ab770cb3281779d218b178";
+pub const LINEOFFLIGHT_ONNX_REVISION: &str = "828270feafd9e608eefdb0213c35c27b138a058d";
 /// lineofflight's ONNX bundles' directory in the cache.
 pub const LINEOFFLIGHT_ONNX_DIR: &str = "pocket-tts-onnx-lineofflight";
 
@@ -568,63 +569,89 @@ mod tests {
         }
     }
 
-    /// Emma's states are lineofflight's own, in both repositories: the Core
-    /// ML pack's, and on ONNX the bundles' `voices/`, where Kyutai's land.
+    /// The states of the voices cloned from Kokoro's are lineofflight's
+    /// own, in both repositories: the Core ML pack's, and on ONNX the
+    /// bundles' `voices/`, where Kyutai's land.
     #[test]
-    fn emma_comes_from_lineofflight_s_repositories_in_both_formats() {
-        for language in Language::offered() {
-            let pack = Format::CoreMl.pack_name(language).unwrap();
-            let coreml = Format::CoreMl.voice_file(language, "emma").unwrap();
-            assert_eq!(
-                coreml.file,
-                format!(
-                    "pocket-tts-coreml-lineofflight/v2.1/{pack}/constants_bin/emma.safetensors"
-                )
-            );
-            assert_eq!(
-                coreml.url,
-                format!(
-                    "https://huggingface.co/lineofflight/pocket-tts-coreml/resolve/{LINEOFFLIGHT_REVISION}/v2.1/{pack}/constants_bin/emma.safetensors"
-                )
-            );
-            let onnx = Format::Onnx.voice_file(language, "emma").unwrap();
-            assert_eq!(
-                onnx.file,
-                format!("pocket-tts-onnx-lineofflight/voices/{pack}/emma.safetensors")
-            );
-            assert_eq!(
-                onnx.url,
-                format!(
-                    "https://huggingface.co/lineofflight/pocket-tts-onnx/resolve/{LINEOFFLIGHT_ONNX_REVISION}/voices/{pack}/emma.safetensors"
-                )
-            );
-            assert_eq!(onnx.sha256, coreml.sha256, "the same state: {language:?}");
-            assert_eq!((onnx.min_bytes, onnx.name), (12_240_696, "voice"));
+    fn kokoro_s_voices_come_from_lineofflight_s_repositories_in_both_formats() {
+        let kokoro = [
+            "emma", "heart", "bella", "nicole", "siwis", "alex", "dora", "sara",
+        ];
+        for voice in kokoro {
+            for language in Language::offered() {
+                let pack = Format::CoreMl.pack_name(language).unwrap();
+                let coreml = Format::CoreMl.voice_file(language, voice).unwrap();
+                assert_eq!(
+                    coreml.file,
+                    format!(
+                        "pocket-tts-coreml-lineofflight/v2.1/{pack}/constants_bin/{voice}.safetensors"
+                    )
+                );
+                assert_eq!(
+                    coreml.url,
+                    format!(
+                        "https://huggingface.co/lineofflight/pocket-tts-coreml/resolve/{LINEOFFLIGHT_REVISION}/v2.1/{pack}/constants_bin/{voice}.safetensors"
+                    )
+                );
+                let onnx = Format::Onnx.voice_file(language, voice).unwrap();
+                assert_eq!(
+                    onnx.file,
+                    format!("pocket-tts-onnx-lineofflight/voices/{pack}/{voice}.safetensors")
+                );
+                assert_eq!(
+                    onnx.url,
+                    format!(
+                        "https://huggingface.co/lineofflight/pocket-tts-onnx/resolve/{LINEOFFLIGHT_ONNX_REVISION}/voices/{pack}/{voice}.safetensors"
+                    )
+                );
+                let same = (onnx.sha256, onnx.min_bytes, onnx.name);
+                assert_eq!(
+                    same,
+                    (coreml.sha256, coreml.min_bytes, "voice"),
+                    "{voice} in {language:?}"
+                );
+            }
         }
-        let english = Format::CoreMl
-            .voice_file(Language::English, "emma")
-            .unwrap();
+        let state = |language, voice| {
+            let file = Format::CoreMl.voice_file(language, voice).unwrap();
+            (file.sha256, file.min_bytes)
+        };
         assert_eq!(
-            english.file,
-            "pocket-tts-coreml-lineofflight/v2.1/english_2026-10/constants_bin/emma.safetensors"
+            state(Language::English, "emma"),
+            (
+                "43526b1969f4c3f53052b7b30c77bb644fc2e6908ba8fda016905587e27dc4ec",
+                12_240_696
+            ),
+            "her English state, made from 20 s of Kokoro's"
         );
         assert_eq!(
-            english.sha256,
-            "43526b1969f4c3f53052b7b30c77bb644fc2e6908ba8fda016905587e27dc4ec"
+            state(Language::Spanish, "emma"),
+            (
+                "28509cf3bbde532de32b6b4099246ca70f2129883a174f34cff9215c1f2d64dd",
+                6_195_000
+            ),
+            "her Spanish state, made from the first 10 s of the same"
+        );
+        assert_eq!(
+            state(Language::English, "heart"),
+            (
+                "9b7d5e371ff836a117aae9f2cf9e9291b1dcbdd6c778201fab04fe2d5889a7fd",
+                5_211_960
+            )
         );
     }
 
-    /// The commits the third upload of `target/pocket-packs/` made, the
-    /// one with Emma.
+    /// The commits the fourth upload of `target/pocket-packs/` made, the
+    /// one with every voice cloned from Kokoro's.
     #[test]
-    fn lineofflight_s_revisions_are_their_third_upload() {
+    fn lineofflight_s_revisions_are_their_fourth_upload() {
         assert_eq!(
             LINEOFFLIGHT_REVISION,
-            "2f16a549eec56e9960de46cd0d785aa80a80bb89"
+            "689a7e321f65109ccbc51869bb6a73f16268ca95"
         );
         assert_eq!(
             LINEOFFLIGHT_ONNX_REVISION,
-            "04dd84550ccd927050ab770cb3281779d218b178"
+            "828270feafd9e608eefdb0213c35c27b138a058d"
         );
         assert_eq!(
             (LINEOFFLIGHT_DIR, LINEOFFLIGHT_ONNX_DIR),

@@ -42,12 +42,12 @@ and checked. The pins of lineofflight's repositories,
 each pack say fetches (a Core ML pack's four models, its tokenizer,
 embeddings, BOS latent and voices, and Mimi's initial state, which the
 packs share; an ONNX bundle's graphs, tokenizer and manifest, and under
-`voices/<pack>/` the states of lineofflight's own voices, `emma`'s, which
-Kyutai has none of), and Kyutai's states of the voices for the models
+`voices/<pack>/` the states of lineofflight's own voices, those cloned
+from Kokoro's, which Kyutai has none of), and Kyutai's states of the voices for the models
 Task 4b-iii converted, which it fetched into `target/pocket-packs/sources`
 and checked against Kyutai's tree:
 
-    ours=(emma)
+    ours=(emma heart bella nicole siwis alex dora sara)
     packs=(dutch french english_2026-10 spanish portuguese german italian)
     kyutai=target/pocket-packs/sources/kyutai/pocket-tts-without-voice-cloning
     coreml=(constants_bin/mimi_init_state) onnx=() states=()

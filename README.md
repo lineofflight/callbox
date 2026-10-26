@@ -308,7 +308,7 @@ plain and still.
 ## say
 
 say is an MCP server agents speak through. Kyutai's Pocket TTS speaks,
-in one of 22 voices or one of your own. say asks for no permissions:
+in one of 29 voices or one of your own. say asks for no permissions:
 it plays audio and answers on a local port, and that is all it does.
 
 On a Mac, Pocket runs through Core ML, its flow on the Neural Engine: a
@@ -425,8 +425,8 @@ off mid-sentence, and the next thing an agent says plays as usual.
 setting under the cursor, Enter again saves the choice, and Esc goes
 back without saving.
 
-Voices are listed by name under the language Kyutai gives each, with
-its id beside it; ←→ move the volume slider, and `p` plays a preview. Tab moves
+Voices are listed by name under the language their source gives each,
+with its id beside it; ←→ move the volume slider, and `p` plays a preview. Tab moves
 between its tabs: Say, Project, Agents, Listen, Status and Stats.
 
 It saves to `~/.config/voice/config.toml` (or under
@@ -440,18 +440,18 @@ Those are the defaults. Pocket speaks at one pace, so there is no
 speed: a `speed` left in the file is logged as `speed is no longer a
 setting: Pocket speaks at one pace` and ignored.
 
-These are the voices, under the language Kyutai lists each in. Every
-voice speaks every language say speaks (see
-[Other languages](#other-languages)).
+These are the voices, under the language Kyutai, or Kokoro for the 8
+cloned from its voices, lists each in. Every voice speaks every
+language say speaks (see [Other languages](#other-languages)).
 
 | Language | Female | Male |
 | --- | --- | --- |
-| English | `alba`, `anna`, `azelma`, `emma`, `eponine`, `eve`, `fantine`, `jane`, `mary`, `vera` | `charles`, `george`, `javert`, `marius`, `michael`, `paul` |
-| French | `estelle` | |
+| English | `alba`, `anna`, `azelma`, `bella`, `emma`, `eponine`, `eve`, `fantine`, `heart`, `jane`, `mary`, `nicole`, `vera` | `charles`, `george`, `javert`, `marius`, `michael`, `paul` |
+| French | `estelle`, `siwis` | |
 | German | | `juergen` |
-| Spanish | `lola` | |
-| Portuguese | | `rafael` |
-| Italian | | `giovanni` |
+| Spanish | `lola` | `alex` |
+| Portuguese | `dora` | `rafael` |
+| Italian | `sara` | `giovanni` |
 | Dutch | | `daan` |
 
 say reads the file again when it changes, so a change applies from the
@@ -586,7 +586,8 @@ On a Mac with all 7 languages' packs fetched, a clone takes about 20 s:
 its state.
 
 Emma is a voice made the same way, with Kyutai's own package, from 20 s
-of Kokoro's output. Cloned from those 20 s with `voice clone`, she reads
+of Kokoro's output (her Spanish and Portuguese from the first 10 s of
+it). Cloned from those 20 s with `voice clone`, she reads
 10 English sentences with 1.0% of their words misheard by listen's
 Parakeet TDT v3, against 3.7% for Kyutai's state of her. voice's encoder makes
 the same latents as Kyutai's PyTorch, to within a millionth of their
@@ -995,15 +996,20 @@ Swift runs Pocket (Apache-2.0), and as KevinAHM's
 [pocket-tts-onnx](https://huggingface.co/KevinAHM/pocket-tts-onnx) runs
 its bundles (Apache-2.0).
 
-21 of the 22 voices are Kyutai's, and only those under CC BY 4.0 or CC0
+21 of the 29 voices are Kyutai's, and only those under CC BY 4.0 or CC0
 ship: 12 speakers from VCTK, `alba` from Alba MacKenna, `marius` and
 `javert` from Kyutai's voice donations, `estelle` from Unmute, `lola` and
 `giovanni` from Common Voice, and `daan` from CML-TTS. Kyutai states no
 source for `juergen` or `rafael`, which it offers under CC BY 4.0.
 
-Emma is a clone of [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M)'s
-`bf_emma` (hexgrad, Apache-2.0), made with Kyutai's model from Kokoro's
-own output.
+The other 8 are clones of [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M)'s
+voices (hexgrad, Apache-2.0), made with Kyutai's model from Kokoro's own
+output: `emma` of `bf_emma`, `heart` of `af_heart`, `bella` of
+`af_bella`, `nicole` of `af_nicole`, `siwis` of `ff_siwis`, `alex` of
+`em_alex`, `dora` of `pf_dora` and `sara` of `if_sara`. Kokoro trained
+`ff_siwis` on the
+[SIWIS French Speech Synthesis Database](https://datashare.ed.ac.uk/handle/10283/2353)
+(CC BY 4.0).
 
 `voice clone` hears a recording through Mimi's encoder, from Kyutai's
 gated [pocket-tts](https://huggingface.co/kyutai/pocket-tts), which it

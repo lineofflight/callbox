@@ -997,9 +997,9 @@ mod tests {
     #[test]
     fn voices_are_the_cursor_rows_in_language_order() {
         let app = app();
-        assert_eq!(app.voices.len(), 22, "no header rows among them");
+        assert_eq!(app.voices.len(), 29, "no header rows among them");
         assert_eq!(app.voices[0].language, Some(Language::English));
-        assert_eq!(app.voices[21].language, Some(Language::Dutch));
+        assert_eq!(app.voices[28].language, Some(Language::Dutch));
     }
 
     #[test]
