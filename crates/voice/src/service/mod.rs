@@ -157,7 +157,8 @@ async fn start_voice() -> anyhow::Result<()> {
 /// script, fails saying which it waits for; else waits for listen to come
 /// on.
 async fn start_listen() -> anyhow::Result<()> {
-    listen::models::ensure(&common::paths::cache_dir())?;
+    let (config, _) = listen::config::Config::load(&common::paths::config_file());
+    listen::models::ensure(&common::paths::cache_dir(), config.language)?;
     ensure_daemon().await?;
     let socket = common::paths::socket();
     protocol::outcome(&protocol::ask(&socket, &Request::On)?)?;

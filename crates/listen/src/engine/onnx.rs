@@ -151,7 +151,7 @@ fn pick(logits: &[f32]) -> Result<(i32, usize)> {
 
 impl Backend for Onnx {
     fn name(&self) -> &'static str {
-        "ONNX Runtime"
+        "Parakeet TDT v3 on ONNX Runtime"
     }
 
     /// The front end and the encoder hear only the audio, which they take

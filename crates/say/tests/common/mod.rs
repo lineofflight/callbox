@@ -38,10 +38,11 @@ const RUNS: [u64; 2] = [1, 2];
 pub struct Ear(Box<dyn Recognizer>);
 
 impl Ear {
-    /// This system's recogniser, from voice's cache.
+    /// This system's Parakeet TDT v3, from voice's cache: the recogniser
+    /// for any language, which every round trip's rates were held to.
     pub fn load() -> Ear {
         let models = common::paths::cache_dir();
-        Ear(listen::engine::load(&models)
+        Ear(listen::engine::load(listen::config::Language::Any, &models)
             .with_context(|| format!("listen's model in {}", models.display()))
             .unwrap())
     }

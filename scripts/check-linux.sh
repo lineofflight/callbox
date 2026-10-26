@@ -2,15 +2,16 @@
 # On a Mac: builds and tests voice on Linux, in the Lima VM named `voice`
 # (Ubuntu 24.04, arm64). Run it from the repository's root. Creates and
 # starts the VM and installs the build tools and Rust, each only the first
-# time. listen's model is the Mac's, from the home Lima mounts, where the
-# Mac has it; else it is fetched, once. say's Pocket bundles and voices,
+# time. listen's 2 models are the Mac's, from the home Lima mounts, where
+# the Mac has them; else they are fetched, once. say's Pocket bundles and voices,
 # the ONNX ones, come from the Mac's cache the same way, where it has them.
 # What the VM already has in its cache is left as it is.
 #   scripts/check-linux.sh
 #
-# Runs clippy and the tests, transcribes a fixture, and drives a run of
-# listen alone through voice's socket with `--no-keys`: press, release,
-# and the sentence must land in the output file. VOICE_PORT keeps it clear
+# Runs clippy and the tests, both of listen's models on the fixtures,
+# transcribes a fixture, and drives a run of listen alone through voice's
+# socket with `--no-keys`: press, release, and the sentence must land in
+# the output file. Both hear English, the default, through Unified. VOICE_PORT keeps it clear
 # of say's port. Then English's round trip, in release, after `voice models
 # say --fetch` has checked or fetched English's pack. With no terminal on stdout, voice logs to files,
 # `~/.cache/voice/logs/voice.log.*` in the VM, shown when the flow fails;
@@ -32,7 +33,7 @@ sh_vm 'command -v cargo >/dev/null || {
 }'
 rsync -a --delete --exclude target/ --exclude dist/ --exclude .worktrees/ --exclude .git/ --exclude .superpowers/ \
   -e "ssh -F $HOME/.lima/$vm/ssh.config" "$root/" "lima-$vm:voice/"
-for models in parakeet-tdt-0.6b-v3-onnx pocket-tts-onnx-lineofflight; do
+for models in parakeet-unified-en-0.6b-onnx parakeet-tdt-0.6b-v3-onnx pocket-tts-onnx-lineofflight; do
   if [ -d "$HOME/Library/Caches/voice/$models" ]; then
     sh_vm "mkdir -p ~/.cache/voice && { [ -e ~/.cache/voice/$models ] || ln -sfn '$HOME/Library/Caches/voice/$models' ~/.cache/voice/$models; }"
   fi
@@ -41,6 +42,7 @@ sh_vm ". ~/.cargo/env; cd ~/voice &&
   sh scripts/fetch-models.sh >/dev/null &&
   cargo clippy --workspace --all-targets -- -D warnings &&
   cargo test --workspace &&
+  cargo test --release -p listen --test unified --test onnx -- --ignored &&
   cargo run -q --bin voice -- transcribe $fixture &&
   rm -f /tmp/out.txt &&
   export VOICE_PORT=18642 &&

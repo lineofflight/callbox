@@ -62,7 +62,7 @@ impl Listen {
         hush: impl Fn() + Send + 'static,
     ) -> Result<Listen> {
         let started = Instant::now();
-        let mut engine = engine::load(models)?;
+        let mut engine = engine::load(config.language, models)?;
         // The first pass through a model compiles it; do that now, not on
         // the first word.
         engine::transcribe(engine.as_mut(), &vec![0.0; SAMPLE_RATE as usize], 1600)

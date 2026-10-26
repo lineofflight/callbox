@@ -628,7 +628,7 @@ impl Daemon {
         let generation = self.generation;
         let config = self.listen_config.clone();
         let models = common::paths::cache_dir();
-        let present = listen::models::present(&models);
+        let present = listen::models::present(&models, config.language);
         let doing = Arc::new(Mutex::new(if present { LOADING } else { FETCHING }));
         let (loading, said) = (config.clone(), doing.clone());
         let (options, hush) = (self.options.clone(), hush_for(self.hush.clone()));
@@ -968,7 +968,7 @@ fn load(
     hush: impl Fn() + Send + 'static,
     doing: &Mutex<&'static str>,
 ) -> anyhow::Result<Listen> {
-    fetched(models)?;
+    fetched(models, config.language)?;
     *doing.lock().unwrap_or_else(PoisonError::into_inner) = LOADING;
     let files = listen::session::Files {
         vocabulary: common::paths::vocabulary_file(),
@@ -977,11 +977,11 @@ fn load(
     Listen::on(config, options, models, files, hush)
 }
 
-/// listen's model, fetched if it is missing, by one load at a time: a
-/// second waits for the first, then finds it there.
-fn fetched(models: &Path) -> anyhow::Result<()> {
+/// The model that hears `language`, fetched if it is missing, by one
+/// load at a time: a second waits for the first, then finds it there.
+fn fetched(models: &Path, language: listen::config::Language) -> anyhow::Result<()> {
     let _fetching = FETCH.lock().unwrap_or_else(PoisonError::into_inner);
-    listen::models::ensure(models)
+    listen::models::ensure(models, language)
 }
 
 /// Starts voice again, `how` `restart_for` says, say and listen being
@@ -1907,15 +1907,19 @@ mod tests {
     #[test]
     fn a_second_fetch_waits_for_the_first() {
         let models = tempfile::tempdir().unwrap();
-        let (dir, marker) = listen::engine::MODEL;
+        let english = listen::config::Language::English;
+        let (dir, marker) = listen::engine::model(english);
         let whole = models.path().join(dir).join(marker);
         std::fs::create_dir_all(whole.parent().unwrap()).unwrap();
         std::fs::write(&whole, b"whole").unwrap();
-        assert!(listen::models::present(models.path()), "nothing to fetch");
+        assert!(
+            listen::models::present(models.path(), english),
+            "nothing to fetch"
+        );
 
         let first = FETCH.lock().unwrap();
         let path = models.path().to_path_buf();
-        let second = std::thread::spawn(move || fetched(&path));
+        let second = std::thread::spawn(move || fetched(&path, english));
         std::thread::sleep(Duration::from_millis(200));
         assert!(!second.is_finished(), "fetched beside the first");
         drop(first);

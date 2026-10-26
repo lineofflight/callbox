@@ -1,9 +1,10 @@
-//! Fetching this system's model from Hugging Face, pinned to a revision
+//! Fetching a model from Hugging Face, pinned to a revision
 //! and to each file's sha256, with `curl`, which every Mac and most Linux
 //! systems have. A file already there is kept; a download lands under a
 //! `.part` name first, so an interrupted one is never taken for whole, and
 //! takes its own name only once it matches its pin.
 
+use crate::config::Language;
 use crate::engine;
 use anyhow::{Context, Result};
 use std::io::IsTerminal;
@@ -19,6 +20,52 @@ pub struct Pin {
     pub dir: &'static str,
     pub files: &'static [(&'static str, &'static str, u64)],
 }
+
+/// Parakeet Unified, as FluidInference converted it for Core ML: the
+/// prediction network, the single-step joint, and the streaming int8
+/// encoder exported for `engine::unified::LAYOUT`, whose weights come last.
+#[cfg(target_os = "macos")]
+#[rustfmt::skip]
+const UNIFIED: Pin = Pin {
+    repo: "FluidInference/parakeet-unified-en-0.6b-coreml",
+    revision: "d32e972dd4315f1dc3f6be28fb2aab0ab3e80358",
+    dir: engine::unified::coreml::DIR,
+    files: &[
+        ("config.json", "6cbe6c76445410c5c6debf3d44c8c3b75e9966bf09bba5cd138c2378c62120f6", 1_355),
+        ("metadata.json", "2b26a96b76fe1f7a04d3e867f50c75d6ce5dd1650d0dbcd4c35b591b22305f0e", 1_046),
+        ("vocab.json", "e1a7bff4f5df133c0f4ad47b8e43c96f6bf1865d99126a4c4725ef51d0108bec", 15_088),
+        ("parakeet_unified_decoder.mlmodelc/analytics/coremldata.bin", "9ae70f6559989f88b856b326e59315798f9f0d08207a19fcc2dd3287a30088a5", 243),
+        ("parakeet_unified_decoder.mlmodelc/coremldata.bin", "ce99c4488840fc463d59f8d4d6d2a9e8ceae8138ead51e3c265dde4d2ba4a0e9", 560),
+        ("parakeet_unified_decoder.mlmodelc/model.mil", "6e60965b89c93943aa2be2d991c2461108145851fde05e1d048223a32d4cb20d", 13_102),
+        ("parakeet_unified_decoder.mlmodelc/weights/weight.bin", "96f990461a5986d5e7309ad1a0f36084fbf0f4b28aec35948f8b8d0dcbf8599e", 14_429_952),
+        ("parakeet_unified_joint_decision_single_step.mlmodelc/analytics/coremldata.bin", "163877ad14af97ec4107cd854fd1c6d336ee5d40ad25a657cc764fb763f452f5", 243),
+        ("parakeet_unified_joint_decision_single_step.mlmodelc/coremldata.bin", "68a081570a48b52ec9379e153bd56748a5408a50be16767601563f231eaeff03", 556),
+        ("parakeet_unified_joint_decision_single_step.mlmodelc/model.mil", "03c21096090bcd0b71c896c5ae0eb815db31a91c6676f572a7868eee4299abe3", 9_611),
+        ("parakeet_unified_joint_decision_single_step.mlmodelc/weights/weight.bin", "06831afa6d1beb0c0b10350ebf7886bc37638e951d14e738d7e06fbd2a05012f", 3_446_978),
+        ("parakeet_unified_encoder_streaming_70_7_1_int8.mlmodelc/analytics/coremldata.bin", "532a29eef8fb961a6670b82912bcfba6c5969de5f2a444192df917ba6f68ba24", 243),
+        ("parakeet_unified_encoder_streaming_70_7_1_int8.mlmodelc/coremldata.bin", "aebf6dec20848b9d6412e8a6643925479159314fcbee15ea0363350ce9fe732b", 513),
+        ("parakeet_unified_encoder_streaming_70_7_1_int8.mlmodelc/model.mil", "6a26ecda0a7c19e0caec5640ac3c49c2111496e63230ec9e146f391f10f456e8", 928_896),
+        ("parakeet_unified_encoder_streaming_70_7_1_int8.mlmodelc/weights/weight.bin", "4d2056957de09ac202ffd17127e32acfe7e8c381978bf727400de64f88c7c4ff", 589_683_392),
+    ],
+};
+
+/// Parakeet Unified, as bobNight exported it for ONNX Runtime, everywhere
+/// but the Mac: the int8 encoder, whose weights sit beside it and come
+/// last, and the prediction network and joint in one graph.
+#[cfg(not(target_os = "macos"))]
+#[rustfmt::skip]
+const UNIFIED: Pin = Pin {
+    repo: "bobNight/parakeet-unified-en-0.6b-onnx",
+    revision: "09e9060322d99c5f070010724786e6ee090fd51d",
+    dir: engine::unified::onnx::DIR,
+    files: &[
+        ("tokenizer.model", "07d4e5a63840a53ab2d4d106d2874768143fb3fbdd47938b3910d2da05bfb0a9", 251_056),
+        ("vocab.txt", "ae61c9b743cb47c04ce6fb130444210646ed0f40c953c77ee1855185960af94f", 4_929),
+        ("decoder_joint.int8.onnx", "7f76ad5f35035f25630075699c6c942a2c0c05ff42cb398f966f3c256d148e1e", 8_995_064),
+        ("encoder.int8.onnx", "c81adfab77634e00c1668a221a14f244c5fb3409e7c14eeebaf6ac963425910f", 42_606_669),
+        ("encoder.int8.onnx.data", "3d54dd04646c15677bd2844a84df3770b12cc1ce183481f7b6e0def31c92114a", 611_491_584),
+    ],
+};
 
 /// Parakeet TDT v3, as FluidInference converted it for Core ML. The joint
 /// is `JointDecision`, which carries v3's 8,193 tokens and 5 durations;
@@ -73,45 +120,59 @@ const V3: Pin = Pin {
     ],
 };
 
-/// The model this system fetches.
-pub fn files() -> &'static [Pin] {
-    &[V3]
+/// The model that hears `language` on this system; the other is never
+/// fetched for it.
+pub fn pin(language: Language) -> &'static Pin {
+    match language {
+        Language::English => &UNIFIED,
+        Language::Any => &V3,
+    }
 }
 
-/// Whether this system's model is whole in `models`.
-pub fn present(models: &Path) -> bool {
-    let (dir, marker) = engine::MODEL;
+/// Whether the model that hears `language` is whole in `models`.
+pub fn present(models: &Path, language: Language) -> bool {
+    let (dir, marker) = engine::model(language);
     models.join(dir).join(marker).exists()
 }
 
-/// Fetch the model unless it is already whole: listen can't run without
-/// it.
-pub fn ensure(models: &Path) -> Result<()> {
-    if present(models) {
+/// Fetch the model that hears `language` unless it is already whole:
+/// listen can't run without it.
+pub fn ensure(models: &Path, language: Language) -> Result<()> {
+    if present(models, language) {
         return Ok(());
     }
-    println!("fetching the speech model first, once: about 480 MB on a Mac, 670 MB elsewhere");
-    fetch(models)
+    let bytes = pin(language).files.iter().map(|f| f.2).sum();
+    println!(
+        "fetching the speech model first, once: about {}",
+        about(bytes)
+    );
+    fetch(models, language)
 }
 
-/// Fetch whatever of this system's models is missing into `models`.
-pub fn fetch(models: &Path) -> Result<()> {
-    for pin in files() {
-        let dir = models.join(pin.dir);
-        for &(file, sha256, bytes) in pin.files {
-            let out = dir.join(file);
-            if out.metadata().is_ok_and(|m| m.len() > 0) {
-                continue;
-            }
-            println!("fetching {file}");
-            let url = format!(
-                "https://huggingface.co/{}/resolve/{}/{file}",
-                pin.repo, pin.revision
-            );
-            download(&url, &out, sha256, bytes)?;
+/// `bytes` as a person would round them: to the nearest 10 MB.
+fn about(bytes: u64) -> String {
+    let tens = (bytes as f64 / 10_000_000.0).round().max(1.0);
+    format!("{} MB", tens as u64 * 10)
+}
+
+/// Fetch whatever is missing of the model that hears `language` into
+/// `models`.
+pub fn fetch(models: &Path, language: Language) -> Result<()> {
+    let pin = pin(language);
+    let dir = models.join(pin.dir);
+    for &(file, sha256, bytes) in pin.files {
+        let out = dir.join(file);
+        if out.metadata().is_ok_and(|m| m.len() > 0) {
+            continue;
         }
-        println!("the model is in {}", dir.display());
+        println!("fetching {file}");
+        let url = format!(
+            "https://huggingface.co/{}/resolve/{}/{file}",
+            pin.repo, pin.revision
+        );
+        download(&url, &out, sha256, bytes)?;
     }
+    println!("the model is in {}", dir.display());
     Ok(())
 }
 
@@ -155,11 +216,12 @@ fn download(url: &str, out: &Path, sha256: &str, bytes: u64) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::Language;
 
     #[test]
     fn every_file_is_pinned_by_its_sha256_and_size() {
-        assert!(!files().is_empty());
-        for pin in files() {
+        for language in Language::ALL {
+            let pin = pin(language);
             assert_eq!(pin.revision.len(), 40, "{}", pin.repo);
             for &(path, sha256, bytes) in pin.files {
                 assert_eq!(sha256.len(), 64, "{path}");
@@ -171,11 +233,33 @@ mod tests {
 
     /// `present` looks for one file, so it is the one fetched last.
     #[test]
-    fn the_file_that_marks_the_model_whole_comes_last() {
-        let pin = files().last().unwrap();
-        let (dir, marker) = engine::MODEL;
-        assert_eq!(pin.dir, dir);
-        assert_eq!(pin.files.last().unwrap().0, marker);
+    fn the_file_that_marks_a_model_whole_comes_last() {
+        for language in Language::ALL {
+            let pin = pin(language);
+            let (dir, marker) = engine::model(language);
+            assert_eq!(pin.dir, dir);
+            assert_eq!(pin.files.last().unwrap().0, marker);
+        }
+    }
+
+    /// Only the model of the language chosen is looked for, so someone
+    /// on English never needs v3, nor the reverse.
+    #[test]
+    fn each_language_s_model_is_present_on_its_own() {
+        let models = tempfile::tempdir().unwrap();
+        let (dir, marker) = engine::model(Language::English);
+        let whole = models.path().join(dir).join(marker);
+        std::fs::create_dir_all(whole.parent().unwrap()).unwrap();
+        std::fs::write(&whole, b"whole").unwrap();
+        assert!(present(models.path(), Language::English));
+        assert!(!present(models.path(), Language::Any));
+    }
+
+    #[test]
+    fn a_model_s_size_is_said_to_the_nearest_10_mb() {
+        assert_eq!(about(608_531_000), "610 MB");
+        assert_eq!(about(480_204_000), "480 MB");
+        assert_eq!(about(4_000_000), "10 MB");
     }
 
     #[test]

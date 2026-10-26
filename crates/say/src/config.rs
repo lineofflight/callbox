@@ -33,7 +33,7 @@ pub const LISTEN: &str = "listen";
 /// where a PSST that dictated kept them, neither part reads them, so the
 /// warning says whose they are and where they go. `volume` at the top is
 /// say's own.
-const LISTENS: [&str; 4] = ["key", "sounds", "on_start", "history"];
+const LISTENS: [&str; 5] = ["key", "language", "sounds", "on_start", "history"];
 
 /// What a file that still sets `speed`, as say's did before it spoke
 /// through Pocket, is told, wherever it sets it.
@@ -790,7 +790,7 @@ mod tests {
                 "dictation: unknown key, ignored",
                 "history: listen's setting; put it under `[listen]`",
                 "key: listen's setting; put it under `[listen]`",
-                "language: unknown key, ignored",
+                "language: listen's setting; put it under `[listen]`",
             ]
         );
 
@@ -807,14 +807,16 @@ mod tests {
     /// own, and taken.
     #[test]
     fn listen_s_settings_at_the_top_level_are_named_as_listen_s() {
-        let (c, warnings) =
-            parse("key = \"fn\"\nsounds = false\non_start = \"x\"\nhistory = false\nvolume = 0.5");
+        let (c, warnings) = parse(
+            "key = \"fn\"\nlanguage = \"any\"\nsounds = false\non_start = \"x\"\nhistory = false\nvolume = 0.5",
+        );
         assert_eq!(c.volume, 0.5);
         assert_eq!(
             warnings,
             [
                 "history: listen's setting; put it under `[listen]`",
                 "key: listen's setting; put it under `[listen]`",
+                "language: listen's setting; put it under `[listen]`",
                 "on_start: listen's setting; put it under `[listen]`",
                 "sounds: listen's setting; put it under `[listen]`",
             ]

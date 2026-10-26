@@ -86,10 +86,41 @@ impl Key {
     }
 }
 
+/// What listen hears, and so which model hears it: English, through
+/// Parakeet Unified, which was made to stream; or any of the 25 languages
+/// Parakeet TDT v3 tells apart itself, which hears English a little worse
+/// and later. v3 cannot be told a language, so there is no list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Language {
+    English,
+    Any,
+}
+
+impl Language {
+    pub const ALL: [Language; 2] = [Language::English, Language::Any];
+
+    /// The name people say, for menus.
+    pub fn label(self) -> &'static str {
+        match self {
+            Language::English => "English",
+            Language::Any => "Any language",
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Language::English => "english",
+            Language::Any => "any",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     pub key: Key,
+    pub language: Language,
     /// A sound when dictation starts and stops.
     pub sounds: bool,
     /// The Mac's volume while you dictate, as a percentage of yours: 0
@@ -105,6 +136,7 @@ impl Default for Config {
     fn default() -> Self {
         Config {
             key: Key::RightCommand,
+            language: Language::English,
             sounds: true,
             volume: 20,
             on_start: None,
@@ -149,6 +181,7 @@ impl Config {
             match Config::deserialize(one) {
                 Ok(parsed) => match name.as_str() {
                     "key" => config.key = parsed.key,
+                    "language" => config.language = parsed.language,
                     "sounds" => config.sounds = parsed.sounds,
                     "volume" => config.volume = parsed.volume,
                     "on_start" => config.on_start = parsed.on_start,
@@ -223,6 +256,28 @@ mod tests {
         let (_, warnings) = Config::parse("[listen]\nvoice = \"charles\"\n");
         assert_eq!(warnings.len(), 1);
         assert!(warnings[0].contains("voice"), "{warnings:?}");
+    }
+
+    #[test]
+    fn listen_hears_english_unless_told_any_language() {
+        assert_eq!(Config::default().language, Language::English);
+        let (config, warnings) = Config::parse("[listen]\nlanguage = \"any\"\n");
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(config.language, Language::Any);
+        let (config, warnings) = Config::parse("[listen]\nlanguage = \"french\"\n");
+        assert_eq!(config.language, Language::English);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert!(warnings[0].contains("language"), "{warnings:?}");
+    }
+
+    #[test]
+    fn a_language_is_named_as_written_and_as_said() {
+        for language in Language::ALL {
+            let text = format!("[listen]\nlanguage = \"{}\"\n", language.name());
+            assert_eq!(Config::parse(&text).0.language, language);
+        }
+        assert_eq!(Language::English.label(), "English");
+        assert_eq!(Language::Any.label(), "Any language");
     }
 
     #[test]

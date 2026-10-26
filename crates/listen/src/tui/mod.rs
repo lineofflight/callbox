@@ -31,6 +31,7 @@ pub fn save(path: &Path, setting: &Setting) -> Result<()> {
         .with_context(|| format!("`{TABLE}` in {} is not a table", path.display()))?;
     match setting {
         Setting::Key(k) => set(table, "key", value(k.name())),
+        Setting::Language(l) => set(table, "language", value(l.name())),
         Setting::Sounds(on) => set(table, "sounds", value(*on)),
         Setting::Volume(percent) => set(table, "volume", value(i64::from(*percent))),
         Setting::History(on) => set(table, "history", value(*on)),
@@ -73,7 +74,7 @@ pub fn mapped(code: KeyCode, modifiers: KeyModifiers) -> Option<Key> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{Config, Key as Hotkey};
+    use crate::config::{Config, Key as Hotkey, Language};
 
     #[test]
     fn saving_creates_the_file_and_directory() {
@@ -84,6 +85,18 @@ mod tests {
             std::fs::read_to_string(&path).unwrap(),
             "[listen]\nvolume = 0\n"
         );
+    }
+
+    #[test]
+    fn the_language_is_saved_by_its_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        save(&path, &Setting::Language(Language::Any)).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "[listen]\nlanguage = \"any\"\n"
+        );
+        assert_eq!(Config::load(&path).0.language, Language::Any);
     }
 
     #[test]

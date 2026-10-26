@@ -178,7 +178,7 @@ impl CoreMl {
 
 impl Backend for CoreMl {
     fn name(&self) -> &'static str {
-        "Core ML"
+        "Parakeet TDT v3 on Core ML"
     }
 
     fn encode(&mut self, window: &[f32], valid: usize) -> Result<Encoded> {
@@ -264,7 +264,7 @@ pub fn load(models: &Path, layout: Layout) -> Result<Tdt<CoreMl>> {
 
 /// A SentencePiece vocabulary as FluidInference ships it, a map of id to
 /// piece, by id, with `▁` as a space.
-fn vocabulary(path: &Path) -> Result<Vec<String>> {
+pub(crate) fn vocabulary(path: &Path) -> Result<Vec<String>> {
     let read = || -> Result<Vec<String>> {
         let map: HashMap<String, String> = serde_json::from_str(&std::fs::read_to_string(path)?)?;
         let mut pieces = vec![String::new(); map.len()];

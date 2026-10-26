@@ -1,7 +1,7 @@
 //! listen's settings' state and what each key does to it. No terminal and
 //! no I/O: `update` returns effects for `voice config` to carry out.
 
-use crate::config::{Config, Key as Hotkey};
+use crate::config::{Config, Key as Hotkey, Language};
 
 /// The volumes offered, as a percentage of yours.
 pub const VOLUMES: [u32; 5] = [0, 10, 20, 50, 100];
@@ -25,14 +25,16 @@ pub enum Key {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Row {
     Key,
+    Language,
     Sounds,
     Volume,
     OnStart,
     History,
 }
 
-pub const ROWS: [Row; 5] = [
+pub const ROWS: [Row; 6] = [
     Row::Key,
+    Row::Language,
     Row::Sounds,
     Row::Volume,
     Row::OnStart,
@@ -43,6 +45,7 @@ impl Row {
     pub fn label(self) -> &'static str {
         match self {
             Row::Key => "Key",
+            Row::Language => "Language",
             Row::Sounds => "Sounds",
             Row::Volume => "Volume",
             Row::OnStart => "On start",
@@ -55,6 +58,7 @@ impl Row {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Setting {
     Key(Hotkey),
+    Language(Language),
     Sounds(bool),
     Volume(u32),
     /// Empty removes the setting.
@@ -82,6 +86,7 @@ pub enum Mode {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct App {
     pub key: Hotkey,
+    pub language: Language,
     pub sounds: bool,
     pub volume: u32,
     pub on_start: String,
@@ -106,6 +111,7 @@ impl App {
     pub fn new(config: &Config) -> App {
         App {
             key: config.key,
+            language: config.language,
             sounds: config.sounds,
             volume: config.volume,
             on_start: config.on_start.clone().unwrap_or_default(),
@@ -148,7 +154,9 @@ impl App {
                     self.mode = Mode::Picker(at);
                 }
                 Row::OnStart => self.mode = Mode::Edit(self.on_start.clone()),
-                Row::Sounds | Row::Volume | Row::History => return self.cycle(true),
+                Row::Language | Row::Sounds | Row::Volume | Row::History => {
+                    return self.cycle(true);
+                }
             },
             Key::Right => return self.cycle(true),
             Key::Left => return self.cycle(false),
@@ -163,6 +171,10 @@ impl App {
             Row::Key => {
                 self.key = cycle(&Hotkey::ALL, self.key, forward);
                 self.save(Setting::Key(self.key))
+            }
+            Row::Language => {
+                self.language = cycle(&Language::ALL, self.language, forward);
+                self.save(Setting::Language(self.language))
             }
             Row::Sounds => {
                 self.sounds = !self.sounds;
@@ -256,8 +268,18 @@ mod tests {
     }
 
     #[test]
-    fn enter_toggles_sounds() {
+    fn enter_flips_the_language_and_toggles_sounds() {
         let mut a = app();
+        a.update(Key::Down);
+        assert_eq!(a.row(), Row::Language);
+        assert_eq!(
+            a.update(Key::Enter),
+            vec![Effect::Save(Setting::Language(Language::Any))]
+        );
+        assert_eq!(
+            a.update(Key::Left),
+            vec![Effect::Save(Setting::Language(Language::English))]
+        );
         a.update(Key::Down);
         assert_eq!(
             a.update(Key::Enter),
@@ -272,7 +294,7 @@ mod tests {
     #[test]
     fn the_volume_steps_through_its_levels() {
         let mut a = app();
-        for _ in 0..2 {
+        for _ in 0..3 {
             a.update(Key::Down);
         }
         assert_eq!(a.row(), Row::Volume);
@@ -308,7 +330,7 @@ mod tests {
     #[test]
     fn on_start_is_typed_then_saved() {
         let mut a = app();
-        for _ in 0..3 {
+        for _ in 0..4 {
             a.update(Key::Down);
         }
         a.update(Key::Enter);
@@ -326,7 +348,7 @@ mod tests {
     #[test]
     fn esc_cancels_an_edit_and_q_types_in_it() {
         let mut a = app();
-        for _ in 0..3 {
+        for _ in 0..4 {
             a.update(Key::Down);
         }
         a.update(Key::Enter);

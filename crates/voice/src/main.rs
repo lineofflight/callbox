@@ -404,17 +404,18 @@ async fn say_models(config: &Config, fetch: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// listen's model as `dictation models` listed it: where it is and
-/// whether it is whole.
+/// The model that hears the language set, as `dictation models` listed
+/// it: where it is and whether it is whole; with `fetch`, fetched first.
 fn listen_models(fetch: bool) -> anyhow::Result<()> {
     let dir = common::paths::cache_dir();
+    let (config, _) = listen::config::Config::load(&common::paths::config_file());
     if fetch {
-        listen::models::fetch(&dir)?;
+        listen::models::fetch(&dir, config.language)?;
     }
     println!("models in {}", dir.display());
-    for (name, whole) in listen::tui::status::models() {
+    for (name, whole) in listen::tui::status::models(config.language) {
         println!(
-            "  {name:14} {}",
+            "  {name}  {}",
             if whole {
                 "present"
             } else {
@@ -477,15 +478,16 @@ fn key(verb: Verb) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Hears `wav` through listen's recogniser as the daemon would, printing
-/// the text, then the timings to stderr.
+/// Hears `wav` through listen's recogniser for the language set, as the
+/// daemon would, printing the text, then the timings to stderr.
 fn transcribe(wav: &Path, chunk_ms: u32) -> anyhow::Result<()> {
     use listen::engine::{self, SAMPLE_RATE};
+    let (config, _) = listen::config::Config::load(&common::paths::config_file());
     let samples = engine::read_wav(wav)?;
     let seconds = samples.len() as f32 / SAMPLE_RATE as f32;
 
     let loading = Instant::now();
-    let mut engine = engine::load(&common::paths::cache_dir())?;
+    let mut engine = engine::load(config.language, &common::paths::cache_dir())?;
     let loaded = loading.elapsed();
     // Warm up, as the daemon does.
     let warming = Instant::now();

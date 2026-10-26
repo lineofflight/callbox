@@ -768,7 +768,7 @@ mod tests {
     #[test]
     fn on_listen_s_tab_letters_and_the_space_type_rather_than_play_or_change() {
         let mut app = on_listen();
-        for _ in 0..3 {
+        for _ in 0..4 {
             keyed(&mut app, KeyCode::Down, KeyModifiers::NONE);
         }
         keyed(&mut app, KeyCode::Enter, KeyModifiers::NONE);

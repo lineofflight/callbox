@@ -598,8 +598,11 @@ fn the_listen_tab_changes_listen_s_settings() {
     assert!(text.contains("Key"), "{text:?}");
     assert!(text.contains("Sounds    on"), "{text:?}");
 
+    screen.send(DOWN); // to Language
+    screen.send(RIGHT); // English -> Any language, saved at once
+    screen.wait_for_text("Language  Any language");
     screen.send(DOWN); // to Sounds
-    screen.send(RIGHT); // on -> off, saved at once
+    screen.send(RIGHT); // on -> off
     screen.wait_for_text("Sounds    off");
 
     screen.send(ESC);
@@ -614,5 +617,8 @@ fn the_listen_tab_changes_listen_s_settings() {
         text.starts_with("voice = \"charles\"\nvolume = 0.8\n"),
         "{text}"
     );
-    assert!(text.ends_with("[listen]\nsounds = false\n"), "{text}");
+    assert!(
+        text.ends_with("[listen]\nlanguage = \"any\"\nsounds = false\n"),
+        "{text}"
+    );
 }

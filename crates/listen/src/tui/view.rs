@@ -3,7 +3,7 @@
 
 use super::app::{App, Mode, ROWS, Row};
 use super::status::Status;
-use crate::config::Key;
+use crate::config::{Key, Language};
 use ratatui::Frame;
 use ratatui::layout::{Constraint, Layout, Rect};
 use ratatui::style::{Modifier, Style};
@@ -13,6 +13,7 @@ use ratatui::widgets::{Block, Clear, List, ListItem, ListState, Paragraph};
 fn value(app: &App, row: Row) -> String {
     match row {
         Row::Key => app.key.label().to_string(),
+        Row::Language => app.language.label().to_string(),
         Row::Sounds => (if app.sounds { "on" } else { "off" }).to_string(),
         Row::Volume => format!("{}%", app.volume),
         Row::History => (if app.history { "on" } else { "off" }).to_string(),
@@ -27,6 +28,10 @@ fn value(app: &App, row: Row) -> String {
 fn hint(app: &App, row: Row) -> &'static str {
     match row {
         Row::Key => "tap or hold to dictate",
+        Row::Language => match app.language {
+            Language::English => "English only, typed about 0.6 s behind you",
+            Language::Any => "25 languages, typed about 2 s behind you",
+        },
         Row::Sounds => "a sound as dictation starts and stops",
         Row::Volume => match app.volume {
             0 => "the Mac is muted while you dictate",
@@ -159,6 +164,8 @@ mod tests {
         let text = render(&App::new(&Config::default()));
         for want in [
             "Right Command",
+            "Language  English",
+            "English only, typed about 0.6 s behind you",
             "Sounds",
             "on",
             "Volume",

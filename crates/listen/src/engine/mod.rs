@@ -1,13 +1,16 @@
-//! The recogniser: NVIDIA's Parakeet TDT v3 0.6B, which hears 25
-//! languages and tells them apart itself. It was made to hear a whole
-//! recording, so listen streams it through a window (see `tdt`): each
-//! step hears the 15 s up to the audio just recorded, and a word is typed
-//! up to about 2 s after it was said.
+//! The recognisers, one for each language setting. English is heard by
+//! NVIDIA's Parakeet Unified 0.6B, made to stream (see `unified`). Any
+//! language is heard by Parakeet TDT v3 0.6B, which hears 25 languages
+//! and tells them apart itself. It was made to hear a whole recording, so
+//! listen streams it through a window (see `tdt`): each step hears the
+//! 15 s up to the audio just recorded, and a word is typed up to about
+//! 2 s after it was said.
 //!
-//! Two backends run the same model: Core ML on a Mac, where the encoder
-//! runs on the Neural Engine to spare the battery, and ONNX Runtime
-//! everywhere else.
+//! Two backends run each model: Core ML on a Mac, where the encoder runs
+//! on the Neural Engine to spare the battery, and ONNX Runtime everywhere
+//! else. `coreml` and `onnx` are v3's.
 
+use crate::config::Language;
 use anyhow::Result;
 use std::path::Path;
 
@@ -15,9 +18,10 @@ use std::path::Path;
 pub mod coreml;
 pub mod onnx;
 pub mod tdt;
+pub mod unified;
 pub mod window;
 
-/// The window each step hears, in 80 ms frames: 12 new frames a step, and
+/// The window each v3 step hears, in 80 ms frames: 12 new frames a step, and
 /// 12 more held back to be heard again with what follows them before
 /// their words are typed. The chunk sweep (`examples/sweep.rs`) picked
 /// it: fewer frames hear worse, more wait longer.
@@ -44,16 +48,28 @@ pub trait Recognizer: Send {
     fn finish(&mut self) -> Result<String>;
 }
 
-/// The directory, under the models directory, of this system's model, and
-/// a file in it that is there only once the download is whole.
+/// v3's directory on this system, and the file fetched last.
 #[cfg(target_os = "macos")]
-pub const MODEL: (&str, &str) = (coreml::DIR, "Encoder.mlmodelc/weights/weight.bin");
+const V3: (&str, &str) = (coreml::DIR, "Encoder.mlmodelc/weights/weight.bin");
 #[cfg(not(target_os = "macos"))]
-pub const MODEL: (&str, &str) = (onnx::DIR, "encoder-model.int8.onnx");
+const V3: (&str, &str) = (onnx::DIR, "encoder-model.int8.onnx");
 
-/// Load this system's recogniser: Core ML on a Mac, where nothing else is
-/// tried, and ONNX Runtime elsewhere.
-pub fn load(models: &Path) -> Result<Box<dyn Recognizer>> {
+/// The directory, under the models directory, of the model that hears
+/// `language` on this system, and a file in it that is there only once
+/// the download is whole.
+pub fn model(language: Language) -> (&'static str, &'static str) {
+    match language {
+        Language::English => unified::MODEL,
+        Language::Any => V3,
+    }
+}
+
+/// Load the recogniser for `language` on this system: Core ML on a Mac,
+/// where nothing else is tried, and ONNX Runtime elsewhere.
+pub fn load(language: Language, models: &Path) -> Result<Box<dyn Recognizer>> {
+    if language == Language::English {
+        return unified::load(models);
+    }
     let layout = window::Layout::v3(CHUNK, HOLDBACK);
     #[cfg(target_os = "macos")]
     return Ok(Box::new(coreml::load(models, layout)?));
