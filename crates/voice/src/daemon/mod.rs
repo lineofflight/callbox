@@ -62,6 +62,9 @@ const TAKE: Duration = Duration::from_millis(250);
 /// The longest agents are kept quiet for a recording, should its thread
 /// somehow never end: its `RECORD_SECONDS`, and some.
 const QUIET: Duration = Duration::from_secs(RECORD_SECONDS as u64 + 10);
+/// The longest agents wait for a dictation, should its end never come:
+/// the longest one runs, and a minute to hear and type the rest.
+const DICTATION: Duration = listen::session::LONGEST.saturating_add(Duration::from_secs(60));
 
 /// Held while listen's model is fetched: a load started while another
 /// still fetches would write the same files at once.
@@ -320,13 +323,15 @@ fn send(client: &mut dyn Write, samples: &[f32], left: &mut usize) -> std::io::R
     Ok(())
 }
 
-/// listen's hush: say, in this process, stops speaking; in a run of
-/// listen alone, nothing.
-fn hush_for(slot: Hush) -> impl Fn() + Send + 'static {
+/// listen's hush: say, in this process, stops speaking, and what agents
+/// say meanwhile waits until the dictation lets go of what this returns;
+/// in a run of listen alone, nothing.
+fn hush_for(slot: Hush) -> impl Fn() -> Box<dyn Send> + Send + 'static {
     move || {
         let speech = slot.lock().unwrap_or_else(PoisonError::into_inner).clone();
-        if let Some(speech) = speech {
-            speech.hush();
+        match speech {
+            Some(speech) => Box::new(speech.defer(DICTATION)),
+            None => Box::new(()),
         }
     }
 }
@@ -984,7 +989,7 @@ fn load(
     config: listen::config::Config,
     options: &listen::part::Options,
     models: &Path,
-    hush: impl Fn() + Send + 'static,
+    hush: impl Fn() -> Box<dyn Send> + Send + 'static,
     doing: &Mutex<&'static str>,
 ) -> anyhow::Result<Listen> {
     fetched(models, config.language)?;
@@ -1081,7 +1086,7 @@ mod tests {
     use super::*;
     use listen::grants::Fake;
     use say::config::Settings;
-    use say::engine::{Output, ToneTts};
+    use say::engine::{NullOutput, Output, ToneTts};
     use say::language::Language;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::Instant;
@@ -1365,7 +1370,7 @@ mod tests {
             Box::new(SocketOutput(Box::new(Nowhere))),
             files,
             false,
-            || {},
+            || Box::new(()),
         )
         .unwrap();
         listen
@@ -1994,7 +1999,7 @@ mod tests {
     fn a_dictation_hushes_the_say_in_this_process_and_nothing_without_one() {
         let slot: Hush = Arc::new(Mutex::new(None));
         let hush = hush_for(slot.clone());
-        hush();
+        drop(hush());
 
         let speech = Arc::new(Speech::new(
             Arc::new(ToneTts),
@@ -2007,11 +2012,43 @@ mod tests {
             .speak("one two three", Language::English, Settings::default())
             .unwrap();
         assert!(speech.speaking());
-        hush();
+        let _dictation = hush();
         let deadline = Instant::now() + Duration::from_secs(1);
         while speech.speaking() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert!(!speech.speaking(), "still speaking 1 s after the hush");
+    }
+
+    #[test]
+    fn what_an_agent_says_during_a_dictation_plays_once_it_ends() {
+        let slot: Hush = Arc::new(Mutex::new(None));
+        let hush = hush_for(slot.clone());
+        let output = Arc::new(NullOutput::new());
+        let speech = Arc::new(Speech::new(
+            Arc::new(ToneTts),
+            output.clone(),
+            600,
+            say::voices::default_voice(),
+        ));
+        *slot.lock().unwrap() = Some(speech.clone());
+        let dictation = hush();
+        speech
+            .speak_for(
+                "claude",
+                "one two three",
+                Language::English,
+                Settings::default(),
+            )
+            .unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(output.plays(), 0, "played over the dictation");
+        assert!(!speech.muted());
+        drop(dictation);
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while speech.speaking() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(output.plays(), 1, "never played once it ended");
     }
 }

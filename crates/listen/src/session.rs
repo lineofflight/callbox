@@ -29,7 +29,7 @@ const POLL: Duration = Duration::from_millis(80);
 /// A tapped dictation stops after this long without speech.
 const QUIET: Duration = Duration::from_secs(15);
 /// Any dictation stops after this long.
-const LONGEST: Duration = Duration::from_secs(600);
+pub const LONGEST: Duration = Duration::from_secs(600);
 /// A press is a dictation, not the start of a shortcut, once it has lasted
 /// this long with no other key: then say is hushed and `on_start` runs.
 /// Recording and the start sound begin with the press, so no word is lost
@@ -96,8 +96,10 @@ pub struct Session {
     /// The dictation has typed as it went, into this app: one cancelled
     /// by Esc then still owes the space a finished one ends with.
     live: Option<Option<i64>>,
-    /// Stops what say is saying, once a press is a dictation.
-    hush: Option<Box<dyn Fn() + Send>>,
+    /// Stops what say is saying, once a press is a dictation, and keeps
+    /// what it is told next waiting for as long as what it returns is
+    /// held.
+    hush: Option<Box<dyn Fn() -> Box<dyn Send> + Send>>,
 }
 
 struct Dictation {
@@ -123,6 +125,9 @@ struct Dictation {
     /// What takes the words instead of the keyboard, and its dictation's
     /// id; dropped as the dictation ends.
     client: Option<(u64, Box<dyn Output>)>,
+    /// What the hush returned: say waits until it is dropped with the
+    /// dictation, however that ends.
+    hushed: Option<Box<dyn Send>>,
 }
 
 impl Session {
@@ -156,8 +161,9 @@ impl Session {
         }
     }
 
-    /// Run `hush` as each dictation starts, so the user is not talked over.
-    pub fn hushing(mut self, hush: impl Fn() + Send + 'static) -> Session {
+    /// Run `hush` as each dictation starts, so the user is not talked
+    /// over, and hold what it returns until the dictation ends.
+    pub fn hushing(mut self, hush: impl Fn() -> Box<dyn Send> + Send + 'static) -> Session {
         self.hush = Some(Box::new(hush));
         self
     }
@@ -289,7 +295,8 @@ impl Session {
         self.status.lock().unwrap().recording = recording;
     }
 
-    /// The press is a dictation: hush say and run `on_start`.
+    /// The press is a dictation: hush say, which waits until it ends, and
+    /// run `on_start`.
     fn announce(&mut self) {
         let Some(d) = self.current.as_mut() else {
             return;
@@ -298,9 +305,7 @@ impl Session {
             return;
         }
         d.announced = true;
-        if let Some(hush) = &self.hush {
-            hush();
-        }
+        d.hushed = self.hush.as_ref().map(|hush| hush());
         if let Some(command) = &self.config.on_start {
             spawn(command);
         }
@@ -336,6 +341,7 @@ impl Session {
             announced: false,
             lowered,
             client: None,
+            hushed: None,
         });
         tracing::info!("dictation started");
     }
@@ -965,6 +971,7 @@ pub(crate) mod tests {
         let typed = Typed::default();
         let mut s = session(vec![], &typed).hushing(move || {
             counted.fetch_add(1, Ordering::SeqCst);
+            Box::new(())
         });
         let t = Instant::now();
         s.key(KeyEvent::Down, t);
@@ -977,6 +984,156 @@ pub(crate) mod tests {
         s.tick();
         s.tick();
         assert_eq!(hushes.load(Ordering::SeqCst), 1, "a tap hushes say once");
+    }
+
+    /// How many dictations keep say waiting: each holds what the hush
+    /// returned until it ends.
+    #[derive(Clone, Default)]
+    struct SayWaits(Arc<AtomicUsize>);
+
+    impl SayWaits {
+        fn now(&self) -> usize {
+            self.0.load(Ordering::SeqCst)
+        }
+
+        fn hush(&self) -> impl Fn() -> Box<dyn Send> + Send + 'static {
+            let count = self.0.clone();
+            move || {
+                count.fetch_add(1, Ordering::SeqCst);
+                Box::new(Waits(count.clone()))
+            }
+        }
+    }
+
+    struct Waits(Arc<AtomicUsize>);
+
+    impl Drop for Waits {
+        fn drop(&mut self) {
+            self.0.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+
+    #[test]
+    fn say_waits_for_a_tapped_dictation_until_it_is_typed() {
+        let waits = SayWaits::default();
+        let typed = Typed::default();
+        let mut s = session(vec!["Hello "], &typed).hushing(waits.hush());
+        let t = Instant::now();
+        s.key(KeyEvent::Down, t);
+        s.key(KeyEvent::Other, t);
+        s.key(KeyEvent::Up, t + Duration::from_millis(90));
+        assert_eq!(waits.now(), 0, "a shortcut kept say waiting");
+        press(&mut s, Duration::from_millis(100));
+        s.tick();
+        assert_eq!(waits.now(), 1, "while it records");
+        press(&mut s, Duration::from_millis(50));
+        assert_eq!(*typed.text.lock().unwrap(), "Hello ");
+        assert_eq!(waits.now(), 0, "once it is typed");
+    }
+
+    #[test]
+    fn say_waits_for_a_held_dictation_until_the_key_comes_up() {
+        let waits = SayWaits::default();
+        let typed = Typed::default();
+        let mut s = session(vec!["Hello "], &typed).hushing(waits.hush());
+        let t = Instant::now();
+        s.key(KeyEvent::Down, t);
+        std::thread::sleep(ANNOUNCE);
+        s.tick();
+        assert_eq!(waits.now(), 1, "while it records");
+        s.key(KeyEvent::Up, t + Duration::from_secs(2));
+        assert_eq!(*typed.text.lock().unwrap(), "Hello ");
+        assert_eq!(waits.now(), 0);
+    }
+
+    #[test]
+    fn say_waits_for_a_dictation_until_it_is_cancelled() {
+        let waits = SayWaits::default();
+        let typed = Typed::default();
+        let mut s = session(vec!["Hello "], &typed).hushing(waits.hush());
+        press(&mut s, Duration::from_millis(100));
+        s.tick();
+        assert_eq!(waits.now(), 1);
+        s.key(KeyEvent::Escape, Instant::now());
+        assert_eq!(waits.now(), 0);
+    }
+
+    /// A recording that fails once it has started.
+    struct Unplugged;
+    impl Capturer for Unplugged {
+        fn start(&self) -> Result<Box<dyn Recorded>> {
+            Ok(Box::new(Unplugged))
+        }
+    }
+    impl Recorded for Unplugged {
+        fn take_new(&mut self) -> Result<Vec<f32>> {
+            anyhow::bail!("unplugged")
+        }
+        fn stop(self: Box<Self>) -> Result<Vec<f32>> {
+            Ok(Vec::new())
+        }
+        fn cancel(self: Box<Self>) {}
+    }
+
+    #[test]
+    fn say_waits_for_a_dictation_until_it_fails() {
+        let waits = SayWaits::default();
+        let config = Config {
+            sounds: false,
+            history: false,
+            ..Config::default()
+        };
+        let typed = Typed::default();
+        let mut s =
+            with_capturer(vec![], &typed, config, Box::new(Unplugged)).hushing(waits.hush());
+        press(&mut s, Duration::from_millis(100));
+        assert_eq!(waits.now(), 1);
+        s.tick();
+        assert!(!s.trigger.recording(), "it failed");
+        assert_eq!(waits.now(), 0);
+    }
+
+    #[test]
+    fn say_waits_for_a_client_s_dictation_until_its_words_are_sent_back() {
+        let waits = SayWaits::default();
+        let keyboard = Typed::default();
+        let s = session(vec!["Hello "], &keyboard).hushing(waits.hush());
+        let (tx, _thread) = running(s);
+        let client = Typed::default();
+        assert!(hear(&tx, &client, 1));
+        assert_eq!(waits.now(), 1);
+        tx.send(Event::ClientDone(1)).unwrap();
+        assert!(within_2s(|| waits.now() == 0), "say still waits");
+        assert_eq!(*client.text.lock().unwrap(), "Hello ");
+    }
+
+    /// Hears nothing, and panics at the first sound.
+    struct Panics;
+    impl Recognizer for Panics {
+        fn name(&self) -> &'static str {
+            "panics"
+        }
+        fn reset(&mut self) {}
+        fn push(&mut self, _samples: &[f32]) -> Result<String> {
+            panic!("recogniser bug")
+        }
+        fn finish(&mut self) -> Result<String> {
+            Ok(String::new())
+        }
+    }
+
+    #[test]
+    fn a_session_that_panics_lets_say_go() {
+        let waits = SayWaits::default();
+        let mut s = session(vec![], &Typed::default()).hushing(waits.hush());
+        s.engine = Box::new(Panics);
+        let (tx, thread) = running(s);
+        let t = Instant::now();
+        tx.send(Event::Key(KeyEvent::Down, t)).unwrap();
+        tx.send(Event::Key(KeyEvent::Up, t + Duration::from_millis(100)))
+            .unwrap();
+        assert!(within_2s(|| thread.is_finished()), "it never panicked");
+        assert_eq!(waits.now(), 0);
     }
 
     #[test]

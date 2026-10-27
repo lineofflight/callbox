@@ -15,9 +15,9 @@ use crate::tts::sentences::pieces;
 use crate::voices::Voice;
 use anyhow::{Result, anyhow, bail};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 /// The request itself was malformed, as opposed to speech failing at run
@@ -72,6 +72,8 @@ pub struct Speech {
     /// Agents' `say` muted as well, apart from `mute`, while a `Held`
     /// lasts: for a recording, which leaves the user's own mute as it was.
     held: Arc<Mute>,
+    /// Closed while a `Deferred` lasts: the player waits at it.
+    gate: Arc<Gate>,
     /// Where a queued reply's row goes, shared with the synth and play
     /// threads.
     recorder: Arc<dyn Recorder>,
@@ -85,6 +87,18 @@ pub struct Held(Arc<Mute>);
 impl Drop for Held {
     fn drop(&mut self) {
         self.0.clear();
+    }
+}
+
+/// What agents say kept waiting by `Speech::defer`: dropped, it plays.
+pub struct Deferred {
+    gate: Arc<Gate>,
+    until: Instant,
+}
+
+impl Drop for Deferred {
+    fn drop(&mut self) {
+        self.gate.open(self.until);
     }
 }
 
@@ -147,7 +161,9 @@ impl Speech {
             synthesise(utterances, tts, fallback, out, ready, rec)
         });
         let (out, rec) = (output.clone(), recorder.clone());
-        spawn("say-play", move || play(synthesised, out, rec));
+        let gate = Arc::new(Gate::default());
+        let waiting = gate.clone();
+        spawn("say-play", move || play(synthesised, out, rec, &waiting));
         Self {
             pending: Arc::default(),
             output,
@@ -155,6 +171,7 @@ impl Speech {
             max_chars,
             mute: Mute::default(),
             held: Arc::default(),
+            gate,
             recorder,
             log: None,
         }
@@ -264,21 +281,21 @@ impl Speech {
     /// user's own preview.
     pub fn cut_in(&self, text: &str, language: Language, settings: Settings) -> Result<()> {
         let text = self.checked(text)?;
-        self.output.interrupt();
+        self.interrupt();
         self.enqueue(text, language, settings, None)
     }
 
     /// Stops what is playing and drops what is queued. Nothing is muted:
     /// what is said next plays.
     pub fn hush(&self) {
-        self.output.interrupt();
+        self.interrupt();
     }
 
     /// Mutes agent speech until `unmute`, or for `span`: stops what is
     /// playing and drops what is queued. Muting again replaces the span.
     pub fn mute(&self, span: Option<Duration>) {
         self.mute.set(span);
-        self.output.interrupt();
+        self.interrupt();
     }
 
     /// Unmutes agent speech. Idempotent.
@@ -291,8 +308,23 @@ impl Speech {
     /// `unmute`, leave it alone.
     pub fn hold(&self, span: Duration) -> Held {
         self.held.set(Some(span));
-        self.output.interrupt();
+        self.interrupt();
         Held(self.held.clone())
+    }
+
+    /// Stops what is playing and drops what is queued, as `hush` does,
+    /// and keeps what is said next waiting until the `Deferred` is
+    /// dropped, or for `span` at most, should it never be: then it plays,
+    /// in order. For a dictation, which is not to be talked over. Nothing
+    /// is muted, and `hush` still drops what waits.
+    pub fn defer(&self, span: Duration) -> Deferred {
+        // Closed first: what is queued after the interrupt waits.
+        let until = self.gate.close(span);
+        self.interrupt();
+        Deferred {
+            gate: self.gate.clone(),
+            until,
+        }
     }
 
     /// Whether agent speech is muted, by the user or a `Held`.
@@ -303,6 +335,13 @@ impl Speech {
     /// How long a timed mute has left.
     pub fn unmute_in(&self) -> Option<Duration> {
         self.mute.left()
+    }
+
+    /// Interrupts the output, and wakes the player should it wait at the
+    /// gate, so what it holds is dropped at once.
+    fn interrupt(&self) {
+        self.output.interrupt();
+        self.gate.wake();
     }
 }
 
@@ -381,15 +420,23 @@ fn synthesise(
 
 /// Queues each piece to follow the one before it, and at the end of an
 /// utterance waits for it to play. An interrupt ends the wait at once.
+/// A piece waits at `gate` while it is closed, the synthesiser free to
+/// make the next meanwhile, so it plays at once as the gate opens.
 /// Timed in wall-clock milliseconds from the first piece queued to the
 /// end of the wait, which is 0 for an utterance that never queued a
 /// piece and less than the whole utterance for one cut off partway;
 /// recorded through `recorder` for whichever reply this utterance was.
-fn play(synthesised: Receiver<Synthesised>, output: Arc<dyn Output>, recorder: Arc<dyn Recorder>) {
+fn play(
+    synthesised: Receiver<Synthesised>,
+    output: Arc<dyn Output>,
+    recorder: Arc<dyn Recorder>,
+    gate: &Gate,
+) {
     let mut started: Option<Instant> = None;
     for item in synthesised {
         let played = match item {
             Synthesised::Piece { pcm, since } => {
+                gate.wait(|| output.generation() != since);
                 started.get_or_insert_with(Instant::now);
                 guarded(|| output.queue_since(since, &pcm.samples, pcm.rate))
             }
@@ -492,6 +539,66 @@ fn spawn(name: &str, work: impl FnOnce() + Send + 'static) {
         .name(name.into())
         .spawn(work)
         .expect("spawn speech worker");
+}
+
+/// Where the player waits while a dictation lasts: closed while a
+/// `Deferred` is held and its span has yet to pass.
+#[derive(Default)]
+struct Gate {
+    /// When each `Deferred` held lets go by itself.
+    until: Mutex<Vec<Instant>>,
+    changed: Condvar,
+}
+
+impl Gate {
+    /// Closes it for `span` at most; returns when that ends, for `open`.
+    fn close(&self, span: Duration) -> Instant {
+        let until = Instant::now() + span;
+        self.until().push(until);
+        until
+    }
+
+    /// Lets go of the `close` that returned `until`.
+    fn open(&self, until: Instant) {
+        let mut held = self.until();
+        if let Some(i) = held.iter().position(|&t| t == until) {
+            held.swap_remove(i);
+        }
+        self.changed.notify_all();
+    }
+
+    /// Wakes a wait, so it looks again at whether it was `interrupted`.
+    /// Locked first: a wait between its look and its sleep is not missed.
+    fn wake(&self) {
+        let _held = self.until();
+        self.changed.notify_all();
+    }
+
+    /// Returns once the gate is open, or as soon as `interrupted`.
+    fn wait(&self, interrupted: impl Fn() -> bool) {
+        let mut held = self.until();
+        loop {
+            let left = held
+                .iter()
+                .max()
+                .and_then(|until| until.checked_duration_since(Instant::now()));
+            let Some(left) = left.filter(|left| !left.is_zero()) else {
+                return;
+            };
+            if interrupted() {
+                return;
+            }
+            held = self
+                .changed
+                .wait_timeout(held, left)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+    }
+
+    fn until(&self) -> MutexGuard<'_, Vec<Instant>> {
+        self.until.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 /// One utterance's place among those queued or playing, given up when
@@ -795,6 +902,97 @@ mod tests {
         assert!(s.muted());
         std::thread::sleep(Duration::from_millis(80));
         assert!(!s.muted());
+    }
+
+    #[test]
+    fn deferring_stops_what_is_playing_and_drops_what_is_queued() {
+        let (s, output) = speech(Duration::from_millis(500));
+        for text in ["a", "bb", "ccc"] {
+            say(&s, text).unwrap();
+        }
+        wait_until("the first utterance", || !output.played().is_empty());
+        let _deferred = s.defer(Duration::from_secs(60));
+        wait_until("the queue to clear", || !s.speaking());
+        assert_eq!(output.played(), vec![sentence(1)]);
+    }
+
+    #[test]
+    fn what_is_said_while_deferred_plays_in_order_once_it_ends() {
+        let (s, output) = speech(Duration::ZERO);
+        let deferred = s.defer(Duration::from_secs(60));
+        for text in ["a", "bb", "ccc"] {
+            say(&s, text).unwrap();
+        }
+        assert!(!s.muted(), "it is queued, not refused");
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(output.played().is_empty(), "played while deferred");
+        assert!(s.speaking(), "waiting counts as speaking");
+        drop(deferred);
+        wait_until("the queue to drain", || !s.speaking());
+        assert_eq!(output.played(), [1, 2, 3].map(sentence));
+    }
+
+    #[test]
+    fn the_first_sentence_is_ready_to_play_as_a_deferral_ends() {
+        let per_char = Duration::from_millis(2);
+        let output = Arc::new(Clock::default());
+        let tts = Slow::new(per_char);
+        let s = Speech::new(tts.clone(), output.clone(), 600, default_voice());
+        let deferred = s.defer(Duration::from_secs(60));
+        say(&s, REPLY).unwrap();
+        wait_until("the first sentence", || !tts.finished().is_empty());
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(output.arrived().is_empty(), "played while deferred");
+        let ended = Instant::now();
+        drop(deferred);
+        wait_until("the reply to start", || !output.arrived().is_empty());
+        let first = output.arrived()[0].0 - ended;
+        let synthesis = per_char * FIRST.chars().count() as u32;
+        assert!(first < synthesis, "first audio {first:?} after the end");
+        wait_until("the reply to play", || !s.speaking());
+        assert_eq!(output.arrived().len(), 2, "all of it");
+    }
+
+    #[test]
+    fn a_deferral_ends_by_itself_after_its_span() {
+        let (s, output) = speech(Duration::ZERO);
+        let started = Instant::now();
+        let _deferred = s.defer(Duration::from_millis(200));
+        say(&s, "a").unwrap();
+        wait_until("the queue to drain", || !s.speaking());
+        assert!(started.elapsed() >= Duration::from_millis(200));
+        assert_eq!(output.played(), [sentence(1)]);
+    }
+
+    #[test]
+    fn hush_drops_what_waits_for_a_deferral_which_still_holds() {
+        let (s, output) = speech(Duration::ZERO);
+        let deferred = s.defer(Duration::from_secs(60));
+        for text in ["a", "bb"] {
+            say(&s, text).unwrap();
+        }
+        s.hush();
+        wait_until("the queue to clear", || !s.speaking());
+        say(&s, "ccc").unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(output.played().is_empty(), "played while deferred");
+        drop(deferred);
+        wait_until("the queue to drain", || !s.speaking());
+        assert_eq!(output.played(), [sentence(3)]);
+    }
+
+    #[test]
+    fn a_deferral_lasts_until_every_one_taken_is_dropped() {
+        let (s, output) = speech(Duration::ZERO);
+        let first = s.defer(Duration::from_secs(60));
+        let second = s.defer(Duration::from_secs(60));
+        say(&s, "a").unwrap();
+        drop(first);
+        std::thread::sleep(Duration::from_millis(100));
+        assert!(output.played().is_empty(), "played while deferred");
+        drop(second);
+        wait_until("the queue to drain", || !s.speaking());
+        assert_eq!(output.played(), [sentence(1)]);
     }
 
     /// An interrupt that comes while the engine is still synthesising.
@@ -1428,6 +1626,21 @@ mod tests {
         std::thread::sleep(wait);
         s.speak_for("claude", "hello there", ENGLISH, Settings::default())
             .unwrap();
+        wait_until("the reply to play", || !s.speaking());
+        let played = recorder.played();
+        assert_eq!(played.len(), 1);
+        assert!(played[0].1 < wait.as_millis() as u64, "{} ms", played[0].1);
+    }
+
+    #[test]
+    fn a_reply_that_waited_for_a_deferral_counts_only_the_time_it_played() {
+        let (s, _output, recorder) = speech_recording(Arc::new(ToneTts), Duration::ZERO);
+        let deferred = s.defer(Duration::from_secs(60));
+        s.speak_for("claude", "hello there", ENGLISH, Settings::default())
+            .unwrap();
+        let wait = Duration::from_millis(300);
+        std::thread::sleep(wait);
+        drop(deferred);
         wait_until("the reply to play", || !s.speaking());
         let played = recorder.played();
         assert_eq!(played.len(), 1);

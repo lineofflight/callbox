@@ -59,7 +59,7 @@ impl Listen {
         options: &Options,
         models: &Path,
         files: Files,
-        hush: impl Fn() + Send + 'static,
+        hush: impl Fn() -> Box<dyn Send> + Send + 'static,
     ) -> Result<Listen> {
         let started = Instant::now();
         let mut engine = engine::load(config.language, models)?;
@@ -99,7 +99,7 @@ impl Listen {
         output: Box<dyn Output>,
         files: Files,
         watch_key: bool,
-        hush: impl Fn() + Send + 'static,
+        hush: impl Fn() -> Box<dyn Send> + Send + 'static,
     ) -> Result<Listen> {
         let status = Arc::new(Mutex::new(Status {
             engine: engine.name().to_string(),
@@ -293,7 +293,7 @@ mod tests {
             output,
             files,
             false,
-            || {},
+            || Box::new(()),
         )
         .unwrap()
     }
@@ -375,7 +375,7 @@ mod tests {
             keyboard,
             files,
             false,
-            || {},
+            || Box::new(()),
         )
         .unwrap();
         let e = listen.hear(Box::new(Typed::default())).unwrap_err();

@@ -754,7 +754,9 @@ keyboard, typing stops. A dictation ends with a space, so the next one
 follows on.
 
 Starting a dictation stops what an agent is saying, as `voice hush`
-does, so say never talks over you.
+does, so say never talks over you. What agents say while you dictate
+waits, and plays in order once the dictation ends; `voice hush` drops
+it.
 
 ### Settings
 

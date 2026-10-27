@@ -195,7 +195,8 @@ PSST's speech, in `crates/say/`.
 - `src/mcp.rs`: the `say` tool, its instructions, which Pi reads in
   `say`'s description or from the `guide` tool, and the HTTP endpoints.
 - `src/speech.rs`: the queue an utterance waits in, synthesized and
-  played a sentence at a time, and what interrupts it.
+  played a sentence at a time, what interrupts it, and the gate it
+  waits at while a dictation lasts.
 - `src/store.rs`: what is recorded of each reply, never its text, for
   the Stats tab. `src/db.rs` keeps the schema a PSST that dictated
   shared the file with.
@@ -221,9 +222,10 @@ dictation's key, in `crates/listen/`.
   since is checked in a fresh one, the hidden `voice trusted`, once a
   second while listen waits for it.
 - `src/session.rs`: a dictation from key to typed text: when it records,
-  hushes say and runs `on_start`, types (live, or after the release where
-  a held modifier would reach the keys), stops, and what it keeps in
-  history; or, for a client, its words sent back instead of typed.
+  hushes say, which waits until it ends, and runs `on_start`, types
+  (live, or after the release where a held modifier would reach the
+  keys), stops, and what it keeps in history; or, for a client, its
+  words sent back instead of typed.
 - `src/trigger.rs`: the key's tap-or-hold state machine.
 - `src/engine/`: the recognisers, one for each `language`, which `load`
   and `model` choose between. Parakeet TDT v3, for any language,
