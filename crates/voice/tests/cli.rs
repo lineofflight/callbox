@@ -60,6 +60,13 @@ fn run(home: &Path, args: &[&str]) -> (String, String, Option<i32>) {
     )
 }
 
+/// voice's paths with `home` as the home directory.
+fn paths(home: &Path) -> Paths {
+    Paths::resolve(Os::HERE, |name| {
+        (name == "HOME").then(|| home.as_os_str().to_owned())
+    })
+}
+
 #[test]
 fn prompt_prints_the_mcp_instructions() {
     // An empty home: the default settings, never the user's own.
@@ -162,10 +169,7 @@ fn say_refuses_an_unknown_voice() {
 #[test]
 fn say_takes_a_voice_of_your_own() {
     let home = tempfile::tempdir().unwrap();
-    let voices = Paths::resolve(Os::HERE, |name| {
-        (name == "HOME").then(|| home.path().as_os_str().to_owned())
-    })
-    .voices;
+    let voices = paths(home.path()).voices;
     std::fs::create_dir_all(voices.join("me")).unwrap();
     let output = voice(home.path(), free_port())
         .args(["say", "--voice", "me", "hello"])
@@ -222,6 +226,110 @@ fn clone_refuses_a_bad_name_and_touches_nothing() {
         0,
         "no voices folder, nor anything else"
     );
+}
+
+#[test]
+fn config_set_writes_a_setting_that_get_reads_back() {
+    let home = tempfile::tempdir().unwrap();
+    let file = paths(home.path()).config.join("config.toml");
+    let quiet = (String::new(), String::new(), Some(0));
+    assert_eq!(run(home.path(), &["config", "set", "volume", "0.5"]), quiet);
+    assert_eq!(
+        run(home.path(), &["config", "get", "volume"]),
+        ("0.5\n".into(), String::new(), Some(0))
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "volume = 0.5\n");
+
+    assert_eq!(
+        run(
+            home.path(),
+            &["config", "set", "listen.key", "right-option"]
+        ),
+        quiet
+    );
+    assert_eq!(
+        run(home.path(), &["config", "get", "listen.key"]).0,
+        "right-option\n"
+    );
+    assert_eq!(
+        run(home.path(), &["config", "get"]).0,
+        "voice = \"charles\"\nvolume = 0.5\nlisten.key = \"right-option\"\nlisten.language = \"english\"\nlisten.sounds = true\nlisten.volume = 30\nlisten.history = true\n"
+    );
+}
+
+#[test]
+fn config_set_refuses_what_a_setting_cannot_take_and_leaves_the_file() {
+    let home = tempfile::tempdir().unwrap();
+    let file = paths(home.path()).config.join("config.toml");
+    run(home.path(), &["config", "set", "volume", "0.5"]);
+    assert_eq!(
+        run(home.path(), &["config", "set", "volume", "2"]),
+        (
+            String::new(),
+            "voice: volume: 2.0 is outside 0.1 to 1.0\n".into(),
+            Some(1)
+        )
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "volume = 0.5\n");
+
+    let (stdout, stderr, code) = run(home.path(), &["config", "get", "colour"]);
+    assert_eq!((stdout.as_str(), code), ("", Some(1)));
+    assert_eq!(
+        stderr,
+        "voice: no setting \"colour\"; the settings are voice, volume, listen.key, listen.language, listen.sounds, listen.volume, listen.on_start, listen.history\n"
+    );
+}
+
+/// What the menu bar app reads: every setting with its help and what it
+/// can be, a voice of your own among the voices.
+#[test]
+fn config_get_json_shows_every_setting_and_what_it_can_be() {
+    let home = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(paths(home.path()).voices.join("me")).unwrap();
+    let (stdout, stderr, code) = run(home.path(), &["config", "get", "--json"]);
+    assert_eq!(code, Some(0), "{stderr}");
+    let json: serde_json::Value = serde_json::from_str(&stdout).unwrap();
+    let sep = std::path::MAIN_SEPARATOR;
+    assert_eq!(
+        json["file"],
+        format!("~{sep}.config{sep}voice{sep}config.toml")
+    );
+    let keys = |part: &str| -> Vec<String> {
+        let mut keys: Vec<_> = json[part].as_object().unwrap().keys().cloned().collect();
+        keys.sort();
+        keys
+    };
+    assert_eq!(keys("say"), ["voice", "volume"]);
+    assert_eq!(
+        keys("listen"),
+        ["history", "key", "language", "on_start", "sounds", "volume"]
+    );
+
+    let voices = json["say"]["voice"]["choices"].as_array().unwrap();
+    assert!(voices.len() >= 29, "{}", voices.len());
+    assert_eq!(
+        voices.last().unwrap(),
+        &serde_json::json!({"id": "me", "name": "Me", "language": null, "gender": null})
+    );
+    assert_eq!(json["say"]["voice"]["value"], "charles");
+    assert_eq!(json["say"]["volume"]["min"], 0.1);
+    assert_eq!(json["say"]["volume"]["max"], 1.0);
+    assert_eq!(json["say"]["volume"]["step"], 0.05);
+
+    let listen = &json["listen"];
+    assert_eq!(listen["key"]["choices"].as_array().unwrap().len(), 12);
+    assert_eq!(
+        listen["language"]["choices"],
+        serde_json::json!([
+            {"id": "english", "label": "English"},
+            {"id": "any", "label": "Any language"},
+        ])
+    );
+    assert_eq!(
+        listen["volume"]["choices"],
+        serde_json::json!([0, 10, 20, 30, 50, 100])
+    );
+    assert_eq!(listen["on_start"]["value"], serde_json::Value::Null);
 }
 
 #[test]
@@ -366,10 +474,7 @@ async fn stop_says_voice_is_not_running_with_nothing_on_its_port() {
 #[test]
 fn stop_listen_without_voice_saves_listen_off() {
     let home = tempfile::tempdir().unwrap();
-    let data = Paths::resolve(Os::HERE, |name| {
-        (name == "HOME").then(|| home.path().as_os_str().to_owned())
-    })
-    .data;
+    let data = paths(home.path()).data;
     std::fs::create_dir_all(&data).unwrap();
     std::fs::write(data.join("parts.toml"), "listen = true\n").unwrap();
     let output = voice(home.path(), free_port())

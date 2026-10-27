@@ -25,21 +25,19 @@ fn value(app: &App, row: Row) -> String {
     }
 }
 
+/// The line beside `row`: what its value does, where that depends on it.
 fn hint(app: &App, row: Row) -> &'static str {
     match row {
-        Row::Key => "tap or hold to dictate",
         Row::Language => match app.language {
             Language::English => "English only, typed about 0.6 s behind you",
             Language::Any => "25 languages, typed about 2 s behind you",
         },
-        Row::Sounds => "a sound as dictation starts and stops",
         Row::Volume => match app.volume {
             0 => "the Mac is muted while you dictate",
             100 => "the Mac's volume is left alone",
             _ => "of your volume, while you dictate",
         },
-        Row::OnStart => "command run as a dictation starts",
-        Row::History => "keeps the last 10 for voice history; off forgets them",
+        Row::Key | Row::Sounds | Row::OnStart | Row::History => row.help(),
     }
 }
 

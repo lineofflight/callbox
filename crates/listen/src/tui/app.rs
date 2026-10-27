@@ -52,6 +52,21 @@ impl Row {
             Row::History => "History",
         }
     }
+
+    /// One line on what it does, whatever its value, for `voice config
+    /// get --json`; the screen words some by their value instead.
+    pub fn help(self) -> &'static str {
+        match self {
+            Row::Key => "tap or hold to dictate",
+            Row::Language => {
+                "English through Parakeet Unified, or any of 25 languages through Parakeet TDT v3, typed later"
+            }
+            Row::Sounds => "a sound as dictation starts and stops",
+            Row::Volume => "the Mac's volume while you dictate, as a percentage of yours",
+            Row::OnStart => "command run as a dictation starts",
+            Row::History => "keeps the last 10 for voice history; off forgets them",
+        }
+    }
 }
 
 /// One setting and its new value, to write to the file.
@@ -288,6 +303,24 @@ mod tests {
         assert_eq!(
             a.update(Key::Enter),
             vec![Effect::Save(Setting::Sounds(true))]
+        );
+    }
+
+    /// What `voice config get --json` shows under each setting, the same
+    /// whatever its value.
+    #[test]
+    fn each_row_has_help_of_its_own() {
+        let help: Vec<_> = ROWS.iter().map(|row| row.help()).collect();
+        assert_eq!(
+            help,
+            [
+                "tap or hold to dictate",
+                "English through Parakeet Unified, or any of 25 languages through Parakeet TDT v3, typed later",
+                "a sound as dictation starts and stops",
+                "the Mac's volume while you dictate, as a percentage of yours",
+                "command run as a dictation starts",
+                "keeps the last 10 for voice history; off forgets them",
+            ]
         );
     }
 

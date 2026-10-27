@@ -284,6 +284,9 @@ The one binary, in `crates/voice/`.
 - `src/status.rs`: what `voice status` says.
 - `src/tui/`: `voice config`, a pure state machine (`app.rs`) drawn by
   `view.rs` and driven by `mod.rs`.
+- `src/settings.rs`: `voice config get` and `set`, say's two user-wide
+  settings and listen's six without the screen, and the JSON the menu
+  bar app reads.
 - `tests/config_tui.rs` drives `voice config` in a real pseudo-terminal;
   `tests/daemon.rs` runs the daemon end to end, and `tests/listen.rs`
   listen; `tests/cli.rs` the commands.

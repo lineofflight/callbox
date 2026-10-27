@@ -197,6 +197,8 @@ none running, `voice start` says how to start it:
     voice status [--json]       show voice and each part: say's agents and listen's key
     voice listen                hear you once and print what you said
     voice config                change settings
+    voice config get [KEY]      print a setting, or every one; --json with the choices
+    voice config set KEY VALUE  change a setting
     voice models [say|listen]   show each part's models; --fetch gets what is missing
     voice devices               list audio devices
     voice run                   run voice in the foreground
@@ -462,6 +464,29 @@ A bad value or an unknown key is logged and ignored, and a number out
 of range is moved to the nearest limit. A file that is not valid TOML is
 logged and not used: say keeps the settings it had, or the defaults
 when it starts.
+
+`voice config get` and `voice config set KEY VALUE` read and write the
+same file without the screen, one setting at a time. The keys are
+`voice` and `volume`, then listen's: `listen.key`, `listen.language`,
+`listen.sounds`, `listen.volume`, `listen.on_start` and
+`listen.history`. `voice config get` alone lists them as TOML:
+
+    voice = "charles"
+    volume = 0.8
+    listen.key = "right-command"
+    listen.language = "english"
+    listen.sounds = true
+    listen.volume = 30
+    listen.history = true
+
+`voice config get volume` prints `0.8` alone. `--json` prints JSON
+instead, with each setting's help and choices, every voice among them,
+for scripts and the menu bar app.
+
+`voice config set` refuses a value a setting can't take and leaves the
+file alone:
+
+    voice: volume: 2.0 is outside 0.1 to 1.0
 
 `voice status` shows the file say watches as `Config`. If
 `$XDG_CONFIG_HOME` differs between the shell that started voice and the

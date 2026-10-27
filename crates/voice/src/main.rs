@@ -54,8 +54,11 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Change settings.
-    Config,
+    /// Change settings on a screen, or one at a time with get and set.
+    Config {
+        #[command(subcommand)]
+        action: Option<ConfigAction>,
+    },
     /// Speak text, to audition a voice.
     Say {
         /// A voice id (browse them in `voice config`), over the configured
@@ -158,6 +161,30 @@ enum Command {
     /// it did when that process started.
     #[command(hide = true)]
     Trusted,
+}
+
+/// What `voice config` does without its screen, for scripts and the menu
+/// bar app.
+#[derive(Subcommand)]
+enum ConfigAction {
+    /// Print a setting's value, or every one's as TOML.
+    Get {
+        /// The setting: voice, volume, listen.key, listen.language,
+        /// listen.sounds, listen.volume, listen.on_start or
+        /// listen.history.
+        key: Option<String>,
+        /// Print JSON instead, with each setting's help and choices.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Change a setting, refusing a value it cannot take.
+    Set {
+        /// The setting, as get takes it.
+        key: String,
+        /// Its new value; "" removes listen.on_start.
+        #[arg(allow_hyphen_values = true)]
+        value: String,
+    },
 }
 
 /// The part `voice run` runs alone, with its own options. Whether listen
@@ -690,7 +717,15 @@ fn dispatch(command: Command) -> anyhow::Result<()> {
         }
         Command::Transcribe { wav, chunk_ms } => transcribe(&wav, chunk_ms),
         Command::Models { part, fetch } => runtime.block_on(models(&Config::load(), part, fetch)),
-        Command::Config => voice::tui::run(runtime.handle().clone(), Config::load().base_url()),
+        Command::Config { action: None } => {
+            voice::tui::run(runtime.handle().clone(), Config::load().base_url())
+        }
+        Command::Config {
+            action: Some(ConfigAction::Get { key, json }),
+        } => voice::settings::get(key.as_deref(), json),
+        Command::Config {
+            action: Some(ConfigAction::Set { key, value }),
+        } => voice::settings::set(&key, &value),
         Command::Devices => {
             print!("{}", say::audio::playback::list_devices()?);
             Ok(())
@@ -1123,6 +1158,56 @@ mod tests {
                 .unwrap()
                 .command,
             Command::Status { json: true }
+        ));
+    }
+
+    /// `voice config` alone opens the screen; `get` and `set` go without it.
+    #[test]
+    fn config_takes_get_or_set_or_nothing() {
+        let parse = |args: &[&str]| Cli::try_parse_from(args).map(|cli| cli.command);
+        assert!(matches!(
+            parse(&["voice", "config"]),
+            Ok(Command::Config { action: None })
+        ));
+        assert!(matches!(
+            parse(&["voice", "config", "get"]),
+            Ok(Command::Config {
+                action: Some(ConfigAction::Get {
+                    key: None,
+                    json: false
+                })
+            })
+        ));
+        assert!(matches!(
+            parse(&["voice", "config", "get", "voice", "--json"]),
+            Ok(Command::Config {
+                action: Some(ConfigAction::Get { key: Some(key), json: true })
+            }) if key == "voice"
+        ));
+        assert!(matches!(
+            parse(&["voice", "config", "set", "voice", "emma"]),
+            Ok(Command::Config {
+                action: Some(ConfigAction::Set { key, value })
+            }) if key == "voice" && value == "emma"
+        ));
+        assert!(
+            parse(&["voice", "config", "set", "voice"]).is_err(),
+            "no value"
+        );
+        assert!(
+            matches!(
+                parse(&["voice", "config", "set", "listen.volume", "-1"]),
+                Ok(Command::Config {
+                    action: Some(ConfigAction::Set { value, .. })
+                }) if value == "-1"
+            ),
+            "refused as a value, not taken for a flag"
+        );
+        assert!(matches!(
+            parse(&["voice", "config", "set", "listen.on_start", ""]),
+            Ok(Command::Config {
+                action: Some(ConfigAction::Set { value, .. })
+            }) if value.is_empty()
         ));
     }
 

@@ -2,7 +2,8 @@
 //! the command line; what it is built from lives here, so it can be
 //! tested: the parts, the daemon and its socket, `voice listen`, where
 //! the log goes, what `voice status` says, how each part is started and
-//! stopped, and the settings screen.
+//! stopped, the settings screen, and the settings read and written
+//! without it.
 //!
 //! `service/windows.rs` keeps the rule `say` states for code that runs
 //! on one OS: its decisions compile under `cfg(any(windows, test))`, so
@@ -16,5 +17,6 @@ pub mod hear;
 pub mod logging;
 pub mod part;
 pub mod service;
+pub mod settings;
 pub mod status;
 pub mod tui;
