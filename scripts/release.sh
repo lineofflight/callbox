@@ -1,7 +1,8 @@
 #!/bin/sh
-# Check the code, build Voice.app signed with the Developer ID, have Apple
-# notarise it, staple the ticket and zip it for a GitHub release, and
-# render the Homebrew cask for the tap. Apple Silicon macOS only.
+# Check the code, build Voice.app and Voice Menu Bar.app signed with the
+# Developer ID, have Apple notarise them, staple the tickets and zip both
+# for a GitHub release, and render the Homebrew cask for the tap. Apple
+# Silicon macOS only.
 #
 # Usage: scripts/release.sh <version> [--dry-run | --no-wait | --publish]
 #
@@ -70,7 +71,10 @@ if [ "$(uname -s)" != "Darwin" ] || [ "$(uname -m)" != "arm64" ]; then
 fi
 
 dist="dist"
-app="$dist/Voice.app"
+# The two apps, and nothing else, so the zip holds them at its root.
+apps="$dist/apps"
+app="$apps/Voice.app"
+menubar="$apps/Voice Menu Bar.app"
 zip="$dist/Voice-$version-macos-arm64.zip"
 
 step "Checking release prerequisites for $version"
@@ -90,13 +94,15 @@ if [ "$cargo_version" != "$version" ]; then
 	exit 1
 fi
 
-# The bundle's versions, which Finder and macOS show.
-for key in CFBundleShortVersionString CFBundleVersion; do
-	plist_version=$(plutil -extract "$key" raw macos/Info.plist)
-	if [ "$plist_version" != "$version" ]; then
-		echo "release: macos/Info.plist's $key is $plist_version, not $version" >&2
-		exit 1
-	fi
+# Each bundle's versions, which Finder and macOS show.
+for plist in macos/Info.plist macos/menubar/Info.plist; do
+	for key in CFBundleShortVersionString CFBundleVersion; do
+		plist_version=$(plutil -extract "$key" raw "$plist")
+		if [ "$plist_version" != "$version" ]; then
+			echo "release: $plist's $key is $plist_version, not $version" >&2
+			exit 1
+		fi
+	done
 done
 
 if ! command -v cargo-about >/dev/null 2>&1; then
@@ -136,20 +142,22 @@ esac
 step "Bundling and signing"
 
 rm -rf "$dist"
-mkdir -p "$dist"
+mkdir -p "$apps"
 # Into the app's Resources, by scripts/bundle.sh, before it signs.
-sh scripts/notices.sh "$dist/THIRD_PARTY_NOTICES.md"
+sh scripts/notices.sh "$apps/THIRD_PARTY_NOTICES.md"
 if [ "$mode" = --dry-run ]; then
-	scripts/bundle.sh "$dist"
+	scripts/bundle.sh "$apps"
 else
-	scripts/bundle.sh "$dist" --require-timestamp
-	if [ "$(cat "$dist/.signed-by")" = "-" ]; then
+	scripts/bundle.sh "$apps" --require-timestamp
+	if [ "$(cat "$apps/.signed-by")" = "-" ]; then
 		echo "release: no Developer ID Application identity to sign with" >&2
 		exit 1
 	fi
 fi
+mv "$apps/.signed-by" "$dist/.signed-by"
 codesign --display --verbose=2 "$app"
-ditto -c -k --keepParent "$app" "$zip"
+codesign --display --verbose=2 "$menubar"
+ditto -c -k --sequesterRsrc "$apps" "$zip"
 
 if [ "$mode" = --dry-run ]; then
 	step "Skipping notarisation (--dry-run)"
@@ -163,7 +171,7 @@ else
 
 	if [ "$mode" = --no-wait ]; then
 		xcrun notarytool submit "$zip" "$@"
-		echo "when Apple accepts it: xcrun stapler staple $app, zip it again with ditto -c -k --keepParent $app $zip,"
+		echo "when Apple accepts it: xcrun stapler staple $app and \"$menubar\", zip them again with ditto -c -k --sequesterRsrc $apps $zip,"
 		echo "and fill in packaging/homebrew/voice.rb with its shasum -a 256"
 		exit 0
 	fi
@@ -190,9 +198,11 @@ else
 
 	step "Stapling"
 	xcrun stapler staple "$app"
+	xcrun stapler staple "$menubar"
 	rm "$zip"
-	ditto -c -k --keepParent "$app" "$zip"
+	ditto -c -k --sequesterRsrc "$apps" "$zip"
 	spctl -a -vv -t exec "$app"
+	spctl -a -vv -t exec "$menubar"
 fi
 
 checksum_file="$zip.sha256"

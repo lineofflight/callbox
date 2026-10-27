@@ -1,8 +1,10 @@
 #!/bin/sh
 # On a Mac: build voice, wrap it in an app bundle signed with your
 # Developer ID, and install it as ~/Applications/Voice.app, with the
-# `voice` command linked from ~/.local/bin. Then start voice under
-# launchd, so it also starts at login, unless --no-start.
+# `voice` command linked from ~/.local/bin, and the menu bar as
+# ~/Applications/Voice Menu Bar.app beside it. Then start voice under
+# launchd, so it also starts at login, and open the menu bar, which
+# registers itself to start at login, unless --no-start.
 #
 # macOS gives Accessibility and the Microphone to the bundle by its
 # identifier and your team, so the grants survive each reinstall. Signed
@@ -18,6 +20,7 @@ stage=$(mktemp -d)
 scripts/bundle.sh "$stage"
 
 dest="$HOME/Applications/Voice.app"
+menubar="$HOME/Applications/Voice Menu Bar.app"
 bin="$HOME/.local/bin"
 if [ -x "$dest/Contents/MacOS/voice" ]; then
 	"$dest/Contents/MacOS/voice" stop >/dev/null 2>&1 || true
@@ -34,19 +37,24 @@ for label in ht.lineofflig.voice.say ht.lineofflig.voice.listen; do
 		rm -f "$plist"
 	fi
 done
+# The menu bar that runs ends, so the new one takes its place: by its
+# name, with no Apple event, which would ask for the Automation grant.
+pkill -x VoiceMenuBar 2>/dev/null || true
 mkdir -p "$HOME/Applications" "$bin"
-rm -rf "$dest"
+rm -rf "$dest" "$menubar"
 mv "$stage/Voice.app" "$dest"
-echo "installed $dest, signed by $(cat "$stage/.signed-by")"
+mv "$stage/Voice Menu Bar.app" "$menubar"
+echo "installed $dest and $menubar, signed by $(cat "$stage/.signed-by")"
 rm -rf "$stage"
 ln -sf "$dest/Contents/MacOS/voice" "$bin/voice"
 echo "linked $bin/voice"
 
 if [ "$start" = 1 ]; then
 	"$dest/Contents/MacOS/voice" start
+	open "$menubar"
 fi
 
-cat <<EOF
+cat <<EOT
 
 Connect your agents next: their MCP server is voice, at
 http://127.0.0.1:8642/mcp (see "Agent integrations" in the README).
@@ -55,4 +63,4 @@ For dictation, run \`voice start listen\`: it fetches listen's model, about
 610 MB for English, and walks you through the Microphone and Accessibility.
 
 Logs: $HOME/Library/Logs/voice
-EOF
+EOT

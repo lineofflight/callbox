@@ -15,10 +15,12 @@ cask "voice" do
   # In /Applications, at the same path every version, and signed by the
   # same team: macOS keeps the Accessibility and Microphone grants.
   app "Voice.app"
+  app "Voice Menu Bar.app"
   binary "#{appdir}/Voice.app/Contents/MacOS/voice"
 
   uninstall launchctl: "ht.lineofflig.voice",
-            delete:    "~/Library/LaunchAgents/ht.lineofflig.voice.plist"
+            delete:    "~/Library/LaunchAgents/ht.lineofflig.voice.plist",
+            quit:      "ht.lineofflig.voice.menubar"
 
   zap trash: [
     "~/.config/voice",
@@ -33,5 +35,8 @@ cask "voice" do
     For dictation, turn listen on too: it downloads Parakeet, about 610 MB
     for English, and walks you through the Microphone and Accessibility:
       voice start listen
+    For a microphone in the menu bar, with your last dictations and the
+    settings, open Voice Menu Bar once; it starts at login from then on:
+      open -a "Voice Menu Bar"
   EOS
 end

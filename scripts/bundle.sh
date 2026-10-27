@@ -1,7 +1,9 @@
 #!/bin/sh
 # On a Mac: wrap target/release/voice in Voice.app inside the directory
-# given, and sign it under the hardened runtime with the microphone
-# entitlement. Used by install.sh and release.sh.
+# given, and the menu bar, built here with swift, in "Voice Menu Bar.app"
+# beside it; sign both under the hardened runtime, Voice.app with the
+# microphone entitlement, the menu bar with none, since it needs no grant.
+# Used by install.sh and release.sh.
 #   scripts/bundle.sh <directory> [--require-timestamp]
 #
 # The identity is VOICE_SIGN_IDENTITY (from the environment or .env),
@@ -22,6 +24,19 @@ if [ -z "$identity" ]; then
 	echo "bundle: no Developer ID in the keychain; signing ad hoc, so macOS will ask for permissions again" >&2
 	identity=-
 fi
+# sign <bundle> [codesign options]: under the hardened runtime, with a
+# timestamp, which needs Apple's server: an offline install goes
+# without, a release cannot.
+sign() {
+	if [ "$strict" = --require-timestamp ]; then
+		codesign --force --options runtime --timestamp "$@" --sign "$identity" "$1"
+	else
+		codesign --force --options runtime --timestamp "$@" --sign "$identity" "$1" ||
+			codesign --force --options runtime "$@" --sign "$identity" "$1"
+	fi
+	codesign --verify --strict "$1"
+}
+
 app="$out/Voice.app"
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS"
@@ -36,15 +51,19 @@ cp -R "$root/licenses" "$app/Contents/Resources/licenses"
 if [ -f "$out/THIRD_PARTY_NOTICES.md" ]; then
 	mv "$out/THIRD_PARTY_NOTICES.md" "$app/Contents/Resources/THIRD_PARTY_NOTICES.md"
 fi
-sign() {
-	codesign --force --options runtime --entitlements "$root/macos/voice.entitlements" "$@" --sign "$identity" "$app"
-}
-# A timestamp needs Apple's server; an offline install goes without, a
-# release cannot.
-if [ "$strict" = --require-timestamp ]; then
-	sign --timestamp
-else
-	sign --timestamp || sign
-fi
-codesign --verify --strict "$app"
+sign "$app" --entitlements "$root/macos/voice.entitlements"
+
+# The menu bar: a Swift package, quick to build, so it is built here
+# rather than by each caller as voice is.
+menubar="$out/Voice Menu Bar.app"
+rm -rf "$menubar"
+(cd "$root/macos/menubar" && swift build -c release --quiet)
+built=$(cd "$root/macos/menubar" && swift build -c release --show-bin-path)
+mkdir -p "$menubar/Contents/MacOS" "$menubar/Contents/Resources"
+cp "$built/VoiceMenuBar" "$menubar/Contents/MacOS/VoiceMenuBar"
+cp "$root/macos/menubar/Info.plist" "$menubar/Contents/Info.plist"
+cp "$root/macos/AppIcon.icns" "$menubar/Contents/Resources/AppIcon.icns"
+cp "$root/LICENSE" "$menubar/Contents/Resources/LICENSE"
+sign "$menubar"
+
 echo "$identity" >"$out/.signed-by"
