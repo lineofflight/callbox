@@ -466,6 +466,44 @@ async fn serve_only_serves_the_instructions_and_speak_and_nothing_else() {
     assert_eq!(left, [".config", "speak.jsonl"], "nothing else under home");
 }
 
+/// `voice mute` takes a span or a time of day and says which; say tells
+/// when a mute until a time ends. A daemon serving only, as an eval's
+/// does, keeps no mute under its home.
+#[tokio::test]
+async fn mute_takes_a_span_or_a_time_of_day() {
+    let home = tempfile::tempdir().unwrap();
+    let daemon = serve_only(home.path()).await;
+
+    let (stdout, stderr, ok) = voice_at(daemon.port, &["mute", "7:00"]).await;
+    assert!(ok, "{stderr}");
+    assert_eq!(stdout, "Agents are muted until 07:00.\n");
+    let Probe::Running(health) = say::mcp::probe(daemon.port).await else {
+        panic!("say is not running");
+    };
+    assert_eq!(health["muted"], true);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let until = health["unmute_at"].as_u64().unwrap();
+    // Within a day, and an hour more should the clocks change.
+    assert!(
+        until > now && until <= now + 25 * 3600,
+        "{until} from {now}"
+    );
+    assert!(!home.path().join(".local").exists(), "nothing kept");
+
+    let (stdout, stderr, ok) = voice_at(daemon.port, &["mute", "30m"]).await;
+    assert!(ok, "{stderr}");
+    assert_eq!(stdout, "Agents are muted for 30 minutes.\n");
+    let (stdout, stderr, ok) = voice_at(daemon.port, &["mute"]).await;
+    assert!(ok, "{stderr}");
+    assert_eq!(stdout, "Agents are muted until `voice unmute`.\n");
+    let (_, stderr, ok) = voice_at(daemon.port, &["mute", "soon"]).await;
+    assert!(!ok);
+    assert!(stderr.contains("try 30m, 1h30m or 7:00"), "{stderr}");
+}
+
 /// A file may still name a setting say once had. It is listen's now, or
 /// an unknown key: say says so, starts, and uses the rest of the file.
 #[tokio::test]

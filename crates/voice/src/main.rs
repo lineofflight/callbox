@@ -2,10 +2,11 @@ use clap::{CommandFactory, FromArgMatches, Parser, Subcommand};
 use say::config::Config;
 use say::language::Language;
 use say::mcp::{self, Probe};
+use say::mute::Ending;
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tokio_util::sync::CancellationToken;
 use tracing::info;
 use voice::daemon::protocol::{self, DaemonStatus, Request, Verb};
@@ -81,11 +82,12 @@ enum Command {
     },
     /// Stop what is being said, and drop what is queued.
     Hush,
-    /// Silence agents, for a while or until unmuted.
+    /// Silence agents, for a while, until a time, or until unmuted.
     Mute {
-        /// How long, such as 30m, 1h or 1h30m.
-        #[arg(value_name = "FOR", value_parser = say::mute::parse)]
-        span: Option<Duration>,
+        /// How long, such as 30m or 1h30m, or until when, such as 7:00,
+        /// 23:30 or 7am: the next time the clock reads it.
+        #[arg(value_name = "WHEN", value_parser = say::mute::parse)]
+        ending: Option<Ending>,
     },
     /// Let agents speak again.
     Unmute,
@@ -281,20 +283,26 @@ async fn hush(config: &Config) -> anyhow::Result<()> {
 }
 
 /// Mutes agent speech on the running daemon: cuts off speech in progress
-/// and silences `say` for `span`, or until `voice unmute` or a restart.
-async fn mute(config: &Config, span: Option<Duration>) -> anyhow::Result<()> {
-    let path = match span {
-        Some(span) => format!("/mute?seconds={}", span.as_secs()),
+/// and silences `say` for a span, until the clock next reads a time, or
+/// until `voice unmute`, through voice restarting meanwhile.
+async fn mute(config: &Config, ending: Option<Ending>) -> anyhow::Result<()> {
+    let path = match ending {
         None => "/mute".to_string(),
+        Some(Ending::After(span)) => format!("/mute?seconds={}", span.as_secs()),
+        Some(Ending::At(time)) => {
+            let end = say::mute::next(time).duration_since(UNIX_EPOCH)?;
+            format!("/mute?until={}", end.as_secs())
+        }
     };
     post(config, &path)
         .await?
         .send()
         .await?
         .error_for_status()?;
-    match span {
-        Some(span) => println!("Agents are muted for {}.", say::mute::words(span)),
-        None => println!("Agents are muted until `voice unmute` or a restart."),
+    match ending {
+        None => println!("Agents are muted until `voice unmute`."),
+        Some(Ending::After(span)) => println!("Agents are muted for {}.", say::mute::words(span)),
+        Some(Ending::At(time)) => println!("Agents are muted until {time}."),
     }
     Ok(())
 }
@@ -629,7 +637,7 @@ fn dispatch(command: Command) -> anyhow::Result<()> {
         Command::Supervise => noted(service::supervise(), true),
         Command::Status { json } => runtime.block_on(status(&Config::load(), json)),
         Command::Hush => runtime.block_on(hush(&Config::load())),
-        Command::Mute { span } => runtime.block_on(mute(&Config::load(), span)),
+        Command::Mute { ending } => runtime.block_on(mute(&Config::load(), ending)),
         Command::Unmute => runtime.block_on(unmute(&Config::load())),
         Command::Say {
             text,
@@ -966,14 +974,24 @@ mod tests {
     }
 
     #[test]
-    fn mute_takes_an_optional_span_and_unmute_nothing() {
+    fn mute_takes_an_optional_span_or_time_and_unmute_nothing() {
+        use say::mute::Time;
+        use std::time::Duration;
         assert!(matches!(
             Cli::try_parse_from(["voice", "mute"]).unwrap().command,
-            Command::Mute { span: None }
+            Command::Mute { ending: None }
         ));
         assert!(matches!(
             Cli::try_parse_from(["voice", "mute", "1h30m"]).unwrap().command,
-            Command::Mute { span: Some(s) } if s == Duration::from_secs(5400)
+            Command::Mute { ending: Some(Ending::After(s)) } if s == Duration::from_secs(5400)
+        ));
+        assert!(matches!(
+            Cli::try_parse_from(["voice", "mute", "7:00"])
+                .unwrap()
+                .command,
+            Command::Mute {
+                ending: Some(Ending::At(Time { hour: 7, minute: 0 }))
+            }
         ));
         assert!(Cli::try_parse_from(["voice", "mute", "soon"]).is_err());
         assert!(matches!(

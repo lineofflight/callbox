@@ -280,7 +280,7 @@ speaks it. Before the first start, `voice models say` reads:
 | What | Mac | Linux | Windows |
 | --- | --- | --- | --- |
 | `config.toml`, `vocabulary.txt` | `~/.config/voice` | `$XDG_CONFIG_HOME/voice` | `.config\voice` in your profile |
-| say's stats, `voice.db`; your own voices, `voices`; listen's `history.txt`; `parts.toml`, whether listen is on | `~/.local/share/voice` | `$XDG_DATA_HOME/voice` | `.local\share\voice` in your profile |
+| say's stats, `voice.db`; your own voices, `voices`; listen's `history.txt`; `parts.toml`, whether listen is on; `mute.json`, a mute you set | `~/.local/share/voice` | `$XDG_DATA_HOME/voice` | `.local\share\voice` in your profile |
 | Models, `agents.json` | `~/Library/Caches/voice` | `$XDG_CACHE_HOME/voice` | `%LOCALAPPDATA%\voice\cache` |
 | Logs | `~/Library/Logs/voice` | `$XDG_CACHE_HOME/voice/logs` | `%LOCALAPPDATA%\voice\logs` |
 
@@ -412,7 +412,7 @@ ran `ssh` from.
     voice say TEXT...    speak text, to audition a voice
     voice clone NAME     make a voice of your own from a recording
     voice hush           stop what is being said, and drop what is queued
-    voice mute [FOR]     silence agents, for 30m, 1h, ... or until unmuted
+    voice mute [WHEN]    silence agents for 30m, 1h, ..., until 7:00, or until unmuted
     voice unmute         let agents speak again
 
 `voice say` takes `--voice ID` and `--language CODE` over your
@@ -693,9 +693,12 @@ jargon, such as API and JSON, in another language.
   muted: the next `say` plays.
 - `voice mute` silences agents, for when other sound should play
   instead: speech in progress stops, and `say` keeps succeeding but
-  plays nothing until `voice unmute` or a restart. `voice mute 1h`
-  unmutes by itself after the hour. `voice status` shows a mute, and how
-  long is left for a timed one. `voice say` still plays.
+  plays nothing until `voice unmute`. `voice mute 1h` unmutes by itself
+  after the hour, and `voice mute 7:00` the next time the clock reads
+  7:00, today or tomorrow; `23:30`, `7am` and `7:30pm` work too. A mute
+  holds through voice restarting. `voice status` shows it, with how long
+  is left for a span, as in `Muted, 25 min left`, or the time it ends,
+  as in `Muted until 07:00`. `voice say` still plays.
 - Agents only reconnect on their next request, so say remembers them
   across restarts in `agents.json` in the cache. An agent that exits is
   forgotten within 2 s.

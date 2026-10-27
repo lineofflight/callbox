@@ -8,6 +8,7 @@
 use crate::daemon::protocol::{DaemonStatus, PartState, PartStatus};
 use say::mcp::{self, Probe};
 use serde_json::Value;
+use std::time::{Duration, UNIX_EPOCH};
 
 /// voice and say, then listen: `daemon` as its socket answers, `None`
 /// when nothing does, and `say` what answers on say's port.
@@ -91,19 +92,28 @@ pub fn listen_lines(listen: &PartStatus) -> Vec<String> {
     rows.into_iter().map(|row| format!("  {row}")).collect()
 }
 
-/// "Muted" or "Muted, `<n>` left", for `voice status`, and beside the
-/// settings screen's title and in its State row; `None` when not muted.
-/// Under a minute left shows in seconds, else rounded up to whole
-/// minutes; a mute with no timer at all shows with neither.
-pub fn mute_label(muted: bool, unmute_in_secs: Option<u64>) -> Option<String> {
+/// "Muted", "Muted, `<n>` left" or "Muted until `<until>`", for `voice
+/// status`, and beside the settings screen's title and in its State row;
+/// `None` when not muted. A mute until a time of day shows the time, as
+/// `clock` reads it; a span, under a minute left in seconds, else rounded
+/// up to whole minutes; a mute with no timer at all, with neither.
+pub fn mute_label(muted: bool, unmute_in_secs: Option<u64>, until: Option<&str>) -> Option<String> {
     if !muted {
         return None;
     }
-    Some(match unmute_in_secs {
-        None => "Muted".to_string(),
-        Some(secs) if secs < 60 => format!("Muted, {secs}s left"),
-        Some(secs) => format!("Muted, {} min left", secs.div_ceil(60)),
+    Some(match (until, unmute_in_secs) {
+        (Some(until), _) => format!("Muted until {until}"),
+        (None, None) => "Muted".to_string(),
+        (None, Some(secs)) if secs < 60 => format!("Muted, {secs}s left"),
+        (None, Some(secs)) => format!("Muted, {} min left", secs.div_ceil(60)),
     })
+}
+
+/// `/health`'s `unmute_at`, the end of a mute until a time of day in
+/// seconds since 1970, as the local clock reads it: `07:00`.
+pub fn clock(unmute_at: Option<u64>) -> Option<String> {
+    let end = UNIX_EPOCH.checked_add(Duration::from_secs(unmute_at?))?;
+    Some(say::mute::clock(end))
 }
 
 /// voice running, and say under it: starting, with what it is doing, in
@@ -171,12 +181,13 @@ fn state_word(health: &Value) -> &str {
     health["state"].as_str().unwrap_or("unknown")
 }
 
-/// "Muted" (with how long is left, if timed) or "Not muted", the same
-/// words `voice config`'s Status tab uses.
+/// "Muted" (with how long is left, or until when, if timed) or "Not
+/// muted", the same words `voice config`'s Status tab uses.
 fn mute_line(health: &Value) -> String {
     let muted = health["muted"].as_bool().unwrap_or(false);
     let unmute_in_secs = health["unmute_in_secs"].as_u64();
-    mute_label(muted, unmute_in_secs).unwrap_or_else(|| "Not muted".into())
+    let until = clock(health["unmute_at"].as_u64());
+    mute_label(muted, unmute_in_secs, until.as_deref()).unwrap_or_else(|| "Not muted".into())
 }
 
 /// Each connected agent, indented, by name, voice and project directory
@@ -448,24 +459,37 @@ mod tests {
     }
 
     #[test]
+    fn mute_label_until_a_time_names_the_time() {
+        assert_eq!(
+            mute_label(true, Some(32_400), Some("07:00")),
+            Some("Muted until 07:00".to_string())
+        );
+        assert_eq!(mute_label(false, Some(32_400), Some("07:00")), None);
+    }
+
+    #[test]
     fn mute_label_is_none_unless_muted() {
-        assert_eq!(mute_label(false, None), None);
-        assert_eq!(mute_label(false, Some(30)), None, "ignored while not muted");
+        assert_eq!(mute_label(false, None, None), None);
+        assert_eq!(
+            mute_label(false, Some(30), None),
+            None,
+            "ignored while not muted"
+        );
     }
 
     #[test]
     fn mute_label_with_no_timer_just_says_muted() {
-        assert_eq!(mute_label(true, None), Some("Muted".to_string()));
+        assert_eq!(mute_label(true, None, None), Some("Muted".to_string()));
     }
 
     #[test]
     fn mute_label_under_a_minute_is_in_seconds() {
         assert_eq!(
-            mute_label(true, Some(1)),
+            mute_label(true, Some(1), None),
             Some("Muted, 1s left".to_string())
         );
         assert_eq!(
-            mute_label(true, Some(45)),
+            mute_label(true, Some(45), None),
             Some("Muted, 45s left".to_string())
         );
     }
@@ -473,15 +497,15 @@ mod tests {
     #[test]
     fn mute_label_a_minute_or_more_rounds_up_to_whole_minutes() {
         assert_eq!(
-            mute_label(true, Some(60)),
+            mute_label(true, Some(60), None),
             Some("Muted, 1 min left".to_string())
         );
         assert_eq!(
-            mute_label(true, Some(61)),
+            mute_label(true, Some(61), None),
             Some("Muted, 2 min left".to_string())
         );
         assert_eq!(
-            mute_label(true, Some(1500)),
+            mute_label(true, Some(1500), None),
             Some("Muted, 25 min left".to_string())
         );
     }

@@ -855,6 +855,7 @@ mod tests {
                 state: "idle".into(),
                 muted: true,
                 unmute_in_secs: Some(45),
+                unmute_at: None,
                 agents: vec![],
             })
         );

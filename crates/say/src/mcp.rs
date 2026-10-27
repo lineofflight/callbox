@@ -36,7 +36,7 @@ use rmcp::{
 use std::net::{Ipv4Addr, SocketAddr};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::net::TcpListener;
 use tokio::sync::OnceCell;
 use tokio_util::sync::CancellationToken;
@@ -561,6 +561,11 @@ async fn health(State(state): State<AppState>) -> Response {
     if let Some(left) = state.speech.unmute_in() {
         health["unmute_in_secs"] = (left.as_secs_f64().ceil() as u64).into();
     }
+    // Only for a mute until a time of day, in seconds since 1970.
+    if let Some(end) = state.speech.unmute_at() {
+        let at = end.duration_since(UNIX_EPOCH).unwrap_or_default();
+        health["unmute_at"] = at.as_secs().into();
+    }
     state.startup.report(&mut health);
     axum::Json(health).into_response()
 }
@@ -629,19 +634,33 @@ async fn hush(State(state): State<AppState>) -> &'static str {
 #[derive(serde::Deserialize)]
 struct MuteQuery {
     seconds: Option<u64>,
+    /// A time of day the user named, in seconds since 1970.
+    until: Option<u64>,
 }
 
-/// Mutes agent speech until `/unmute`, or for `?seconds=N`: `say` stops
+/// Mutes agent speech until `/unmute`, for `?seconds=N`, or until
+/// `?until=T`, a time of day in seconds since 1970: `say` stops
 /// synthesising and playing, though it keeps replying as if queued. Cuts
 /// off speech in progress and drops what is queued. `/say` is unaffected:
 /// it is the user asking to hear something. Muting again replaces the
 /// span.
 async fn mute(State(state): State<AppState>, Query(q): Query<MuteQuery>) -> Response {
-    if q.seconds == Some(0) {
-        return (StatusCode::BAD_REQUEST, "seconds must be at least 1\n").into_response();
+    let refuse = |message| (StatusCode::BAD_REQUEST, message).into_response();
+    match (q.seconds, q.until) {
+        (Some(_), Some(_)) => refuse("give seconds or until, not both\n"),
+        (Some(0), None) => refuse("seconds must be at least 1\n"),
+        (seconds, None) => {
+            state.speech.mute(seconds.map(Duration::from_secs));
+            "muted\n".into_response()
+        }
+        (None, Some(until)) => match UNIX_EPOCH.checked_add(Duration::from_secs(until)) {
+            Some(end) if end > SystemTime::now() => {
+                state.speech.mute_until(end);
+                "muted\n".into_response()
+            }
+            _ => refuse("until must be in the future\n"),
+        },
     }
-    state.speech.mute(q.seconds.map(Duration::from_secs));
-    "muted\n".into_response()
 }
 
 /// Unmutes agent speech. Idempotent.

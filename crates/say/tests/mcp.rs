@@ -1055,6 +1055,46 @@ async fn a_timed_mute_ends_by_itself() {
 }
 
 #[tokio::test]
+async fn a_mute_until_a_time_reports_when_it_ends() {
+    let (port, shutdown) = start().await;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let until = now + 3600;
+    assert_eq!(post(port, &format!("/mute?until={until}")).await, 200);
+    let h = health(port).await;
+    assert_eq!(h["muted"], true);
+    assert_eq!(h["unmute_at"], until);
+    let left = h["unmute_in_secs"].as_u64().unwrap();
+    assert!((3590..=3600).contains(&left), "{left}");
+
+    assert_eq!(post(port, "/mute?seconds=60").await, 200);
+    let h = health(port).await;
+    assert!(h.get("unmute_at").is_none(), "a span names no time");
+    assert_eq!(post(port, "/unmute").await, 200);
+    assert!(health(port).await.get("unmute_at").is_none());
+    shutdown.cancel();
+}
+
+#[tokio::test]
+async fn a_mute_until_a_time_gone_by_or_with_a_span_too_is_refused() {
+    let (port, shutdown) = start().await;
+    assert_eq!(post(port, "/mute?until=1").await, 400);
+    let end_of_time = format!("/mute?until={}", u64::MAX);
+    assert_eq!(post(port, &end_of_time).await, 400);
+    let until = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+        + 3600;
+    let both = format!("/mute?seconds=60&until={until}");
+    assert_eq!(post(port, &both).await, 400);
+    assert_eq!(health(port).await["muted"], false);
+    shutdown.cancel();
+}
+
+#[tokio::test]
 async fn a_mute_for_no_time_is_refused() {
     let (port, shutdown) = start().await;
     assert_eq!(post(port, "/mute?seconds=0").await, 400);

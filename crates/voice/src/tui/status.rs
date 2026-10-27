@@ -36,6 +36,9 @@ pub struct Info {
     /// at all.
     #[serde(default)]
     pub unmute_in_secs: Option<u64>,
+    /// When a mute until a time of day ends, in seconds since 1970.
+    #[serde(default)]
+    pub unmute_at: Option<u64>,
     #[serde(default)]
     pub agents: Vec<AgentRow>,
 }
@@ -159,6 +162,7 @@ mod tests {
                 state: "idle".into(),
                 muted: false,
                 unmute_in_secs: None,
+                unmute_at: None,
                 agents: vec![],
             }
         );
@@ -172,6 +176,16 @@ mod tests {
             "agents": []
         }"#;
         assert_eq!(parse(body).unwrap().unmute_in_secs, Some(1500));
+    }
+
+    #[test]
+    fn parse_reads_a_mute_until_a_time() {
+        let body = r#"{
+            "pid": 1, "version": "1", "state": "idle", "speaking": false,
+            "muted": true, "unmute_in_secs": 1500, "unmute_at": 1793163600,
+            "agents": []
+        }"#;
+        assert_eq!(parse(body).unwrap().unmute_at, Some(1_793_163_600));
     }
 
     #[test]

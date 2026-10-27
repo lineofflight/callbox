@@ -235,15 +235,19 @@ fn tabs_row(app: &App) -> Line<'static> {
     Line::from(spans)
 }
 
-/// "Muted" or "Muted, `<n>` left" beside the title; `None` unless the
-/// daemon is reachable and says it is muted.
+/// "Muted", "Muted, `<n>` left" or "Muted until `<time>`" beside the
+/// title; `None` unless the daemon is reachable and says it is muted.
 fn title_mute(app: &App) -> Option<String> {
     match &app.health {
-        status::Health::Reachable(info) => {
-            crate::status::mute_label(info.muted, info.unmute_in_secs)
-        }
+        status::Health::Reachable(info) => mute_label(info),
         status::Health::Unreachable | status::Health::Held => None,
     }
+}
+
+/// `info`'s mute in words, as `voice status` puts it.
+fn mute_label(info: &status::Info) -> Option<String> {
+    let until = crate::status::clock(info.unmute_at);
+    crate::status::mute_label(info.muted, info.unmute_in_secs, until.as_deref())
 }
 
 /// Each of `tabs` by name, padded by a space, the `current` one lit or,
@@ -686,7 +690,7 @@ fn daemon_lines(app: &App) -> Vec<Line<'static>> {
 
 /// `/health`'s state, "muted" folded in when it is.
 fn state_word(info: &status::Info) -> String {
-    match crate::status::mute_label(info.muted, info.unmute_in_secs) {
+    match mute_label(info) {
         Some(mute) => format!("{}, {}", info.state, mute.to_lowercase()),
         None => info.state.clone(),
     }
@@ -1989,6 +1993,7 @@ mod tests {
             state: "idle".into(),
             muted,
             unmute_in_secs,
+            unmute_at: None,
             agents: vec![],
         })
     }
@@ -2398,6 +2403,7 @@ mod tests {
             state: "idle".into(),
             muted: false,
             unmute_in_secs: None,
+            unmute_at: None,
             agents: vec![
                 status::AgentRow {
                     name: "claude-code".into(),
@@ -2544,6 +2550,20 @@ mod tests {
         app.polled_health(reachable(true, Some(1500)));
         let rows = trimmed(&app, 100, 30);
         assert!(rows[0].contains("Muted, 25 min left"), "{:?}", rows[0]);
+    }
+
+    #[test]
+    fn a_mute_until_a_time_shows_the_time_beside_the_title_and_in_the_state_row() {
+        let mut app = status_tab();
+        let mut health = reachable(true, Some(1500));
+        if let status::Health::Reachable(info) = &mut health {
+            info.unmute_at = Some(1_793_163_600);
+        }
+        app.polled_health(health);
+        let rows = trimmed(&app, 100, 30);
+        assert!(rows[0].contains("Muted until "), "{:?}", rows[0]);
+        assert!(!rows[0].contains("left"), "{:?}", rows[0]);
+        row_with(&rows, "idle, muted until ");
     }
 
     #[test]
@@ -2911,6 +2931,7 @@ mod tests {
             state: "idle".into(),
             muted: false,
             unmute_in_secs: None,
+            unmute_at: None,
             agents: names
                 .iter()
                 .map(|&name| status::AgentRow {

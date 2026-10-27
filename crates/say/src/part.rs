@@ -62,7 +62,8 @@ impl Say {
     /// download, which takes minutes the first time, and load, which
     /// takes seconds: an agent that connects meanwhile keeps say for its
     /// session, and what it says plays once they have loaded. A voice the
-    /// user clones meanwhile is found the first time it is asked for.
+    /// user clones meanwhile is found the first time it is asked for, and
+    /// a mute the user set before voice last stopped holds until it ends.
     /// Fails when say or another service holds the port.
     pub async fn on(config: Config) -> anyhow::Result<Say> {
         let listener = claim(config.port).await?;
@@ -80,7 +81,8 @@ impl Say {
             config.speak_max_chars,
             config.voice,
             store::spawn(db::path()),
-        );
+        )
+        .keeping_mute(crate::mute::file());
         let mut say = Say::serving(&config, listener, speech, agents, projects, startup.clone());
         info!(
             "say serving at {}/mcp while the models load",

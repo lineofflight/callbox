@@ -194,6 +194,9 @@ PSST's speech, in `crates/say/`.
   synthesized one at a time.
 - `src/mcp.rs`: the `say` tool, its instructions, which Pi reads in
   `say`'s description or from the `guide` tool, and the HTTP endpoints.
+- `src/mute.rs`: the user's mute, for a span, until a time of day or
+  until unmuted, kept in `mute.json` beside `parts.toml` so it outlasts
+  voice restarting; a hold, as for a recording, in memory alone.
 - `src/speech.rs`: the queue an utterance waits in, synthesized and
   played a sentence at a time, what interrupts it, and the gate it
   waits at while a dictation lasts.

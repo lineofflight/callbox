@@ -15,10 +15,11 @@ use crate::tts::sentences::pieces;
 use crate::voices::Voice;
 use anyhow::{Result, anyhow, bail};
 use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 /// The request itself was malformed, as opposed to speech failing at run
 /// time. Callers can tell the two apart with `downcast_ref`.
@@ -185,6 +186,15 @@ impl Speech {
         }
     }
 
+    /// As it was, muted as `file` keeps the user's mute, and keeping it
+    /// there from now on, so voice restarting leaves it as it was.
+    pub fn keeping_mute(self, file: PathBuf) -> Self {
+        Self {
+            mute: Mute::kept(file),
+            ..self
+        }
+    }
+
     /// Validates text: trims and checks length. Returns the trimmed text or an error.
     fn checked(&self, text: &str) -> Result<String> {
         let text = text.trim().to_string();
@@ -298,6 +308,13 @@ impl Speech {
         self.interrupt();
     }
 
+    /// Mutes agent speech as `mute` does until `end`, a time of day the
+    /// user named.
+    pub fn mute_until(&self, end: SystemTime) {
+        self.mute.set_until(end);
+        self.interrupt();
+    }
+
     /// Unmutes agent speech. Idempotent.
     pub fn unmute(&self) {
         self.mute.clear();
@@ -335,6 +352,11 @@ impl Speech {
     /// How long a timed mute has left.
     pub fn unmute_in(&self) -> Option<Duration> {
         self.mute.left()
+    }
+
+    /// When a mute until a time of day ends.
+    pub fn unmute_at(&self) -> Option<SystemTime> {
+        self.mute.until()
     }
 
     /// Interrupts the output, and wakes the player should it wait at the
@@ -893,6 +915,41 @@ mod tests {
         s.unmute();
         let _held = s.hold(Duration::from_secs(60));
         assert!(s.muted(), "unmuting leaves a hold");
+    }
+
+    #[test]
+    fn a_mute_until_a_time_stops_playback_and_says_when_it_ends() {
+        let (s, output) = speech(Duration::from_millis(500));
+        say(&s, "a").unwrap();
+        wait_until("the first utterance", || !output.played().is_empty());
+        let end = SystemTime::now() + Duration::from_secs(3600);
+        s.mute_until(end);
+        assert!(s.muted());
+        assert_eq!(s.unmute_at(), Some(end));
+        assert!(s.unmute_in().unwrap() > Duration::from_secs(3500));
+        wait_until("the queue to clear", || !s.speaking());
+        s.mute(Some(Duration::from_secs(60)));
+        assert_eq!(s.unmute_at(), None, "a span names no time");
+        s.unmute();
+        assert!(!s.muted());
+    }
+
+    #[test]
+    fn a_kept_mute_outlasts_the_speech_that_set_it_and_a_hold_is_not_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("mute.json");
+        let kept = || speech(Duration::ZERO).0.keeping_mute(file.clone());
+        let end = SystemTime::now() + Duration::from_secs(3600);
+        kept().mute_until(end);
+        let s = kept();
+        assert!(s.muted());
+        assert_eq!(s.unmute_at(), Some(end));
+        s.unmute();
+        assert!(!kept().muted());
+
+        let s = kept();
+        let _held = s.hold(Duration::from_secs(60));
+        assert!(!kept().muted(), "a hold lives in memory alone");
     }
 
     #[test]

@@ -1905,6 +1905,7 @@ mod tests {
             state: "idle".into(),
             muted: false,
             unmute_in_secs: None,
+            unmute_at: None,
             agents: names
                 .iter()
                 .map(|&name| status::AgentRow {

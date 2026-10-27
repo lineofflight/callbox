@@ -520,3 +520,36 @@ fn the_daemon_ends_once_say_is_shut_down() {
     assert!(run.ok, "{}", run.stderr);
     assert!(!paths(home.path()).data.join("parts.toml").exists());
 }
+
+/// The user's mute outlasts voice: the next run is muted until the same
+/// time, and `voice unmute` clears what was kept.
+#[test]
+#[ignore = "needs the models"]
+fn a_mute_until_a_time_outlasts_voice_restarting() {
+    let home = tempfile::tempdir().unwrap();
+    let port = free_port();
+    let kept = paths(home.path()).data.join("mute.json");
+    link_say_s_models(home.path());
+
+    let daemon = Daemon::start(home.path(), port, &[]);
+    daemon.wait_for_say();
+    let mute = daemon.cli(&["mute", "7:00"]);
+    assert!(mute.ok, "{}", mute.stderr);
+    let status = daemon.cli(&["status"]).stdout;
+    assert!(status.contains("\n  Muted until 07:00\n"), "{status}");
+    assert!(kept.exists());
+    let stop = daemon.cli(&["stop"]);
+    assert!(stop.ok, "{}", stop.stderr);
+    assert!(daemon.ended_within(Duration::from_secs(15)).ok);
+
+    let daemon = Daemon::start(home.path(), port, &[]);
+    let status = daemon.wait_for_say();
+    assert!(status.contains("\n  Muted until 07:00\n"), "{status}");
+    let unmute = daemon.cli(&["unmute"]);
+    assert!(unmute.ok, "{}", unmute.stderr);
+    assert!(!kept.exists(), "unmuting clears it");
+    let status = daemon.cli(&["status"]).stdout;
+    assert!(status.contains("\n  Not muted\n"), "{status}");
+    let stop = daemon.cli(&["stop"]);
+    assert!(stop.ok, "{}", stop.stderr);
+}
