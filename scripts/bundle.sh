@@ -28,13 +28,15 @@ fi
 # timestamp, which needs Apple's server: an offline install goes
 # without, a release cannot.
 sign() {
+	bundle=$1
+	shift
 	if [ "$strict" = --require-timestamp ]; then
-		codesign --force --options runtime --timestamp "$@" --sign "$identity" "$1"
+		codesign --force --options runtime --timestamp "$@" --sign "$identity" "$bundle"
 	else
-		codesign --force --options runtime --timestamp "$@" --sign "$identity" "$1" ||
-			codesign --force --options runtime "$@" --sign "$identity" "$1"
+		codesign --force --options runtime --timestamp "$@" --sign "$identity" "$bundle" ||
+			codesign --force --options runtime "$@" --sign "$identity" "$bundle"
 	fi
-	codesign --verify --strict "$1"
+	codesign --verify --strict "$bundle"
 }
 
 app="$out/Voice.app"

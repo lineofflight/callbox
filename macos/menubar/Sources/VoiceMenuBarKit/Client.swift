@@ -43,10 +43,17 @@ public final class Shell: Runner {
         } catch {
             return Outcome(status: -1, stdout: "", stderr: "cannot run \(path): \(error.localizedDescription)")
         }
-        // Both pipes drained before the wait, so a long reply cannot
-        // fill one and stall the child.
+        // Both pipes drained, at once and before the wait, so a long
+        // reply on either cannot fill it and stall the child.
+        var stderr = Data()
+        let drained = DispatchGroup()
+        drained.enter()
+        DispatchQueue.global().async {
+            stderr = err.fileHandleForReading.readDataToEndOfFile()
+            drained.leave()
+        }
         let stdout = out.fileHandleForReading.readDataToEndOfFile()
-        let stderr = err.fileHandleForReading.readDataToEndOfFile()
+        drained.wait()
         process.waitUntilExit()
         return Outcome(
             status: process.terminationStatus,
