@@ -803,14 +803,20 @@ one pace` and ignored.
 listen keeps your last 10 dictations, every word heard, even those it
 stopped typing because another window came to the front.
 
-    voice history [--clear]   the last 10 dictations, newest first and numbered
-    voice copy [N]            copy the last dictation to the clipboard, or the Nth
+    voice history [--clear|--json]   the last 10 dictations, newest first and numbered
+    voice copy [N]                   copy the last dictation to the clipboard, or the Nth
 
 They are kept in `~/.local/share/voice/history.txt` (or under
 `$XDG_DATA_HOME`), readable by you alone, until newer ones push them
 out. A dictation canceled with Esc is not kept. `history = false`
 keeps none and forgets those kept; `voice history --clear` forgets them
 now.
+
+`voice history --json` prints them as JSON instead, one object each with
+the number `voice copy` takes, the time in Unix seconds, how long ago
+that was and the text:
+
+    [{"number":1,"at":1761580000,"ago":"4 min ago","text":"the words"}]
 
 ### Hearing you once
 

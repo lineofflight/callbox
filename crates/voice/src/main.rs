@@ -94,8 +94,11 @@ enum Command {
     /// List the last dictations, newest first.
     History {
         /// Forget them all.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "json")]
         clear: bool,
+        /// Print them as JSON, numbered as `voice copy` takes them.
+        #[arg(long)]
+        json: bool,
     },
     /// Copy a dictation to the clipboard: the last, or the one with this
     /// number in `voice history`.
@@ -434,8 +437,9 @@ fn listen_models(fetch: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The dictations kept, newest first; or, with `clear`, none any more.
-fn history(clear: bool) -> anyhow::Result<()> {
+/// The dictations kept, newest first, as JSON with `json`; or, with
+/// `clear`, none any more.
+fn history(clear: bool, json: bool) -> anyhow::Result<()> {
     let path = common::paths::history_file();
     if clear {
         listen::history::clear(&path)?;
@@ -443,6 +447,13 @@ fn history(clear: bool) -> anyhow::Result<()> {
         return Ok(());
     }
     let entries = listen::history::load(&path);
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs());
+    if json {
+        println!("{}", dictations(&entries, now)?);
+        return Ok(());
+    }
     if entries.is_empty() {
         let (config, _) = listen::config::Config::load(&common::paths::config_file());
         if config.history {
@@ -452,9 +463,6 @@ fn history(clear: bool) -> anyhow::Result<()> {
         }
         return Ok(());
     }
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs());
     for (i, entry) in entries.iter().enumerate() {
         println!(
             "{:>2}  {:<11} {}",
@@ -464,6 +472,30 @@ fn history(clear: bool) -> anyhow::Result<()> {
         );
     }
     Ok(())
+}
+
+/// `entries` as `voice history --json` prints them, on one line: each
+/// numbered as `voice copy` takes it, with its time, how long before
+/// `now` that was, and its text.
+fn dictations(entries: &[listen::history::Entry], now: u64) -> serde_json::Result<String> {
+    #[derive(serde::Serialize)]
+    struct Dictation<'a> {
+        number: usize,
+        at: u64,
+        ago: String,
+        text: &'a str,
+    }
+    let all: Vec<_> = entries
+        .iter()
+        .enumerate()
+        .map(|(i, entry)| Dictation {
+            number: i + 1,
+            at: entry.at,
+            ago: listen::history::ago(entry.at, now),
+            text: &entry.text,
+        })
+        .collect();
+    serde_json::to_string(&all)
 }
 
 /// Dictation `number` in `voice history`, to the clipboard.
@@ -647,7 +679,7 @@ fn dispatch(command: Command) -> anyhow::Result<()> {
         Command::Clone { name, from } => {
             voice::clone::run(&name, from.as_deref(), &common::paths::socket())
         }
-        Command::History { clear } => history(clear),
+        Command::History { clear, json } => history(clear, json),
         Command::Copy { number } => copy(number),
         Command::Key { verb } => key(verb),
         Command::Listen => {
@@ -1094,19 +1126,62 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn history_lists_the_dictations_as_json_numbered_as_copy_takes_them() {
+        let entries = [
+            listen::history::Entry {
+                at: 1_761_580_000,
+                text: "the words".into(),
+            },
+            listen::history::Entry {
+                at: 1_761_570_000,
+                text: "said \"earlier\"".into(),
+            },
+        ];
+        let json: serde_json::Value =
+            serde_json::from_str(&dictations(&entries, 1_761_580_240).unwrap()).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!([
+                {"number": 1, "at": 1_761_580_000, "ago": "4 min ago", "text": "the words"},
+                {"number": 2, "at": 1_761_570_000, "ago": "2 h ago", "text": "said \"earlier\""},
+            ])
+        );
+        assert_eq!(dictations(&[], 0).unwrap(), "[]");
+    }
+
     /// listen's commands, as dictation took them.
     #[test]
     fn history_copy_and_transcribe_take_what_dictation_s_did() {
         assert!(matches!(
             Cli::try_parse_from(["voice", "history"]).unwrap().command,
-            Command::History { clear: false }
+            Command::History {
+                clear: false,
+                json: false
+            }
         ));
         assert!(matches!(
             Cli::try_parse_from(["voice", "history", "--clear"])
                 .unwrap()
                 .command,
-            Command::History { clear: true }
+            Command::History {
+                clear: true,
+                json: false
+            }
         ));
+        assert!(matches!(
+            Cli::try_parse_from(["voice", "history", "--json"])
+                .unwrap()
+                .command,
+            Command::History {
+                clear: false,
+                json: true
+            }
+        ));
+        assert!(
+            Cli::try_parse_from(["voice", "history", "--clear", "--json"]).is_err(),
+            "nothing to list once cleared"
+        );
         assert!(matches!(
             Cli::try_parse_from(["voice", "copy"]).unwrap().command,
             Command::Copy { number: 1 }

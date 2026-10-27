@@ -49,6 +49,17 @@ fn voice(home: &Path, port: u16) -> Command {
     command
 }
 
+/// `voice` run with `args` under `home`: what it printed to stdout and
+/// stderr, and its exit status.
+fn run(home: &Path, args: &[&str]) -> (String, String, Option<i32>) {
+    let output = voice(home, free_port()).args(args).output().unwrap();
+    (
+        String::from_utf8(output.stdout).unwrap(),
+        String::from_utf8(output.stderr).unwrap(),
+        output.status.code(),
+    )
+}
+
 #[test]
 fn prompt_prints_the_mcp_instructions() {
     // An empty home: the default settings, never the user's own.
@@ -210,6 +221,15 @@ fn clone_refuses_a_bad_name_and_touches_nothing() {
         std::fs::read_dir(home.path()).unwrap().count(),
         0,
         "no voices folder, nor anything else"
+    );
+}
+
+#[test]
+fn history_json_is_an_empty_list_in_an_empty_home() {
+    let home = tempfile::tempdir().unwrap();
+    assert_eq!(
+        run(home.path(), &["history", "--json"]),
+        ("[]\n".into(), String::new(), Some(0))
     );
 }
 
