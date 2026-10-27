@@ -6,6 +6,12 @@ import VoiceMenuBarKit
 /// the main thread. voice reads the file again as it changes, so nothing
 /// is restarted here.
 final class SettingsModel: ObservableObject {
+    enum Tab {
+        case say, listen
+    }
+
+    /// The tab showing, Say first: the window is titled after it.
+    @Published var tab = Tab.say
     @Published private(set) var config: Config?
     @Published var voice = ""
     @Published var volume = 0.8
@@ -42,8 +48,12 @@ final class SettingsModel: ObservableObject {
             let read = Result { try client.config() }
             DispatchQueue.main.async {
                 switch read {
-                case .success(let config): self.show(config)
-                case .failure(let why): self.error = "\(why)"
+                case .success(let config):
+                    self.show(config)
+                    log("settings read: \(config.say.voice.choices.count) voices, from \(config.file)")
+                case .failure(let why):
+                    self.error = "\(why)"
+                    log("could not read the settings: \(why)")
                 }
             }
         }

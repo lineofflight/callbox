@@ -17,8 +17,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let menu = NSMenu()
     private var status: Status?
     private var history: [Dictation] = []
-    /// The time of day `voice mute` takes, as "7:00", once it takes one.
-    private let untilTime: String? = nil
+    /// The time of day the Mute submenu offers, as `voice mute` takes it:
+    /// the next 7:00, this morning's or tomorrow's.
+    private let untilTime = "7:00"
     /// Where `voice` runs: one at a time, never on the main thread.
     private let queue = DispatchQueue(label: "ht.lineofflig.voice.menubar.voice")
 
@@ -79,6 +80,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self.status = status
                 self.history = history
                 self.rebuild()
+                let state = status.map { "\($0.running ? "running" : "not running"), \($0.muted ? "muted" : "not muted"), listen \($0.listen.rawValue)" } ?? "no status"
+                log("voice \(state); \(history.count) dictations")
             }
         }
     }
@@ -171,7 +174,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc func openSettings() {
         NSApp.activate(ignoringOtherApps: true)
         NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
-        log("settings opened")
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+            let shown = NSApp.windows.filter(\.isVisible).map(\.title)
+            log("settings opened; windows showing: \(shown)")
+        }
     }
 
     /// Runs `action`, to `what`, off the main thread; says so if it

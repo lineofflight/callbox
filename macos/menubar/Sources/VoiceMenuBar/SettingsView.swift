@@ -7,11 +7,13 @@ struct SettingsView: View {
     @ObservedObject var model: SettingsModel
 
     var body: some View {
-        TabView {
+        TabView(selection: $model.tab) {
             SayTab(model: model)
                 .tabItem { Label("Say", systemImage: "speaker.wave.2") }
+                .tag(SettingsModel.Tab.say)
             ListenTab(model: model)
                 .tabItem { Label("Listen", systemImage: "mic") }
+                .tag(SettingsModel.Tab.listen)
         }
         .frame(width: 440)
         .onAppear { model.load() }

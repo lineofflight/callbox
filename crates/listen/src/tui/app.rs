@@ -59,7 +59,7 @@ impl Row {
         match self {
             Row::Key => "tap or hold to dictate",
             Row::Language => {
-                "English through Parakeet Unified, or any of 25 languages through Parakeet TDT v3, typed later"
+                "English through Parakeet Unified, or any of 25 languages through Parakeet TDT v3, typed about 2 s behind you"
             }
             Row::Sounds => "a sound as dictation starts and stops",
             Row::Volume => "the Mac's volume while you dictate, as a percentage of yours",
@@ -315,7 +315,7 @@ mod tests {
             help,
             [
                 "tap or hold to dictate",
-                "English through Parakeet Unified, or any of 25 languages through Parakeet TDT v3, typed later",
+                "English through Parakeet Unified, or any of 25 languages through Parakeet TDT v3, typed about 2 s behind you",
                 "a sound as dictation starts and stops",
                 "the Mac's volume while you dictate, as a percentage of yours",
                 "command run as a dictation starts",

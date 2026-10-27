@@ -569,7 +569,7 @@ mod tests {
             listen["language"],
             json!({
                 "value": "english",
-                "help": "English through Parakeet Unified, or any of 25 languages through Parakeet TDT v3, typed later",
+                "help": "English through Parakeet Unified, or any of 25 languages through Parakeet TDT v3, typed about 2 s behind you",
                 "choices": [
                     {"id": "english", "label": "English"},
                     {"id": "any", "label": "Any language"},
