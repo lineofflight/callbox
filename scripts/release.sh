@@ -157,7 +157,7 @@ fi
 mv "$apps/.signed-by" "$dist/.signed-by"
 codesign --display --verbose=2 "$app"
 codesign --display --verbose=2 "$menubar"
-ditto -c -k --sequesterRsrc "$apps" "$zip"
+ditto -c -k "$apps" "$zip"
 
 if [ "$mode" = --dry-run ]; then
 	step "Skipping notarisation (--dry-run)"
@@ -171,7 +171,7 @@ else
 
 	if [ "$mode" = --no-wait ]; then
 		xcrun notarytool submit "$zip" "$@"
-		echo "when Apple accepts it: xcrun stapler staple $app and \"$menubar\", zip them again with ditto -c -k --sequesterRsrc $apps $zip,"
+		echo "when Apple accepts it: xcrun stapler staple $app and \"$menubar\", zip them again with ditto -c -k $apps $zip,"
 		echo "and fill in packaging/homebrew/voice.rb with its shasum -a 256"
 		exit 0
 	fi
@@ -200,7 +200,7 @@ else
 	xcrun stapler staple "$app"
 	xcrun stapler staple "$menubar"
 	rm "$zip"
-	ditto -c -k --sequesterRsrc "$apps" "$zip"
+	ditto -c -k "$apps" "$zip"
 	spctl -a -vv -t exec "$app"
 	spctl -a -vv -t exec "$menubar"
 fi
