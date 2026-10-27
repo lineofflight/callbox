@@ -50,8 +50,9 @@ cp "$root/macos/AppIcon.icns" "$app/Contents/Resources/AppIcon.icns"
 # PSST's tarball had: nobody reads one inside an app bundle.
 cp "$root/LICENSE" "$app/Contents/Resources/LICENSE"
 cp -R "$root/licenses" "$app/Contents/Resources/licenses"
+# Into both apps: the menu bar carries a function ported from OpenWhisperer.
 if [ -f "$out/THIRD_PARTY_NOTICES.md" ]; then
-	mv "$out/THIRD_PARTY_NOTICES.md" "$app/Contents/Resources/THIRD_PARTY_NOTICES.md"
+	cp "$out/THIRD_PARTY_NOTICES.md" "$app/Contents/Resources/THIRD_PARTY_NOTICES.md"
 fi
 sign "$app" --entitlements "$root/macos/voice.entitlements"
 
@@ -66,6 +67,9 @@ cp "$built/VoiceMenuBar" "$menubar/Contents/MacOS/VoiceMenuBar"
 cp "$root/macos/menubar/Info.plist" "$menubar/Contents/Info.plist"
 cp "$root/macos/AppIcon.icns" "$menubar/Contents/Resources/AppIcon.icns"
 cp "$root/LICENSE" "$menubar/Contents/Resources/LICENSE"
+if [ -f "$out/THIRD_PARTY_NOTICES.md" ]; then
+	mv "$out/THIRD_PARTY_NOTICES.md" "$menubar/Contents/Resources/THIRD_PARTY_NOTICES.md"
+fi
 sign "$menubar"
 
 echo "$identity" >"$out/.signed-by"

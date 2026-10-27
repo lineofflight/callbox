@@ -44,7 +44,8 @@ The script builds voice and wraps it in an app signed with your
 Developer ID. It installs it as `~/Applications/Voice.app`, links the
 `voice` command from `~/.local/bin`, and runs `voice start`. It installs
 Voice Menu Bar beside it and opens it too (see [The menu
-bar](#the-menu-bar)).
+bar](#the-menu-bar)); with Homebrew, open Voice Menu Bar once from
+`/Applications`, and it starts at login from then on.
 
 That registers voice with launchd, so it starts at login, and starts it
 now, with say on. If `voice` isn't found afterwards, put `~/.local/bin`
@@ -96,8 +97,8 @@ repository root.
 
 To update, pull and run the script again: it stops voice, replaces the
 app and starts it again, with listen on or off as you left it. With
-`--no-start` it installs without starting; run `voice start` when
-you're ready. It never touches your agents' configuration, so connect
+`--no-start` it installs without starting voice or opening the menu
+bar; run `voice start` and open Voice Menu Bar when you're ready. It never touches your agents' configuration, so connect
 them next: see [Agent integrations](#agent-integrations).
 
 Once there is a release, a Homebrew cask installs the notarized app
@@ -293,7 +294,11 @@ while history is off or empty.
 Under them: Mute, with 30 minutes, 1 hour, Until 7:00 and Until
 unmuted, or Unmute while agents are muted; Turn listen on or off;
 Settings…; and Quit. While voice isn't running, the mute and listen
-items are disabled and a line says so.
+items are disabled and a line says so. Turn listen on fetches listen's
+model first when it is missing, as `voice start listen` does, and the
+dropdown says `turning listen on…` until it is on; a grant it still
+waits for is reported, and `voice start listen` in a terminal asks for
+it.
 
 Settings opens a window with a Say tab and a Listen tab: the same
 settings and choices as `voice config`, saved to the same
@@ -1145,7 +1150,7 @@ itself is MIT-licensed ([LICENSE](LICENSE)).
     scripts/make-fixtures.sh                                    # remake listen's test recordings (macOS)
     scripts/check-windows.sh                                    # type-checks the Windows code on a Mac
     scripts/check-linux.sh                                      # builds and tests in a Lima VM
-    (cd macos/menubar && swift test)                            # the menu bar's logic
+    scripts/check-menubar.sh                                    # builds the menu bar and tests its logic
 
 A language's round trip speaks its test sentences through Pocket and
 hears them back through listen's Parakeet TDT v3, as say plays them,

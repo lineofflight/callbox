@@ -4,7 +4,9 @@
 # `voice` command linked from ~/.local/bin, and the menu bar as
 # ~/Applications/Voice Menu Bar.app beside it. Then start voice under
 # launchd, so it also starts at login, and open the menu bar, which
-# registers itself to start at login, unless --no-start.
+# registers itself to start at login. With --no-start neither happens:
+# voice stays stopped, and the menu bar, quit for the install, stays
+# quit until `open -a "Voice Menu Bar"` or the next login.
 #
 # macOS gives Accessibility and the Microphone to the bundle by its
 # identifier and your team, so the grants survive each reinstall. Signed

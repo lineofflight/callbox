@@ -18,9 +18,15 @@ cask "voice" do
   app "Voice Menu Bar.app"
   binary "#{appdir}/Voice.app/Contents/MacOS/voice"
 
-  uninstall launchctl: "ht.lineofflig.voice",
-            delete:    "~/Library/LaunchAgents/ht.lineofflig.voice.plist",
-            quit:      "ht.lineofflig.voice.menubar"
+  # The menu bar registered itself to start at login; it takes itself out
+  # first, so no login item points at a deleted app.
+  uninstall early_script: {
+              executable: "#{appdir}/Voice Menu Bar.app/Contents/MacOS/VoiceMenuBar",
+              args:       ["--unregister"],
+            },
+            launchctl:    "ht.lineofflig.voice",
+            delete:       "~/Library/LaunchAgents/ht.lineofflig.voice.plist",
+            quit:         "ht.lineofflig.voice.menubar"
 
   zap trash: [
     "~/.config/voice",

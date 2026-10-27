@@ -19,9 +19,12 @@ to change it.
 - Rust 2024. `cargo fmt`, `cargo clippy --workspace --all-targets -- -D
   warnings` and `cargo test --workspace`, all clean.
 - Write the failing test first, see it fail, then make it pass.
-- A change under `macos/menubar/` also passes `swift test` and `swift
-  build -c release` there. Its tests are the Kit's; the app is checked
-  by a run from a build directory, never by UI automation.
+- A change under `macos/menubar/` also passes `scripts/check-menubar.sh`,
+  which builds the app in release and runs the Kit's tests with the
+  testing plugins' path given outright: a plain `swift test` under the
+  Command Line Tools loses them once another toolchain or a release
+  build has used the same `.build`. The app is checked by a run from a
+  build directory, never by UI automation.
 - Code for Windows keeps to one rule, so the Mac tests it: tables and
   decisions compile under `cfg(any(windows, test))`, and only the shell
   that calls Windows is `cfg(windows)`. `scripts/check-windows.sh`
@@ -318,9 +321,10 @@ The one binary, in `crates/voice/`.
   `Sources/VoiceMenuBar/` is the app: `AppDelegate.swift`, the item, the
   dropdown rebuilt as it opens, its actions and the login item;
   `SettingsView.swift` and `SettingsModel.swift`, the window, whose
-  state lives in the model since the Command Line Tools here have no
-  SwiftUI macro plugin for `@State`; `Icon.swift`, the template image,
-  which `VoiceMenuBar --icon out.png` renders at 4x for a look.
+  state lives in the model: under this SDK `@State` and `@FocusState`
+  expand through a macro plugin the Command Line Tools lack (`plugin
+  for module 'SwiftUIMacros' not found`); `Icon.swift`, the template
+  image, which `VoiceMenuBar --icon out.png` renders at 4x for a look.
 - `scripts/bundle.sh`, `install.sh`, `uninstall.sh`, `release.sh`: the
   signed app bundle, installed to `~/Applications`, or notarized for a
   release; `packaging/homebrew/voice.rb` is the cask.
