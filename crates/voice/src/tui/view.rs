@@ -2040,7 +2040,7 @@ mod tests {
                 "  > Key       Right Command         tap or hold to dictate",
                 "    Language  English               English only, typed about 0.6 s behind you",
                 "    Sounds    on                    a sound as dictation starts and stops",
-                "    Volume    20%                   of your volume, while you dictate",
+                "    Volume    30%                   of your volume, while you dictate",
                 "    On start  none                  command run as a dictation starts",
                 "    History   on                    keeps the last 10 for voice history; off forgets them",
             ]

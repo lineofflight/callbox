@@ -169,7 +169,7 @@ mod tests {
             "Sounds",
             "on",
             "Volume",
-            "20%",
+            "30%",
             "On start",
             "none",
             "Daemon      on",

@@ -138,7 +138,7 @@ impl Default for Config {
             key: Key::RightCommand,
             language: Language::English,
             sounds: true,
-            volume: 20,
+            volume: 30,
             on_start: None,
             history: true,
         }
@@ -194,8 +194,8 @@ impl Config {
             }
         }
         if config.volume > 100 {
-            warnings.push(format!("volume {} is over 100; using 20", config.volume));
-            config.volume = 20;
+            warnings.push(format!("volume {} is over 100; using 30", config.volume));
+            config.volume = 30;
         }
         if config
             .on_start
@@ -293,9 +293,15 @@ mod tests {
     }
 
     #[test]
+    fn the_volume_defaults_to_30() {
+        assert_eq!(Config::default().volume, 30);
+    }
+
+    #[test]
     fn a_volume_over_100_falls_back() {
         let (config, warnings) = Config::parse("[listen]\nvolume = 150\n");
-        assert_eq!(config.volume, 20);
+        assert_eq!(config.volume, 30);
+        assert!(warnings[0].contains("using 30"), "{warnings:?}");
         assert_eq!(warnings.len(), 1);
     }
 

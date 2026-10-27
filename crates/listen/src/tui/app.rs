@@ -4,7 +4,7 @@
 use crate::config::{Config, Key as Hotkey, Language};
 
 /// The volumes offered, as a percentage of yours.
-pub const VOLUMES: [u32; 5] = [0, 10, 20, 50, 100];
+pub const VOLUMES: [u32; 6] = [0, 10, 20, 30, 50, 100];
 
 /// A key, as the screen understands it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -292,6 +292,11 @@ mod tests {
     }
 
     #[test]
+    fn the_volume_offers_30_beside_20() {
+        assert_eq!(VOLUMES, [0, 10, 20, 30, 50, 100]);
+    }
+
+    #[test]
     fn the_volume_steps_through_its_levels() {
         let mut a = app();
         for _ in 0..3 {
@@ -303,7 +308,7 @@ mod tests {
             vec![Effect::Save(Setting::Volume(50))]
         );
         a.update(Key::Left);
-        assert_eq!(a.update(Key::Left), vec![Effect::Save(Setting::Volume(10))]);
+        assert_eq!(a.update(Key::Left), vec![Effect::Save(Setting::Volume(20))]);
     }
 
     #[test]
