@@ -42,7 +42,9 @@ lineofflight/voice, which is private for now:
 
 The script builds voice and wraps it in an app signed with your
 Developer ID. It installs it as `~/Applications/Voice.app`, links the
-`voice` command from `~/.local/bin`, and runs `voice start`.
+`voice` command from `~/.local/bin`, and runs `voice start`. It installs
+Voice Menu Bar beside it and opens it too (see [The menu
+bar](#the-menu-bar)).
 
 That registers voice with launchd, so it starts at login, and starts it
 now, with say on. If `voice` isn't found afterwards, put `~/.local/bin`
@@ -276,6 +278,47 @@ speaks it. Before the first start, `voice models say` reads:
     Pocket TTS, Italian    missing: fetched the first time it is spoken
     Pocket TTS, Dutch      missing: fetched the first time it is spoken
     voice                  missing: run `voice models say --fetch`
+
+### The menu bar
+
+`scripts/install.sh` also installs Voice Menu Bar, beside Voice.app,
+and opens it: a microphone in the menu bar. It sits on top of the
+commands above and runs them; the icon never changes to show voice
+running or speaking.
+
+Its dropdown lists your last 10 dictations, newest first, each on one
+line. Click one to copy it, as `voice copy` does; there is no list
+while history is off or empty.
+
+Under them: Mute, with 30 minutes, 1 hour, Until 7:00 and Until
+unmuted, or Unmute while agents are muted; Turn listen on or off;
+Settings…; and Quit. While voice isn't running, the mute and listen
+items are disabled and a line says so.
+
+Settings opens a window with a Say tab and a Listen tab: the same
+settings and choices as `voice config`, saved to the same
+`config.toml`, which voice reads again as it changes. Each change runs
+`voice config set` (see [Configuration](#configuration)), and the
+Preview button has the chosen voice introduce itself, as `p` does in
+`voice config`.
+
+It runs the `voice` inside the Voice.app beside it, else the one in
+`/Applications` or `~/Applications`, then `~/.local/bin/voice` or
+Homebrew's. Run from an Applications folder for the first time, it adds
+itself to your login items, so it is back after a restart; System
+Settings > General > Login Items lists it as Voice Menu Bar, where you
+can turn that off.
+
+Quit, in the dropdown, quits it until the next login.
+`scripts/uninstall.sh` and `brew uninstall --cask voice` remove it along
+with voice. To remove it alone, run
+`~/Applications/Voice\ Menu\ Bar.app/Contents/MacOS/VoiceMenuBar
+--unregister`, quit it and delete the app.
+
+It logs that it started, what it ran and what failed, never a
+dictation's words: to the terminal when run from one, else to the
+system log, which `log show --predicate 'process == "VoiceMenuBar"'
+--last 1h` prints.
 
 ### Files
 
@@ -1005,12 +1048,13 @@ your files.
 
     scripts/uninstall.sh
 
-does the same, then removes `~/Applications/Voice.app` and
-`~/.local/bin/voice` and lists what it kept, with sizes: your config,
-data, models and logs. Delete those directories to remove them too.
+does the same, quits Voice Menu Bar and takes it out of your login
+items, then removes both apps and `~/.local/bin/voice` and lists what
+it kept, with sizes: your config, data, models and logs. Delete those
+directories to remove them too.
 
 With Homebrew, `brew uninstall --cask voice` takes voice out of launchd
-and removes the app, and `brew uninstall --zap --cask voice` removes
+and removes both apps, and `brew uninstall --zap --cask voice` removes
 those directories as well.
 
 ## Credits

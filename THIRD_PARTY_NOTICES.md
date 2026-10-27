@@ -146,6 +146,14 @@ the Apache License 2.0, whose text is in
   `speaker_proj_weight` after `bos_before_voice`. The package gives its
   code as MIT.
 
+- `macos/menubar/` follows the menu bar of PerIPan's OpenWhisperer at
+  commit 5c9d764, <https://github.com/PerIPan/OpenWhisperer>: a dropdown
+  of the last dictations, each a line cut to 50 characters that copies
+  the dictation when clicked, over a native, tabbed Settings window.
+  `Sources/VoiceMenuBarKit/History.swift`'s `menuLabel` ports its
+  `TranscriptHistoryBuffer.menuLabel`, with its tests. OpenWhisperer is
+  MIT, (c) 2026 PerIPan.
+
 ## Native code built into the binary
 
 | What | License | Copyright | Linking |

@@ -9,14 +9,19 @@ runs on Core ML on a Mac and through ONNX Runtime elsewhere. Both
 parts run in one daemon, `voice run`, which launchd runs as one job: say
 is on whenever it runs, listen turns on and off inside it, and the
 commands reach it over its socket or say's port. It merges PSST, which
-was say, and dictation, which was listen. The README describes what it
-does; this file is how to change it.
+was say, and dictation, which was listen. Beside the binary, on a Mac, a
+small Swift app, Voice Menu Bar, in `macos/menubar/`, runs its commands
+from the menu bar. The README describes what it does; this file is how
+to change it.
 
 ## Before you finish
 
 - Rust 2024. `cargo fmt`, `cargo clippy --workspace --all-targets -- -D
   warnings` and `cargo test --workspace`, all clean.
 - Write the failing test first, see it fail, then make it pass.
+- A change under `macos/menubar/` also passes `swift test` and `swift
+  build -c release` there. Its tests are the Kit's; the app is checked
+  by a run from a build directory, never by UI automation.
 - Code for Windows keeps to one rule, so the Mac tests it: tables and
   decisions compile under `cfg(any(windows, test))`, and only the shell
   that calls Windows is `cfg(windows)`. `scripts/check-windows.sh`
@@ -93,6 +98,11 @@ does; this file is how to change it.
   listen`, which register a job with the real launchd and fetch a model.
 - Run `ps aux` or `pgrep -fl`: a process listing on this Mac prints a
   live token.
+- Run the menu bar from an Applications folder, or install it, unless
+  the user asks: from `/Applications` or `~/Applications` it adds itself
+  to the login items. A run from a build directory (`scripts/bundle.sh
+  <dir>`, then `<dir>/Voice Menu Bar.app/Contents/MacOS/VoiceMenuBar`)
+  registers nothing, and its `--settings` opens the window at once.
 - Run `voice clone` against the real microphone, or print or log the
   user's Hugging Face token. `hub::Token` never shows it and curl reads
   it on stdin; a test gives a clone a WAV file or a fake daemon's
@@ -296,6 +306,21 @@ The one binary, in `crates/voice/`.
 - `macos/`: the app bundle's Info.plist, entitlements and icon
   (`icon.png` is the source of `AppIcon.icns`; it is CC BY-SA 3.0, see
   THIRD_PARTY_NOTICES.md).
+- `macos/menubar/`: Voice Menu Bar, a Swift package with no dependency,
+  wrapped by `scripts/bundle.sh` in its own bundle beside Voice.app, so
+  nothing the grants hang on changes. It runs `voice` and reads only its
+  JSON: `status --json`, `history --json`, `config get --json`.
+  `Sources/VoiceMenuBarKit/` has no AppKit in it and is what `swift
+  test` checks: `Locate.swift`, where `voice` is; `Status.swift`,
+  `History.swift` and `Settings.swift`, what its JSON says, and the
+  history line ported from OpenWhisperer; `Menu.swift`, what the
+  dropdown shows; `Client.swift`, the commands it runs.
+  `Sources/VoiceMenuBar/` is the app: `AppDelegate.swift`, the item, the
+  dropdown rebuilt as it opens, its actions and the login item;
+  `SettingsView.swift` and `SettingsModel.swift`, the window, whose
+  state lives in the model since the Command Line Tools here have no
+  SwiftUI macro plugin for `@State`; `Icon.swift`, the template image,
+  which `VoiceMenuBar --icon out.png` renders at 4x for a look.
 - `scripts/bundle.sh`, `install.sh`, `uninstall.sh`, `release.sh`: the
   signed app bundle, installed to `~/Applications`, or notarized for a
   release; `packaging/homebrew/voice.rb` is the cask.
