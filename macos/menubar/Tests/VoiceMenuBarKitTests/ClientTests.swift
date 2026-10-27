@@ -24,10 +24,23 @@ final class FakeRunner: Runner {
         #expect(runner.calls == [["status", "--json"], ["history", "--json"]])
     }
 
-    @Test func aFailedStatusIsNilAndAFailedHistoryEmpty() {
+    @Test func aFailedStatusIsNilAndAFailedHistoryEmptyAndEachIsReported() {
         let client = Client(runner: FakeRunner())
+        var reported: [String] = []
+        client.failed = { reported.append($0) }
         #expect(client.status() == nil)
         #expect(client.history().isEmpty)
+        #expect(reported == ["voice status --json: unknown", "voice history --json: unknown"])
+    }
+
+    @Test func aVoiceFromBeforeTheseCommandsIsNamedAsSuch() {
+        let runner = FakeRunner()
+        runner.replies["history --json"] = Outcome(status: 2, stdout: "", stderr: "error: unexpected argument '--json' found\n")
+        let client = Client(runner: runner)
+        var reported: [String] = []
+        client.failed = { reported.append($0) }
+        #expect(client.history().isEmpty)
+        #expect(reported == ["voice history --json: this voice is older than the menu bar; install voice again"])
     }
 
     @Test func theConfigIsAskedAsJsonAndChangesAreSet() throws {

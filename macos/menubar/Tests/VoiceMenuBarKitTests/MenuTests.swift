@@ -67,6 +67,15 @@ import Testing
         }
     }
 
+    @Test func anActionStillRunningShowsAsALineAboveTheSwitches() {
+        let entries = menuEntries(status: status(), history: two, untilTime: nil, pending: "turning listen on…")
+        #expect(entries[2] == .separator)
+        #expect(entries[3] == .disabled("turning listen on…"))
+        #expect(entries[4] == .mute(choices: MuteChoice.plain, enabled: true))
+        let none = menuEntries(status: status(), history: [], untilTime: nil, pending: "muting agents…")
+        #expect(none[0] == .disabled("muting agents…"))
+    }
+
     @Test func theMuteChoicesAreSpansThenUntilUnmutedWithATimeWhenThereIsOne() {
         #expect(MuteChoice.plain == [
             MuteChoice(title: "30 minutes", argument: "30m"),

@@ -46,13 +46,20 @@ public struct MuteChoice: Equatable {
 }
 
 /// What the dropdown shows for `status`, nil when `voice status` did not
-/// answer, and `history`: the dictations, newest first, then mute or
-/// unmute and listen's switch, disabled when voice is not running, then
-/// Settings and Quit. The icon never changes; the menu says the rest.
-public func menuEntries(status: Status?, history: [Dictation], untilTime: String?) -> [MenuEntry] {
+/// answer, and `history`: the dictations, newest first; `pending`, what
+/// an action still running is doing, such as `turning listen on…`; then
+/// mute or unmute and listen's switch, disabled when voice is not
+/// running, then Settings and Quit. The icon never changes; the menu
+/// says the rest.
+public func menuEntries(
+    status: Status?, history: [Dictation], untilTime: String?, pending: String? = nil
+) -> [MenuEntry] {
     var entries: [MenuEntry] = history.map { .dictation(number: $0.number, label: menuLabel($0.text)) }
     if !history.isEmpty {
         entries.append(.separator)
+    }
+    if let pending {
+        entries.append(.disabled(pending))
     }
     let running = status?.running ?? false
     if !running {

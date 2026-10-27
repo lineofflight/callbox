@@ -373,6 +373,7 @@ fn listened(row: Row, value: &str) -> Result<Listened> {
         Row::Sounds => Listened::Sounds(truth()?),
         Row::Volume => Listened::Volume(
             value
+                .trim()
                 .parse()
                 .ok()
                 .filter(|percent| *percent <= 100)
@@ -584,7 +585,7 @@ mod tests {
             listen["volume"],
             json!({
                 "value": 30,
-                "help": "the Mac's volume while you dictate, as a percentage of yours",
+                "help": "the Mac's volume while you dictate, as a percentage of yours; Linux and Windows leave it alone",
                 "choices": [0, 10, 20, 30, 50, 100],
             })
         );

@@ -25,10 +25,12 @@ final class SettingsModel: ObservableObject {
     @Published var error: String?
     private let client: Client?
     private let queue = DispatchQueue(label: "ht.lineofflig.voice.menubar.settings")
-    /// The on-start command as last written, so typing it again writes
-    /// nothing.
+    /// The on-start command and the volume as last written, so the same
+    /// again writes nothing.
     private var savedCommand = ""
-    private var pendingSave: DispatchWorkItem?
+    private var savedVolume = 0.8
+    /// Writes waiting for the typing or sliding to stop, by setting.
+    private var waiting: [String: DispatchWorkItem] = [:]
 
     init(client: Client?) {
         self.client = client
@@ -63,6 +65,7 @@ final class SettingsModel: ObservableObject {
         self.config = config
         voice = config.say.voice.value
         volume = config.say.volume.value
+        savedVolume = volume
         key = config.listen.key.value
         language = config.listen.language.value
         sounds = config.listen.sounds.value
@@ -77,23 +80,40 @@ final class SettingsModel: ObservableObject {
     /// keystroke, or on Return, so no focus is watched.
     func typeCommand(_ text: String) {
         onStart = text
-        pendingSave?.cancel()
-        let save = DispatchWorkItem { [weak self] in self?.saveCommand() }
-        pendingSave = save
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: save)
+        later("on_start") { [weak self] in self?.saveCommand() }
     }
 
     /// Writes the command as typed, trimmed; empty removes it.
     func saveCommand() {
-        pendingSave?.cancel()
+        waiting["on_start"]?.cancel()
         let trimmed = onStart.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed != savedCommand else { return }
-        savedCommand = trimmed
-        change(.listenOnStart(trimmed))
+        change(.listenOnStart(trimmed)) { self.savedCommand = trimmed }
     }
 
-    /// Writes `change`; the window shows why if it is refused.
-    func change(_ change: Change) {
+    /// The volume as slid, or stepped by a key; written 0.6 s after it
+    /// stops moving.
+    func volumeChanged() {
+        later("volume") { [weak self] in self?.saveVolume() }
+    }
+
+    private func saveVolume() {
+        let level = volume
+        guard level != savedVolume else { return }
+        change(.volume(level)) { self.savedVolume = level }
+    }
+
+    /// Runs `work` 0.6 s from now, in place of any `key` still waiting.
+    private func later(_ key: String, _ work: @escaping () -> Void) {
+        waiting[key]?.cancel()
+        let item = DispatchWorkItem(block: work)
+        waiting[key] = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: item)
+    }
+
+    /// Writes `change`, then `saved` on the main thread; the window
+    /// shows why if it is refused.
+    func change(_ change: Change, saved: (() -> Void)? = nil) {
         guard let client else { return }
         queue.async {
             let failed = client.set(change)
@@ -103,6 +123,7 @@ final class SettingsModel: ObservableObject {
                     log("could not save a setting: \(failed)")
                 } else {
                     log("saved \(change.arguments[2])")
+                    saved?()
                 }
             }
         }

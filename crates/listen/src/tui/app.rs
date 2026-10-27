@@ -62,7 +62,9 @@ impl Row {
                 "English through Parakeet Unified, or any of 25 languages through Parakeet TDT v3, typed about 2 s behind you"
             }
             Row::Sounds => "a sound as dictation starts and stops",
-            Row::Volume => "the Mac's volume while you dictate, as a percentage of yours",
+            Row::Volume => {
+                "the Mac's volume while you dictate, as a percentage of yours; Linux and Windows leave it alone"
+            }
             Row::OnStart => "command run as a dictation starts",
             Row::History => "keeps the last 10 for voice history; off forgets them",
         }
@@ -317,7 +319,7 @@ mod tests {
                 "tap or hold to dictate",
                 "English through Parakeet Unified, or any of 25 languages through Parakeet TDT v3, typed about 2 s behind you",
                 "a sound as dictation starts and stops",
-                "the Mac's volume while you dictate, as a percentage of yours",
+                "the Mac's volume while you dictate, as a percentage of yours; Linux and Windows leave it alone",
                 "command run as a dictation starts",
                 "keeps the last 10 for voice history; off forgets them",
             ]

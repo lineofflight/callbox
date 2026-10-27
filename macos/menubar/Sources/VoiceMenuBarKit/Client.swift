@@ -72,6 +72,9 @@ public struct VoiceError: Error, Equatable {
 /// its output decoded, its failure as the one line `voice` printed.
 public final class Client {
     private let runner: Runner
+    /// Told why a read failed, since `status` and `history` answer with
+    /// nothing then: the app logs it.
+    public var failed: (String) -> Void = { _ in }
 
     public init(runner: Runner) {
         self.runner = runner
@@ -79,12 +82,22 @@ public final class Client {
 
     /// `voice status --json`, or nil when it did not answer as JSON.
     public func status() -> Status? {
-        try? Status.decode(try output(["status", "--json"]))
+        read(["status", "--json"], Status.decode)
     }
 
     /// `voice history --json`, or none when it did not answer as JSON.
     public func history() -> [Dictation] {
-        (try? Dictation.decode(try output(["history", "--json"]))) ?? []
+        read(["history", "--json"], Dictation.decode) ?? []
+    }
+
+    /// The command's stdout through `decode`, or nil, `failed` told why.
+    private func read<T>(_ arguments: [String], _ decode: (String) throws -> T) -> T? {
+        do {
+            return try decode(try output(arguments))
+        } catch {
+            failed("voice \(arguments.joined(separator: " ")): \(error)")
+            return nil
+        }
     }
 
     /// `voice config get --json`.
@@ -137,8 +150,13 @@ public final class Client {
     }
 
     /// What `voice` printed, without its `voice: ` prefix; or, when it
-    /// printed nothing, which command failed and how.
+    /// printed nothing, which command failed and how. Exit status 2 is
+    /// clap refusing the arguments, which only a `voice` from before
+    /// these commands does.
     private func message(_ outcome: Outcome, _ arguments: [String]) -> String {
+        if outcome.status == 2 {
+            return "this voice is older than the menu bar; install voice again"
+        }
         let said = outcome.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
         if said.isEmpty {
             return "voice \(arguments.joined(separator: " ")) failed (exit \(outcome.status))"

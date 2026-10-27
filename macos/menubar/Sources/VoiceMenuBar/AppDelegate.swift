@@ -5,8 +5,10 @@ import VoiceMenuBarKit
 /// The item in the menu bar and its dropdown. The dropdown is rebuilt
 /// from the last status and history as it opens, and again once `voice
 /// status --json` and `voice history --json` have answered, off the main
-/// thread; each action runs its `voice` command the same way and
-/// refreshes after. The icon never changes.
+/// thread, when they changed anything; each action runs its `voice`
+/// command on a queue of its own, so the reads keep landing while one
+/// takes long, shows as a line meanwhile, and refreshes after. The icon
+/// never changes.
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// `voice`, beside this app or wherever it is installed; nil when it
     /// is nowhere.
@@ -17,11 +19,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let menu = NSMenu()
     private var status: Status?
     private var history: [Dictation] = []
+    /// The dropdown as last drawn, so a refresh that changes nothing
+    /// leaves an open menu alone.
+    private var shown: [MenuEntry] = []
+    /// What the action running is doing, shown as a line until it ends.
+    private var pending: String?
     /// The time of day the Mute submenu offers, as `voice mute` takes it:
     /// the next 7:00, this morning's or tomorrow's.
     private let untilTime = "7:00"
-    /// Where `voice` runs: one at a time, never on the main thread.
-    private let queue = DispatchQueue(label: "ht.lineofflig.voice.menubar.voice")
+    /// Where `voice` is asked how it is: one read at a time, never on
+    /// the main thread.
+    private let queue = DispatchQueue(label: "ht.lineofflig.voice.menubar.reads")
+    /// Where an action runs: `voice start listen` may fetch a model
+    /// first, and the reads must not wait behind it.
+    private let actions = DispatchQueue(label: "ht.lineofflig.voice.menubar.actions")
 
     override init() {
         let appDirectory = Bundle.main.bundleURL.deletingLastPathComponent().path
@@ -31,6 +42,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         client = voicePath.map { Client(runner: Shell(path: $0)) }
         settings = SettingsModel(client: client)
         super.init()
+        client?.failed = { log($0) }
     }
 
     func applicationWillFinishLaunching(_ notification: Notification) {
@@ -86,16 +98,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    /// The dropdown, from the last status and history.
+    /// The dropdown, from the last status and history, drawn again only
+    /// when something changed.
     private func rebuild() {
-        menu.removeAllItems()
-        guard client != nil else {
-            menu.addItem(disabled("voice is not installed"))
-            menu.addItem(.separator())
-            menu.addItem(quit())
-            return
+        let entries: [MenuEntry] = if client == nil {
+            [.disabled("voice is not installed"), .separator, .quit]
+        } else {
+            menuEntries(status: status, history: history, untilTime: untilTime, pending: pending)
         }
-        for entry in menuEntries(status: status, history: history, untilTime: untilTime) {
+        guard entries != shown || menu.items.isEmpty else { return }
+        shown = entries
+        menu.removeAllItems()
+        for entry in entries {
             switch entry {
             case .dictation(let number, let label):
                 let item = NSMenuItem(title: label, action: #selector(copyDictation(_:)), keyEquivalent: "")
@@ -154,24 +168,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func copyDictation(_ sender: NSMenuItem) {
         let number = sender.tag
-        run("copy dictation \(number)") { $0.copy(number) }
+        run("copy dictation \(number)", doing: "copying dictation \(number)…") { $0.copy(number) }
     }
 
     @objc private func mute(_ sender: NSMenuItem) {
         let span = sender.representedObject as? String
-        run("mute agents") { $0.mute(span) }
+        run("mute agents", doing: "muting agents…") { $0.mute(span) }
     }
 
     @objc private func unmute() {
-        run("unmute agents") { $0.unmute() }
+        run("unmute agents", doing: "unmuting agents…") { $0.unmute() }
     }
 
     @objc private func toggleListen(_ sender: NSMenuItem) {
         let on = sender.representedObject as? Bool ?? true
-        run(on ? "turn listen on" : "turn listen off") { $0.listen(on: on) }
+        if on {
+            run("turn listen on", doing: "turning listen on…") { $0.listen(on: true) }
+        } else {
+            run("turn listen off", doing: "turning listen off…") { $0.listen(on: false) }
+        }
     }
 
+    /// Opens Settings on the Say tab, read afresh: the file may have
+    /// changed since, by `voice config` or by hand.
     @objc func openSettings() {
+        settings.tab = .say
+        settings.load()
         NSApp.activate(ignoringOtherApps: true)
         NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
@@ -180,13 +202,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    /// Runs `action`, to `what`, off the main thread; says so if it
-    /// failed, and refreshes the dropdown either way.
-    private func run(_ what: String, _ action: @escaping (Client) -> String?) {
+    /// Runs `action`, to `what`, off the main thread, the dropdown
+    /// saying it is `doing` so meanwhile; says so if it failed, and
+    /// refreshes the dropdown either way.
+    private func run(_ what: String, doing: String, _ action: @escaping (Client) -> String?) {
         guard let client else { return }
-        queue.async {
+        pending = doing
+        rebuild()
+        actions.async {
             let failed = action(client)
             DispatchQueue.main.async {
+                self.pending = nil
                 if let failed {
                     self.report(what, failed)
                 } else {

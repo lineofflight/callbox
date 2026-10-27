@@ -53,11 +53,8 @@ struct SayTab: View {
                                 value: $model.volume,
                                 in: config.say.volume.min...config.say.volume.max,
                                 step: config.say.volume.step
-                            ) { editing in
-                                if !editing {
-                                    model.change(.volume(model.volume))
-                                }
-                            }
+                            )
+                            .onChange(of: model.volume) { _, _ in model.volumeChanged() }
                             Text(String(format: "%.2f", model.volume))
                                 .monospacedDigit()
                                 .foregroundStyle(.secondary)
