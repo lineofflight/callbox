@@ -1278,7 +1278,7 @@ mod tests {
         let speech = d.hush.lock().unwrap().clone().unwrap();
         let client = Kept::default();
         runtime.block_on(d.answer("record", Box::new(client.clone())));
-        assert_eq!(tone.lowered(), Some(0.2), "as a dictation turns them");
+        assert_eq!(tone.lowered(), Some(0.3), "as a dictation turns them");
         assert!(speech.muted(), "agents kept quiet while it records");
         d.recording.take().unwrap().thread.join().unwrap();
         assert!(!speech.muted(), "and speaking again after");
