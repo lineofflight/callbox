@@ -37,14 +37,20 @@ impl Drop for Lowered {
     }
 }
 
+#[cfg(all(test, target_os = "macos"))]
+pub(crate) use mac::RAISING;
 #[cfg(target_os = "macos")]
-pub use mac::lower;
+pub use mac::{lower, settle};
 
 /// Elsewhere the speakers are left alone, for now.
 #[cfg(not(target_os = "macos"))]
 pub fn lower(_to: f32) -> Lowered {
     Lowered::none()
 }
+
+/// Nothing comes back up where nothing went down.
+#[cfg(not(target_os = "macos"))]
+pub fn settle() {}
 
 #[cfg(target_os = "macos")]
 mod mac {
@@ -125,8 +131,9 @@ mod mac {
     const STEPS: u32 = 10;
 
     /// The volume coming back up, waited for before it goes down again, so
-    /// a dictation started meanwhile finds it where it was.
-    static RAISING: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
+    /// a dictation started meanwhile finds it where it was, and before
+    /// listen turns off, so voice ending does not leave it halfway.
+    pub(crate) static RAISING: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
 
     /// Step the volume from `from` to `to` over `FADE`, unless `stop`.
     fn fade(device: u32, from: f32, to: f32, stop: &AtomicBool) {
@@ -139,13 +146,19 @@ mod mac {
         }
     }
 
+    /// Wait for the volume to come back up, if it is, holding the lock
+    /// meanwhile, so no other caller returns before it is up either.
+    pub fn settle() {
+        let mut raising = RAISING.lock().unwrap();
+        if let Some(raising) = raising.take() {
+            let _ = raising.join();
+        }
+    }
+
     /// Fade the default output down to `to` of its volume, 0 to 1. A
     /// device with no volume, as some HDMI and USB outputs, is left alone.
     pub fn lower(to: f32) -> Lowered {
-        let raising = RAISING.lock().unwrap().take();
-        if let Some(raising) = raising {
-            let _ = raising.join();
-        }
+        settle();
         let Some(device) = get::<u32>(SYSTEM, &DEFAULT_OUTPUT).filter(|&d| d != 0) else {
             return Lowered::none();
         };

@@ -3,7 +3,7 @@
 //! of its own; off, it cancels any dictation as Esc does and lets go of
 //! the recogniser, the key and the microphone.
 
-use crate::audio::{Capturer, File, Mic};
+use crate::audio::{Capturer, File, Mic, speakers};
 use crate::config::{Config, Key};
 use crate::engine::{self, Recognizer, SAMPLE_RATE};
 use crate::history;
@@ -199,7 +199,8 @@ impl Listen {
 
     /// Cancels any dictation, as Esc does, stops watching the key, and
     /// waits up to 5 s for the session to end, letting go of the
-    /// recogniser and the microphone with it.
+    /// recogniser and the microphone with it; then for the speakers to
+    /// come back up, as voice may end once this returns.
     pub fn off(self) {
         let _ = self.events.send(Event::Off);
         drop(self.tap);
@@ -212,6 +213,7 @@ impl Listen {
         } else {
             tracing::warn!("listen did not stop within 5 s");
         }
+        speakers::settle();
         tracing::info!("listen off");
     }
 
@@ -327,6 +329,22 @@ mod tests {
         let started = Instant::now();
         listen.off();
         assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn off_waits_for_the_volume_to_come_back_up() {
+        use speakers::RAISING;
+        let dir = tempfile::tempdir().unwrap();
+        let listen = on(Box::new(Script(vec![])), &Typed::default(), dir.path());
+        let up = Arc::new(AtomicBool::new(false));
+        let raised = up.clone();
+        *RAISING.lock().unwrap() = Some(thread::spawn(move || {
+            thread::sleep(Duration::from_millis(200));
+            raised.store(true, Ordering::SeqCst);
+        }));
+        listen.off();
+        assert!(up.load(Ordering::SeqCst), "voice may end as off returns");
     }
 
     #[test]
