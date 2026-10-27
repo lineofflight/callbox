@@ -1,0 +1,141 @@
+import Foundation
+
+/// What a run of `voice` came to.
+public struct Outcome: Equatable {
+    public let status: Int32
+    public let stdout: String
+    public let stderr: String
+
+    public init(status: Int32, stdout: String, stderr: String) {
+        self.status = status
+        self.stdout = stdout
+        self.stderr = stderr
+    }
+}
+
+/// Runs `voice` with some arguments. The app runs the binary; a test
+/// answers from a script.
+public protocol Runner {
+    func run(_ arguments: [String]) -> Outcome
+}
+
+/// `voice` at a path, run as a child process, its output collected. No
+/// timeout: `voice start listen` may fetch a model first, and every call
+/// is made off the main thread.
+public final class Shell: Runner {
+    public let path: String
+
+    public init(path: String) {
+        self.path = path
+    }
+
+    public func run(_ arguments: [String]) -> Outcome {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: path)
+        process.arguments = arguments
+        let out = Pipe()
+        let err = Pipe()
+        process.standardOutput = out
+        process.standardError = err
+        process.standardInput = FileHandle.nullDevice
+        do {
+            try process.run()
+        } catch {
+            return Outcome(status: -1, stdout: "", stderr: "cannot run \(path): \(error.localizedDescription)")
+        }
+        // Both pipes drained before the wait, so a long reply cannot
+        // fill one and stall the child.
+        let stdout = out.fileHandleForReading.readDataToEndOfFile()
+        let stderr = err.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return Outcome(
+            status: process.terminationStatus,
+            stdout: String(decoding: stdout, as: UTF8.self),
+            stderr: String(decoding: stderr, as: UTF8.self)
+        )
+    }
+}
+
+/// Why a run of `voice` failed.
+public struct VoiceError: Error, Equatable {
+    public let message: String
+}
+
+/// voice, as the menu bar talks to it: each command by its arguments,
+/// its output decoded, its failure as the one line `voice` printed.
+public final class Client {
+    private let runner: Runner
+
+    public init(runner: Runner) {
+        self.runner = runner
+    }
+
+    /// `voice status --json`, or nil when it did not answer as JSON.
+    public func status() -> Status? {
+        try? Status.decode(try output(["status", "--json"]))
+    }
+
+    /// `voice history --json`, or none when it did not answer as JSON.
+    public func history() -> [Dictation] {
+        (try? Dictation.decode(try output(["history", "--json"]))) ?? []
+    }
+
+    /// `voice config get --json`.
+    public func config() throws -> Config {
+        try Config.decode(try output(["config", "get", "--json"]))
+    }
+
+    /// `voice config set`: nil when written, else why not.
+    public func set(_ change: Change) -> String? {
+        failure(change.arguments)
+    }
+
+    public func copy(_ number: Int) -> String? {
+        failure(["copy", String(number)])
+    }
+
+    /// `voice mute` for `span`, or until unmuted without one.
+    public func mute(_ span: String?) -> String? {
+        failure(["mute"] + (span.map { [$0] } ?? []))
+    }
+
+    public func unmute() -> String? {
+        failure(["unmute"])
+    }
+
+    /// `voice start listen` or `voice stop listen`.
+    public func listen(on: Bool) -> String? {
+        failure([on ? "start" : "stop", "listen"])
+    }
+
+    /// `voice say --voice ID "Hi, I'm Name."`, as `voice config` previews
+    /// a voice.
+    public func preview(voice id: String, name: String) -> String? {
+        failure(["say", "--voice", id, "Hi, I'm \(name)."])
+    }
+
+    /// The command's stdout, or its error.
+    private func output(_ arguments: [String]) throws -> String {
+        let outcome = runner.run(arguments)
+        if outcome.status != 0 {
+            throw VoiceError(message: message(outcome, arguments))
+        }
+        return outcome.stdout
+    }
+
+    /// Nil when the command succeeded, else its error.
+    private func failure(_ arguments: [String]) -> String? {
+        let outcome = runner.run(arguments)
+        return outcome.status == 0 ? nil : message(outcome, arguments)
+    }
+
+    /// What `voice` printed, without its `voice: ` prefix; or, when it
+    /// printed nothing, which command failed and how.
+    private func message(_ outcome: Outcome, _ arguments: [String]) -> String {
+        let said = outcome.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+        if said.isEmpty {
+            return "voice \(arguments.joined(separator: " ")) failed (exit \(outcome.status))"
+        }
+        return said.hasPrefix("voice: ") ? String(said.dropFirst(7)) : said
+    }
+}
