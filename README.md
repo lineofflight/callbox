@@ -1145,6 +1145,7 @@ itself is MIT-licensed ([LICENSE](LICENSE)).
     scripts/make-fixtures.sh                                    # remake listen's test recordings (macOS)
     scripts/check-windows.sh                                    # type-checks the Windows code on a Mac
     scripts/check-linux.sh                                      # builds and tests in a Lima VM
+    (cd macos/menubar && swift test)                            # the menu bar's logic
 
 A language's round trip speaks its test sentences through Pocket and
 hears them back through listen's Parakeet TDT v3, as say plays them,
