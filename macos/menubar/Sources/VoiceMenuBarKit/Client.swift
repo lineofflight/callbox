@@ -139,3 +139,7 @@ public final class Client {
         return said.hasPrefix("voice: ") ? String(said.dropFirst(7)) : said
     }
 }
+
+extension VoiceError: CustomStringConvertible {
+    public var description: String { message }
+}

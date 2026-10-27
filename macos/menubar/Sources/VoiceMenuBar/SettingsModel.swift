@@ -1,0 +1,112 @@
+import Foundation
+import VoiceMenuBarKit
+
+/// The settings as the window shows them: read with `voice config get
+/// --json` as it opens, each change written with `voice config set`, off
+/// the main thread. voice reads the file again as it changes, so nothing
+/// is restarted here.
+final class SettingsModel: ObservableObject {
+    @Published private(set) var config: Config?
+    @Published var voice = ""
+    @Published var volume = 0.8
+    @Published var key = ""
+    @Published var language = ""
+    @Published var sounds = true
+    @Published var level = 30
+    @Published var onStart = ""
+    @Published var history = true
+    /// Why the last read or write failed, or nil.
+    @Published var error: String?
+    private let client: Client?
+    private let queue = DispatchQueue(label: "ht.lineofflig.voice.menubar.settings")
+    /// The on-start command as last written, so typing it again writes
+    /// nothing.
+    private var savedCommand = ""
+    private var pendingSave: DispatchWorkItem?
+
+    init(client: Client?) {
+        self.client = client
+    }
+
+    /// The name of the voice chosen, for the preview.
+    var voiceName: String {
+        config?.say.voice.choices.first { $0.id == voice }?.name ?? voice
+    }
+
+    func load() {
+        guard let client else {
+            error = "voice is not installed"
+            return
+        }
+        queue.async {
+            let read = Result { try client.config() }
+            DispatchQueue.main.async {
+                switch read {
+                case .success(let config): self.show(config)
+                case .failure(let why): self.error = "\(why)"
+                }
+            }
+        }
+    }
+
+    private func show(_ config: Config) {
+        self.config = config
+        voice = config.say.voice.value
+        volume = config.say.volume.value
+        key = config.listen.key.value
+        language = config.listen.language.value
+        sounds = config.listen.sounds.value
+        level = config.listen.volume.value
+        onStart = config.listen.onStart.value ?? ""
+        savedCommand = onStart
+        history = config.listen.history.value
+        error = nil
+    }
+
+    /// The on-start command as typed; written 0.6 s after the last
+    /// keystroke, or on Return, so no focus is watched.
+    func typeCommand(_ text: String) {
+        onStart = text
+        pendingSave?.cancel()
+        let save = DispatchWorkItem { [weak self] in self?.saveCommand() }
+        pendingSave = save
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: save)
+    }
+
+    /// Writes the command as typed, trimmed; empty removes it.
+    func saveCommand() {
+        pendingSave?.cancel()
+        let trimmed = onStart.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard trimmed != savedCommand else { return }
+        savedCommand = trimmed
+        change(.listenOnStart(trimmed))
+    }
+
+    /// Writes `change`; the window shows why if it is refused.
+    func change(_ change: Change) {
+        guard let client else { return }
+        queue.async {
+            let failed = client.set(change)
+            DispatchQueue.main.async {
+                self.error = failed
+                if let failed {
+                    log("could not save a setting: \(failed)")
+                } else {
+                    log("saved \(change.arguments[2])")
+                }
+            }
+        }
+    }
+
+    /// Has the chosen voice introduce itself, through voice.
+    func preview() {
+        guard let client else { return }
+        let (id, name) = (voice, voiceName)
+        queue.async {
+            let failed = client.preview(voice: id, name: name)
+            DispatchQueue.main.async {
+                self.error = failed
+            }
+        }
+    }
+}
