@@ -50,9 +50,9 @@ struct GeneralTab: View {
                     ))
                     .disabled(!model.canLaunchAtLogin)
                 }
-                Help(model.canLaunchAtLogin
-                    ? "Puts Voice in the menu bar when you log in. Speech and dictation work without it."
-                    : "Only from an Applications folder.")
+                if !model.canLaunchAtLogin {
+                    Help("Only from an Applications folder.")
+                }
             }
             if let config = model.config {
                 Section {
@@ -60,7 +60,6 @@ struct GeneralTab: View {
                         Text((config.file as NSString).abbreviatingWithTildeInPath)
                             .textSelection(.enabled)
                     }
-                    Help("Voice reads the file again as it changes, here, in voice config or by hand.")
                 }
             }
             Errors(error: model.error)
@@ -72,8 +71,8 @@ struct GeneralTab: View {
 }
 
 /// The voice, with a button to hear it, and the volume, laid out as
-/// macOS's own settings are: labels in a column, each setting's help
-/// under it, small and muted.
+/// macOS's own settings are: labels in a column, and help, small and
+/// muted, only under a setting its label and value don't explain.
 struct AgentsTab: View {
     @ObservedObject var model: SettingsModel
 
@@ -103,7 +102,6 @@ struct AgentsTab: View {
                             .help("Hear \(model.voiceName)")
                         }
                     }
-                    Help(config.say.voice.help)
                 }
                 Section {
                     LabeledContent("Volume:") {
@@ -116,7 +114,6 @@ struct AgentsTab: View {
                                 .foregroundStyle(.secondary)
                         }
                     }
-                    Help(config.say.volume.help)
                 }
                 Errors(error: model.error)
             } else {
