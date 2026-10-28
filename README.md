@@ -283,9 +283,9 @@ speaks it. Before the first start, `voice models say` reads:
 ### The menu bar
 
 `scripts/install.sh` also installs Voice Menu Bar, beside Voice.app,
-and opens it: a microphone in the menu bar. It sits on top of the
-commands above and runs them; the icon never changes to show voice
-running or speaking.
+and opens it: the app icon's vintage microphone, in the menu bar. It
+sits on top of the commands above and runs them; the icon never changes
+to show voice running or speaking.
 
 Its dropdown lists your last 10 dictations, newest first, each on one
 line. Click one to copy it, as `voice copy` does. Delete All History,
@@ -306,7 +306,9 @@ settings and choices as `voice config`, saved to the same
 `config.toml`, which voice reads again as it changes. Each change runs
 `voice config set` (see [Configuration](#configuration)), and the
 Preview button has the chosen voice introduce itself, as `p` does in
-`voice config`.
+`voice config`. A third tab, About, shows the version, links to the
+project page, the MIT license and the third-party notices, and credits
+Pocket TTS, Parakeet and the app icon's photo.
 
 It runs the `voice` inside the Voice.app beside it, else the one in
 `/Applications` or `~/Applications`, then `~/.local/bin/voice` or

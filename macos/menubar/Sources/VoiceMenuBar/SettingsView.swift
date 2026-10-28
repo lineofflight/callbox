@@ -1,11 +1,12 @@
+import AppKit
 import SwiftUI
 import VoiceMenuBarKit
 
 /// The Settings window: say's tab and listen's, each a grouped form of
-/// what `voice config` offers, with the same choices and help. The
-/// window is titled Voice whichever tab shows: the tabs name the parts,
-/// the window the app. Each tab's form carries the title; one on the
-/// `TabView` is ignored, and the window would take the tab's name.
+/// what `voice config` offers, with the same choices and help, then
+/// About. The window is titled Voice whichever tab shows: the tabs name
+/// the parts, the window the app. Each tab's form carries the title; one
+/// on the `TabView` is ignored, and the window would take the tab's name.
 struct SettingsView: View {
     @ObservedObject var model: SettingsModel
 
@@ -17,6 +18,9 @@ struct SettingsView: View {
             ListenTab(model: model)
                 .tabItem { Label("Listen", systemImage: "mic") }
                 .tag(SettingsModel.Tab.listen)
+            AboutTab(model: model)
+                .tabItem { Label("About", systemImage: "info.circle") }
+                .tag(SettingsModel.Tab.about)
         }
         .frame(width: 440)
         .onAppear { model.load() }
@@ -146,6 +150,58 @@ struct ListenTab: View {
             }
         }
         .formStyle(.grouped)
+        .navigationTitle("Voice")
+    }
+}
+
+/// What Voice is: the app icon, the name, the version and a line from
+/// the README, the project page, the license and the notices, and whose
+/// work you hear and see.
+struct AboutTab: View {
+    @ObservedObject var model: SettingsModel
+
+    var body: some View {
+        Form {
+            Section {
+                VStack(spacing: 4) {
+                    Image(nsImage: NSApp.applicationIconImage)
+                        .resizable()
+                        .frame(width: 128, height: 128)
+                    Text("Voice")
+                        .font(.title)
+                        .fontWeight(.semibold)
+                    if let version = model.about.version {
+                        Text(version).foregroundStyle(.secondary)
+                    }
+                    Text(About.summary)
+                        .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 8)
+                    HStack(spacing: 16) {
+                        ForEach(model.about.links) { link in
+                            Button(link.title) { model.open(link) }
+                                .buttonStyle(.link)
+                        }
+                    }
+                    .padding(.top, 8)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 8)
+            }
+            Section("Credits") {
+                ForEach(About.credits) { credit in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(credit.part)
+                        Text(credit.text)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .scrollDisabled(true)
+        .fixedSize(horizontal: false, vertical: true)
         .navigationTitle("Voice")
     }
 }

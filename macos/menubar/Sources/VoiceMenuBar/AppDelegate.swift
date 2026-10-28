@@ -71,6 +71,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         registerAtLogin()
         if CommandLine.arguments.contains("--settings") {
             DispatchQueue.main.async { self.openSettings() }
+        } else if CommandLine.arguments.contains("--about") {
+            DispatchQueue.main.async { self.showSettings(on: .about) }
         }
     }
 
@@ -210,10 +212,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    /// Opens Settings on the Say tab, read afresh: the file may have
-    /// changed since, by `voice config` or by hand.
+    /// Opens Settings on the Say tab.
     @objc func openSettings() {
-        settings.tab = .say
+        showSettings(on: .say)
+    }
+
+    /// Opens Settings on `tab`, read afresh: the file may have changed
+    /// since, by `voice config` or by hand. `--about` opens it on About,
+    /// for a look.
+    func showSettings(on tab: SettingsModel.Tab) {
+        settings.tab = tab
         settings.load()
         NSApp.activate(ignoringOtherApps: true)
         NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)

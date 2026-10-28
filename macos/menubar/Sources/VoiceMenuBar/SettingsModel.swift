@@ -1,4 +1,5 @@
-import Foundation
+import AppKit
+import UniformTypeIdentifiers
 import VoiceMenuBarKit
 
 /// The settings as the window shows them: read with `voice config get
@@ -7,10 +8,10 @@ import VoiceMenuBarKit
 /// is restarted here.
 final class SettingsModel: ObservableObject {
     enum Tab {
-        case say, listen
+        case say, listen, about
     }
 
-    /// The tab showing, Say first: the window is titled after it.
+    /// The tab showing, Say first.
     @Published var tab = Tab.say
     @Published private(set) var config: Config?
     @Published var voice = ""
@@ -23,6 +24,12 @@ final class SettingsModel: ObservableObject {
     @Published var history = true
     /// Why the last read or write failed, or nil.
     @Published var error: String?
+    /// What the About tab says, from this app's bundle.
+    let about = About(
+        info: Bundle.main.infoDictionary ?? [:],
+        resources: Bundle.main.resourceURL,
+        exists: FileManager.default.fileExists(atPath:)
+    )
     private let client: Client?
     private let queue = DispatchQueue(label: "ht.lineofflig.voice.menubar.settings")
     /// The on-start command and the volume as last written, so the same
@@ -139,5 +146,17 @@ final class SettingsModel: ObservableObject {
                 self.error = failed
             }
         }
+    }
+
+    /// Opens a page in the browser, or a file the bundle carries in the
+    /// app that opens plain text, as `open -t` does: LICENSE has no
+    /// extension, and a .md may have no app of its own.
+    func open(_ link: AboutLink) {
+        let workspace = NSWorkspace.shared
+        guard link.url.isFileURL, let editor = workspace.urlForApplication(toOpen: .plainText) else {
+            workspace.open(link.url)
+            return
+        }
+        workspace.open([link.url], withApplicationAt: editor, configuration: NSWorkspace.OpenConfiguration())
     }
 }

@@ -105,7 +105,8 @@ to change it.
   the user asks: from `/Applications` or `~/Applications` it adds itself
   to the login items. A run from a build directory (`scripts/bundle.sh
   <dir>`, then `<dir>/Voice Menu Bar.app/Contents/MacOS/VoiceMenuBar`)
-  registers nothing, and its `--settings` opens the window at once.
+  registers nothing, and its `--settings` opens the window at once,
+  `--about` on its About tab.
 - Run `voice clone` against the real microphone, or print or log the
   user's Hugging Face token. `hub::Token` never shows it and curl reads
   it on stdin; a test gives a clone a WAV file or a fake daemon's
@@ -319,14 +320,16 @@ The one binary, in `crates/voice/`.
   test` checks: `Locate.swift`, where `voice` is; `Status.swift`,
   `History.swift` and `Settings.swift`, what its JSON says, and the
   history line ported from OpenWhisperer; `Menu.swift`, what the
-  dropdown shows; `Client.swift`, the commands it runs.
+  dropdown shows; `Client.swift`, the commands it runs; `About.swift`,
+  what the About tab says and links to.
   `Sources/VoiceMenuBar/` is the app: `AppDelegate.swift`, the item, the
   dropdown rebuilt as it opens, its actions and the login item;
   `SettingsView.swift` and `SettingsModel.swift`, the window, whose
   state lives in the model: under this SDK `@State` and `@FocusState`
   expand through a macro plugin the Command Line Tools lack (`plugin
   for module 'SwiftUIMacros' not found`); `Icon.swift`, the template
-  image, which `VoiceMenuBar --icon out.png` renders at 4x for a look.
+  image, the app icon's microphone, which `VoiceMenuBar --icon out.png`
+  renders at 4x on a light menu bar and a dark one for a look.
 - `scripts/bundle.sh`, `install.sh`, `uninstall.sh`, `release.sh`: the
   signed app bundle, installed to `~/Applications`, or notarized for a
   release; `packaging/homebrew/voice.rb` is the cask.
