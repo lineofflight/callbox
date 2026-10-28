@@ -288,8 +288,9 @@ commands above and runs them; the icon never changes to show voice
 running or speaking.
 
 Its dropdown lists your last 10 dictations, newest first, each on one
-line. Click one to copy it, as `voice copy` does; there is no list
-while history is off or empty.
+line. Click one to copy it, as `voice copy` does. Delete All History,
+under them, forgets them all, as `voice history --clear` does. There is
+no list while history is off or empty.
 
 Under them: Mute, with 30 minutes, 1 hour, Until 7:00 and Until
 unmuted, or Unmute while agents are muted; Turn listen on or off;

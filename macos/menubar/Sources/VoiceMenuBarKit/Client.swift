@@ -114,6 +114,11 @@ public final class Client {
         failure(["copy", String(number)])
     }
 
+    /// `voice history --clear`.
+    public func deleteHistory() -> String? {
+        failure(["history", "--clear"])
+    }
+
     /// `voice mute` for `span`, or until unmuted without one.
     public func mute(_ span: String?) -> String? {
         failure(["mute"] + (span.map { [$0] } ?? []))

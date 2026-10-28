@@ -4,6 +4,8 @@ import Foundation
 public enum MenuEntry: Equatable {
     /// A dictation; clicking it copies it, as `voice copy <number>`.
     case dictation(number: Int, label: String)
+    /// Forget every dictation kept, as `voice history --clear`.
+    case deleteHistory
     case separator
     /// A line that says something and does nothing.
     case disabled(String)
@@ -46,7 +48,8 @@ public struct MuteChoice: Equatable {
 }
 
 /// What the dropdown shows for `status`, nil when `voice status` did not
-/// answer, and `history`: the dictations, newest first; `pending`, what
+/// answer, and `history`: a line saying what clicking one does, the
+/// dictations, newest first, and Delete All History; `pending`, what
 /// an action still running is doing, such as `turning listen on…`; then
 /// mute or unmute and listen's switch, disabled when voice is not
 /// running, then Settings and Quit. The icon never changes; the menu
@@ -54,9 +57,11 @@ public struct MuteChoice: Equatable {
 public func menuEntries(
     status: Status?, history: [Dictation], untilTime: String?, pending: String? = nil
 ) -> [MenuEntry] {
-    var entries: [MenuEntry] = history.map { .dictation(number: $0.number, label: menuLabel($0.text)) }
+    var entries: [MenuEntry] = []
     if !history.isEmpty {
-        entries.append(.separator)
+        entries.append(contentsOf: [.disabled("Click a dictation to copy it"), .separator])
+        entries.append(contentsOf: history.map { .dictation(number: $0.number, label: menuLabel($0.text)) })
+        entries.append(contentsOf: [.separator, .deleteHistory, .separator])
     }
     if let pending {
         entries.append(.disabled(pending))

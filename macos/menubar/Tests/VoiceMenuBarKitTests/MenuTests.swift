@@ -14,8 +14,12 @@ import Testing
     @Test func historyComesFirstThenTheSwitchesThenSettingsAndQuit() {
         let entries = menuEntries(status: status(), history: two, untilTime: nil)
         #expect(entries == [
+            .disabled("Click a dictation to copy it"),
+            .separator,
             .dictation(number: 1, label: "fix the test"),
             .dictation(number: 2, label: "run it again"),
+            .separator,
+            .deleteHistory,
             .separator,
             .mute(choices: MuteChoice.plain, enabled: true),
             .listen(turnOn: false, enabled: true),
@@ -33,7 +37,7 @@ import Testing
     @Test func aLabelIsTheDictationOnOneLineCutShort() {
         let long = Dictation(number: 1, at: 0, ago: "", text: String(repeating: "word ", count: 20))
         let entries = menuEntries(status: status(), history: [long], untilTime: nil)
-        guard case .dictation(_, let label) = entries[0] else {
+        guard case .dictation(_, let label) = entries[2] else {
             Issue.record("no dictation")
             return
         }
@@ -60,18 +64,18 @@ import Testing
     @Test func notRunningDisablesTheSwitchesAndSaysSo() {
         for status in [status(running: false), nil] {
             let entries = menuEntries(status: status, history: two, untilTime: nil)
-            #expect(entries[3] == .disabled("voice is not running"))
-            #expect(entries[4] == .mute(choices: MuteChoice.plain, enabled: false))
-            #expect(entries[5] == .listen(turnOn: true, enabled: false))
+            #expect(entries[7] == .disabled("voice is not running"))
+            #expect(entries[8] == .mute(choices: MuteChoice.plain, enabled: false))
+            #expect(entries[9] == .listen(turnOn: true, enabled: false))
             #expect(entries.suffix(3) == [.separator, .settings, .quit])
         }
     }
 
     @Test func anActionStillRunningShowsAsALineAboveTheSwitches() {
         let entries = menuEntries(status: status(), history: two, untilTime: nil, pending: "turning listen on…")
-        #expect(entries[2] == .separator)
-        #expect(entries[3] == .disabled("turning listen on…"))
-        #expect(entries[4] == .mute(choices: MuteChoice.plain, enabled: true))
+        #expect(entries[6] == .separator)
+        #expect(entries[7] == .disabled("turning listen on…"))
+        #expect(entries[8] == .mute(choices: MuteChoice.plain, enabled: true))
         let none = menuEntries(status: status(), history: [], untilTime: nil, pending: "muting agents…")
         #expect(none[0] == .disabled("muting agents…"))
     }

@@ -116,6 +116,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 item.target = self
                 item.tag = number
                 menu.addItem(item)
+            case .deleteHistory:
+                let item = NSMenuItem(title: "Delete All History", action: #selector(deleteHistory), keyEquivalent: "")
+                item.target = self
+                menu.addItem(item)
             case .separator:
                 menu.addItem(.separator())
             case .disabled(let text):
@@ -169,6 +173,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func copyDictation(_ sender: NSMenuItem) {
         let number = sender.tag
         run("copy dictation \(number)", doing: "copying dictation \(number)…") { $0.copy(number) }
+    }
+
+    @objc private func deleteHistory() {
+        run("delete the history", doing: "deleting the history…") { $0.deleteHistory() }
     }
 
     @objc private func mute(_ sender: NSMenuItem) {
