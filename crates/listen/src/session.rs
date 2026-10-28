@@ -317,6 +317,12 @@ impl Session {
         if self.config.sounds {
             sound(Cue::Start);
         }
+        // Down before the microphone opens, which takes a moment, so the
+        // first word is not heard over the music. Dropped, should the
+        // microphone fail, it comes back up at once.
+        let volume = self.config.volume;
+        let lowered = (volume < 100).then(|| self.capturer.lower(volume as f32 / 100.0));
+        let opening = Instant::now();
         let recording = match self.capturer.start() {
             Ok(r) => r,
             Err(e) => {
@@ -325,9 +331,8 @@ impl Session {
                 return;
             }
         };
+        let opened = opening.elapsed();
         self.engine.reset();
-        let volume = self.config.volume;
-        let lowered = (volume < 100).then(|| self.capturer.lower(volume as f32 / 100.0));
         let now = Instant::now();
         self.current = Some(Dictation {
             recording,
@@ -343,7 +348,10 @@ impl Session {
             client: None,
             hushed: None,
         });
-        tracing::info!("dictation started");
+        tracing::info!(
+            "dictation started, the microphone open in {} ms",
+            opened.as_millis()
+        );
     }
 
     fn tick(&mut self) {
@@ -774,17 +782,24 @@ pub(crate) mod tests {
         )
     }
 
-    /// Records in silence, and keeps how far the speakers are turned down.
+    /// Records in silence, and keeps how far the speakers are turned down,
+    /// and how far they were as the microphone opened.
     #[derive(Clone, Default)]
-    struct Speakers(Arc<Mutex<Option<f32>>>);
+    struct Speakers(Arc<Mutex<Option<f32>>>, Arc<Mutex<Option<Option<f32>>>>);
     impl Speakers {
         /// How far down they are turned, if they are.
         fn lowered(&self) -> Option<f32> {
             *self.0.lock().unwrap()
         }
+
+        /// How far down they were as the microphone opened, once it has.
+        fn lowered_as_recording(&self) -> Option<Option<f32>> {
+            *self.1.lock().unwrap()
+        }
     }
     impl Capturer for Speakers {
         fn start(&self) -> Result<Box<dyn Recorded>> {
+            *self.1.lock().unwrap() = Some(self.lowered());
             Ok(Box::new(Quiet))
         }
         fn lower(&self, to: f32) -> Lowered {
@@ -1214,6 +1229,16 @@ pub(crate) mod tests {
         assert_eq!(speakers.lowered(), Some(0.1), "a tap keeps dictating");
         press(&mut s, Duration::from_millis(50));
         assert_eq!(speakers.lowered(), None);
+    }
+
+    /// Music fades as the key goes down, not once the microphone is open,
+    /// so the first word is not heard over it.
+    #[test]
+    fn the_speakers_go_down_before_the_microphone_opens() {
+        let speakers = Speakers::default();
+        let mut s = lowering(&speakers, 50);
+        s.key(KeyEvent::Down, Instant::now());
+        assert_eq!(speakers.lowered_as_recording(), Some(Some(0.5)));
     }
 
     #[test]
