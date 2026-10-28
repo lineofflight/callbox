@@ -20,8 +20,15 @@ public func locateVoice(appDirectory: String, home: String, exists: (String) -> 
 }
 
 /// Whether the app at `bundlePath` is installed, in /Applications or
-/// ~/Applications: only then does it register itself to start at login,
-/// so a run from a build directory changes nothing.
+/// ~/Applications: only then does it start at login, so a run from a
+/// build directory changes nothing.
 public func installedInApplications(_ bundlePath: String, home: String) -> Bool {
     ["/Applications/", "\(home)/Applications/"].contains { bundlePath.hasPrefix($0) }
+}
+
+/// Whether the app registers itself to start at login as it starts: the
+/// first time it runs installed, unless it already is, and never again
+/// once `offered`, so Launch at login turned off stays off.
+public func registersAtLogin(installed: Bool, offered: Bool, registered: Bool) -> Bool {
+    installed && !offered && !registered
 }

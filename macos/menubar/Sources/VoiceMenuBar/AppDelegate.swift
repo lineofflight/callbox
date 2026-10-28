@@ -15,6 +15,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let voicePath: String?
     let client: Client?
     let settings: SettingsModel
+    /// Whether the app runs from an Applications folder, where it starts
+    /// at login.
+    let installed = installedInApplications(Bundle.main.bundlePath, home: NSHomeDirectory())
     private var statusItem: NSStatusItem?
     private let menu = NSMenu()
     private var status: Status?
@@ -40,7 +43,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             FileManager.default.isExecutableFile(atPath: $0)
         }
         client = voicePath.map { Client(runner: Shell(path: $0)) }
-        settings = SettingsModel(client: client)
+        settings = SettingsModel(client: client, installed: installed)
         super.init()
         client?.failed = { log($0) }
     }
@@ -69,12 +72,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         rebuild()
         refresh()
         registerAtLogin()
-        if CommandLine.arguments.contains("--settings") {
-            DispatchQueue.main.async { self.openSettings() }
-        } else if CommandLine.arguments.contains("--listen") {
-            DispatchQueue.main.async { self.showSettings(on: .listen) }
-        } else if CommandLine.arguments.contains("--about") {
-            DispatchQueue.main.async { self.showSettings(on: .about) }
+        if let tab = settingsTab(arguments: CommandLine.arguments) {
+            DispatchQueue.main.async { self.showSettings(on: tab) }
         }
     }
 
@@ -214,16 +213,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    /// Opens Settings on the Say tab.
+    /// Opens Settings on the tab last shown, General at first.
     @objc func openSettings() {
-        showSettings(on: .say)
+        showSettings(on: settings.tab)
     }
 
     /// Opens Settings on `tab`, read afresh: the file may have changed
     /// since, by `voice config` or by hand, and on the screen the menu
-    /// was used on, the one under the pointer. `--about` opens it on
-    /// About, for a look.
-    func showSettings(on tab: SettingsModel.Tab) {
+    /// was used on, the one under the pointer.
+    func showSettings(on tab: SettingsTab) {
         settings.tab = tab
         settings.load()
         let pointer = NSEvent.mouseLocation
@@ -289,17 +287,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     // MARK: Starting at login
 
-    /// Registers the app to start at login, once, when it runs from an
-    /// Applications folder, where `install.sh` and Homebrew put it;
-    /// never from a build directory. System Settings > General > Login
-    /// Items shows it, and turns it off.
+    /// Set once the app has registered itself to start at login, or found
+    /// it was, so it never does again: Launch at login turned off, in
+    /// Settings or in System Settings, stays off.
+    private static let offered = "offeredLaunchAtLogin"
+
+    /// Registers the app to start at login the first time it runs from an
+    /// Applications folder, where `install.sh` and Homebrew put it; never
+    /// from a build directory. Settings' General tab turns it off, as
+    /// System Settings > General > Login Items does.
     private func registerAtLogin() {
-        guard installedInApplications(Bundle.main.bundlePath, home: NSHomeDirectory()) else {
+        guard installed else {
             log("not in an Applications folder, so not starting at login")
             return
         }
         let service = SMAppService.mainApp
-        guard service.status == .notRegistered else {
+        let defaults = UserDefaults.standard
+        let register = registersAtLogin(
+            installed: installed,
+            offered: defaults.bool(forKey: Self.offered),
+            registered: service.status != .notRegistered
+        )
+        defaults.set(true, forKey: Self.offered)
+        guard register else {
             log("start at login: \(service.status.word)")
             return
         }
@@ -312,8 +322,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// `--unregister`: no longer starts at login. What `uninstall.sh`
-    /// runs before it removes the app.
+    /// runs before it removes the app, so an install after registers it
+    /// again.
     private func unregister() {
+        UserDefaults.standard.removeObject(forKey: Self.offered)
         do {
             try SMAppService.mainApp.unregister()
             log("no longer starts at login")

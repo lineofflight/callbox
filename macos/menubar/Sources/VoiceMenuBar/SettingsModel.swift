@@ -1,4 +1,5 @@
 import AppKit
+import ServiceManagement
 import UniformTypeIdentifiers
 import VoiceMenuBarKit
 
@@ -7,12 +8,13 @@ import VoiceMenuBarKit
 /// the main thread. voice reads the file again as it changes, so nothing
 /// is restarted here.
 final class SettingsModel: ObservableObject {
-    enum Tab {
-        case say, listen, about
-    }
-
-    /// The tab showing, Say first.
-    @Published var tab = Tab.say
+    /// The tab showing, General first, then whichever was last.
+    @Published var tab = SettingsTab.general
+    /// Whether the menu bar starts at login, as System Settings > General
+    /// > Login Items has it.
+    @Published var launchAtLogin = false
+    /// Whether it can: only from an Applications folder.
+    let canLaunchAtLogin: Bool
     @Published private(set) var config: Config?
     @Published var voice = ""
     @Published var volume = 0.8
@@ -35,8 +37,10 @@ final class SettingsModel: ObservableObject {
     /// Writes waiting for the typing or sliding to stop, by setting.
     private var waiting: [String: DispatchWorkItem] = [:]
 
-    init(client: Client?) {
+    /// `installed` is whether the app runs from an Applications folder.
+    init(client: Client?, installed: Bool) {
         self.client = client
+        canLaunchAtLogin = installed
     }
 
     /// The name of the voice chosen, for the preview.
@@ -45,6 +49,7 @@ final class SettingsModel: ObservableObject {
     }
 
     func load() {
+        launchAtLogin = canLaunchAtLogin && SMAppService.mainApp.status == .enabled
         guard let client else {
             error = "Voice is not installed"
             return
@@ -138,6 +143,28 @@ final class SettingsModel: ObservableObject {
         }
     }
 
+    /// Turns Launch at login on or off. One turned off in System Settings
+    /// is turned on there, so it opens there.
+    func setLaunchAtLogin(_ on: Bool) {
+        let service = SMAppService.mainApp
+        do {
+            if on {
+                try service.register()
+            } else {
+                try service.unregister()
+            }
+            error = nil
+            log(on ? "registered to start at login" : "no longer starts at login")
+        } catch {
+            self.error = "Could not turn Launch at login \(on ? "on" : "off"): \(error.localizedDescription)"
+            log("could not turn launch at login \(on ? "on" : "off"): \(error.localizedDescription)")
+        }
+        if on && service.status == .requiresApproval {
+            SMAppService.openSystemSettingsLoginItems()
+        }
+        launchAtLogin = service.status == .enabled
+    }
+
     /// Has the chosen voice introduce itself, through voice.
     func preview() {
         guard let client else { return }
@@ -150,9 +177,7 @@ final class SettingsModel: ObservableObject {
         }
     }
 
-    /// Opens a page in the browser, or a file the bundle carries in the
-    /// app that opens plain text, as `open -t` does: LICENSE has no
-    /// extension, and a .md may have no app of its own.
+    /// Opens one of the project's pages in the browser.
     func open(_ link: AboutLink) {
         NSWorkspace.shared.open(link.url)
     }

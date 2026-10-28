@@ -35,4 +35,19 @@ import Testing
         #expect(!installedInApplications("/Users/me/code/voice/target/stage/Voice Menu Bar.app", home: "/Users/me"))
         #expect(!installedInApplications("/Applications Backup/Voice Menu Bar.app", home: "/Users/me"))
     }
+
+    @Test func registersTheFirstTimeItRunsInstalled() {
+        #expect(registersAtLogin(installed: true, offered: false, registered: false))
+    }
+
+    /// Launch at login turned off stays off, however often the app is
+    /// opened again.
+    @Test func neverAgainOnceOffered() {
+        #expect(!registersAtLogin(installed: true, offered: true, registered: false))
+    }
+
+    @Test func notWhenAlreadyRegisteredNorFromABuildDirectory() {
+        #expect(!registersAtLogin(installed: true, offered: false, registered: true))
+        #expect(!registersAtLogin(installed: false, offered: false, registered: false))
+    }
 }

@@ -2,35 +2,79 @@ import AppKit
 import SwiftUI
 import VoiceMenuBarKit
 
-/// The Settings window: say's tab and listen's, each a grouped form of
-/// what `voice config` offers, with the same choices and help, then
-/// About. The window is titled Voice whichever tab shows: the tabs name
-/// the parts, the window the app. Each tab's form carries the title; one
-/// on the `TabView` is ignored, and the window would take the tab's name.
+/// The Settings window: General, then a tab for each side of the
+/// conversation, your agents' and yours, each a form of what `voice
+/// config` offers, with the same choices and help, then About. The
+/// window is titled Voice whichever tab shows. Each tab's form carries
+/// the title; one on the `TabView` is ignored, and the window would take
+/// the tab's name.
 struct SettingsView: View {
     @ObservedObject var model: SettingsModel
 
     var body: some View {
         TabView(selection: $model.tab) {
-            SayTab(model: model)
-                .tabItem { Label("Say", systemImage: "speaker.wave.2") }
-                .tag(SettingsModel.Tab.say)
-            ListenTab(model: model)
-                .tabItem { Label("Listen", systemImage: "mic") }
-                .tag(SettingsModel.Tab.listen)
+            GeneralTab(model: model)
+                .tabItem { label(.general) }
+                .tag(SettingsTab.general)
+            AgentsTab(model: model)
+                .tabItem { label(.agents) }
+                .tag(SettingsTab.agents)
+            YouTab(model: model)
+                .tabItem { label(.you) }
+                .tag(SettingsTab.you)
             AboutTab(model: model)
-                .tabItem { Label("About", systemImage: "info.circle") }
-                .tag(SettingsModel.Tab.about)
+                .tabItem { label(.about) }
+                .tag(SettingsTab.about)
         }
         .frame(width: 480)
         .onAppear { model.load() }
+    }
+
+    private func label(_ tab: SettingsTab) -> some View {
+        Label(tab.title, systemImage: tab.symbol)
+    }
+}
+
+/// Launch at login, and where the settings are saved, laid out as the
+/// other tabs are.
+struct GeneralTab: View {
+    @ObservedObject var model: SettingsModel
+
+    var body: some View {
+        Form {
+            Section {
+                LabeledContent("Startup:") {
+                    Toggle("Launch at login", isOn: Binding(
+                        get: { model.launchAtLogin },
+                        set: { model.setLaunchAtLogin($0) }
+                    ))
+                    .disabled(!model.canLaunchAtLogin)
+                }
+                Help(model.canLaunchAtLogin
+                    ? "Puts Voice in the menu bar when you log in. Speech and dictation work without it."
+                    : "Only from an Applications folder.")
+            }
+            if let config = model.config {
+                Section {
+                    LabeledContent("Settings:") {
+                        Text((config.file as NSString).abbreviatingWithTildeInPath)
+                            .textSelection(.enabled)
+                    }
+                    Help("Voice reads the file again as it changes, here, in voice config or by hand.")
+                }
+            }
+            Errors(error: model.error)
+        }
+        .formStyle(.columns)
+        .padding(24)
+        .navigationTitle("Voice")
     }
 }
 
 /// The voice, with a button to hear it, and the volume, laid out as
 /// macOS's own settings are: labels in a column, each setting's help
 /// under it, small and muted.
-struct SayTab: View {
+struct AgentsTab: View {
     @ObservedObject var model: SettingsModel
 
     var body: some View {
@@ -74,7 +118,7 @@ struct SayTab: View {
                     }
                     Help(config.say.volume.help)
                 }
-                Footer(file: config.file, error: model.error)
+                Errors(error: model.error)
             } else {
                 Loading(error: model.error)
             }
@@ -86,8 +130,8 @@ struct SayTab: View {
 }
 
 /// The key, the language, the sounds, the volume while you dictate, the
-/// command run as one starts, and history, laid out as `SayTab` is.
-struct ListenTab: View {
+/// command run as one starts, and history, laid out as `AgentsTab` is.
+struct YouTab: View {
     @ObservedObject var model: SettingsModel
 
     var body: some View {
@@ -145,7 +189,7 @@ struct ListenTab: View {
                         .onSubmit { model.saveCommand() }
                     Help(config.listen.onStart.help)
                 }
-                Footer(file: config.file, error: model.error)
+                Errors(error: model.error)
             } else {
                 Loading(error: model.error)
             }
@@ -233,18 +277,15 @@ private struct ReportButton: View {
     }
 }
 
-/// Where the settings are saved, and the last error if any.
-private struct Footer: View {
-    let file: String
+/// Why the last read or write failed, if one did.
+private struct Errors: View {
     let error: String?
 
     var body: some View {
-        Section {
-            if let error {
+        if let error {
+            Section {
                 Text(error).foregroundStyle(.red)
             }
-            Help("Saved to \(file). Voice reads it again as it changes.")
-                .padding(.top, 8)
         }
     }
 }

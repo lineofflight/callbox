@@ -301,22 +301,27 @@ dropdown says `turning listen on…` until it is on; a grant it still
 waits for is reported, and `voice start listen` in a terminal asks for
 it.
 
-Settings opens a window with a Say tab and a Listen tab: the same
-settings and choices as `voice config`, saved to the same
-`config.toml`, which voice reads again as it changes. Each change runs
-`voice config set` (see [Configuration](#configuration)), and the
-Preview button has the chosen voice introduce itself, as `p` does in
-`voice config`. A third tab, About, shows the version, links to the
-source code and the acknowledgements (THIRD_PARTY_NOTICES.md) on GitHub,
-Report an Issue…, which opens a new GitHub issue, and the MIT License,
-linked in its footer.
+Settings opens a window with 4 tabs. General has Launch at login and
+says where the settings are saved. Agents has the voice your agents
+speak in, with a play button that has it introduce itself, as `p` does
+in `voice config`, and their volume; You has listen's settings.
+
+Those are the same settings and choices as `voice config`, saved to the
+same `config.toml`, which voice reads again as it changes. Each change
+runs `voice config set` (see [Configuration](#configuration)).
+
+About shows the version, links to the source code and the
+acknowledgements (THIRD_PARTY_NOTICES.md) on GitHub, Report an Issue…,
+which opens a new GitHub issue, and the MIT License, linked in its
+footer.
 
 It runs the `voice` inside the Voice.app beside it, else the one in
 `/Applications` or `~/Applications`, then `~/.local/bin/voice` or
 Homebrew's. Run from an Applications folder for the first time, it adds
-itself to your login items, so it is back after a restart; System
-Settings > General > Login Items lists it as Voice Menu Bar, where you
-can turn that off.
+itself to your login items, so it is back after a restart. Launch at
+login, in Settings, turns that off, as System Settings > General >
+Login Items does, where it is listed as Voice Menu Bar; voice itself
+starts at login either way.
 
 Quit, in the dropdown, quits it until the next login.
 `scripts/uninstall.sh` and `brew uninstall --cask voice` remove it along

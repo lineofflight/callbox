@@ -105,8 +105,8 @@ to change it.
   the user asks: from `/Applications` or `~/Applications` it adds itself
   to the login items. A run from a build directory (`scripts/bundle.sh
   <dir>`, then `<dir>/Voice Menu Bar.app/Contents/MacOS/VoiceMenuBar`)
-  registers nothing, and its `--settings` opens the window at once,
-  `--about` on its About tab, `--listen` on Listen.
+  registers nothing, and its `--settings` opens the window at once, on
+  General, and `--agents`, `--you` and `--about` on theirs.
 - Run `voice clone` against the real microphone, or print or log the
   user's Hugging Face token. `hub::Token` never shows it and curl reads
   it on stdin; a test gives a clone a WAV file or a fake daemon's
@@ -317,11 +317,14 @@ The one binary, in `crates/voice/`.
   nothing the grants hang on changes. It runs `voice` and reads only its
   JSON: `status --json`, `history --json`, `config get --json`.
   `Sources/VoiceMenuBarKit/` has no AppKit in it and is what `swift
-  test` checks: `Locate.swift`, where `voice` is; `Status.swift`,
+  test` checks: `Locate.swift`, where `voice` is, and whether the app
+  registers itself to start at login; `Status.swift`,
   `History.swift` and `Settings.swift`, what its JSON says, and the
   history line ported from OpenWhisperer; `Menu.swift`, what the
   dropdown shows; `Client.swift`, the commands it runs; `About.swift`,
-  what the About tab says and links to.
+  what the About tab says and links to; `SettingsTab.swift`, the
+  window's tabs, General, Agents, You and About, and the flags that
+  open them.
   `Sources/VoiceMenuBar/` is the app: `AppDelegate.swift`, the item, the
   dropdown rebuilt as it opens, its actions and the login item;
   `SettingsView.swift` and `SettingsModel.swift`, the window, whose
