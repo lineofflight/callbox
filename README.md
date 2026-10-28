@@ -307,8 +307,9 @@ settings and choices as `voice config`, saved to the same
 `voice config set` (see [Configuration](#configuration)), and the
 Preview button has the chosen voice introduce itself, as `p` does in
 `voice config`. A third tab, About, shows the version, links to the
-project page, the acknowledgements (THIRD_PARTY_NOTICES.md) and the MIT
-license on GitHub, and Report an Issue…, which opens a new GitHub issue.
+project page and the acknowledgements (THIRD_PARTY_NOTICES.md) on
+GitHub, Report an Issue…, which opens a new GitHub issue, and the MIT
+license, linked where its footer names it.
 
 It runs the `voice` inside the Voice.app beside it, else the one in
 `/Applications` or `~/Applications`, then `~/.local/bin/voice` or

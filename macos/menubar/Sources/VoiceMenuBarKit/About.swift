@@ -16,8 +16,12 @@ public struct About {
     /// Where Report an Issue… goes: a new issue on GitHub.
     public static let reportIssue = project.appendingPathComponent("issues/new")
 
-    /// The footer, a line each.
-    public static let copyright = ["© 2026 Line of Flight B.V.", "Voice is open source, under the MIT License."]
+    /// The footer: whose Voice is, and its license, linked where it is
+    /// named.
+    public static let footer = (try? AttributedString(
+        markdown: "© 2026 Line of Flight B.V.\nVoice is open source, under the [MIT License](\(project.appendingPathComponent("blob/main/LICENSE"))).",
+        options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
+    )) ?? AttributedString("© 2026 Line of Flight B.V.")
 
     /// `info` is the bundle's Info.plist.
     public init(info: [String: Any]) {
@@ -25,7 +29,6 @@ public struct About {
         links = [
             AboutLink(title: "Project Page", url: About.project),
             AboutLink(title: "Acknowledgements", url: About.project.appendingPathComponent("blob/main/THIRD_PARTY_NOTICES.md")),
-            AboutLink(title: "MIT License", url: About.project.appendingPathComponent("blob/main/LICENSE")),
         ]
     }
 }

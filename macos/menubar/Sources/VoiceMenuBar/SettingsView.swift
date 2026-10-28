@@ -185,7 +185,7 @@ struct AboutTab: View {
             Button("Report an Issue…") { NSWorkspace.shared.open(About.reportIssue) }
             VStack(spacing: 8) {
                 Text(About.summary)
-                Text(About.copyright.joined(separator: "\n"))
+                Text(About.footer)
             }
             .font(.callout)
             .foregroundStyle(.secondary)

@@ -15,11 +15,10 @@ import Testing
     /// the project's site, not credits in the window.
     @Test func theLinksAreTheProjectsPages() {
         let about = About(info: [:])
-        #expect(about.links.map(\.title) == ["Project Page", "Acknowledgements", "MIT License"])
+        #expect(about.links.map(\.title) == ["Project Page", "Acknowledgements"])
         #expect(about.links.map(\.url.absoluteString) == [
             "https://github.com/lineofflight/voice",
             "https://github.com/lineofflight/voice/blob/main/THIRD_PARTY_NOTICES.md",
-            "https://github.com/lineofflight/voice/blob/main/LICENSE",
         ])
     }
 
@@ -29,8 +28,14 @@ import Testing
         #expect(About.reportIssue.absoluteString == "https://github.com/lineofflight/voice/issues/new")
     }
 
-    @Test func theFooterSaysWhoseItIsAndUnderWhichLicense() {
-        #expect(About.copyright == ["© 2026 Line of Flight B.V.", "Voice is open source, under the MIT License."])
+    /// The license is linked where the footer names it, not among the
+    /// links.
+    @Test func theFooterSaysWhoseItIsAndLinksItsLicense() {
+        let footer = About.footer
+        #expect(String(footer.characters) == "© 2026 Line of Flight B.V.\nVoice is open source, under the MIT License.")
+        let links = footer.runs.compactMap { run in run.link.map { (String(footer[run.range].characters), $0.absoluteString) } }
+        #expect(links.map(\.0) == ["MIT License"])
+        #expect(links.map(\.1) == ["https://github.com/lineofflight/voice/blob/main/LICENSE"])
     }
 
     @Test func theSummaryIsTheReadmes() {
