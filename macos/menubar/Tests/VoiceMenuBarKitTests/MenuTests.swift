@@ -15,7 +15,7 @@ import Testing
     @Test func historyComesFirstThenMuteThenSettingsAndQuit() {
         let entries = menuEntries(status: status(), history: two, untilTime: nil)
         #expect(entries == [
-            .disabled("Select to add to clipboard"),
+            .disabled("Add to clipboard"),
             .separator,
             .dictation(number: 1, label: "fix the test"),
             .dictation(number: 2, label: "run it again"),

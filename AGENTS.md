@@ -321,8 +321,9 @@ The one binary, in `crates/voice/`.
   registers itself to start at login; `Status.swift`,
   `History.swift` and `Settings.swift`, what its JSON says, and the
   history line ported from OpenWhisperer; `Menu.swift`, what the
-  dropdown shows, and the You tab's Dictation switch; `Client.swift`, the commands it runs; `About.swift`,
-  what the About tab says and links to; `SettingsTab.swift`, the
+  dropdown shows, and the You tab's Dictation switch; `Client.swift`,
+  the commands it runs; `About.swift`, what the About tab says and
+  links to; `SettingsTab.swift`, the
   window's tabs, General, Agents, You and About, and the flags that
   open them.
   `Sources/VoiceMenuBar/` is the app: `AppDelegate.swift`, the item, the

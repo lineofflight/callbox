@@ -91,7 +91,7 @@ public func menuEntries(
 ) -> [MenuEntry] {
     var entries: [MenuEntry] = []
     if !history.isEmpty {
-        entries.append(contentsOf: [.disabled("Select to add to clipboard"), .separator])
+        entries.append(contentsOf: [.disabled("Add to clipboard"), .separator])
         entries.append(contentsOf: history.map { .dictation(number: $0.number, label: menuLabel($0.text)) })
         entries.append(contentsOf: [.separator, .deleteHistory, .separator])
     }

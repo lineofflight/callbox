@@ -288,8 +288,8 @@ sits on top of the commands above and runs them; the icon never changes
 to show voice running or speaking.
 
 Its dropdown lists your last 10 dictations, newest first, each on one
-line, under "Select to add to clipboard". Select one to copy it, as
-`voice copy` does. Delete All History,
+line, under "Add to clipboard". Select one to copy it, as `voice copy`
+does. Delete All History,
 under them, forgets them all, as `voice history --clear` does. There is
 no list while history is off or empty.
 
