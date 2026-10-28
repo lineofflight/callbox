@@ -8,8 +8,8 @@ public struct About {
     public let version: String?
     public let links: [AboutLink]
 
-    /// In the README's words.
-    public static let summary = "Talk with your agents: say lets them speak, and listen lets you speak to them. Both run on this Mac, and nothing said either way leaves it."
+    /// The tagline, as the README opens.
+    public static let summary = "Voice in, voice out, for your agents. It all runs on this computer."
 
     static let project = URL(string: "https://github.com/lineofflight/voice")!
 
@@ -19,7 +19,7 @@ public struct About {
     /// The footer: whose Voice is, and its license, linked where it is
     /// named.
     public static let footer = (try? AttributedString(
-        markdown: "© 2026 Line of Flight B.V.\nVoice is open source, under the [MIT License](\(project.appendingPathComponent("blob/main/LICENSE"))).",
+        markdown: "© 2026 Line of Flight B.V. · [MIT License](\(project.appendingPathComponent("blob/main/LICENSE")))",
         options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
     )) ?? AttributedString("© 2026 Line of Flight B.V.")
 
@@ -27,7 +27,7 @@ public struct About {
     public init(info: [String: Any]) {
         version = (info["CFBundleShortVersionString"] as? String).map { "Version \($0)" }
         links = [
-            AboutLink(title: "Project Page", url: About.project),
+            AboutLink(title: "Source Code", url: About.project),
             AboutLink(title: "Acknowledgements", url: About.project.appendingPathComponent("blob/main/THIRD_PARTY_NOTICES.md")),
         ]
     }

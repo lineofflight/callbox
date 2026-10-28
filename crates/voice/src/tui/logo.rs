@@ -31,7 +31,7 @@ fn phase(elapsed: f64) -> f64 {
 }
 
 /// voice's tagline, in `voice --help` and the README.
-const TAGLINE: &str = "Talk with your agents.";
+const TAGLINE: &str = "Voice in, voice out, for your agents.";
 
 /// The colours of `n` cells at time `t`, drifting back and forth (a
 /// ping-pong, so it never jumps) through the Aurora gradient. At `t` 0
@@ -274,7 +274,10 @@ mod tests {
 
     #[test]
     fn the_plain_banner_is_voice_and_the_tagline() {
-        assert_eq!(banner(false), "voice\nTalk with your agents.");
+        assert_eq!(
+            banner(false),
+            "voice\nVoice in, voice out, for your agents."
+        );
     }
 
     #[test]
@@ -285,7 +288,7 @@ mod tests {
             "{banner:?}"
         );
         assert!(
-            banner.ends_with("e\x1b[0m\nTalk with your agents."),
+            banner.ends_with("e\x1b[0m\nVoice in, voice out, for your agents."),
             "{banner:?}"
         );
     }

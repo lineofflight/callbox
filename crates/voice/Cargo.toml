@@ -1,6 +1,6 @@
 [package]
 name = "voice"
-description = "Talk with your agents."
+description = "Voice in, voice out, for your agents."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

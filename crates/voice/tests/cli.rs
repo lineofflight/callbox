@@ -105,7 +105,7 @@ fn help_shows_voice_and_the_tagline_plain_above_the_usage() {
         };
         let text = String::from_utf8(bytes).unwrap();
         assert!(
-            text.starts_with("voice\nTalk with your agents.\n\nUsage: voice"),
+            text.starts_with("voice\nVoice in, voice out, for your agents.\n\nUsage: voice"),
             "{args:?}: {text:?}"
         );
         assert!(!text.contains('\x1b'), "{args:?}: no ANSI when piped");

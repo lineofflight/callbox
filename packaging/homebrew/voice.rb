@@ -6,7 +6,7 @@ cask "voice" do
 
   url "https://github.com/lineofflight/voice/releases/download/v#{version}/Voice-#{version}-macos-arm64.zip"
   name "Voice"
-  desc "Talk with your agents"
+  desc "Voice in, voice out, for your agents"
   homepage "https://github.com/lineofflight/voice"
 
   depends_on arch: :arm64
