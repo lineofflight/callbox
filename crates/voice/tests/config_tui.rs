@@ -233,7 +233,7 @@ fn the_list_renders_the_file_s_voice_and_volume() {
     let screen = Screen::open(home.path(), cwd.path());
 
     let text = screen.wait_for_text("Paul");
-    assert!(text.contains("Config  Say"), "the title: {text:?}");
+    assert!(text.contains("Config  Agents"), "the title: {text:?}");
     assert!(text.contains("Voice"), "{text:?}");
     assert!(text.contains("Volume"), "{text:?}");
     assert!(text.contains("0.5"), "the file's volume: {text:?}");
@@ -318,7 +318,7 @@ fn esc_in_the_list_exits_cleanly_and_restores_the_terminal() {
     let home = tempfile::tempdir().unwrap();
     let cwd = tempfile::tempdir().unwrap();
     let mut screen = Screen::open(home.path(), cwd.path());
-    screen.wait_for_text("Say");
+    screen.wait_for_text("Agents");
 
     screen.send(ESC);
     let status = screen.wait_for_exit();
@@ -339,7 +339,7 @@ fn a_repository_s_working_directory_gets_a_project_tab() {
     let screen = Screen::open(home.path(), cwd.path());
 
     let text = screen.wait_for_text("Project");
-    assert!(text.contains("Say"), "{text:?}");
+    assert!(text.contains("Agents"), "{text:?}");
     assert!(text.contains("Volume"), "the default tab has it: {text:?}");
 
     // Volume is user-wide, so the project's tab has no row for it.
@@ -356,18 +356,18 @@ fn the_status_tab_reads_not_running_and_is_reached_with_arrows() {
     let home = tempfile::tempdir().unwrap();
     let cwd = tempfile::tempdir().unwrap();
     let screen = Screen::open(home.path(), cwd.path());
-    screen.wait_for_text("Say");
+    screen.wait_for_text("Agents");
 
     screen.send(UP); // from the list's first row to the tab bar
     let text = screen.wait_for("the tab bar's own hints", |s| s.contains("return"));
     assert!(text.contains("switch"), "{text:?}");
     assert!(text.contains("close"), "{text:?}");
 
-    screen.send(RIGHT); // Say -> Agents
-    screen.send(RIGHT); // Agents -> Listen
-    screen.send(RIGHT); // Listen -> Status
+    screen.send(RIGHT); // Agents -> Per agent
+    screen.send(RIGHT); // Per agent -> You
+    screen.send(RIGHT); // You -> Status
     screen.send(DOWN); // down to the Status tab's own rows
-    // The Listen tab on the way has a Daemon row too; the hint to start
+    // The You tab on the way has a Daemon row too; the hint to start
     // voice is the Status tab's alone.
     let text = screen.wait_for_text("voice start");
     for expected in [
@@ -397,7 +397,7 @@ fn the_status_tab_reads_not_running_and_is_reached_with_arrows() {
     screen.send(LEFT);
     screen.send(LEFT);
     screen.send(DOWN);
-    // The voice row's help is the Say tab's alone, so waiting for it
+    // The voice row's help is the Agents tab's alone, so waiting for it
     // means the switch and the return to the list both landed.
     let text = screen.wait_for_text("The voice that speaks");
     assert!(!text.contains("Daemon"), "back on Say: {text:?}");
@@ -448,11 +448,11 @@ fn the_status_tab_finds_say_past_a_proxy_in_the_environment() {
     let home = tempfile::tempdir().unwrap();
     let cwd = tempfile::tempdir().unwrap();
     let screen = Screen::open_at(port, &env, home.path(), cwd.path());
-    screen.wait_for_text("Say");
+    screen.wait_for_text("Agents");
 
-    screen.send(TAB); // Say -> Agents
-    screen.send(TAB); // Agents -> Listen
-    screen.send(TAB); // Listen -> Status
+    screen.send(TAB); // Agents -> Per agent
+    screen.send(TAB); // Per agent -> You
+    screen.send(TAB); // You -> Status
     let text = screen.wait_for_text("State         idle");
     assert!(text.contains("Not running"), "{text:?}");
 }
@@ -501,11 +501,11 @@ fn the_stats_tab_shows_the_empty_state_with_no_database() {
     let home = tempfile::tempdir().unwrap();
     let cwd = tempfile::tempdir().unwrap();
     let screen = Screen::open(home.path(), cwd.path());
-    screen.wait_for_text("Say");
+    screen.wait_for_text("Agents");
 
-    screen.send(TAB); // Say -> Agents
-    screen.send(TAB); // Agents -> Listen
-    screen.send(TAB); // Listen -> Status
+    screen.send(TAB); // Agents -> Per agent
+    screen.send(TAB); // Per agent -> You
+    screen.send(TAB); // You -> Status
     screen.send(TAB); // Status -> Stats
     let text = screen.wait_for_text("Nothing yet");
     assert!(text.contains("Overview"), "{text:?}");
@@ -560,11 +560,11 @@ fn the_stats_tab_shows_the_replies_in_the_database() {
     );
     let cwd = tempfile::tempdir().unwrap();
     let screen = Screen::open(home.path(), cwd.path());
-    screen.wait_for_text("Say");
+    screen.wait_for_text("Agents");
 
-    screen.send(TAB); // Say -> Agents
-    screen.send(TAB); // Agents -> Listen
-    screen.send(TAB); // Listen -> Status
+    screen.send(TAB); // Agents -> Per agent
+    screen.send(TAB); // Per agent -> You
+    screen.send(TAB); // You -> Status
     screen.send(TAB); // Status -> Stats
     let text = screen.wait_for_text("Chattiest agent  codex (100%)");
     for figure in [
@@ -582,7 +582,7 @@ fn the_stats_tab_shows_the_replies_in_the_database() {
     assert!(text.contains("codex (100%)"), "{text:?}");
 }
 
-/// The Listen tab, after Agents: listen's settings in the same screen,
+/// The You tab, after Agents: listen's settings in the same screen,
 /// saved under `[listen]` in the same file, which the daemon reads again
 /// itself: quitting restarts nothing.
 #[test]
@@ -590,10 +590,10 @@ fn the_listen_tab_changes_listen_s_settings() {
     let home = home_with("charles", "0.8");
     let cwd = tempfile::tempdir().unwrap();
     let mut screen = Screen::open(home.path(), cwd.path());
-    screen.wait_for_text("Say");
+    screen.wait_for_text("Agents");
 
-    screen.send(TAB); // Say -> Agents
-    screen.send(TAB); // Agents -> Listen
+    screen.send(TAB); // Agents -> Per agent
+    screen.send(TAB); // Per agent -> You
     let text = screen.wait_for_text("Right Command");
     assert!(text.contains("Key"), "{text:?}");
     assert!(text.contains("Sounds    on"), "{text:?}");

@@ -73,10 +73,10 @@ pub fn draw(frame: &mut Frame, app: &App, file: &str, logo: &logo::State) {
             Band::Body => match app.tab {
                 Tab::Status => status_view(frame, app, inner, file),
                 Tab::Stats => stats_view(frame, app, inner),
-                Tab::Listen => {
+                Tab::You => {
                     listen::tui::view::draw_in(frame, inner, &app.listen, &app.listen_status)
                 }
-                Tab::Agents if app.agent.is_none() => agent_list(frame, app, inner),
+                Tab::PerAgent if app.agent.is_none() => agent_list(frame, app, inner),
                 _ => match app.focus {
                     Focus::Picker => picker(frame, app, inner),
                     Focus::List | Focus::Tabs | Focus::Agents => list(frame, app, inner),
@@ -106,8 +106,8 @@ fn bands(app: &App, height: u16, file: &str) -> Vec<(Band, u16)> {
     // Room for the project or agent note on a settings tab, so switching
     // keeps the rows still; the Status and Stats tabs and the Agents
     // tab's own list have no per-setting help.
-    let settings_tab = matches!(app.tab, Tab::Say | Tab::Project)
-        || (app.tab == Tab::Agents && app.agent.is_some());
+    let settings_tab = matches!(app.tab, Tab::Agents | Tab::Project)
+        || (app.tab == Tab::PerAgent && app.agent.is_some());
     let help = if !settings_tab {
         0
     } else if app.project.is_some() || !app.agents.is_empty() {
@@ -118,7 +118,7 @@ fn bands(app: &App, height: u16, file: &str) -> Vec<(Band, u16)> {
     // The Status, Stats and Listen tabs' bodies are a fixed dump, not a
     // picker, so they take all they want rather than giving way at five
     // choices.
-    let body_cap = if matches!(app.tab, Tab::Status | Tab::Stats | Tab::Listen) {
+    let body_cap = if matches!(app.tab, Tab::Status | Tab::Stats | Tab::You) {
         wanted
     } else {
         2 + 5
@@ -163,10 +163,10 @@ fn wanted(app: &App, file: &str) -> u16 {
     match app.tab {
         Tab::Status => return status_lines(app, file).len() as u16,
         Tab::Stats => return stats_wanted(app),
-        Tab::Listen => return listen_wanted(app),
-        Tab::Say | Tab::Project | Tab::Agents => {}
+        Tab::You => return listen_wanted(app),
+        Tab::Agents | Tab::Project | Tab::PerAgent => {}
     }
-    if app.tab == Tab::Agents && app.agent.is_none() {
+    if app.tab == Tab::PerAgent && app.agent.is_none() {
         return app.agents.len().max(1) as u16;
     }
     let rows = match (app.focus, app.setting().kind) {
@@ -178,7 +178,7 @@ fn wanted(app: &App, file: &str) -> u16 {
     rows as u16
 }
 
-/// The rows the Listen tab's body fills: listen's settings, a blank,
+/// The rows the You tab's body fills: listen's settings, a blank,
 /// then its status lines, as `listen::tui::view::draw_in` lays them out;
 /// while the key picker is open, room for it under the Key row too.
 fn listen_wanted(app: &App) -> u16 {
@@ -330,7 +330,7 @@ fn list(frame: &mut Frame, app: &App, area: Rect) {
     frame.render_stateful_widget(list, area, &mut state);
 }
 
-/// The Agents tab's own list: every agent's name, dim (with no marker
+/// The Per agent tab's own list: every agent's name, dim (with no marker
 /// symbol) while it is not connected right now; or, with none at all, a
 /// dim line saying they appear once they connect.
 fn agent_list(frame: &mut Frame, app: &App, area: Rect) {
@@ -478,7 +478,7 @@ fn number(frame: &mut Frame, app: &App, setting: &Setting, area: Rect, min: f64,
 }
 
 /// The setting's help; on a project's tab, whose it is; drilled into an
-/// agent on the Agents tab, the breadcrumb leading to it.
+/// agent on the Per agent tab, the breadcrumb leading to it.
 fn help_lines(app: &App) -> Text<'static> {
     let mut lines = Vec::new();
     if let Some(agent) = app.agent_tab() {
@@ -494,7 +494,7 @@ fn help_lines(app: &App) -> Text<'static> {
     Text::from(lines)
 }
 
-/// The keys the tab bar, the Status tab, the Agents tab's own list, the
+/// The keys the tab bar, the Status tab, the Per agent tab's own list, the
 /// list or the open picker take, each dim: `↑ tabs` on the Status tab and
 /// on the list's first row, since that is where ↑ reaches the tab bar,
 /// `⌫ reset` on a project's tab or a drilled-into agent's, and `Esc to go
@@ -507,7 +507,7 @@ fn key_hints(app: &App) -> Line<'static> {
     if app.focus == Focus::SubTabs {
         return hint_line(&[("←/→", "switch"), ("↓", "return"), ("Esc", "close")]);
     }
-    if app.tab == Tab::Listen {
+    if app.tab == Tab::You {
         return listen_hints(app);
     }
     if app.tab == Tab::Status {
@@ -516,7 +516,7 @@ fn key_hints(app: &App) -> Line<'static> {
     if app.tab == Tab::Stats {
         return stats_hints(app);
     }
-    if app.tab == Tab::Agents && app.agent.is_none() {
+    if app.tab == Tab::PerAgent && app.agent.is_none() {
         return agent_list_hints(app);
     }
     let esc = if app.agent_tab().is_some() {
@@ -565,7 +565,7 @@ fn stats_hints(app: &App) -> Line<'static> {
     hint_line(&hints)
 }
 
-/// The Listen tab's hints, from listen's mode: on its list Enter changes
+/// The You tab's hints, from listen's mode: on its list Enter changes
 /// the row and ←/→ cycle it, `↑ tabs` from its top row; the key picker
 /// browses and chooses; the On start edit saves on Enter.
 fn listen_hints(app: &App) -> Line<'static> {
@@ -585,7 +585,7 @@ fn listen_hints(app: &App) -> Line<'static> {
     }
 }
 
-/// The Agents tab's own list hints: `Enter to open` only when there is
+/// The Per agent tab's own list hints: `Enter to open` only when there is
 /// an agent under the cursor to drill into, `↑ tabs` from its top row.
 fn agent_list_hints(app: &App) -> Line<'static> {
     let mut hints = Vec::new();
@@ -1291,7 +1291,7 @@ mod tests {
             rows[0]
         );
         assert!(
-            rows[1].starts_with("Config  Say  Project  Agents  Listen  Status  "),
+            rows[1].starts_with("Config  Agents  Project  Per agent  You  Status  "),
             "Config leads the tabs: {:?}",
             rows[1]
         );
@@ -1324,7 +1324,7 @@ mod tests {
             rows[0]
         );
         assert!(
-            rows[1].starts_with("Config  Say  Agents  Listen  Status  "),
+            rows[1].starts_with("Config  Agents  Per agent  You  Status  "),
             "{:?}",
             rows[1]
         );
@@ -1365,7 +1365,7 @@ mod tests {
         let app = pressed(project_tab(michael()), &[Key::Enter]);
         let rows = trimmed(&app, 100, 14);
         assert!(
-            rows[1].starts_with("Config  Say  Project  Agents  Listen  Status"),
+            rows[1].starts_with("Config  Agents  Project  Per agent  You  Status"),
             "{rows:#?}"
         );
         let title = row_with(&rows, "Voice for ~/code/website");
@@ -1637,26 +1637,26 @@ mod tests {
         let mut app = project_app(michael());
         let rows = trimmed(&app, 100, 30);
         assert!(
-            rows[1].starts_with("Config  Say  Project  Agents  Listen  Status"),
+            rows[1].starts_with("Config  Agents  Project  Per agent  You  Status"),
             "{:?}",
             rows[1]
         );
         assert!(!rows.iter().any(|r| r.contains(WEBSITE)), "not on this tab");
-        let tab = |app: &App, name| cell(app, "Say  Project  Agents  Listen  Status", name);
-        assert_eq!(tab(&app, "Say").fg, Color::LightBlue, "lit");
-        assert_eq!(tab(&app, "Say").bg, Color::Reset, "not filled");
+        let tab = |app: &App, name| cell(app, "Agents  Project  Per agent  You  Status", name);
+        assert_eq!(tab(&app, "Agents").fg, Color::LightBlue, "lit");
+        assert_eq!(tab(&app, "Agents").bg, Color::Reset, "not filled");
         assert_eq!(tab(&app, "Project").fg, Color::Reset);
         app.update(Key::Tab);
-        assert_eq!(tab(&app, "Say").fg, Color::Reset);
+        assert_eq!(tab(&app, "Agents").fg, Color::Reset);
         assert_eq!(tab(&app, "Project").fg, Color::LightBlue);
 
         app.update(Key::Up);
         assert_eq!(app.focus, Focus::Tabs);
         assert!(filled(&tab(&app, "Project")), "filled");
-        assert_eq!(tab(&app, "Say").bg, Color::Reset);
+        assert_eq!(tab(&app, "Agents").bg, Color::Reset);
         app.update(Key::Right);
         app.update(Key::Right);
-        assert!(filled(&tab(&app, "Listen")));
+        assert!(filled(&tab(&app, "You")));
         app.update(Key::Right);
         assert!(filled(&tab(&app, "Status")));
     }
@@ -1665,7 +1665,7 @@ mod tests {
     fn without_a_project_the_tab_bar_still_shows_default_and_status() {
         let app = app();
         let rows = screen(&app, 100, 30);
-        assert!(rows.iter().any(|r| r.contains("Say")));
+        assert!(rows.iter().any(|r| r.contains("Agents")));
         assert!(rows.iter().any(|r| r.contains("Status")));
         assert!(!rows.iter().any(|r| r.contains("Project")));
         assert_eq!(
@@ -1918,7 +1918,7 @@ mod tests {
         }
     }
 
-    /// The Say tab, having pressed Up from the list's first row.
+    /// The Agents tab, having pressed Up from the list's first row.
     fn tabs_focused() -> App {
         let mut app = app();
         app.update(Key::Up);
@@ -1935,9 +1935,9 @@ mod tests {
             "no list cursor while the tab bar has focus: {rows:#?}"
         );
         row_with(&rows, "Voice"); // the row is still there, just unmarked
-        let tab = |app: &App, name| cell(app, "Say  Agents  Listen  Status", name);
+        let tab = |app: &App, name| cell(app, "Agents  Per agent  You  Status", name);
         assert!(
-            filled(&tab(&focused, "Say")),
+            filled(&tab(&focused, "Agents")),
             "the current tab is filled the same either way"
         );
     }
@@ -1980,7 +1980,7 @@ mod tests {
     fn tab_from_the_tab_bar_still_switches_and_leaves_the_tab_bar() {
         let mut focused = tabs_focused();
         focused.update(Key::Tab);
-        assert_eq!(focused.tab, Tab::Agents, "the next tab, no project here");
+        assert_eq!(focused.tab, Tab::PerAgent, "the next tab, no project here");
         let rows = screen(&focused, 100, 30);
         row_with(&rows, "agents appear here once they connect");
         assert!(!hints(&focused).contains("switch"), "back to the list");
@@ -2006,11 +2006,11 @@ mod tests {
         app
     }
 
-    /// The Say tab's app, moved onto the Listen tab, listen's status
+    /// The Agents tab's app, moved onto the You tab, listen's status
     /// gathered: no daemon, a vocabulary of two terms, the model there.
     fn listen_tab() -> App {
         let mut app = app();
-        while app.tab != Tab::Listen {
+        while app.tab != Tab::You {
             app.update(Key::Tab);
         }
         app.polled_listen(listen::tui::status::Status {
@@ -2035,7 +2035,7 @@ mod tests {
             rows[0]
         );
         assert!(
-            rows[1].starts_with("Config  Say  Agents  Listen  Status  Stats"),
+            rows[1].starts_with("Config  Agents  Per agent  You  Status  Stats"),
             "{:?}",
             rows[1]
         );
@@ -2301,7 +2301,7 @@ mod tests {
         );
     }
 
-    /// The Listen tab, the daemon answering with listen on.
+    /// The You tab, the daemon answering with listen on.
     fn listen_tab_with_listen_on() -> App {
         let mut app = listen_tab();
         let listen = PartStatus {
@@ -2651,7 +2651,7 @@ mod tests {
         }
     }
 
-    /// The Say tab's app, moved onto the Stats tab with `data`
+    /// The Agents tab's app, moved onto the Stats tab with `data`
     /// already polled.
     fn stats_app(data: stats::Data) -> App {
         let mut app = App::new(Settings::default(), None, None);
@@ -2910,7 +2910,7 @@ mod tests {
 
     fn agents_tab() -> App {
         let mut app = app();
-        while app.tab != Tab::Agents {
+        while app.tab != Tab::PerAgent {
             app.update(Key::Tab);
         }
         app

@@ -1,6 +1,6 @@
 //! What `/health` and the daemon's socket say, parsed down to what `voice
 //! config` shows: the "Muted" note beside the title on every tab, the
-//! Status tab's own Daemon and Agents sections, and the Listen tab's
+//! Status tab's own Daemon and Agents sections, and the You tab's
 //! daemon rows, in the words `voice status` uses (`crate::status`). No
 //! I/O: `mod.rs` polls both off the UI thread and hands the body to
 //! `health`; `view.rs` renders what comes back. Model presence is checked
@@ -79,7 +79,7 @@ pub fn health(body: &str) -> Health {
         .unwrap_or(Health::Unreachable)
 }
 
-/// The Listen tab's Daemon row and the rows under it: listen's state in
+/// The You tab's Daemon row and the rows under it: listen's state in
 /// `voice status`'s words, its detail with it, then its rows as `voice
 /// status` lists them, without their indent; `None` when the daemon does
 /// not answer.
@@ -280,7 +280,7 @@ mod tests {
         }
     }
 
-    /// The Listen tab's Daemon row words listen by its state, as `voice
+    /// The You tab's Daemon row words listen by its state, as `voice
     /// status` does, detail and all; its own rows sit under it: `voice
     /// status`'s, without their indent.
     #[test]

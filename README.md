@@ -486,7 +486,7 @@ back without saving.
 
 Voices are listed by name under the language their source gives each,
 with its id beside it; ←→ move the volume slider, and `p` plays a preview. Tab moves
-between its tabs: Say, Project, Agents, Listen, Status and Stats.
+between its tabs: Agents, Project, Per agent, You, Status and Stats.
 
 It saves to `~/.config/voice/config.toml` (or under
 `$XDG_CONFIG_HOME`), which you can also edit by hand. say's settings sit
@@ -725,7 +725,7 @@ An entry sets `voice`, by the same rules as a project's, and is not
 nested inside one. Precedence: the agent's own entry, then its
 project's, then yours.
 
-The Agents tab in `voice config` lists the agents connected now and any
+The Per agent tab in `voice config` lists the agents connected now and any
 named in the file, those not connected dim. Enter opens one's Voice
 row, which works like a project's, and Esc goes back to the list.
 
@@ -846,7 +846,7 @@ it.
 ### Settings
 
 listen's settings are in the same `config.toml`, under `[listen]`, and
-on the Listen tab of `voice config`. These are the defaults:
+on the You tab of `voice config`. These are the defaults:
 
     [listen]
     key = "right-command"   # right-option, right-control, right-shift, fn, f13 to f19

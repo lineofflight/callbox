@@ -58,7 +58,7 @@ pub enum Focus {
     /// The Stats tab's own sub-tab row (Overview, Agents), reached with
     /// ↑ from the top of its content.
     SubTabs,
-    /// The Agents tab's own list of agents, before one is drilled into.
+    /// The Per agent tab's own list of agents, before one is drilled into.
     Agents,
 }
 
@@ -66,13 +66,13 @@ pub enum Focus {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
     /// say's user settings, which every agent starts from.
-    Say,
+    Agents,
     /// The current project's entry over them.
     Project,
     /// Each agent's own entry, over its project's and the user's.
-    Agents,
-    /// listen's settings, and what its daemon says.
-    Listen,
+    PerAgent,
+    /// listen's settings, and what its daemon says: how you talk to them.
+    You,
     /// The daemon, connected agents, config and models.
     Status,
     /// Agents' replies, read from the database.
@@ -81,10 +81,10 @@ pub enum Tab {
 
 /// Every tab in screen order; Project shows only inside a project.
 pub const TABS: [Tab; 6] = [
-    Tab::Say,
-    Tab::Project,
     Tab::Agents,
-    Tab::Listen,
+    Tab::Project,
+    Tab::PerAgent,
+    Tab::You,
     Tab::Status,
     Tab::Stats,
 ];
@@ -93,10 +93,10 @@ impl Tab {
     /// Its name on the tab row.
     pub fn label(self) -> &'static str {
         match self {
-            Tab::Say => "Say",
-            Tab::Project => "Project",
             Tab::Agents => "Agents",
-            Tab::Listen => "Listen",
+            Tab::Project => "Project",
+            Tab::PerAgent => "Per agent",
+            Tab::You => "You",
             Tab::Status => "Status",
             Tab::Stats => "Stats",
         }
@@ -159,7 +159,7 @@ pub struct Project {
     pub overrides: Overrides,
 }
 
-/// One row on the Agents tab's list: an agent connected now, one named
+/// One row on the Per agent tab's list: an agent connected now, one named
 /// in the file, or both, sorted by name.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Agent {
@@ -193,7 +193,7 @@ pub struct App {
     /// `connected` is always false here, `agents` below carries the
     /// live flag.
     pub named_agents: Vec<Agent>,
-    /// The Agents tab's list: every name connected now or in
+    /// The Per agent tab's list: every name connected now or in
     /// `named_agents`, sorted, recomputed whenever either changes.
     pub agents: Vec<Agent>,
     /// The agent drilled into, by name so a re-sort while it is open
@@ -203,7 +203,7 @@ pub struct App {
     pub focus: Focus,
     /// The cursor in the list, an index into `rows()`.
     pub row: usize,
-    /// The Agents tab's own cursor, an index into `agents`.
+    /// The Per agent tab's own cursor, an index into `agents`.
     pub agent_row: usize,
     /// Every voice in screen order, and the cursor among them.
     pub voices: Vec<&'static Voice>,
@@ -217,7 +217,7 @@ pub struct App {
     /// come from it.
     pub health: status::Health,
     /// What the daemon last said on its socket, for the Status tab's
-    /// Daemon section and the Listen tab's; `None` when nothing answers.
+    /// Daemon section and the You tab's; `None` when nothing answers.
     pub daemon: Option<DaemonStatus>,
     /// The user's vocabulary, for the Status tab's count of the terms
     /// that say how they are pronounced.
@@ -238,7 +238,7 @@ pub struct App {
     /// once a poll rather than on every frame.
     pub stats_overview: stats::Overview,
     pub stats_agents: stats::AgentsView,
-    /// listen's settings, hosted on the Listen tab: its own cursor and
+    /// listen's settings, hosted on the You tab: its own cursor and
     /// mode, fed listen's keys while that tab's list has focus.
     pub listen: listen_app::App,
     /// What the daemon says of listen, and listen's files, as last
@@ -247,7 +247,7 @@ pub struct App {
 }
 
 impl App {
-    /// The screen for `saved`, opening on the Say tab with the list
+    /// The screen for `saved`, opening on the Agents tab with the list
     /// focused. `status` is shown until something replaces it.
     pub fn new(saved: Settings, project: Option<Project>, status: Option<String>) -> Self {
         let voices: Vec<_> = voices::in_order().collect();
@@ -260,7 +260,7 @@ impl App {
             named_agents: Vec::new(),
             agents: Vec::new(),
             agent: None,
-            tab: Tab::Say,
+            tab: Tab::Agents,
             focus: Focus::List,
             row: 0,
             agent_row: 0,
@@ -280,7 +280,7 @@ impl App {
             stats_overview: stats::Overview::default(),
             stats_agents: stats::AgentsView::default(),
             listen: listen_app::App::new(&listen::config::Config::default()),
-            // Nothing yet: the first poll of the Listen tab fills it in.
+            // Nothing yet: the first poll of the You tab fills it in.
             listen_status: listen::tui::status::Status {
                 daemon: None,
                 config_file: String::new(),
@@ -375,7 +375,7 @@ impl App {
     }
 
     /// Whether the list right now shows a scope that can set only the
-    /// voice: a project's tab, or an agent drilled into on the Agents tab.
+    /// voice: a project's tab, or an agent drilled into on the Per agent tab.
     pub fn scoped(&self) -> bool {
         self.project_tab().is_some() || self.agent_tab().is_some()
     }
@@ -401,9 +401,9 @@ impl App {
         self.project.as_ref().filter(|_| self.tab == Tab::Project)
     }
 
-    /// The agent drilled into, when the Agents tab shows it.
+    /// The agent drilled into, when the Per agent tab shows it.
     pub fn agent_tab(&self) -> Option<&Agent> {
-        if self.tab != Tab::Agents {
+        if self.tab != Tab::PerAgent {
             return None;
         }
         let name = self.agent.as_deref()?;
@@ -411,7 +411,7 @@ impl App {
     }
 
     /// The entry whichever scope is showing right now edits: the project
-    /// tab's, or the agent's drilled into on the Agents tab.
+    /// tab's, or the agent's drilled into on the Per agent tab.
     fn scope(&self) -> Option<Scope> {
         if let Some(project) = self.project_tab() {
             Some(Scope::Project(project.dir.clone()))
@@ -478,7 +478,7 @@ impl App {
             Focus::Agents => self.update_agent_list(key),
             _ if self.tab == Tab::Status => self.update_status(key),
             _ if self.tab == Tab::Stats => self.update_stats(key),
-            _ if self.tab == Tab::Listen => match listen_key(key) {
+            _ if self.tab == Tab::You => match listen_key(key) {
                 Some(key) => self.update_listen(key),
                 None => vec![],
             },
@@ -486,11 +486,11 @@ impl App {
         }
     }
 
-    /// Whether keys go to listen's settings right now: the Listen tab,
+    /// Whether keys go to listen's settings right now: the You tab,
     /// with its list rather than the tab bar focused. The loop then maps
     /// them as listen does, so every letter and the space type too.
     pub fn listen_focused(&self) -> bool {
-        self.tab == Tab::Listen && self.focus == Focus::List
+        self.tab == Tab::You && self.focus == Focus::List
     }
 
     /// `key` on listen's settings, its effects translated: a save is
@@ -524,7 +524,7 @@ impl App {
             }
             Key::Down | Key::Enter => {
                 self.close_agent();
-                self.focus = if self.tab == Tab::Agents {
+                self.focus = if self.tab == Tab::PerAgent {
                     Focus::Agents
                 } else {
                     Focus::List
@@ -539,7 +539,7 @@ impl App {
         }
     }
 
-    /// `key` on the Agents tab's own list: ↑↓ move the cursor, ↑ from
+    /// `key` on the Per agent tab's own list: ↑↓ move the cursor, ↑ from
     /// the top row moves focus to the tab bar; Enter drills into the
     /// agent under it, when there is one; Esc quits.
     fn update_agent_list(&mut self, key: Key) -> Vec<Effect> {
@@ -632,7 +632,7 @@ impl App {
     /// `key` on the Say or Project tab's settings, or a drilled-into
     /// agent's: the list or the picker for the setting under its cursor.
     /// ↑ from the list's first row moves focus to the tab bar; Esc on
-    /// the list goes back to the Agents tab's own list while drilled
+    /// the list goes back to the Per agent tab's own list while drilled
     /// into an agent, else it quits.
     fn update_settings(&mut self, key: Key) -> Vec<Effect> {
         match (self.focus, key) {
@@ -771,7 +771,7 @@ impl App {
         self.tab = tabs[(i + 1) % tabs.len()];
         self.close_agent();
         self.listen.mode = listen_app::Mode::List;
-        self.focus = if self.tab == Tab::Agents {
+        self.focus = if self.tab == Tab::PerAgent {
             Focus::Agents
         } else {
             Focus::List
@@ -860,7 +860,7 @@ impl App {
     }
 }
 
-/// listen's key for one of this screen's, on the Listen tab: the arrows,
+/// listen's key for one of this screen's, on the You tab: the arrows,
 /// Enter, Esc and ⌫ are the same there, and `p` and `r` are letters, so
 /// typed into On start rather than playing or cycling anything. Tab and
 /// Ctrl-C never reach here; `update` takes them first.
@@ -972,15 +972,15 @@ mod tests {
         app.update(Key::Down);
         assert_eq!(app.row, 0, "no row past the voice");
         app.update(Key::Tab);
-        assert_eq!(app.tab, Tab::Agents, "the next tab in the cycle");
+        assert_eq!(app.tab, Tab::PerAgent, "the next tab in the cycle");
         app.update(Key::Tab);
-        assert_eq!(app.tab, Tab::Listen);
+        assert_eq!(app.tab, Tab::You);
         app.update(Key::Tab);
         assert_eq!(app.tab, Tab::Status);
         app.update(Key::Tab);
         assert_eq!(app.tab, Tab::Stats);
         app.update(Key::Tab);
-        assert_eq!(app.tab, Tab::Say);
+        assert_eq!(app.tab, Tab::Agents);
         assert_eq!(app.setting().key, "voice");
         app.update(Key::Down);
         assert_eq!(app.setting().key, "volume");
@@ -1302,7 +1302,7 @@ mod tests {
     #[test]
     fn the_screen_opens_on_the_default_tab_and_tab_cycles_through_status() {
         let mut app = project_app(Settings::default(), Overrides::default());
-        assert_eq!((app.tab, app.focus), (Tab::Say, Focus::List));
+        assert_eq!((app.tab, app.focus), (Tab::Agents, Focus::List));
         assert!(app.update(Key::Tab).is_empty());
         assert_eq!(
             (app.tab, app.focus),
@@ -1310,35 +1310,35 @@ mod tests {
             "tab does not open a picker"
         );
         app.update(Key::Tab);
-        assert_eq!(app.tab, Tab::Agents);
+        assert_eq!(app.tab, Tab::PerAgent);
         assert_eq!(
             app.focus,
             Focus::Agents,
             "its own list, not the settings one"
         );
         app.update(Key::Tab);
-        assert_eq!((app.tab, app.focus), (Tab::Listen, Focus::List));
+        assert_eq!((app.tab, app.focus), (Tab::You, Focus::List));
         app.update(Key::Tab);
         assert_eq!(app.tab, Tab::Status);
         app.update(Key::Tab);
         assert_eq!(app.tab, Tab::Stats);
         app.update(Key::Tab);
-        assert_eq!(app.tab, Tab::Say, "wraps back around");
+        assert_eq!(app.tab, Tab::Agents, "wraps back around");
     }
 
     #[test]
     fn tab_cycles_default_agents_and_status_without_a_project() {
         let mut app = app();
         assert!(app.update(Key::Tab).is_empty());
-        assert_eq!((app.tab, app.focus), (Tab::Agents, Focus::Agents));
+        assert_eq!((app.tab, app.focus), (Tab::PerAgent, Focus::Agents));
         app.update(Key::Tab);
-        assert_eq!((app.tab, app.focus), (Tab::Listen, Focus::List));
+        assert_eq!((app.tab, app.focus), (Tab::You, Focus::List));
         app.update(Key::Tab);
         assert_eq!((app.tab, app.focus), (Tab::Status, Focus::List));
         app.update(Key::Tab);
         assert_eq!(app.tab, Tab::Stats);
         app.update(Key::Tab);
-        assert_eq!(app.tab, Tab::Say);
+        assert_eq!(app.tab, Tab::Agents);
     }
 
     #[test]
@@ -1361,7 +1361,7 @@ mod tests {
         app.update(Key::Enter);
         assert_eq!(app.focus, Focus::Picker);
         assert!(app.update(Key::Tab).is_empty());
-        assert_eq!((app.tab, app.focus), (Tab::Agents, Focus::Agents));
+        assert_eq!((app.tab, app.focus), (Tab::PerAgent, Focus::Agents));
     }
 
     #[test]
@@ -1399,13 +1399,13 @@ mod tests {
         app.update(Key::Up);
         assert_eq!(app.focus, Focus::Tabs);
         assert!(app.update(Key::Left).is_empty(), "already on the first tab");
-        assert_eq!(app.tab, Tab::Say);
+        assert_eq!(app.tab, Tab::Agents);
         app.update(Key::Right);
         assert_eq!(app.tab, Tab::Project);
         app.update(Key::Right);
-        assert_eq!(app.tab, Tab::Agents);
+        assert_eq!(app.tab, Tab::PerAgent);
         app.update(Key::Right);
-        assert_eq!(app.tab, Tab::Listen);
+        assert_eq!(app.tab, Tab::You);
         app.update(Key::Right);
         assert_eq!(app.tab, Tab::Status);
         app.update(Key::Right);
@@ -1415,15 +1415,15 @@ mod tests {
         app.update(Key::Left);
         assert_eq!(app.tab, Tab::Status);
         app.update(Key::Left);
-        assert_eq!(app.tab, Tab::Listen);
+        assert_eq!(app.tab, Tab::You);
         app.update(Key::Left);
-        assert_eq!(app.tab, Tab::Agents);
+        assert_eq!(app.tab, Tab::PerAgent);
         app.update(Key::Left);
         assert_eq!(app.tab, Tab::Project);
         app.update(Key::Left);
-        assert_eq!(app.tab, Tab::Say);
+        assert_eq!(app.tab, Tab::Agents);
         app.update(Key::Left);
-        assert_eq!(app.tab, Tab::Say, "no wrap at the start either");
+        assert_eq!(app.tab, Tab::Agents, "no wrap at the start either");
     }
 
     #[test]
@@ -1446,9 +1446,9 @@ mod tests {
             let mut app = app();
             app.update(Key::Up); // to the tab bar
             app.update(Key::Right); // to Agents
-            assert_eq!((app.tab, app.focus), (Tab::Agents, Focus::Tabs));
+            assert_eq!((app.tab, app.focus), (Tab::PerAgent, Focus::Tabs));
             assert!(app.update(key).is_empty(), "{key:?}");
-            assert_eq!((app.tab, app.focus), (Tab::Agents, Focus::Agents));
+            assert_eq!((app.tab, app.focus), (Tab::PerAgent, Focus::Agents));
         }
     }
 
@@ -1464,13 +1464,13 @@ mod tests {
     fn listen_s_tab_comes_after_the_agents() {
         assert_eq!(
             TABS.map(Tab::label),
-            ["Say", "Project", "Agents", "Listen", "Status", "Stats"]
+            ["Agents", "Project", "Per agent", "You", "Status", "Stats"]
         );
     }
 
-    /// `app` on the Listen tab, its list focused.
+    /// `app` on the You tab, its list focused.
     fn to_listen(mut app: App) -> App {
-        while app.tab != Tab::Listen {
+        while app.tab != Tab::You {
             app.update(Key::Tab);
         }
         assert_eq!(app.focus, Focus::List);
@@ -1495,7 +1495,7 @@ mod tests {
     fn up_from_listen_s_first_row_reaches_the_tab_row() {
         let mut app = to_listen(app());
         assert!(app.update(Key::Up).is_empty());
-        assert_eq!((app.tab, app.focus), (Tab::Listen, Focus::Tabs));
+        assert_eq!((app.tab, app.focus), (Tab::You, Focus::Tabs));
         assert!(app.update(Key::Down).is_empty());
         assert_eq!(app.focus, Focus::List, "back down to listen's rows");
     }
@@ -1550,7 +1550,7 @@ mod tests {
         app.update(Key::Up);
         assert_eq!(app.focus, Focus::Tabs);
         assert!(app.update(Key::Tab).is_empty());
-        assert_eq!((app.tab, app.focus), (Tab::Agents, Focus::Agents));
+        assert_eq!((app.tab, app.focus), (Tab::PerAgent, Focus::Agents));
     }
 
     /// `app` on the Status tab, cycling through Agents first when there
@@ -1947,13 +1947,13 @@ mod tests {
     fn the_agents_tab_opens_on_its_own_list_and_enter_drills_into_one() {
         let mut app = app();
         app.set_named_agents(vec![named("codex", michael())]);
-        while app.tab != Tab::Agents {
+        while app.tab != Tab::PerAgent {
             app.update(Key::Tab);
         }
         assert_eq!(app.focus, Focus::Agents);
         assert!(app.agent_tab().is_none(), "on the list, not drilled in");
         assert!(app.update(Key::Enter).is_empty());
-        assert_eq!((app.tab, app.focus), (Tab::Agents, Focus::List));
+        assert_eq!((app.tab, app.focus), (Tab::PerAgent, Focus::List));
         assert_eq!(app.agent_tab().unwrap().name, "codex");
         assert_eq!(app.rows().len(), 1, "the voice only");
         assert_eq!(
@@ -1965,7 +1965,7 @@ mod tests {
     #[test]
     fn enter_on_an_empty_agent_list_does_nothing() {
         let mut app = app();
-        while app.tab != Tab::Agents {
+        while app.tab != Tab::PerAgent {
             app.update(Key::Tab);
         }
         assert!(app.agents.is_empty());
@@ -1977,13 +1977,13 @@ mod tests {
     fn esc_from_a_drilled_agent_goes_back_to_its_list_not_quit() {
         let mut app = app();
         app.set_named_agents(vec![named("codex", michael())]);
-        while app.tab != Tab::Agents {
+        while app.tab != Tab::PerAgent {
             app.update(Key::Tab);
         }
         app.update(Key::Enter);
         assert!(app.agent_tab().is_some());
         assert!(app.update(Key::Esc).is_empty(), "back, not Effect::Quit");
-        assert_eq!((app.tab, app.focus), (Tab::Agents, Focus::Agents));
+        assert_eq!((app.tab, app.focus), (Tab::PerAgent, Focus::Agents));
         assert!(app.agent_tab().is_none());
     }
 
@@ -1991,7 +1991,7 @@ mod tests {
     fn an_open_agent_nothing_lists_any_more_stays_open_until_left() {
         let mut app = app();
         app.set_named_agents(vec![named("codex", michael())]);
-        while app.tab != Tab::Agents {
+        while app.tab != Tab::PerAgent {
             app.update(Key::Tab);
         }
         app.update(Key::Enter);
@@ -2010,7 +2010,7 @@ mod tests {
     fn writing_an_agent_row_saves_its_own_entry() {
         let mut app = app();
         app.set_named_agents(vec![named("codex", Overrides::default())]);
-        while app.tab != Tab::Agents {
+        while app.tab != Tab::PerAgent {
             app.update(Key::Tab);
         }
         app.update(Key::Enter); // drill into codex
@@ -2040,7 +2040,7 @@ mod tests {
     fn unsetting_an_agent_row_clears_its_entry() {
         let mut app = app();
         app.set_named_agents(vec![named("codex", michael())]);
-        while app.tab != Tab::Agents {
+        while app.tab != Tab::PerAgent {
             app.update(Key::Tab);
         }
         app.update(Key::Enter);
@@ -2062,7 +2062,7 @@ mod tests {
         let mut app = app();
         app.set_named_agents(vec![named("zed", michael())]);
         app.polled_health(connected(&["zed"]));
-        while app.tab != Tab::Agents {
+        while app.tab != Tab::PerAgent {
             app.update(Key::Tab);
         }
         app.update(Key::Enter);

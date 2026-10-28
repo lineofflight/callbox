@@ -267,7 +267,7 @@ dictation's key, in `crates/listen/`.
 - `src/config.rs`: the `[listen]` table, `language` among it.
   `src/models.rs`: each language's Parakeet, fetched with `curl` and
   pinned file by file, only the one the language set needs.
-- `src/tui/`: listen's tab in `voice config`.
+- `src/tui/`: listen's tab in `voice config`, You.
 
 ### voice
 

@@ -107,7 +107,7 @@ fn event_loop(
     // Status tab and every two elsewhere, since the "Muted" note beside
     // the title needs it on every tab too.
     let mut last_health_poll: Option<Instant> = None;
-    // `None` while neither the Status tab nor the Listen tab is showing,
+    // `None` while neither the Status tab nor the You tab is showing,
     // so entering either asks the daemon's socket right away; then every
     // `poll_interval`.
     let mut last_daemon_poll: Option<Instant> = None;
@@ -116,7 +116,7 @@ fn event_loop(
     // (from `r`) also fetches at once rather than waiting out the rest
     // of `STATS_POLL`.
     let mut last_stats_poll: Option<(Instant, stats::Range)> = None;
-    // `None` while the Listen tab is not showing, so entering it gathers
+    // `None` while the You tab is not showing, so entering it gathers
     // listen's status right away; then every `poll_interval`.
     let mut last_listen_poll: Option<Instant> = None;
     loop {
@@ -177,7 +177,7 @@ fn event_loop(
             });
         }
         // listen's files are read off this thread too.
-        if app.tab != Tab::Listen {
+        if app.tab != Tab::You {
             last_listen_poll = None;
         } else if last_listen_poll.is_none_or(|at| now.duration_since(at) >= poll_every) {
             last_listen_poll = Some(now);
@@ -232,9 +232,9 @@ fn poll_interval(tab: Tab) -> Duration {
 }
 
 /// Whether `tab` shows what the daemon says on its socket: the Status
-/// tab's Daemon section, and the Listen tab's rows.
+/// tab's Daemon section, and the You tab's rows.
 fn asks_the_daemon(tab: Tab) -> bool {
-    matches!(tab, Tab::Status | Tab::Listen)
+    matches!(tab, Tab::Status | Tab::You)
 }
 
 /// How often the Stats tab re-reads the database while it is showing.
@@ -354,7 +354,7 @@ fn read(path: &Path, dir: Option<&str>) -> Option<(Settings, Overrides, Vec<Agen
     Some((config.settings(), entry, named_agents(&config)))
 }
 
-/// `config`'s `[agents.<name>]` entries, as the Agents tab's own list
+/// `config`'s `[agents.<name>]` entries, as the Per agent tab's own list
 /// takes them before it merges in who is connected right now.
 fn named_agents(config: &Config) -> Vec<Agent> {
     config
@@ -738,28 +738,28 @@ mod tests {
 
     #[test]
     fn health_polls_faster_on_the_status_tab() {
-        assert_eq!(poll_interval(Tab::Say), Duration::from_secs(2));
+        assert_eq!(poll_interval(Tab::Agents), Duration::from_secs(2));
         assert_eq!(poll_interval(Tab::Project), Duration::from_secs(2));
-        assert_eq!(poll_interval(Tab::Listen), Duration::from_secs(2));
+        assert_eq!(poll_interval(Tab::You), Duration::from_secs(2));
         assert_eq!(poll_interval(Tab::Status), Duration::from_secs(1));
     }
 
     /// The daemon's socket is asked only for the tabs that show what it
-    /// says: the Status tab's Daemon section and the Listen tab's rows.
+    /// says: the Status tab's Daemon section and the You tab's rows.
     #[test]
     fn only_the_status_and_listen_tabs_ask_the_daemon() {
-        for tab in [Tab::Status, Tab::Listen] {
+        for tab in [Tab::Status, Tab::You] {
             assert!(asks_the_daemon(tab), "{tab:?}");
         }
-        for tab in [Tab::Say, Tab::Project, Tab::Agents, Tab::Stats] {
+        for tab in [Tab::Agents, Tab::Project, Tab::PerAgent, Tab::Stats] {
             assert!(!asks_the_daemon(tab), "{tab:?}");
         }
     }
 
-    /// The screen on the Listen tab, listen's rows focused.
+    /// The screen on the You tab, listen's rows focused.
     fn on_listen() -> App {
         let mut app = App::new(Settings::default(), None, None);
-        while app.tab != Tab::Listen {
+        while app.tab != Tab::You {
             app.update(Key::Tab);
         }
         app
