@@ -71,6 +71,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         registerAtLogin()
         if CommandLine.arguments.contains("--settings") {
             DispatchQueue.main.async { self.openSettings() }
+        } else if CommandLine.arguments.contains("--listen") {
+            DispatchQueue.main.async { self.showSettings(on: .listen) }
         } else if CommandLine.arguments.contains("--about") {
             DispatchQueue.main.async { self.showSettings(on: .about) }
         }
@@ -226,17 +228,32 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         settings.load()
         let pointer = NSEvent.mouseLocation
         let screen = NSScreen.screens.first { NSMouseInRect(pointer, $0.frame, false) } ?? NSScreen.main
-        NSApp.activate(ignoringOtherApps: true)
+        settingsWindow().map(joinActiveSpace)
+        NSApp.activate()
         NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
-        if let screen,
-           let window = NSApp.windows.first(where: { $0.identifier?.rawValue == "com_apple_SwiftUI_Settings_window" }),
-           let frame = moved(window.frame, to: screen.frame, visible: screen.visibleFrame) {
+        guard let window = settingsWindow() else { return }
+        joinActiveSpace(window)
+        if let screen, let frame = moved(window.frame, to: screen.frame, visible: screen.visibleFrame) {
             window.setFrameOrigin(frame.origin)
         }
+        window.makeKeyAndOrderFront(nil)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
             let shown = NSApp.windows.filter(\.isVisible).map { "\($0.title) (\($0.identifier?.rawValue ?? "no id"))" }
             log("settings opened; windows showing: \(shown)")
         }
+    }
+
+    /// The Settings window, once SwiftUI has made it.
+    private func settingsWindow() -> NSWindow? {
+        NSApp.windows.first { $0.identifier?.rawValue == "com_apple_SwiftUI_Settings_window" }
+    }
+
+    /// Opens `window` in the Space you are in, over an app in full screen
+    /// too, rather than in the Space it was last in: a menu bar app has
+    /// no Space of its own, and macOS would show it in another, on
+    /// another screen or out of sight.
+    private func joinActiveSpace(_ window: NSWindow) {
+        window.collectionBehavior.insert([.moveToActiveSpace, .fullScreenAuxiliary])
     }
 
     /// Runs `action`, to `what`, off the main thread, the dropdown

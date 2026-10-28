@@ -106,7 +106,7 @@ to change it.
   to the login items. A run from a build directory (`scripts/bundle.sh
   <dir>`, then `<dir>/Voice Menu Bar.app/Contents/MacOS/VoiceMenuBar`)
   registers nothing, and its `--settings` opens the window at once,
-  `--about` on its About tab.
+  `--about` on its About tab, `--listen` on Listen.
 - Run `voice clone` against the real microphone, or print or log the
   user's Hugging Face token. `hub::Token` never shows it and curl reads
   it on stdin; a test gives a clone a WAV file or a fake daemon's
