@@ -1,10 +1,10 @@
 import AppKit
 
 /// The menu bar icon: the app icon's vintage microphone, its slatted
-/// head tilted on its stand, drawn as a template image so macOS colours
-/// it for the menu bar, light or dark. An 18 by 18 point image, the
-/// glyph about as tall as the system's microphone symbol, its frame,
-/// slats and stand 1.5 points wide to match the menu bar's regular text.
+/// head on a short neck, leaning left as the app icon's does, with no
+/// stand, so the head fills the height and its slats read. Drawn as a
+/// template image so macOS colours it for the menu bar, light or dark,
+/// in an 18 by 18 point image.
 enum Icon {
     static let size = NSSize(width: 18, height: 18)
 
@@ -19,39 +19,29 @@ enum Icon {
     }
 
     /// The glyph, in the current colour, in `rect`'s 18 point space: the
-    /// head, with 4 slots cut across it, and its neck, tilted 12 degrees
-    /// on the pivot as the app icon's are; the stem and the foot upright
-    /// under them. Set ¾ point left: the head leans right, so centred by
-    /// geometry the glyph would sit right.
+    /// head, with 4 slots cut across it, on its neck, tilted 12 degrees
+    /// to the left about the neck's foot. Set a point right: the head
+    /// leans left, so centred by geometry the glyph would sit left.
     static func draw(in rect: NSRect) {
-        let x = rect.minX - 0.75
-        let y = rect.minY
+        let x = rect.minX + 10
+        let y = rect.minY + 1
         let head = NSBezierPath(
-            roundedRect: NSRect(x: x + 5.25, y: y + 6, width: 7.5, height: 10.5),
-            xRadius: 3.25, yRadius: 3.25
+            roundedRect: NSRect(x: x - 4.25, y: y + 2.25, width: 8.5, height: 13),
+            xRadius: 4, yRadius: 4
         )
-        for slot in [7.75, 9.75, 11.75, 13.75] {
+        for slot in [5.5, 7.75, 10, 12.25] {
             head.appendRoundedRect(
-                NSRect(x: x + 6.75, y: y + slot, width: 4.5, height: 1),
-                xRadius: 0.5, yRadius: 0.5
+                NSRect(x: x - 2.75, y: y + slot, width: 5.5, height: 1.25),
+                xRadius: 0.625, yRadius: 0.625
             )
         }
-        head.appendRect(NSRect(x: x + 7.75, y: y + 4.5, width: 2.5, height: 1.5))
+        head.appendRoundedRect(NSRect(x: x - 1.25, y: y, width: 2.5, height: 2.75), xRadius: 0.5, yRadius: 0.5)
         head.windingRule = .evenOdd
-        var tilt = AffineTransform(translationByX: x + 9, byY: y + 4.5)
-        tilt.rotate(byDegrees: -12)
-        tilt.translate(x: -(x + 9), y: -(y + 4.5))
+        var tilt = AffineTransform(translationByX: x, byY: y)
+        tilt.rotate(byDegrees: 12)
+        tilt.translate(x: -x, y: -y)
         head.transform(using: tilt)
         head.fill()
-
-        let stand = NSBezierPath()
-        stand.lineWidth = 1.5
-        stand.lineCapStyle = .round
-        stand.move(to: NSPoint(x: x + 9, y: y + 4.5))
-        stand.line(to: NSPoint(x: x + 9, y: y + 2))
-        stand.move(to: NSPoint(x: x + 6.5, y: y + 1.75))
-        stand.line(to: NSPoint(x: x + 11.5, y: y + 1.75))
-        stand.stroke()
     }
 
     /// The icon as a PNG at `scale` times its size, for a look at it:
