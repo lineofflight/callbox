@@ -64,7 +64,7 @@ import Testing
     @Test func notRunningDisablesTheSwitchesAndSaysSo() {
         for status in [status(running: false), nil] {
             let entries = menuEntries(status: status, history: two, untilTime: nil)
-            #expect(entries[7] == .disabled("voice is not running"))
+            #expect(entries[7] == .disabled("Voice is not running"))
             #expect(entries[8] == .mute(choices: MuteChoice.plain, enabled: false))
             #expect(entries[9] == .listen(turnOn: true, enabled: false))
             #expect(entries.suffix(3) == [.separator, .settings, .quit])

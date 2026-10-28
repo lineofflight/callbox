@@ -43,7 +43,7 @@ final class SettingsModel: ObservableObject {
 
     func load() {
         guard let client else {
-            error = "voice is not installed"
+            error = "Voice is not installed"
             return
         }
         queue.async {

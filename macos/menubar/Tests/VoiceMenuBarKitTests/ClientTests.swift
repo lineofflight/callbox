@@ -40,7 +40,7 @@ final class FakeRunner: Runner {
         var reported: [String] = []
         client.failed = { reported.append($0) }
         #expect(client.history().isEmpty)
-        #expect(reported == ["voice history --json: this voice is older than the menu bar; install voice again"])
+        #expect(reported == ["voice history --json: this Voice is older than the menu bar; install Voice again"])
     }
 
     @Test func theConfigIsAskedAsJsonAndChangesAreSet() throws {

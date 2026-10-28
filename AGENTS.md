@@ -120,8 +120,10 @@ to change it.
 
 - Match the code around you: short doc comments on public items that
   say why, and terse names.
-- Write the name as voice, lower case, in prose and in text users see;
-  the parts are say and listen. "A dictation" is one spoken stretch.
+- Write the name as voice, lower case, in prose and in text users see,
+  except in the menu bar app, which writes it Voice, as the apps are
+  named; the parts are say and listen. "A dictation" is one spoken
+  stretch.
 - A commit's subject is a plain sentence saying what the program now
   does, the way the README would: "Starting a dictation stops what an
   agent is saying". No `Co-Authored-By`, `Claude-Session` or other

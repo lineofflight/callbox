@@ -160,7 +160,7 @@ public final class Client {
     /// these commands does.
     private func message(_ outcome: Outcome, _ arguments: [String]) -> String {
         if outcome.status == 2 {
-            return "this voice is older than the menu bar; install voice again"
+            return "this Voice is older than the menu bar; install Voice again"
         }
         let said = outcome.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
         if said.isEmpty {

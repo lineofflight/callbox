@@ -68,7 +68,7 @@ public func menuEntries(
     }
     let running = status?.running ?? false
     if !running {
-        entries.append(.disabled("voice is not running"))
+        entries.append(.disabled("Voice is not running"))
     }
     if running, status?.muted == true {
         entries.append(.unmute)

@@ -2,8 +2,8 @@ import SwiftUI
 import VoiceMenuBarKit
 
 /// The Settings window: say's tab and listen's, each a grouped form of
-/// what `voice config` offers, with the same choices and help. The
-/// window is titled voice whichever tab shows: the tabs name the parts,
+/// what `voice config` offers, with the same choices and help, the tabs
+/// named without icons. The window is titled Voice whichever tab shows: the tabs name the parts,
 /// the window the app. Each tab's form carries the title; one on the
 /// `TabView` is ignored, and the window would take the tab's name.
 struct SettingsView: View {
@@ -12,10 +12,10 @@ struct SettingsView: View {
     var body: some View {
         TabView(selection: $model.tab) {
             SayTab(model: model)
-                .tabItem { Label("Say", systemImage: "speaker.wave.2") }
+                .tabItem { Text("Say") }
                 .tag(SettingsModel.Tab.say)
             ListenTab(model: model)
-                .tabItem { Label("Listen", systemImage: "mic") }
+                .tabItem { Text("Listen") }
                 .tag(SettingsModel.Tab.listen)
         }
         .frame(width: 440)
@@ -73,7 +73,7 @@ struct SayTab: View {
             }
         }
         .formStyle(.grouped)
-        .navigationTitle("voice")
+        .navigationTitle("Voice")
     }
 }
 
@@ -146,7 +146,7 @@ struct ListenTab: View {
             }
         }
         .formStyle(.grouped)
-        .navigationTitle("voice")
+        .navigationTitle("Voice")
     }
 }
 

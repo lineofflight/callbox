@@ -63,7 +63,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.autoenablesItems = false
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.image = Icon.template()
-        item.button?.toolTip = "voice"
+        item.button?.toolTip = "Voice"
         item.menu = menu
         statusItem = item
         rebuild()
@@ -102,7 +102,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// when something changed.
     private func rebuild() {
         let entries: [MenuEntry] = if client == nil {
-            [.disabled("voice is not installed"), .separator, .quit]
+            [.disabled("Voice is not installed"), .separator, .quit]
         } else {
             menuEntries(status: status, history: history, untilTime: untilTime, pending: pending)
         }
@@ -154,6 +154,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 menu.addItem(item)
             case .quit:
                 menu.addItem(quit())
+            }
+        }
+        hideImages(menu)
+    }
+
+    /// No icons beside the items, as macOS adds to some, such as a gear
+    /// to Settings…: the dropdown is words alone.
+    private func hideImages(_ menu: NSMenu) {
+        guard #available(macOS 27, *) else { return }
+        for item in menu.items {
+            item.preferredImageVisibility = .hidden
+            if let submenu = item.submenu {
+                hideImages(submenu)
             }
         }
     }
