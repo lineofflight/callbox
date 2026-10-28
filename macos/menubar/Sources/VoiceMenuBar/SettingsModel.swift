@@ -25,11 +25,7 @@ final class SettingsModel: ObservableObject {
     /// Why the last read or write failed, or nil.
     @Published var error: String?
     /// What the About tab says, from this app's bundle.
-    let about = About(
-        info: Bundle.main.infoDictionary ?? [:],
-        resources: Bundle.main.resourceURL,
-        exists: FileManager.default.fileExists(atPath:)
-    )
+    let about = About(info: Bundle.main.infoDictionary ?? [:])
     private let client: Client?
     private let queue = DispatchQueue(label: "ht.lineofflig.voice.menubar.settings")
     /// The on-start command and the volume as last written, so the same
@@ -152,11 +148,6 @@ final class SettingsModel: ObservableObject {
     /// app that opens plain text, as `open -t` does: LICENSE has no
     /// extension, and a .md may have no app of its own.
     func open(_ link: AboutLink) {
-        let workspace = NSWorkspace.shared
-        guard link.url.isFileURL, let editor = workspace.urlForApplication(toOpen: .plainText) else {
-            workspace.open(link.url)
-            return
-        }
-        workspace.open([link.url], withApplicationAt: editor, configuration: NSWorkspace.OpenConfiguration())
+        NSWorkspace.shared.open(link.url)
     }
 }

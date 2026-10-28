@@ -306,9 +306,9 @@ settings and choices as `voice config`, saved to the same
 `config.toml`, which voice reads again as it changes. Each change runs
 `voice config set` (see [Configuration](#configuration)), and the
 Preview button has the chosen voice introduce itself, as `p` does in
-`voice config`. A third tab, About, shows the version, links to the
-project page, the MIT license and the third-party notices, and credits
-Pocket TTS, Parakeet and the app icon's photo.
+`voice config`. A third tab, About, shows the version and links to the
+project page, the acknowledgements (THIRD_PARTY_NOTICES.md) and the MIT
+license, on GitHub.
 
 It runs the `voice` inside the Voice.app beside it, else the one in
 `/Applications` or `~/Applications`, then `~/.local/bin/voice` or

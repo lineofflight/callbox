@@ -155,8 +155,8 @@ struct ListenTab: View {
 }
 
 /// What Voice is: the app icon, the name, the version and a line from
-/// the README, the project page, the license and the notices, and whose
-/// work you hear and see.
+/// the README, then links to the project page, the acknowledgements and
+/// the license, one under another, as Tailscale's About has them.
 struct AboutTab: View {
     @ObservedObject var model: SettingsModel
 
@@ -177,26 +177,16 @@ struct AboutTab: View {
                         .multilineTextAlignment(.center)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.top, 8)
-                    HStack(spacing: 16) {
+                    VStack(spacing: 8) {
                         ForEach(model.about.links) { link in
                             Button(link.title) { model.open(link) }
                                 .buttonStyle(.link)
                         }
                     }
-                    .padding(.top, 8)
+                    .padding(.top, 12)
                 }
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 8)
-            }
-            Section("Credits") {
-                ForEach(About.credits) { credit in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(credit.part)
-                        Text(credit.text)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
             }
         }
         .formStyle(.grouped)
