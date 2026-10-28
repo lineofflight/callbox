@@ -154,44 +154,46 @@ struct ListenTab: View {
     }
 }
 
-/// What Voice is: the app icon, the name, the version and a line from
-/// the README, then links to the project page, the acknowledgements and
-/// the license, one under another, as Tailscale's About has them.
+/// What Voice is, laid out as Tailscale's About is: the app icon with
+/// the name, the version and the links beside it, Report an Issue…
+/// under them, then what Voice is and whose it is, small, at the foot.
 struct AboutTab: View {
     @ObservedObject var model: SettingsModel
 
     var body: some View {
-        Form {
-            Section {
-                VStack(spacing: 4) {
-                    Image(nsImage: NSApp.applicationIconImage)
-                        .resizable()
-                        .frame(width: 128, height: 128)
+        VStack(spacing: 20) {
+            HStack(alignment: .center, spacing: 24) {
+                Image(nsImage: NSApp.applicationIconImage)
+                    .resizable()
+                    .frame(width: 112, height: 112)
+                VStack(alignment: .leading, spacing: 4) {
                     Text("Voice")
-                        .font(.title)
+                        .font(.title2)
                         .fontWeight(.semibold)
                     if let version = model.about.version {
                         Text(version).foregroundStyle(.secondary)
                     }
-                    Text(About.summary)
-                        .multilineTextAlignment(.center)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .padding(.top, 8)
-                    VStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 6) {
                         ForEach(model.about.links) { link in
                             Button(link.title) { model.open(link) }
                                 .buttonStyle(.link)
                         }
                     }
-                    .padding(.top, 12)
+                    .padding(.top, 8)
                 }
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 8)
             }
+            Button("Report an Issue…") { NSWorkspace.shared.open(About.reportIssue) }
+            VStack(spacing: 8) {
+                Text(About.summary)
+                Text(About.copyright.joined(separator: "\n"))
+            }
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .multilineTextAlignment(.center)
+            .fixedSize(horizontal: false, vertical: true)
         }
-        .formStyle(.grouped)
-        .scrollDisabled(true)
-        .fixedSize(horizontal: false, vertical: true)
+        .padding(24)
+        .frame(maxWidth: .infinity)
         .navigationTitle("Voice")
     }
 }

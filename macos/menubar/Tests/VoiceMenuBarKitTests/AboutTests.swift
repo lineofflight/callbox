@@ -23,6 +23,16 @@ import Testing
         ])
     }
 
+    /// Report an Issue… opens a new GitHub issue, as Tailscale's opens its
+    /// form.
+    @Test func anIssueIsReportedOnGitHub() {
+        #expect(About.reportIssue.absoluteString == "https://github.com/lineofflight/voice/issues/new")
+    }
+
+    @Test func theFooterSaysWhoseItIsAndUnderWhichLicense() {
+        #expect(About.copyright == ["© 2026 Line of Flight B.V.", "Voice is open source, under the MIT License."])
+    }
+
     @Test func theSummaryIsTheReadmes() {
         #expect(About.summary == "Talk with your agents: say lets them speak, and listen lets you speak to them. Both run on this Mac, and nothing said either way leaves it.")
     }

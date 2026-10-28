@@ -13,6 +13,12 @@ public struct About {
 
     static let project = URL(string: "https://github.com/lineofflight/voice")!
 
+    /// Where Report an Issue… goes: a new issue on GitHub.
+    public static let reportIssue = project.appendingPathComponent("issues/new")
+
+    /// The footer, a line each.
+    public static let copyright = ["© 2026 Line of Flight B.V.", "Voice is open source, under the MIT License."]
+
     /// `info` is the bundle's Info.plist.
     public init(info: [String: Any]) {
         version = (info["CFBundleShortVersionString"] as? String).map { "Version \($0)" }
