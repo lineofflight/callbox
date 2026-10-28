@@ -33,8 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Where `voice` is asked how it is: one read at a time, never on
     /// the main thread.
     private let queue = DispatchQueue(label: "ht.lineofflig.voice.menubar.reads")
-    /// Where an action runs: `voice start listen` may fetch a model
-    /// first, and the reads must not wait behind it.
+    /// Where an action runs, so the reads never wait behind one.
     private let actions = DispatchQueue(label: "ht.lineofflig.voice.menubar.actions")
 
     override init() {
@@ -144,13 +143,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 let item = NSMenuItem(title: "Unmute", action: #selector(unmute), keyEquivalent: "")
                 item.target = self
                 menu.addItem(item)
-            case .listen(let turnOn, let enabled):
-                let title = turnOn ? "Turn listen on" : "Turn listen off"
-                let item = NSMenuItem(title: title, action: #selector(toggleListen(_:)), keyEquivalent: "")
-                item.target = self
-                item.representedObject = turnOn
-                item.isEnabled = enabled
-                menu.addItem(item)
             case .settings:
                 let item = NSMenuItem(title: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
                 item.target = self
@@ -202,15 +194,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func unmute() {
         run("unmute agents", doing: "unmuting agents…") { $0.unmute() }
-    }
-
-    @objc private func toggleListen(_ sender: NSMenuItem) {
-        let on = sender.representedObject as? Bool ?? true
-        if on {
-            run("turn listen on", doing: "turning listen on…") { $0.listen(on: true) }
-        } else {
-            run("turn listen off", doing: "turning listen off…") { $0.listen(on: false) }
-        }
     }
 
     /// Opens Settings on the tab last shown, General at first.

@@ -288,23 +288,25 @@ sits on top of the commands above and runs them; the icon never changes
 to show voice running or speaking.
 
 Its dropdown lists your last 10 dictations, newest first, each on one
-line. Click one to copy it, as `voice copy` does. Delete All History,
+line, under "Select to add to clipboard". Select one to copy it, as
+`voice copy` does. Delete All History,
 under them, forgets them all, as `voice history --clear` does. There is
 no list while history is off or empty.
 
 Under them: Mute, with 30 minutes, 1 hour, Until 7:00 and Until
-unmuted, or Unmute while agents are muted; Turn listen on or off;
-Settings…; and Quit. While voice isn't running, the mute and listen
-items are disabled and a line says so. Turn listen on fetches listen's
-model first when it is missing, as `voice start listen` does, and the
-dropdown says `turning listen on…` until it is on; a grant it still
-waits for is reported, and `voice start listen` in a terminal asks for
-it.
+unmuted, or Unmute while agents are muted; Settings…; and Quit. While
+voice isn't running, Mute is disabled and a line says so.
 
 Settings opens a window with 4 tabs. General has Launch at login and
 says where the settings are saved. Agents has the voice your agents
 speak in, with a play button that has it introduce itself, as `p` does
-in `voice config`, and their volume; You has listen's settings.
+in `voice config`, and their volume.
+
+You has a Dictation switch, which turns listen on or off as `voice
+start listen` and `voice stop listen` do, and listen's settings under
+it, grayed out while it is off. Turning it on fetches listen's model
+first when it is missing; a grant listen still waits for is reported
+under the switch, and `voice start listen` in a terminal asks for it.
 
 Those are the same settings and choices as `voice config`, saved to the
 same `config.toml`, which voice reads again as it changes. Each change

@@ -24,6 +24,11 @@ final class SettingsModel: ObservableObject {
     @Published var level = 30
     @Published var onStart = ""
     @Published var history = true
+    /// voice's state as last read, for the Dictation switch.
+    @Published private(set) var status: Status?
+    /// Which way the switch is being turned while `voice start listen` or
+    /// `stop listen` runs, which may fetch a model first; else nil.
+    @Published private(set) var turning: Bool?
     /// Why the last read or write failed, or nil.
     @Published var error: String?
     /// What the About tab says, from this app's bundle.
@@ -54,6 +59,7 @@ final class SettingsModel: ObservableObject {
             error = "Voice is not installed"
             return
         }
+        readStatus()
         queue.async {
             let read = Result { try client.config() }
             DispatchQueue.main.async {
@@ -82,6 +88,35 @@ final class SettingsModel: ObservableObject {
         savedCommand = onStart
         history = config.listen.history.value
         error = nil
+    }
+
+    /// What the Dictation switch shows.
+    var dictation: DictationSwitch {
+        dictationSwitch(status: status, turning: turning)
+    }
+
+    /// Turns listen on or off, off the main thread, then reads the state
+    /// it ended in.
+    func turnListen(_ on: Bool) {
+        guard let client, turning == nil else { return }
+        turning = on
+        DispatchQueue.global().async {
+            let failed = client.listen(on: on)
+            DispatchQueue.main.async {
+                self.turning = nil
+                self.error = failed
+                log(failed.map { "could not turn listen \(on ? "on" : "off"): \($0)" } ?? "turned listen \(on ? "on" : "off")")
+                self.readStatus()
+            }
+        }
+    }
+
+    private func readStatus() {
+        guard let client else { return }
+        queue.async {
+            let status = client.status()
+            DispatchQueue.main.async { self.status = status }
+        }
     }
 
     /// The on-start command as typed; written 0.6 s after the last

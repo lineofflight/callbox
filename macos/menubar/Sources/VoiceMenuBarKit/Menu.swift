@@ -12,8 +12,6 @@ public enum MenuEntry: Equatable {
     /// The Mute submenu.
     case mute(choices: [MuteChoice], enabled: Bool)
     case unmute
-    /// Turn listen on, or off.
-    case listen(turnOn: Bool, enabled: Bool)
     case settings
     case quit
 }
@@ -47,19 +45,53 @@ public struct MuteChoice: Equatable {
     }
 }
 
+/// What the You tab's Dictation switch shows: whether it is on, whether
+/// it can be flipped, and a line under it when there is more to say.
+/// The rest of the tab is grayed out while it is off.
+public struct DictationSwitch: Equatable {
+    public let on: Bool
+    public let enabled: Bool
+    public let note: String?
+
+    public init(on: Bool, enabled: Bool, note: String?) {
+        self.on = on
+        self.enabled = enabled
+        self.note = note
+    }
+}
+
+/// The switch for `status`, nil when `voice status` did not answer, while
+/// `turning` it on or off, or nil when nothing is: on while listen is on
+/// or on its way, held while `voice start listen` or `stop listen` runs.
+public func dictationSwitch(status: Status?, turning: Bool?) -> DictationSwitch {
+    guard let status, status.running else {
+        return DictationSwitch(on: false, enabled: false, note: "Voice is not running.")
+    }
+    if let turning {
+        return DictationSwitch(on: turning, enabled: false, note: turning ? "Turning on…" : "Turning off…")
+    }
+    let note: String? = switch status.listen {
+    case .starting: "Starting…"
+    case .waiting: "Waiting for macOS's permission; run voice start listen in a terminal to give it."
+    case .failed: "It could not start; voice status says why."
+    case .on, .off: nil
+    }
+    return DictationSwitch(on: status.listen.isOn, enabled: true, note: note)
+}
+
 /// What the dropdown shows for `status`, nil when `voice status` did not
 /// answer, and `history`: a line saying what clicking one does, the
 /// dictations, newest first, and Delete All History; `pending`, what
-/// an action still running is doing, such as `turning listen on…`; then
-/// mute or unmute and listen's switch, disabled when voice is not
-/// running, then Settings and Quit. The icon never changes; the menu
-/// says the rest.
+/// an action still running is doing, such as `muting agents…`; then
+/// mute or unmute, disabled when voice is not running, then Settings and
+/// Quit. Listen's switch is on Settings' You tab. The icon never
+/// changes; the menu says the rest.
 public func menuEntries(
     status: Status?, history: [Dictation], untilTime: String?, pending: String? = nil
 ) -> [MenuEntry] {
     var entries: [MenuEntry] = []
     if !history.isEmpty {
-        entries.append(contentsOf: [.disabled("Click a dictation to copy it"), .separator])
+        entries.append(contentsOf: [.disabled("Select to add to clipboard"), .separator])
         entries.append(contentsOf: history.map { .dictation(number: $0.number, label: menuLabel($0.text)) })
         entries.append(contentsOf: [.separator, .deleteHistory, .separator])
     }
@@ -75,8 +107,6 @@ public func menuEntries(
     } else {
         entries.append(.mute(choices: MuteChoice.choices(untilTime: untilTime), enabled: running))
     }
-    let listenOn = running && (status?.listen.isOn ?? false)
-    entries.append(.listen(turnOn: !listenOn, enabled: running))
     entries.append(contentsOf: [.separator, .settings, .quit])
     return entries
 }

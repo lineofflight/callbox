@@ -4,8 +4,7 @@ import Foundation
 public enum ListenState: String, Equatable {
     case off, starting, on, waiting, failed
 
-    /// Whether listen is on, or on its way: then the menu offers to turn
-    /// it off.
+    /// Whether listen is on, or on its way: then You's switch shows on.
     public var isOn: Bool {
         switch self {
         case .on, .starting, .waiting: return true

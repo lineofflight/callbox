@@ -126,66 +126,85 @@ struct AgentsTab: View {
     }
 }
 
-/// The key, the language, the sounds, the volume while you dictate, the
-/// command run as one starts, and history, laid out as `AgentsTab` is.
+/// Dictation's switch, then the key, the language, the volume while you
+/// dictate, the sound, history and the command run as one starts, laid
+/// out as `AgentsTab` is, and grayed out while the switch is off.
 struct YouTab: View {
     @ObservedObject var model: SettingsModel
 
     var body: some View {
+        let dictation = model.dictation
         Form {
+            Section {
+                LabeledContent("Dictation:") {
+                    Toggle("Dictation", isOn: Binding(
+                        get: { dictation.on },
+                        set: { model.turnListen($0) }
+                    ))
+                    .toggleStyle(.switch)
+                    .labelsHidden()
+                    .disabled(!dictation.enabled)
+                }
+                if let note = dictation.note {
+                    Help(note)
+                }
+            }
             if let config = model.config {
-                Section {
-                    Picker("Key:", selection: Binding(
-                        get: { model.key },
-                        set: { model.key = $0; model.change(.listenKey($0)) }
-                    )) {
-                        ForEach(config.listen.key.choices) { Text($0.label).tag($0.id) }
+                Group {
+                    Section {
+                        Picker("Key:", selection: Binding(
+                            get: { model.key },
+                            set: { model.key = $0; model.change(.listenKey($0)) }
+                        )) {
+                            ForEach(config.listen.key.choices) { Text($0.label).tag($0.id) }
+                        }
+                        .fixedSize()
+                        Help(config.listen.key.help)
                     }
-                    .fixedSize()
-                    Help(config.listen.key.help)
-                }
-                Section {
-                    Picker("Language:", selection: Binding(
-                        get: { model.language },
-                        set: { model.language = $0; model.change(.listenLanguage($0)) }
-                    )) {
-                        ForEach(config.listen.language.choices) { Text($0.label).tag($0.id) }
+                    Section {
+                        Picker("Language:", selection: Binding(
+                            get: { model.language },
+                            set: { model.language = $0; model.change(.listenLanguage($0)) }
+                        )) {
+                            ForEach(config.listen.language.choices) { Text($0.label).tag($0.id) }
+                        }
+                        .fixedSize()
+                        Help(config.listen.language.help)
                     }
-                    .fixedSize()
-                    Help(config.listen.language.help)
-                }
-                Section {
-                    Picker("Volume:", selection: Binding(
-                        get: { model.level },
-                        set: { model.level = $0; model.change(.listenVolume($0)) }
-                    )) {
-                        ForEach(config.listen.volume.choices, id: \.self) { Text("\($0)%").tag($0) }
+                    Section {
+                        Picker("Volume:", selection: Binding(
+                            get: { model.level },
+                            set: { model.level = $0; model.change(.listenVolume($0)) }
+                        )) {
+                            ForEach(config.listen.volume.choices, id: \.self) { Text("\($0)%").tag($0) }
+                        }
+                        .fixedSize()
+                        Help(config.listen.volume.help)
                     }
-                    .fixedSize()
-                    Help(config.listen.volume.help)
-                }
-                Section {
-                    LabeledContent("Dictation:") {
-                        VStack(alignment: .leading, spacing: 6) {
+                    Section {
+                        LabeledContent("Sound:") {
                             Toggle("Play a sound as dictation starts and stops", isOn: Binding(
                                 get: { model.sounds },
                                 set: { model.sounds = $0; model.change(.listenSounds($0)) }
                             ))
+                        }
+                        LabeledContent("History:") {
                             Toggle("Keep the last 10 dictations", isOn: Binding(
                                 get: { model.history },
                                 set: { model.history = $0; model.change(.listenHistory($0)) }
                             ))
                         }
                     }
+                    Section {
+                        TextField("On start:", text: Binding(
+                            get: { model.onStart },
+                            set: { model.typeCommand($0) }
+                        ), prompt: Text("none"))
+                            .onSubmit { model.saveCommand() }
+                        Help(config.listen.onStart.help)
+                    }
                 }
-                Section {
-                    TextField("On start:", text: Binding(
-                        get: { model.onStart },
-                        set: { model.typeCommand($0) }
-                    ), prompt: Text("none"))
-                        .onSubmit { model.saveCommand() }
-                    Help(config.listen.onStart.help)
-                }
+                .disabled(!dictation.on)
                 Errors(error: model.error)
             } else {
                 Loading(error: model.error)
