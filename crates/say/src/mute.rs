@@ -191,6 +191,78 @@ impl fmt::Display for Time {
     }
 }
 
+impl fmt::Display for Ending {
+    /// As `voice mute` takes it, the same however it was typed: `1h30m`
+    /// for `90m`, `07:00` for `7am`.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Ending::After(span) => {
+                let secs = span.as_secs();
+                for (n, unit) in [
+                    (secs / 3600, 'h'),
+                    (secs % 3600 / 60, 'm'),
+                    (secs % 60, 's'),
+                ] {
+                    if n > 0 {
+                        write!(f, "{n}{unit}")?;
+                    }
+                }
+                Ok(())
+            }
+            Ending::At(time) => time.fmt(f),
+        }
+    }
+}
+
+impl Ending {
+    /// As the menu bar's Mute lists it: "30 minutes", "Until 7:00".
+    pub fn title(self) -> String {
+        match self {
+            Ending::After(span) => words(span),
+            Ending::At(Time { hour, minute }) => format!("Until {hour}:{minute:02}"),
+        }
+    }
+}
+
+/// How many mutes are remembered.
+const RECENT: usize = 5;
+
+/// Where the last mutes asked for are remembered, beside the mute.
+pub fn recent_file() -> PathBuf {
+    common::paths::data_dir().join("mutes.json")
+}
+
+/// The mutes remembered in `file`, newest first: none when there is no
+/// file or it cannot be read, and one that cannot be read is skipped.
+pub fn recent(file: &Path) -> Vec<Ending> {
+    let Ok(text) = std::fs::read_to_string(file) else {
+        return Vec::new();
+    };
+    let written: Vec<String> = serde_json::from_str(&text).unwrap_or_default();
+    written.iter().filter_map(|w| parse(w).ok()).collect()
+}
+
+/// Remembers `ending` in `file`, first, once, among the last 5; logged
+/// when it cannot be.
+pub fn remember(file: &Path, ending: Ending) {
+    let mut endings = recent(file);
+    endings.retain(|e| *e != ending);
+    endings.insert(0, ending);
+    endings.truncate(RECENT);
+    let written: Vec<String> = endings.iter().map(Ending::to_string).collect();
+    let kept = serde_json::to_string(&written)
+        .map_err(std::io::Error::other)
+        .and_then(|json| {
+            if let Some(dir) = file.parent() {
+                std::fs::create_dir_all(dir)?;
+            }
+            std::fs::write(file, json)
+        });
+    if let Err(e) = kept {
+        tracing::warn!("cannot remember the mute in {}: {e}", file.display());
+    }
+}
+
 /// What `voice mute` takes: a span, such as `30m` or `1h30m`, or a time
 /// of day, such as `7:00` or `7pm`.
 pub fn parse(text: &str) -> Result<Ending> {
@@ -600,5 +672,49 @@ mod tests {
         assert_eq!(words(Duration::from_secs(3600)), "1 hour");
         assert_eq!(words(Duration::from_secs(5460)), "1 hour 31 minutes");
         assert_eq!(words(Duration::from_secs(61)), "1 minute 1 second");
+    }
+
+    #[test]
+    fn an_ending_is_written_as_voice_mute_takes_it_and_titled_as_the_menu_says_it() {
+        let after = |secs| Ending::After(Duration::from_secs(secs));
+        let at = |hour, minute| Ending::At(Time { hour, minute });
+        for (ending, written, title) in [
+            (after(1800), "30m", "30 minutes"),
+            (after(3600), "1h", "1 hour"),
+            (after(5400), "1h30m", "1 hour 30 minutes"),
+            (after(90), "1m30s", "1 minute 30 seconds"),
+            (at(7, 0), "07:00", "Until 7:00"),
+            (at(18, 30), "18:30", "Until 18:30"),
+        ] {
+            assert_eq!(ending.to_string(), written);
+            assert_eq!(parse(written).unwrap(), ending, "{written:?} reads back");
+            assert_eq!(ending.title(), title);
+        }
+    }
+
+    #[test]
+    fn the_last_5_mutes_are_remembered_newest_first_each_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("mutes.json");
+        assert!(recent(&file).is_empty(), "none before any");
+        for text in ["30m", "1h", "45m", "18:30", "2h", "1h", "90m", "7:00"] {
+            remember(&file, parse(text).unwrap());
+        }
+        let written: Vec<String> = recent(&file).iter().map(Ending::to_string).collect();
+        assert_eq!(written, ["07:00", "1h30m", "1h", "2h", "18:30"]);
+    }
+
+    #[test]
+    fn remembered_mutes_that_cannot_be_read_are_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("mutes.json");
+        std::fs::write(&file, "not json").unwrap();
+        assert!(recent(&file).is_empty());
+        std::fs::write(&file, r#"["30m", "soon", "7:00"]"#).unwrap();
+        let written: Vec<String> = recent(&file).iter().map(Ending::to_string).collect();
+        assert_eq!(written, ["30m", "07:00"], "what can't be read is skipped");
+        remember(&file, parse("1h").unwrap());
+        let written: Vec<String> = recent(&file).iter().map(Ending::to_string).collect();
+        assert_eq!(written, ["1h", "30m", "07:00"]);
     }
 }

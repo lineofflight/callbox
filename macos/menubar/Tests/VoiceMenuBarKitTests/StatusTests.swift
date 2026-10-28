@@ -36,6 +36,17 @@ import Testing
         #expect(!ListenState.failed.isOn)
     }
 
+    /// The last mutes asked for, newest first, as `voice status --json`
+    /// lists them; none from a voice older than that.
+    @Test func theRecentMutesAreDecoded() throws {
+        let json = #"{"daemon": null, "say": null, "recent_mutes": [{"when": "45m", "title": "45 minutes"}, {"when": "18:30", "title": "Until 18:30"}]}"#
+        #expect(try Status.decode(json).recentMutes == [
+            MuteChoice(title: "45 minutes", argument: "45m"),
+            MuteChoice(title: "Until 18:30", argument: "18:30"),
+        ])
+        #expect(try Status.decode(running).recentMutes == [])
+    }
+
     @Test func whatIsNotJsonIsAnError() {
         #expect(throws: (any Error).self) { try Status.decode("voice: say is not running") }
     }

@@ -10,39 +10,49 @@ public enum MenuEntry: Equatable {
     /// A line that says something and does nothing.
     case disabled(String)
     /// The Mute submenu.
-    case mute(choices: [MuteChoice], enabled: Bool)
+    case mute(items: [MuteItem], enabled: Bool)
     case unmute
     case settings
     case quit
 }
 
-/// One way to mute: its title, and what `voice mute` takes for it, none
-/// for a mute that lasts until unmuted.
+/// One way to mute for a while: its title, and what `voice mute` takes
+/// for it.
 public struct MuteChoice: Equatable {
     public let title: String
-    public let argument: String?
+    public let argument: String
 
-    public init(title: String, argument: String?) {
+    public init(title: String, argument: String) {
         self.title = title
         self.argument = argument
     }
 
-    /// The spans, then until unmuted.
-    public static let plain = choices(untilTime: nil)
+    /// What the submenu offers before any mute is remembered.
+    static let usual = [
+        MuteChoice(title: "30 minutes", argument: "30m"),
+        MuteChoice(title: "1 hour", argument: "1h"),
+        MuteChoice(title: "Until 7:00", argument: "07:00"),
+    ]
+}
 
-    /// The spans, until `untilTime` when there is one, then until
-    /// unmuted.
-    public static func choices(untilTime: String?) -> [MuteChoice] {
-        var choices = [
-            MuteChoice(title: "30 minutes", argument: "30m"),
-            MuteChoice(title: "1 hour", argument: "1h"),
-        ]
-        if let time = untilTime {
-            choices.append(MuteChoice(title: "Until \(time)", argument: time))
-        }
-        choices.append(MuteChoice(title: "Until unmuted", argument: nil))
-        return choices
+/// One line of the Mute submenu.
+public enum MuteItem: Equatable {
+    case choice(MuteChoice)
+    /// Until…, which asks for a time.
+    case untilTime
+    case separator
+    case untilUnmuted
+}
+
+/// The Mute submenu: the last mutes asked for, `recent`, newest first,
+/// then the usual ones, each once, 5 in all; Until…; and, under a
+/// separator, Until unmuted.
+public func muteItems(recent: [MuteChoice]) -> [MuteItem] {
+    var choices: [MuteChoice] = []
+    for choice in recent + MuteChoice.usual where !choices.contains(where: { $0.argument == choice.argument }) {
+        choices.append(choice)
     }
+    return choices.prefix(5).map(MuteItem.choice) + [.untilTime, .separator, .untilUnmuted]
 }
 
 /// What the You tab's Dictation switch shows: whether it is on, whether
@@ -86,9 +96,7 @@ public func dictationSwitch(status: Status?, turning: Bool?) -> DictationSwitch 
 /// mute or unmute, disabled when voice is not running, then Settings and
 /// Quit. Listen's switch is on Settings' You tab. The icon never
 /// changes; the menu says the rest.
-public func menuEntries(
-    status: Status?, history: [Dictation], untilTime: String?, pending: String? = nil
-) -> [MenuEntry] {
+public func menuEntries(status: Status?, history: [Dictation], pending: String? = nil) -> [MenuEntry] {
     var entries: [MenuEntry] = []
     if !history.isEmpty {
         entries.append(contentsOf: [.disabled("Add to clipboard"), .separator])
@@ -105,7 +113,7 @@ public func menuEntries(
     if running, status?.muted == true {
         entries.append(.unmute)
     } else {
-        entries.append(.mute(choices: MuteChoice.choices(untilTime: untilTime), enabled: running))
+        entries.append(.mute(items: muteItems(recent: status?.recentMutes ?? []), enabled: running))
     }
     entries.append(contentsOf: [.separator, .settings, .quit])
     return entries

@@ -27,9 +27,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var shown: [MenuEntry] = []
     /// What the action running is doing, shown as a line until it ends.
     private var pending: String?
-    /// The time of day the Mute submenu offers, as `voice mute` takes it:
-    /// the next 7:00, this morning's or tomorrow's.
-    private let untilTime = "7:00"
     /// Where `voice` is asked how it is: one read at a time, never on
     /// the main thread.
     private let queue = DispatchQueue(label: "ht.lineofflig.voice.menubar.reads")
@@ -106,7 +103,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let entries: [MenuEntry] = if client == nil {
             [.disabled("Voice is not installed"), .separator, .quit]
         } else {
-            menuEntries(status: status, history: history, untilTime: untilTime, pending: pending)
+            menuEntries(status: status, history: history, pending: pending)
         }
         guard entries != shown || menu.items.isEmpty else { return }
         shown = entries
@@ -126,15 +123,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 menu.addItem(.separator())
             case .disabled(let text):
                 menu.addItem(disabled(text))
-            case .mute(let choices, let enabled):
+            case .mute(let items, let enabled):
                 let item = NSMenuItem(title: "Mute", action: nil, keyEquivalent: "")
                 let submenu = NSMenu(title: "Mute")
                 submenu.autoenablesItems = false
-                for choice in choices {
-                    let span = NSMenuItem(title: choice.title, action: #selector(mute(_:)), keyEquivalent: "")
-                    span.target = self
-                    span.representedObject = choice.argument
-                    submenu.addItem(span)
+                for entry in items {
+                    switch entry {
+                    case .choice(let choice):
+                        let span = NSMenuItem(title: choice.title, action: #selector(mute(_:)), keyEquivalent: "")
+                        span.target = self
+                        span.representedObject = choice.argument
+                        submenu.addItem(span)
+                    case .untilTime:
+                        let until = NSMenuItem(title: "Until…", action: #selector(muteUntil), keyEquivalent: "")
+                        until.target = self
+                        submenu.addItem(until)
+                    case .separator:
+                        submenu.addItem(.separator())
+                    case .untilUnmuted:
+                        let untimed = NSMenuItem(title: "Until unmuted", action: #selector(mute(_:)), keyEquivalent: "")
+                        untimed.target = self
+                        submenu.addItem(untimed)
+                    }
                 }
                 item.submenu = submenu
                 item.isEnabled = enabled
@@ -190,6 +200,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func mute(_ sender: NSMenuItem) {
         let span = sender.representedObject as? String
         run("mute agents", doing: "muting agents…") { $0.mute(span) }
+    }
+
+    /// Until…: asks for a time of day, the next hour to start with, and
+    /// mutes until the clock next reads it.
+    @objc private func muteUntil() {
+        let picker = NSDatePicker()
+        picker.datePickerStyle = .textFieldAndStepper
+        picker.datePickerElements = .hourMinute
+        picker.dateValue = Calendar.current.nextDate(
+            after: Date(), matching: DateComponents(minute: 0), matchingPolicy: .nextTime
+        ) ?? Date()
+        picker.sizeToFit()
+        let alert = NSAlert()
+        alert.messageText = "Mute agents until"
+        alert.accessoryView = picker
+        alert.addButton(withTitle: "Mute")
+        alert.addButton(withTitle: "Cancel")
+        NSApp.activate(ignoringOtherApps: true)
+        alert.window.initialFirstResponder = picker
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let time = Calendar.current.dateComponents([.hour, .minute], from: picker.dateValue)
+        let argument = String(format: "%02d:%02d", time.hour ?? 0, time.minute ?? 0)
+        run("mute agents", doing: "muting agents…") { $0.mute(argument) }
     }
 
     @objc private func unmute() {

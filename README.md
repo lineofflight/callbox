@@ -293,9 +293,12 @@ does. Delete All History,
 under them, forgets them all, as `voice history --clear` does. There is
 no list while history is off or empty.
 
-Under them: Mute, with 30 minutes, 1 hour, Until 7:00 and Until
-unmuted, or Unmute while agents are muted; Settings…; and Quit. While
-voice isn't running, Mute is disabled and a line says so.
+Under them: Mute, or Unmute while agents are muted; Settings…; and
+Quit. While voice isn't running, Mute is disabled and a line says so.
+
+Mute lists the last 5 timed mutes you set, here or with `voice mute`,
+newest first, filled out with 30 minutes, 1 hour and Until 7:00. Until…
+asks for a time of day, and Until unmuted sits under a separator.
 
 Settings opens a window with 4 tabs. General has Launch at login and
 says where the settings are saved. Agents has the voice your agents
@@ -341,7 +344,7 @@ system log, which `log show --predicate 'process == "VoiceMenuBar"'
 | What | Mac | Linux | Windows |
 | --- | --- | --- | --- |
 | `config.toml`, `vocabulary.txt` | `~/.config/voice` | `$XDG_CONFIG_HOME/voice` | `.config\voice` in your profile |
-| say's stats, `voice.db`; your own voices, `voices`; listen's `history.txt`; `parts.toml`, whether listen is on; `mute.json`, a mute you set | `~/.local/share/voice` | `$XDG_DATA_HOME/voice` | `.local\share\voice` in your profile |
+| say's stats, `voice.db`; your own voices, `voices`; listen's `history.txt`; `parts.toml`, whether listen is on; `mute.json`, a mute you set, and `mutes.json`, the last 5 | `~/.local/share/voice` | `$XDG_DATA_HOME/voice` | `.local\share\voice` in your profile |
 | Models, `agents.json` | `~/Library/Caches/voice` | `$XDG_CACHE_HOME/voice` | `%LOCALAPPDATA%\voice\cache` |
 | Logs | `~/Library/Logs/voice` | `$XDG_CACHE_HOME/voice/logs` | `%LOCALAPPDATA%\voice\logs` |
 
@@ -782,7 +785,8 @@ jargon, such as API and JSON, in another language.
   7:00, today or tomorrow; `23:30`, `7am` and `7:30pm` work too. A mute
   holds through voice restarting. `voice status` shows it, with how long
   is left for a span, as in `Muted, 25 min left`, or the time it ends,
-  as in `Muted until 07:00`. `voice say` still plays.
+  as in `Muted until 07:00`. `voice say` still plays. The last 5 timed
+  mutes you set are kept in `mutes.json`, for the menu bar's Mute.
 - Agents only reconnect on their next request, so say remembers them
   across restarts in `agents.json` in the cache. An agent that exits is
   forgotten within 2 s.

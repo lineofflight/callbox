@@ -2,9 +2,11 @@ import Testing
 @testable import VoiceMenuBarKit
 
 @Suite struct MenuTests {
-    func status(running: Bool = true, muted: Bool = false, listen: ListenState = .on) -> Status {
-        Status(running: running, muted: muted, listen: listen)
+    func status(running: Bool = true, muted: Bool = false, listen: ListenState = .on, recent: [MuteChoice] = []) -> Status {
+        Status(running: running, muted: muted, listen: listen, recentMutes: recent)
     }
+
+    let plain = muteItems(recent: [])
 
     let two = [
         Dictation(number: 1, at: 2, ago: "just now", text: "fix the test"),
@@ -13,7 +15,7 @@ import Testing
 
     /// Listen's switch is on Settings' You tab, not here.
     @Test func historyComesFirstThenMuteThenSettingsAndQuit() {
-        let entries = menuEntries(status: status(), history: two, untilTime: nil)
+        let entries = menuEntries(status: status(), history: two)
         #expect(entries == [
             .disabled("Add to clipboard"),
             .separator,
@@ -22,7 +24,7 @@ import Testing
             .separator,
             .deleteHistory,
             .separator,
-            .mute(choices: MuteChoice.plain, enabled: true),
+            .mute(items: plain, enabled: true),
             .separator,
             .settings,
             .quit,
@@ -30,13 +32,13 @@ import Testing
     }
 
     @Test func noHistoryShowsNothingOfIt() {
-        let entries = menuEntries(status: status(), history: [], untilTime: nil)
-        #expect(entries.first == .mute(choices: MuteChoice.plain, enabled: true))
+        let entries = menuEntries(status: status(), history: [])
+        #expect(entries.first == .mute(items: plain, enabled: true))
     }
 
     @Test func aLabelIsTheDictationOnOneLineCutShort() {
         let long = Dictation(number: 1, at: 0, ago: "", text: String(repeating: "word ", count: 20))
-        let entries = menuEntries(status: status(), history: [long], untilTime: nil)
+        let entries = menuEntries(status: status(), history: [long])
         guard case .dictation(_, let label) = entries[2] else {
             Issue.record("no dictation")
             return
@@ -46,42 +48,61 @@ import Testing
     }
 
     @Test func mutedOffersUnmute() {
-        let entries = menuEntries(status: status(muted: true), history: [], untilTime: nil)
+        let entries = menuEntries(status: status(muted: true), history: [])
         #expect(entries[0] == .unmute)
     }
 
     @Test func notRunningDisablesMuteAndSaysSo() {
         for status in [status(running: false), nil] {
-            let entries = menuEntries(status: status, history: two, untilTime: nil)
+            let entries = menuEntries(status: status, history: two)
             #expect(entries[7] == .disabled("Voice is not running"))
-            #expect(entries[8] == .mute(choices: MuteChoice.plain, enabled: false))
+            #expect(entries[8] == .mute(items: plain, enabled: false))
             #expect(entries.suffix(3) == [.separator, .settings, .quit])
         }
     }
 
     @Test func anActionStillRunningShowsAsALineAboveMute() {
-        let entries = menuEntries(status: status(), history: two, untilTime: nil, pending: "deleting the history…")
+        let entries = menuEntries(status: status(), history: two, pending: "deleting the history…")
         #expect(entries[6] == .separator)
         #expect(entries[7] == .disabled("deleting the history…"))
-        #expect(entries[8] == .mute(choices: MuteChoice.plain, enabled: true))
-        let none = menuEntries(status: status(), history: [], untilTime: nil, pending: "muting agents…")
+        #expect(entries[8] == .mute(items: plain, enabled: true))
+        let none = menuEntries(status: status(), history: [], pending: "muting agents…")
         #expect(none[0] == .disabled("muting agents…"))
     }
 
-    @Test func theMuteChoicesAreSpansThenUntilUnmutedWithATimeWhenThereIsOne() {
-        #expect(MuteChoice.plain == [
-            MuteChoice(title: "30 minutes", argument: "30m"),
-            MuteChoice(title: "1 hour", argument: "1h"),
-            MuteChoice(title: "Until unmuted", argument: nil),
+    /// Before any is remembered: 30 minutes, 1 hour and until 7:00, then
+    /// one asking for a time, and until unmuted under a separator.
+    @Test func theMuteSubmenuOffersSpansATimeAndUntilUnmuted() {
+        #expect(plain == [
+            .choice(MuteChoice(title: "30 minutes", argument: "30m")),
+            .choice(MuteChoice(title: "1 hour", argument: "1h")),
+            .choice(MuteChoice(title: "Until 7:00", argument: "07:00")),
+            .untilTime,
+            .separator,
+            .untilUnmuted,
         ])
-        #expect(MuteChoice.choices(untilTime: "7:00") == [
-            MuteChoice(title: "30 minutes", argument: "30m"),
+    }
+
+    /// The last ones asked for come first, the usual ones after, each
+    /// once, 5 in all.
+    @Test func theLastMutesAskedForComeFirst() {
+        let recent = [
+            MuteChoice(title: "45 minutes", argument: "45m"),
             MuteChoice(title: "1 hour", argument: "1h"),
-            MuteChoice(title: "Until 7:00", argument: "7:00"),
-            MuteChoice(title: "Until unmuted", argument: nil),
+        ]
+        #expect(muteItems(recent: recent) == [
+            .choice(MuteChoice(title: "45 minutes", argument: "45m")),
+            .choice(MuteChoice(title: "1 hour", argument: "1h")),
+            .choice(MuteChoice(title: "30 minutes", argument: "30m")),
+            .choice(MuteChoice(title: "Until 7:00", argument: "07:00")),
+            .untilTime,
+            .separator,
+            .untilUnmuted,
         ])
-        let entries = menuEntries(status: status(), history: [], untilTime: "7:00")
-        #expect(entries[0] == .mute(choices: MuteChoice.choices(untilTime: "7:00"), enabled: true))
+        let five = ["2h", "3h", "4h", "5h", "6h"].map { MuteChoice(title: $0, argument: $0) }
+        #expect(Array(muteItems(recent: five).prefix(6)) == five.map(MuteItem.choice) + [.untilTime])
+        let entries = menuEntries(status: status(recent: recent), history: [])
+        #expect(entries[0] == .mute(items: muteItems(recent: recent), enabled: true))
     }
 
     /// You's switch: on while listen is on or on its way, the rest of the

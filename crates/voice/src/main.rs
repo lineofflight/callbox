@@ -278,7 +278,8 @@ fn progress_printer() -> impl FnMut(&str, u64, Option<u64>) {
 
 /// The daemon and each part, as `status::summary` reads them; with
 /// `json`, the daemon's status and say's raw `/health` response, null for
-/// either that does not answer.
+/// either that does not answer, and the last mutes asked for, which the
+/// menu bar's Mute lists.
 async fn status(config: &Config, json: bool) -> anyhow::Result<()> {
     let say = mcp::probe(config.port).await;
     let daemon = protocol::status(&common::paths::socket());
@@ -288,13 +289,33 @@ async fn status(config: &Config, json: bool) -> anyhow::Result<()> {
         struct Both<'a> {
             daemon: Option<&'a DaemonStatus>,
             say: Option<&'a serde_json::Value>,
+            recent_mutes: Vec<RecentMute>,
+        }
+        /// A mute asked for, as `voice mute` takes it and as the menu
+        /// says it.
+        #[derive(serde::Serialize)]
+        struct RecentMute {
+            when: String,
+            title: String,
         }
         let say = match &say {
             Probe::Running(health) => Some(health),
             Probe::Free | Probe::Foreign => None,
         };
         let daemon = daemon.as_ref();
-        println!("{}", serde_json::to_string_pretty(&Both { daemon, say })?);
+        let recent_mutes = say::mute::recent(&say::mute::recent_file())
+            .into_iter()
+            .map(|ending| RecentMute {
+                when: ending.to_string(),
+                title: ending.title(),
+            })
+            .collect();
+        let both = Both {
+            daemon,
+            say,
+            recent_mutes,
+        };
+        println!("{}", serde_json::to_string_pretty(&both)?);
         return Ok(());
     }
     println!("{}", status::summary(daemon.as_ref(), &say));
@@ -314,7 +335,8 @@ async fn hush(config: &Config) -> anyhow::Result<()> {
 
 /// Mutes agent speech on the running daemon: cuts off speech in progress
 /// and silences `say` for a span, until the clock next reads a time, or
-/// until `voice unmute`, through voice restarting meanwhile.
+/// until `voice unmute`, through voice restarting meanwhile. A timed one
+/// is remembered among the last 5, for the menu bar.
 async fn mute(config: &Config, ending: Option<Ending>) -> anyhow::Result<()> {
     let path = match ending {
         None => "/mute".to_string(),
@@ -329,6 +351,9 @@ async fn mute(config: &Config, ending: Option<Ending>) -> anyhow::Result<()> {
         .send()
         .await?
         .error_for_status()?;
+    if let Some(ending) = ending {
+        say::mute::remember(&say::mute::recent_file(), ending);
+    }
     match ending {
         None => println!("Agents are muted until `voice unmute`."),
         Some(Ending::After(span)) => println!("Agents are muted for {}.", say::mute::words(span)),

@@ -629,6 +629,42 @@ async fn mute_takes_a_span_or_a_time_of_day() {
     assert!(stderr.contains("try 30m, 1h30m or 7:00"), "{stderr}");
 }
 
+/// The last mutes asked for are remembered under the user's home, and
+/// `voice status --json` lists them for the menu bar: newest first, each
+/// once, as `voice mute` takes it and as the menu says it. One that
+/// failed is not.
+#[tokio::test]
+async fn the_last_mutes_are_remembered_for_the_menu_bar() {
+    let daemon_home = tempfile::tempdir().unwrap();
+    let daemon = serve_only(daemon_home.path()).await;
+    let home = tempfile::tempdir().unwrap();
+    let mute = |args: &'static [&'static str]| {
+        let (port, home) = (daemon.port, home.path().to_path_buf());
+        tokio::task::spawn_blocking(move || voice(&home, port).args(args).output().unwrap())
+    };
+    for args in [
+        &["mute", "90m"][..],
+        &["mute", "7am"],
+        &["mute", "1h30m"],
+        &["mute"],
+    ] {
+        let output = mute(args).await.unwrap();
+        assert!(output.status.success(), "{args:?}");
+    }
+    let output = mute(&["mute", "soon"]).await.unwrap();
+    assert!(!output.status.success());
+
+    let output = mute(&["status", "--json"]).await.unwrap();
+    let status: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(
+        status["recent_mutes"],
+        serde_json::json!([
+            {"when": "1h30m", "title": "1 hour 30 minutes"},
+            {"when": "07:00", "title": "Until 7:00"},
+        ])
+    );
+}
+
 /// A file may still name a setting say once had. It is listen's now, or
 /// an unknown key: say says so, starts, and uses the rest of the file.
 #[tokio::test]
