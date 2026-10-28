@@ -340,10 +340,10 @@ mod tests {
         assert_eq!(a.row(), Row::Volume);
         assert_eq!(
             a.update(Key::Right),
-            vec![Effect::Save(Setting::Volume(50))]
+            vec![Effect::Save(Setting::Volume(100))]
         );
         a.update(Key::Left);
-        assert_eq!(a.update(Key::Left), vec![Effect::Save(Setting::Volume(20))]);
+        assert_eq!(a.update(Key::Left), vec![Effect::Save(Setting::Volume(30))]);
     }
 
     #[test]

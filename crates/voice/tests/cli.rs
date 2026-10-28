@@ -253,7 +253,7 @@ fn config_set_writes_a_setting_that_get_reads_back() {
     );
     assert_eq!(
         run(home.path(), &["config", "get"]).0,
-        "voice = \"charles\"\nvolume = 0.5\nlisten.key = \"right-option\"\nlisten.language = \"english\"\nlisten.sounds = true\nlisten.volume = 30\nlisten.history = true\n"
+        "voice = \"charles\"\nvolume = 0.5\nlisten.key = \"right-option\"\nlisten.language = \"english\"\nlisten.sounds = true\nlisten.volume = 50\nlisten.history = true\n"
     );
 }
 

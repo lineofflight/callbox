@@ -1486,9 +1486,9 @@ mod tests {
         assert_eq!(app.listen.row(), listen_app::Row::Volume);
         assert_eq!(
             app.update(Key::Right),
-            vec![Effect::Listen(listen_app::Setting::Volume(50))]
+            vec![Effect::Listen(listen_app::Setting::Volume(100))]
         );
-        assert_eq!(app.listen.volume, 50);
+        assert_eq!(app.listen.volume, 100);
     }
 
     #[test]

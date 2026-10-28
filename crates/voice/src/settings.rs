@@ -480,7 +480,7 @@ mod tests {
         let path = dir.path().join("config.toml");
         assert_eq!(
             get(&path, None, false),
-            "voice = \"charles\"\nvolume = 0.8\nlisten.key = \"right-command\"\nlisten.language = \"english\"\nlisten.sounds = true\nlisten.volume = 30\nlisten.history = true\n"
+            "voice = \"charles\"\nvolume = 0.8\nlisten.key = \"right-command\"\nlisten.language = \"english\"\nlisten.sounds = true\nlisten.volume = 50\nlisten.history = true\n"
         );
         assert_eq!(get(&path, Some("listen.on_start"), false), "\n");
         assert!(!path.exists(), "reading writes nothing");
@@ -584,7 +584,7 @@ mod tests {
         assert_eq!(
             listen["volume"],
             json!({
-                "value": 30,
+                "value": 50,
                 "help": "the Mac's volume while you dictate, as a percentage of yours; Linux and Windows leave it alone",
                 "choices": [0, 10, 20, 30, 50, 100],
             })
