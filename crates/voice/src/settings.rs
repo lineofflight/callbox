@@ -570,7 +570,7 @@ mod tests {
             listen["language"],
             json!({
                 "value": "english",
-                "help": "English through Parakeet Unified, or any of 25 languages through Parakeet TDT v3, typed about 2 s behind you",
+                "help": "English, typed as you speak, or any of 25 languages, typed about 2 s behind you",
                 "choices": [
                     {"id": "english", "label": "English"},
                     {"id": "any", "label": "Any language"},
@@ -585,7 +585,7 @@ mod tests {
             listen["volume"],
             json!({
                 "value": 50,
-                "help": "the Mac's volume while you dictate, as a percentage of yours; Linux and Windows leave it alone",
+                "help": "the Mac's volume while you dictate, as a percentage of yours",
                 "choices": [0, 10, 20, 30, 50, 100],
             })
         );

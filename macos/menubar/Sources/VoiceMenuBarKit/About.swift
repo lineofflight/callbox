@@ -11,6 +11,10 @@ public struct About {
     /// The tagline, as the README opens.
     public static let summary = "Voice in, voice out, for your agents. It all runs on this computer."
 
+    /// The models that speak and hear, named here rather than in the
+    /// settings.
+    public static let models = "Speech by Kyutai's Pocket TTS, dictation by NVIDIA's Parakeet."
+
     static let project = URL(string: "https://github.com/lineofflight/voice")!
 
     /// Where Report an Issue… goes: a new issue on GitHub.

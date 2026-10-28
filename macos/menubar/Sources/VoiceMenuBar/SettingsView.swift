@@ -22,12 +22,14 @@ struct SettingsView: View {
                 .tabItem { Label("About", systemImage: "info.circle") }
                 .tag(SettingsModel.Tab.about)
         }
-        .frame(width: 440)
+        .frame(width: 480)
         .onAppear { model.load() }
     }
 }
 
-/// The voice and the volume.
+/// The voice, with a button to hear it, and the volume, laid out as
+/// macOS's own settings are: labels in a column, each setting's help
+/// under it, small and muted.
 struct SayTab: View {
     @ObservedObject var model: SettingsModel
 
@@ -35,54 +37,56 @@ struct SayTab: View {
         Form {
             if let config = model.config {
                 Section {
-                    Picker("Voice", selection: Binding(
-                        get: { model.voice },
-                        set: { model.voice = $0; model.change(.voice($0)) }
-                    )) {
-                        ForEach(voiceSections(config.say.voice.choices), id: \.title) { section in
-                            Section(section.title) {
-                                ForEach(section.voices) { voice in
-                                    Text(voice.name).tag(voice.id)
+                    LabeledContent("Voice:") {
+                        HStack {
+                            Picker("Voice", selection: Binding(
+                                get: { model.voice },
+                                set: { model.voice = $0; model.change(.voice($0)) }
+                            )) {
+                                ForEach(voiceSections(config.say.voice.choices), id: \.title) { section in
+                                    Section(section.title) {
+                                        ForEach(section.voices) { voice in
+                                            Text(voice.name).tag(voice.id)
+                                        }
+                                    }
                                 }
                             }
+                            .labelsHidden()
+                            .fixedSize()
+                            Button { model.preview() } label: {
+                                Image(systemName: "play.fill")
+                            }
+                            .help("Hear \(model.voiceName)")
                         }
                     }
-                    LabeledContent("Preview") {
-                        Button("Hi, I'm \(model.voiceName).") { model.preview() }
-                    }
-                } footer: {
-                    Text(config.say.voice.help)
+                    Help(config.say.voice.help)
                 }
                 Section {
-                    LabeledContent("Volume") {
+                    LabeledContent("Volume:") {
                         HStack {
-                            Slider(
-                                value: $model.volume,
-                                in: config.say.volume.min...config.say.volume.max,
-                                step: config.say.volume.step
-                            )
-                            .onChange(of: model.volume) { _, _ in model.volumeChanged() }
-                            Text(String(format: "%.2f", model.volume))
+                            Slider(value: $model.volume, in: config.say.volume.min...config.say.volume.max)
+                                .frame(width: 180)
+                                .onChange(of: model.volume) { _, _ in model.volumeChanged() }
+                            Text(String(format: "%.2f", model.steppedVolume))
                                 .monospacedDigit()
                                 .foregroundStyle(.secondary)
-                                .frame(width: 36, alignment: .trailing)
                         }
                     }
-                } footer: {
-                    Text(config.say.volume.help)
+                    Help(config.say.volume.help)
                 }
                 Footer(file: config.file, error: model.error)
             } else {
                 Loading(error: model.error)
             }
         }
-        .formStyle(.grouped)
+        .formStyle(.columns)
+        .padding(24)
         .navigationTitle("Voice")
     }
 }
 
 /// The key, the language, the sounds, the volume while you dictate, the
-/// command run as one starts, and history.
+/// command run as one starts, and history, laid out as `SayTab` is.
 struct ListenTab: View {
     @ObservedObject var model: SettingsModel
 
@@ -90,67 +94,83 @@ struct ListenTab: View {
         Form {
             if let config = model.config {
                 Section {
-                    Picker("Key", selection: Binding(
+                    Picker("Key:", selection: Binding(
                         get: { model.key },
                         set: { model.key = $0; model.change(.listenKey($0)) }
                     )) {
                         ForEach(config.listen.key.choices) { Text($0.label).tag($0.id) }
                     }
-                } footer: {
-                    Text(config.listen.key.help)
+                    .fixedSize()
+                    Help(config.listen.key.help)
                 }
                 Section {
-                    Picker("Language", selection: Binding(
+                    Picker("Language:", selection: Binding(
                         get: { model.language },
                         set: { model.language = $0; model.change(.listenLanguage($0)) }
                     )) {
                         ForEach(config.listen.language.choices) { Text($0.label).tag($0.id) }
                     }
-                } footer: {
-                    Text(config.listen.language.help)
+                    .fixedSize()
+                    Help(config.listen.language.help)
                 }
                 Section {
-                    Toggle("Sounds", isOn: Binding(
-                        get: { model.sounds },
-                        set: { model.sounds = $0; model.change(.listenSounds($0)) }
-                    ))
-                } footer: {
-                    Text(config.listen.sounds.help)
-                }
-                Section {
-                    Picker("Volume", selection: Binding(
+                    Picker("Volume:", selection: Binding(
                         get: { model.level },
                         set: { model.level = $0; model.change(.listenVolume($0)) }
                     )) {
                         ForEach(config.listen.volume.choices, id: \.self) { Text("\($0)%").tag($0) }
                     }
-                } footer: {
-                    Text(config.listen.volume.help)
+                    .fixedSize()
+                    Help(config.listen.volume.help)
                 }
                 Section {
-                    TextField("On start", text: Binding(
+                    LabeledContent("Dictation:") {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Toggle("Play a sound as dictation starts and stops", isOn: Binding(
+                                get: { model.sounds },
+                                set: { model.sounds = $0; model.change(.listenSounds($0)) }
+                            ))
+                            Toggle("Keep the last 10 dictations", isOn: Binding(
+                                get: { model.history },
+                                set: { model.history = $0; model.change(.listenHistory($0)) }
+                            ))
+                        }
+                    }
+                }
+                Section {
+                    TextField("On start:", text: Binding(
                         get: { model.onStart },
                         set: { model.typeCommand($0) }
                     ), prompt: Text("none"))
                         .onSubmit { model.saveCommand() }
-                } footer: {
-                    Text(config.listen.onStart.help)
-                }
-                Section {
-                    Toggle("History", isOn: Binding(
-                        get: { model.history },
-                        set: { model.history = $0; model.change(.listenHistory($0)) }
-                    ))
-                } footer: {
-                    Text(config.listen.history.help)
+                    Help(config.listen.onStart.help)
                 }
                 Footer(file: config.file, error: model.error)
             } else {
                 Loading(error: model.error)
             }
         }
-        .formStyle(.grouped)
+        .formStyle(.columns)
+        .padding(24)
         .navigationTitle("Voice")
+    }
+}
+
+/// A setting's help under it, small and muted, as macOS's own settings
+/// have it.
+private struct Help: View {
+    let text: String
+
+    init(_ text: String) {
+        self.text = text
+    }
+
+    var body: some View {
+        Text(sentence(text))
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.bottom, 8)
     }
 }
 
@@ -165,7 +185,7 @@ struct AboutTab: View {
             HStack(alignment: .center, spacing: 24) {
                 Image(nsImage: NSApp.applicationIconImage)
                     .resizable()
-                    .frame(width: 112, height: 112)
+                    .frame(width: 140, height: 140)
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Voice")
                         .font(.title2)
@@ -182,9 +202,10 @@ struct AboutTab: View {
                     .padding(.top, 8)
                 }
             }
-            Button("Report an Issue…") { NSWorkspace.shared.open(About.reportIssue) }
+            ReportButton()
             VStack(spacing: 8) {
                 Text(About.summary)
+                Text(About.models)
                 Text(About.footer)
             }
             .font(.callout)
@@ -198,6 +219,20 @@ struct AboutTab: View {
     }
 }
 
+/// Report an Issue…, large, in glass where macOS has it, as Tailscale's
+/// About has it.
+private struct ReportButton: View {
+    var body: some View {
+        let button = Button("Report an Issue…") { NSWorkspace.shared.open(About.reportIssue) }
+            .controlSize(.large)
+        if #available(macOS 26, *) {
+            button.buttonStyle(.glass)
+        } else {
+            button
+        }
+    }
+}
+
 /// Where the settings are saved, and the last error if any.
 private struct Footer: View {
     let file: String
@@ -205,12 +240,11 @@ private struct Footer: View {
 
     var body: some View {
         Section {
-            LabeledContent("Saved to", value: file)
             if let error {
                 Text(error).foregroundStyle(.red)
             }
-        } footer: {
-            Text("voice reads the file again as it changes.")
+            Help("Saved to \(file). Voice reads it again as it changes.")
+                .padding(.top, 8)
         }
     }
 }

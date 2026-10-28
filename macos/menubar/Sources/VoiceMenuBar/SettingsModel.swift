@@ -100,8 +100,14 @@ final class SettingsModel: ObservableObject {
         later("volume") { [weak self] in self?.saveVolume() }
     }
 
+    /// The volume at its nearest step, as it is saved and shown.
+    var steppedVolume: Double {
+        guard let range = config?.say.volume else { return volume }
+        return snapped(volume, step: range.step, in: range.min...range.max)
+    }
+
     private func saveVolume() {
-        let level = volume
+        let level = steppedVolume
         guard level != savedVolume else { return }
         change(.volume(level)) { self.savedVolume = level }
     }

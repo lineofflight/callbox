@@ -38,6 +38,11 @@ import Testing
         #expect(links.map(\.1) == ["https://github.com/lineofflight/voice/blob/main/LICENSE"])
     }
 
+    /// The models, named where the settings no longer do.
+    @Test func itNamesTheModelsThatSpeakAndHear() {
+        #expect(About.models == "Speech by Kyutai's Pocket TTS, dictation by NVIDIA's Parakeet.")
+    }
+
     @Test func theSummaryIsTheTagline() {
         #expect(About.summary == "Voice in, voice out, for your agents. It all runs on this computer.")
     }
