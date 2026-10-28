@@ -218,15 +218,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// Opens Settings on `tab`, read afresh: the file may have changed
-    /// since, by `voice config` or by hand. `--about` opens it on About,
-    /// for a look.
+    /// since, by `voice config` or by hand, and on the screen the menu
+    /// was used on, the one under the pointer. `--about` opens it on
+    /// About, for a look.
     func showSettings(on tab: SettingsModel.Tab) {
         settings.tab = tab
         settings.load()
+        let pointer = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first { NSMouseInRect(pointer, $0.frame, false) } ?? NSScreen.main
         NSApp.activate(ignoringOtherApps: true)
         NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
+        if let screen,
+           let window = NSApp.windows.first(where: { $0.identifier?.rawValue == "com_apple_SwiftUI_Settings_window" }),
+           let frame = moved(window.frame, to: screen.frame, visible: screen.visibleFrame) {
+            window.setFrameOrigin(frame.origin)
+        }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
-            let shown = NSApp.windows.filter(\.isVisible).map(\.title)
+            let shown = NSApp.windows.filter(\.isVisible).map { "\($0.title) (\($0.identifier?.rawValue ?? "no id"))" }
             log("settings opened; windows showing: \(shown)")
         }
     }
