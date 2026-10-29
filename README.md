@@ -2,28 +2,24 @@
 
 Voice in, voice out, for your agents. It all runs on your computer.
 
-voice has 2 parts:
+Your agents tell you out loud what they're doing: a sentence or two
+when they start on something, and again when they're done, so you can
+look away while they work. You hear the gist. The reply itself stays on
+screen, in full, and is never read out.
 
-- `say` lets coding agents speak: Claude Code, Codex, Grok, Copilot in
-  VS Code, Antigravity and Pi. An agent says a sentence or two when it
-  starts on something and again when it's done, so you can look away
-  while it works.
-- `listen` lets you speak to them. Hold or tap a key and talk, and your
-  words are typed as you go into whatever has focus, such as an agent's
-  prompt. It never presses Enter, so you read it over before you send
-  it.
+You talk back. Hold a key, or tap it, and speak: your words are typed
+as you go into whatever has focus, usually the agent's prompt. It never
+presses Enter, so you read it over before you send it.
 
-Pocket TTS speaks and Parakeet hears, both on your own machine, and
-nothing said either way leaves it. Each agent and each project can have its own
-voice, so you can tell by ear who is talking.
+While you talk, your agents fall quiet, and anything they say in the
+meantime waits until you're done.
 
-voice runs in the background as one process: `voice start` runs it,
-now and at every login, and `voice stop` stops it. say is on whenever
-voice runs.
+It works with Claude Code, Codex, Grok, Copilot in VS Code, Antigravity
+and Pi. Each agent and each project can have its own voice, so you can
+tell by ear who is talking.
 
-listen is the part you switch: `voice start listen` turns it on, and
-`voice stop listen` turns it off. With it on, starting a dictation stops
-whatever an agent is saying, so it never talks over you.
+Kyutai's Pocket TTS speaks and NVIDIA's Parakeet hears, both on your
+own machine, so nothing you or your agents say leaves it.
 
 voice joins 2 earlier tools: PSST, which gave agents speech, and
 dictation, which typed what you said.
@@ -48,27 +44,27 @@ bar](#the-menu-bar)); with Homebrew, open Voice Menu Bar once from
 `/Applications`, and it starts at login from then on.
 
 That registers voice with launchd, so it starts at login, and starts it
-now, with say on. If `voice` isn't found afterwards, put `~/.local/bin`
-on your `PATH`.
+now, ready for your agents. If `voice` isn't found afterwards, put
+`~/.local/bin` on your `PATH`.
 
-The first start downloads say's model, Pocket TTS: its English pack,
-about 360 MB on a Mac and 170 MB elsewhere, and the voice, about 6 MB.
-`voice start` says how far it has got, a file at a time:
+The first start downloads the speech model, Pocket TTS: its English
+pack, about 360 MB on a Mac and 170 MB elsewhere, and the voice, about
+6 MB. `voice start` says how far it has got, a file at a time:
 
     voice is starting: downloading Pocket TTS, English (90 of 144 MB)
     ...
     voice is starting: loading the models
     voice running (pid 4242).
 
-listen stays off until you turn it on:
+Dictation, which voice's commands call listen, stays off until you turn
+it on:
 
     voice start listen
 
 The first time, that fetches listen's model, Parakeet Unified for
 English, about 610 MB on a Mac and 660 MB elsewhere. Then it walks you
-through what macOS must
-grant voice for listen: the Microphone, to hear you, and Accessibility,
-to see its key and type.
+through what macOS must grant voice for listen: the Microphone, to hear
+you, and Accessibility, to see its key and type.
 
     fetching the speech model first, once: about 610 MB
     ...
@@ -80,9 +76,9 @@ to see its key and type.
     listen ready: hold Right Command to dictate
 
 Once you grant Accessibility, voice sees it within a second and starts
-itself again so it can watch the key: say goes quiet for a few seconds,
-that one time. If you denied the Microphone before, it opens the
-Microphone's pane in System Settings instead of the dialog.
+itself again so it can watch the key: your agents go quiet for a few
+seconds, that one time. If you denied the Microphone before, it opens
+the Microphone's pane in System Settings instead of the dialog.
 
 voice never asks macOS for anything on its own: only `voice start
 listen` has it ask. Ctrl+C leaves listen on, waiting, and it comes on by
@@ -130,8 +126,8 @@ instead of the files ort-sys expects.
 ### Windows
 
 voice builds for Windows 11, and its Windows code is type-checked from
-a Mac, but voice itself has not yet run there. say built and passed its
-tests on Windows 11 for ARM before it joined voice.
+a Mac, but voice itself has not yet run there. Its speech, as PSST,
+built and passed its tests on Windows 11 for ARM before it joined voice.
 
 You need Rust, Git and Visual Studio Build Tools 2022. Clone the
 repository and run the script in an ordinary terminal, not one run as
