@@ -421,7 +421,7 @@ or two, and once more at the end when it began by saying what it would
 do. It speaks in your language when voice speaks it and in English
 otherwise (see [Other languages](#other-languages)), in one character
 whatever the voice: by default upbeat and dry at once, every problem
-fixable, said with understatement and never hype. You can write your
+fixable, the momentum kept and every win celebrated. You can write your
 own (see [Configuration](#configuration)). Models drift now and then,
 and nothing enforces it.
 
@@ -524,7 +524,7 @@ same file without the screen, one setting at a time. The keys are
 
     voice = "charles"
     volume = 0.8
-    character = "Upbeat and dry at once: every problem is fixable and every win worth a word, but say it with understatement, never hype. Treat a disaster as a mild inconvenience, and let the odd deadpan aside do the work."
+    character = "Upbeat and dry at once: every problem is fixable, keep the momentum, and celebrate every win out loud. Treat a disaster as a mild inconvenience, and let the odd deadpan aside do the work."
     listen.key = "right-command"
     listen.language = "english"
     listen.sounds = true
