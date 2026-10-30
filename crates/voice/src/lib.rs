@@ -1,6 +1,6 @@
 //! voice, the one binary over say and listen. The binary in `main.rs` is
 //! the command line; what it is built from lives here, so it can be
-//! tested: the parts, the daemon and its socket, `voice listen`, where
+//! tested: the parts, the daemon and its socket, `voice transcribe`, where
 //! the log goes, what `voice status` says, how each part is started and
 //! stopped, the settings screen, and the settings read and written
 //! without it.

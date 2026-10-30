@@ -479,32 +479,6 @@ impl Output for Player {
     }
 }
 
-pub fn list_devices() -> Result<String> {
-    let host = cpal::default_host();
-    let mut out = String::new();
-    let default_in = host.default_input_device().map(|d| d.to_string());
-    let default_out = host.default_output_device().map(|d| d.to_string());
-    for device in host.input_devices()? {
-        let name = device.to_string();
-        let mark = if Some(&name) == default_in.as_ref() {
-            "*"
-        } else {
-            " "
-        };
-        out.push_str(&format!("in  {mark} {name}\n"));
-    }
-    for device in host.output_devices()? {
-        let name = device.to_string();
-        let mark = if Some(&name) == default_out.as_ref() {
-            "*"
-        } else {
-            " "
-        };
-        out.push_str(&format!("out {mark} {name}\n"));
-    }
-    Ok(out)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

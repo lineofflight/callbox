@@ -1,7 +1,7 @@
 import Foundation
 
 /// One dictation, as `voice history --json` lists it: `number` is what
-/// `voice copy` takes.
+/// `voice history copy` takes.
 public struct Dictation: Decodable, Equatable {
     public let number: Int
     public let at: Int

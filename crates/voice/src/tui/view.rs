@@ -2287,7 +2287,7 @@ mod tests {
         ));
         assert_eq!(
             daemon_rows(&app)[1],
-            "    listen    on, waiting for Accessibility; `voice start listen` asks for it"
+            "    listen    on, waiting for Accessibility; `voice listen on` asks for it"
         );
 
         // A `voice run listen` developer run, with no say.

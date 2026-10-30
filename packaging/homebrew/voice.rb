@@ -40,7 +40,7 @@ cask "voice" do
       voice start
     For dictation, turn listen on too: it downloads Parakeet, about 610 MB
     for English, and walks you through the Microphone and Accessibility:
-      voice start listen
+      voice listen on
     For a microphone in the menu bar, with your last dictations and the
     settings, open Voice Menu Bar once; it starts at login from then on:
       open -a "Voice Menu Bar"

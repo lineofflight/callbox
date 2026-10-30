@@ -43,7 +43,7 @@ sh_vm ". ~/.cargo/env; cd ~/voice &&
   cargo clippy --workspace --all-targets -- -D warnings &&
   cargo test --workspace &&
   cargo test --release -p listen --test unified --test onnx -- --ignored &&
-  cargo run -q --bin voice -- transcribe $fixture &&
+  cargo run -q --bin voice -- transcribe --timings $fixture &&
   rm -f /tmp/out.txt &&
   export VOICE_PORT=18642 &&
   { ./target/debug/voice run listen --no-keys --input $fixture --output /tmp/out.txt >/tmp/listen.log 2>&1 & } &&

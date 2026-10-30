@@ -249,11 +249,11 @@ fn the_daemon_runs_with_say_failed_when_its_port_is_held() {
     assert!(!key.ok);
     assert_eq!(
         key.stderr,
-        "voice: listen is off; `voice start listen` turns it on\n"
+        "voice: listen is off; `voice listen on` turns it on\n"
     );
-    let off = "listen is off; `voice start listen` turns it on";
+    let off = "listen is off; `voice listen on` turns it on";
     assert_eq!(daemon.send("hear"), format!("error: {off}"));
-    let heard = daemon.cli(&["listen"]);
+    let heard = daemon.cli(&["transcribe"]);
     assert!(!heard.ok);
     assert_eq!(
         (heard.stdout.as_str(), heard.stderr),
@@ -300,16 +300,16 @@ fn a_second_daemon_is_refused() {
     );
 }
 
-/// `voice stop listen` switches listen alone, and `voice stop` ends voice
+/// `voice listen off` switches listen alone, and `voice stop` ends voice
 /// cleanly. Never run `voice start` here: with no daemon answering it
 /// would register a job with the real launchd under this home, and `voice
-/// start listen` fetches listen's model.
+/// listen on` fetches listen's model.
 #[test]
-fn stop_ends_voice_and_stop_listen_switches_listen() {
+fn stop_ends_voice_and_listen_off_switches_listen() {
     let home = tempfile::tempdir().unwrap();
     let daemon = Daemon::start(home.path(), held_port(), &[]);
 
-    let listen = daemon.cli(&["stop", "listen"]);
+    let listen = daemon.cli(&["listen", "off"]);
     assert!(listen.ok, "{}", listen.stderr);
     assert_eq!(listen.stdout, "listen is not running\n");
     assert!(daemon.answers(), "voice runs on");

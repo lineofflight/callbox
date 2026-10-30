@@ -26,8 +26,8 @@ final class SettingsModel: ObservableObject {
     @Published var history = true
     /// voice's state as last read, for the Dictation switch.
     @Published private(set) var status: Status?
-    /// Which way the switch is being turned while `voice start listen` or
-    /// `stop listen` runs, which may fetch a model first; else nil.
+    /// Which way the switch is being turned while `voice listen on` or
+    /// `off` runs, which may fetch a model first; else nil.
     @Published private(set) var turning: Bool?
     /// Why the last read or write failed, or nil.
     @Published var error: String?

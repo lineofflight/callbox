@@ -59,7 +59,7 @@ pack, about 360 MB on a Mac and 170 MB elsewhere, and the voice, about
 Dictation, which voice's commands call listen, stays off until you turn
 it on:
 
-    voice start listen
+    voice listen on
 
 The first time, that fetches listen's model, Parakeet Unified for
 English, about 610 MB on a Mac and 660 MB elsewhere. Then it walks you
@@ -80,9 +80,9 @@ itself again so it can watch the key: your agents go quiet for a few
 seconds, that one time. If you denied the Microphone before, it opens
 the Microphone's pane in System Settings instead of the dialog.
 
-voice never asks macOS for anything on its own: only `voice start
-listen` has it ask. Ctrl+C leaves listen on, waiting, and it comes on by
-itself once the grants are there. From a script, `voice start listen`
+voice never asks macOS for anything on its own: only `voice listen on`
+has it ask. Ctrl+C leaves listen on, waiting, and it comes on by
+itself once the grants are there. From a script, `voice listen on`
 doesn't wait: it says what is missing and exits 1.
 
 Signed with the same Developer ID, the grants survive reinstalls.
@@ -94,8 +94,9 @@ repository root.
 To update, pull and run the script again: it stops voice, replaces the
 app and starts it again, with listen on or off as you left it. With
 `--no-start` it installs without starting voice or opening the menu
-bar; run `voice start` and open Voice Menu Bar when you're ready. It never touches your agents' configuration, so connect
-them next: see [Agent integrations](#agent-integrations).
+bar; run `voice start` and open Voice Menu Bar when you're ready. It
+never touches your agents' configuration, so connect them next: see
+[Agent integrations](#agent-integrations).
 
 Once there is a release, a Homebrew cask installs the notarized app
 instead, in `/Applications`:
@@ -149,7 +150,7 @@ voice with Task Scheduler, so it starts when you log on, and starts it
 now, with no window. It never edits your `PATH`: if that directory isn't
 on it, the script prints the line that adds it.
 
-For dictation, `voice start listen` turns listen on, as on a Mac. To
+For dictation, `voice listen on` turns listen on, as on a Mac. To
 update, pull and run the script again; `--no-start` installs without
 starting. `scripts\uninstall.ps1` removes voice and its task, and leaves
 your models, history, stats and config.
@@ -182,7 +183,7 @@ compositor's session, where Wayland's variables are: `exec voice run`
 in sway's config (see [The key on Linux](#the-key-on-linux)).
 
 `voice start` and `voice stop` work against that running voice: `voice
-stop` stops it, and `voice start listen` turns listen on in it. With
+stop` stops it, and `voice listen on` turns listen on in it. With
 none running, `voice start` says how to start it:
 
     voice: voice is not running; run `voice run` from your session (`exec voice run` in sway's config)
@@ -190,22 +191,16 @@ none running, `voice start` says how to start it:
 ## Running it
 
     voice start                 run voice in the background, now and at every login
-    voice start listen          turn listen on, now and at every login
-    voice stop listen           turn listen off, now and at every login
     voice stop                  stop voice, and no longer start it at login
+    voice listen on|off         turn listen on or off, now and at every login
     voice status [--json]       show voice and each part: say's agents and listen's key
-    voice listen                hear you once and print what you said
     voice config                change settings
     voice config get [KEY]      print a setting, or every one; --json with the choices
     voice config set KEY VALUE  change a setting
-    voice models [say|listen]   show each part's models; --fetch gets what is missing
-    voice devices               list audio devices
     voice run                   run voice in the foreground
 
-`voice start listen` runs voice first if it isn't running. `voice
-models` takes `say` or `listen`, and both parts when you name neither.
-`voice --help` lists every command, and `voice <command> --help` its
-options.
+`voice listen on` runs voice first if it isn't running. `voice --help`
+lists every command, and `voice <command> --help` its options.
 
 `voice status` shows voice, with say under it, then listen:
 
@@ -225,7 +220,7 @@ While voice is starting, its line says how far it has got, as in
 `voice: starting, pid 4242: loading the models`. listen waiting for a
 grant says which, and how to give it:
 
-    listen: on, waiting for Accessibility; `voice start listen` asks for it
+    listen: on, waiting for Accessibility; `voice listen on` asks for it
 
 With voice stopped, it reads:
 
@@ -241,7 +236,7 @@ status, with each part's state, listen's rows and, on a Mac, the grants;
 and say's raw `/health` response. Each is `null` when it doesn't answer,
 and say is `null` too when another service holds its port.
 
-`voice stop listen` turns listen off and lets go of its model, the key
+`voice listen off` turns listen off and lets go of its model, the key
 and the microphone, while say runs on. voice remembers which, so listen
 stays on or off as you left it through a restart or a reboot.
 
@@ -261,20 +256,9 @@ append what it would type to a file instead of typing it, and
 `--no-keys`, to leave the key alone so only `voice key press` and the
 like start a dictation. With all 3 it needs no grant.
 
-`voice models` lists each part's models, present or missing, and
-`--fetch` downloads what is missing: say's English pack and voice, and
-listen's model. Each part also fetches its own the first time it
-starts, and say fetches another language's pack the first time it
-speaks it. Before the first start, `voice models say` reads:
-
-    Pocket TTS, English    missing: run `voice models say --fetch`
-    Pocket TTS, French     missing: fetched the first time it is spoken
-    Pocket TTS, German     missing: fetched the first time it is spoken
-    Pocket TTS, Spanish    missing: fetched the first time it is spoken
-    Pocket TTS, Portuguese missing: fetched the first time it is spoken
-    Pocket TTS, Italian    missing: fetched the first time it is spoken
-    Pocket TTS, Dutch      missing: fetched the first time it is spoken
-    voice                  missing: run `voice models say --fetch`
+voice fetches its models itself: speech's English pack and your voice
+when it starts, another language's pack the first time it speaks it,
+and listen's model when listen turns on.
 
 ### The menu bar
 
@@ -284,10 +268,9 @@ sits on top of the commands above and runs them; the icon never changes
 to show voice running or speaking.
 
 Its dropdown lists your last 10 dictations, newest first, each on one
-line, under "Add to clipboard". Select one to copy it, as `voice copy`
-does. Delete All History,
-under them, forgets them all, as `voice history --clear` does. There is
-no list while history is off or empty.
+line, under "Add to clipboard". Select one to copy it, as `voice history
+copy` does. Delete All History, under them, forgets them all, as `voice
+history clear` does. There is no list while history is off or empty.
 
 Under them: Mute, or Unmute while agents are muted; Settings…; and
 Quit. While voice isn't running, Mute is disabled and a line says so.
@@ -302,10 +285,10 @@ speak in, with a play button that has it introduce itself, as `p` does
 in `voice config`, and their volume.
 
 You has a Dictation switch, which turns listen on or off as `voice
-start listen` and `voice stop listen` do, and listen's settings under
-it, grayed out while it is off. Turning it on fetches listen's model
+listen on` and `voice listen off` do, and listen's settings under it,
+grayed out while it is off. Turning it on fetches listen's model
 first when it is missing; a grant listen still waits for is reported
-under the switch, and `voice start listen` in a terminal asks for it.
+under the switch, and `voice listen on` in a terminal asks for it.
 
 Those are the same settings and choices as `voice config`, saved to the
 same `config.toml`, which voice reads again as it changes. Each change
@@ -365,11 +348,11 @@ part, and `RUST_LOG=say=debug` more of say alone, leaving the rest at
 info. `NO_COLOR` keeps the wordmark in `voice --help` and `voice config`
 plain and still.
 
-## say
+## Agents
 
-say is an MCP server agents speak through. Kyutai's Pocket TTS speaks,
-in one of 29 voices or one of your own. say asks for no permissions:
-it plays audio and answers on a local port, and that is all it does.
+Your agents speak through voice's MCP server, in Kyutai's Pocket TTS
+and one of 29 voices or one of your own. It asks for no permissions: it
+plays audio and answers on a local port, and that is all it does.
 
 On a Mac, Pocket runs through Core ML, its flow on the Neural Engine: a
 second of speech takes about 140 ms to make and 120 ms of processor
@@ -379,11 +362,11 @@ Runtime runs it on the CPU.
 
 ### Agent integrations
 
-say serves one MCP server, named `voice`, at `http://127.0.0.1:8642/mcp`
-(streamable HTTP), with one tool, `say`. Register it with your agent
-once voice is running.
+voice serves one MCP server, named `voice`, at
+`http://127.0.0.1:8642/mcp` (streamable HTTP), with one tool, `say`.
+Register it with your agent once voice is running.
 
-An agent can connect while say is still starting. What it says while
+An agent can connect while voice is still starting. What it says while
 the models load, a few seconds, plays once they have. During the very
 first start, while the models download, the tool answers how far the
 download has got, and the agent carries on in writing.
@@ -415,7 +398,7 @@ From your voice checkout:
     agy plugin enable voice
 
 Pi, 1.0 or later, has MCP built in but shows the model no more than one
-line of a server's instructions. say gives Pi the instructions in the
+line of a server's instructions. voice gives Pi the instructions in the
 tool's description instead, which the model reads once Pi declares the
 tool to it, so one command is the setup there too:
 
@@ -435,7 +418,7 @@ them.
 
 The instructions ask the agent to speak first in every turn, a sentence
 or two, and once more at the end when it began by saying what it would
-do. It speaks in your language when say speaks it and in English
+do. It speaks in your language when voice speaks it and in English
 otherwise (see [Other languages](#other-languages)), in one persona
 whatever the voice: upbeat and dry at once, every problem fixable, said
 with understatement and never hype. Models drift now and then, and
@@ -445,14 +428,15 @@ Not yet: Cursor, and the ChatGPT desktop app, which does not speak.
 
 ### Agents on other machines
 
-An agent on a machine you SSH into can use say too. Forward say's port
+An agent on a machine you SSH into can use voice too. Forward its port
 back to your Mac when you connect:
 
     ssh -R 8642:127.0.0.1:8642 workbox
 
-On that machine, `127.0.0.1:8642` now reaches say, so register it there
-exactly as on the Mac, with the same URL. Speech plays through the Mac.
-say accepts the connection because it arrives from your own `ssh`.
+On that machine, `127.0.0.1:8642` now reaches voice, so register it
+there exactly as on the Mac, with the same URL. Speech plays through the
+Mac. voice accepts the connection because it arrives from your own
+`ssh`.
 
 To make it permanent, put the forward in `~/.ssh/config` under that
 host:
@@ -461,9 +445,9 @@ host:
         RemoteForward 8642 127.0.0.1:8642
 
 There are 2 cautions. On a shared machine, anyone who can reach its
-`localhost:8642` can use your say while the session is open: make it
-speak, mute it or stop voice, and read what `voice status` shows. And
-say sees your `ssh` process, not the agent behind it: `voice status`
+`localhost:8642` can use your voice while the session is open: make it
+speak, mute it or stop it, and read what `voice status` shows. And
+voice sees your `ssh` process, not the agent behind it: `voice status`
 may list it as `ssh`, and a project's voice follows the directory you
 ran `ssh` from.
 
@@ -490,8 +474,8 @@ with its id beside it; ←→ move the volume slider, and `p` plays a preview. T
 between its tabs: Agents, Project, Per agent, You, Status and Stats.
 
 It saves to `~/.config/voice/config.toml` (or under
-`$XDG_CONFIG_HOME`), which you can also edit by hand. say's settings sit
-at the top of the file:
+`$XDG_CONFIG_HOME`), which you can also edit by hand. Your agents'
+settings sit at the top of the file:
 
     voice = "charles"   # a voice id, as voice config lists them
     volume = 0.8        # 0.1 to 1.0, under your computer's volume
@@ -502,7 +486,7 @@ setting: Pocket speaks at one pace` and ignored.
 
 These are the voices, under the language Kyutai, or Kokoro for the 8
 cloned from its voices, lists each in. Every voice speaks every
-language say speaks (see [Other languages](#other-languages)).
+language voice speaks (see [Other languages](#other-languages)).
 
 | Language | Female | Male |
 | --- | --- | --- |
@@ -514,13 +498,13 @@ language say speaks (see [Other languages](#other-languages)).
 | Italian | `sara` | `giovanni` |
 | Dutch | | `daan` |
 
-say reads the file again when it changes, so a change applies from the
+voice reads the file again when it changes, so a change applies from the
 next reply without a restart. A new voice downloads when it first
 speaks, up to 12 MB.
 
 A bad value or an unknown key is logged and ignored, and a number out
 of range is moved to the nearest limit. A file that is not valid TOML is
-logged and not used: say keeps the settings it had, or the defaults
+logged and not used: voice keeps the settings it had, or the defaults
 when it starts.
 
 `voice config get` and `voice config set KEY VALUE` read and write the
@@ -546,10 +530,10 @@ file alone:
 
     voice: volume: 2.0 is outside 0.1 to 1.0
 
-`voice status` shows the file say watches as `Config`. If
+`voice status` shows the file voice watches as `Config`. If
 `$XDG_CONFIG_HOME` differs between the shell that started voice and the
 one running `voice config`, they read different files; `voice
-config` warns when say watches another file than the one on screen.
+config` warns when voice watches another file than the one on screen.
 
 The Status and Stats tabs are read-only. Status shows voice and its
 parts, the connected agents, the config file and the cached models; a
@@ -578,16 +562,16 @@ Name it wherever a voice goes, for you, a project or an agent:
     [projects."~/code/website"]
     voice = "me"
 
-say looks in the folder when it starts, each time `config.toml`
+voice looks in the folder when it starts, each time `config.toml`
 changes and when it is asked for a voice it does not know, so a voice
 made while voice runs can be named at once. An id is 1 to 32
 lower-case letters, digits and hyphens, a letter first, and no built-in
 voice's; a folder named otherwise is skipped, with a warning in the log.
 
 The first time an agent speaks a language the voice has no state for,
-say makes one from the latents, after fetching 66 KB of that language's
-model, and keeps it in the folder. A folder without latents speaks such
-a language in `charles` instead, with a line in the log.
+voice makes one from the latents, after fetching 66 KB of that
+language's model, and keeps it in the folder. A folder without latents
+speaks such a language in `charles` instead, with a line in the log.
 
 ### Cloning your voice
 
@@ -661,7 +645,7 @@ time a voice of yours needs it. Nothing goes the other way: the
 recording and the voice made of it stay on your machine.
 
 Recording needs voice running and, on a Mac, the Microphone grant
-`voice start listen` asks for, though listen itself may be off; `voice
+`voice listen on` asks for, though listen itself may be off; `voice
 clone` checks both before it counts down. As a dictation does, it stops
 what an agent is saying and turns the Mac's sound down while it
 records, and agents stay quiet until it is done; while a dictation
@@ -675,8 +659,8 @@ its state.
 Emma is a voice made the same way, with Kyutai's own package, from 20 s
 of Kokoro's output (her Spanish and Portuguese from the first 10 s of
 it). Cloned from those 10 s with `voice clone`, she reads 10 English
-sentences with 0.6% of their words misheard by listen's Parakeet TDT
-v3, as does Kyutai's state of the same 10 s. voice's encoder makes
+sentences with 0.6% of their words misheard by dictation's Parakeet
+TDT v3, as does Kyutai's state of the same 10 s. voice's encoder makes
 the same latents as Kyutai's PyTorch, to within a millionth of their
 level.
 
@@ -699,7 +683,7 @@ elsewhere needs its own entry. When entries nest, the nearest directory
 wins.
 
 Agents in 2 different repositories can speak in different voices. If
-an entry's voice fails to download, the voice say started with speaks
+an entry's voice fails to download, the one voice started with speaks
 instead.
 
 Run `voice config` inside a project and its Project tab edits the
@@ -732,29 +716,30 @@ row, which works like a project's, and Esc goes back to the list.
 
 ### Other languages
 
-Agents speak in the language you write in when say speaks it, and in
+Agents speak in the language you write in when voice speaks it, and in
 English otherwise: the instructions have them pass the language's code
 to `say` as `language`, and the written reply stays in the
 conversation's language. `voice say --language es` does the same from
 the command line.
 
-say speaks 7 languages, each from a Pocket TTS pack of its own, Kyutai's
-model of that language. Every voice speaks each of them: `charles`
-speaks German with an English speaker's accent, `juergen` with his own.
-Portuguese is Brazilian.
+voice speaks 7 languages, each from a Pocket TTS pack of its own,
+Kyutai's model of that language. Every voice speaks each of them:
+`charles` speaks German with an English speaker's accent, `juergen` with
+his own. Portuguese is Brazilian.
 
-The first time an agent speaks a language other than English, say
+The first time an agent speaks a language other than English, voice
 fetches its pack in the background, about 360 MB on a Mac and 170 MB
 elsewhere. Until it is there, what is said in that language is left
 unspoken, and the written reply carries on; a fetch that fails is tried
 again 10 minutes later.
 
-The table shows how many words listen's Parakeet TDT v3, its model for
-any language, mishears when say speaks each language's test sentences, as the round trips hold them:
-everyday ones, and hard ones with versions, acronyms and numbers, in
-the voice named, through Core ML on a Mac and through ONNX Runtime
-elsewhere, as measured on Linux. Much of what goes wrong is English
-jargon, such as API and JSON, in another language.
+The table shows how many words dictation's Parakeet TDT v3, its model
+for any language, mishears when voice speaks each language's test
+sentences, as the round trips hold them: everyday ones, and hard ones
+with versions, acronyms and numbers, in the voice named, through Core ML
+on a Mac and through ONNX Runtime elsewhere, as measured on Linux. Much
+of what goes wrong is English jargon, such as API and JSON, in another
+language.
 
 | Language   | Code | Voice      | Everyday, Mac | Hard, Mac | Everyday, elsewhere | Hard, elsewhere |
 |------------|------|------------|---------------|-----------|---------------------|-----------------|
@@ -783,19 +768,19 @@ jargon, such as API and JSON, in another language.
   is left for a span, as in `Muted, 25 min left`, or the time it ends,
   as in `Muted until 07:00`. `voice say` still plays. The last 5 timed
   mutes you set are kept in `mutes.json`, for the menu bar's Mute.
-- Agents only reconnect on their next request, so say remembers them
+- Agents only reconnect on their next request, so voice remembers them
   across restarts in `agents.json` in the cache. An agent that exits is
   forgotten within 2 s.
-- say reads digits as words itself in French, German, Spanish,
+- voice reads digits as words itself in French, German, Spanish,
   Portuguese, Italian and Dutch, whose packs read them astray, and
   leaves English's to Pocket, which reads them well.
 - A word your vocabulary respells is said as the respelling (see
   [Vocabulary](#vocabulary)); any other is read as Pocket reads it.
 - Nothing on screen while it speaks. The log is there if you need it.
 
-## listen
+## You
 
-listen types what you say into whatever has focus, as you speak.
+voice types what you say into whatever has focus, as you speak.
 NVIDIA's Parakeet hears you, on your own machine: on a Mac it runs on
 the Neural Engine through Core ML, elsewhere on the CPU through ONNX
 Runtime.
@@ -826,7 +811,7 @@ The key is Right Command unless you set another.
   silence.
 
 Either way the words are typed as you go: in English about 0.6 seconds
-behind you, in any language about 2, as listen hears each word again
+behind you, in any language about 2, as voice hears each word again
 with what follows it before it types it.
 
 - Esc cancels: nothing more is typed, and Esc doesn't reach the agent.
@@ -847,8 +832,8 @@ it.
 
 ### Settings
 
-listen's settings are in the same `config.toml`, under `[listen]`, and
-on the You tab of `voice config`. These are the defaults:
+Dictation's settings are in the same `config.toml`, under `[listen]`,
+and on the You tab of `voice config`. These are the defaults:
 
     [listen]
     key = "right-command"   # right-option, right-control, right-shift, fn, f13 to f19
@@ -870,62 +855,60 @@ leave it alone for now.
 
 `language` picks the model, and only that one is fetched: Unified for
 `"english"`, about 610 MB on a Mac and 660 MB elsewhere, or v3 for
-`"any"`, about 480 MB and 670 MB. Changing it starts listen again with
-the other model, fetching it first if it isn't there yet; `voice models
-listen --fetch` fetches it ahead.
+`"any"`, about 480 MB and 670 MB. Changing it starts dictation again
+with the other model, fetching it first if it isn't there yet.
 
 A change applies in place: voice reads the file again within 2 seconds
-and starts listen again with the new settings, once any dictation in
-progress has ended, while say and your agents carry on. `voice config`
-restarts nothing. A bad value is logged and its default used. listen
+and starts dictation again with the new settings, once any dictation
+in progress has ended, while your agents carry on. `voice config`
+restarts nothing. A bad value is logged and its default used. voice
 hears each language at one pace, so a `latency` left from before is
 logged as `latency is no longer a setting: listen hears each language at
 one pace` and ignored.
 
 ### History
 
-listen keeps your last 10 dictations, every word heard, even those it
+voice keeps your last 10 dictations, every word heard, even those it
 stopped typing because another window came to the front.
 
-    voice history [--clear|--json]   the last 10 dictations, newest first and numbered
-    voice copy [N]                   copy the last dictation to the clipboard, or the Nth
+    voice history [--json]   the last 10 dictations, newest first and numbered
+    voice history copy [N]   copy the last dictation to the clipboard, or the Nth
+    voice history clear      forget them all
 
 They are kept in `~/.local/share/voice/history.txt` (or under
 `$XDG_DATA_HOME`), readable by you alone, until newer ones push them
 out. A dictation canceled with Esc is not kept. `history = false`
-keeps none and forgets those kept; `voice history --clear` forgets them
-now.
+keeps none and forgets those kept.
 
 `voice history --json` prints them as JSON instead, one object each with
-the number `voice copy` takes, the time in Unix seconds, how long ago
-that was and the text:
+the number `voice history copy` takes, the time in Unix seconds, how
+long ago that was and the text:
 
     [{"number":1,"at":1761580000,"ago":"4 min ago","text":"the words"}]
 
-### Hearing you once
+### Transcribing
 
-    voice listen
+    voice transcribe
 
-has listen hear you once and prints what you said as you say it,
-instead of typing it. Enter stops it, as a second tap of the key would,
-and so do Ctrl+C and 15 seconds of silence.
+hears you once and prints what you said as you say it, instead of
+typing it. Enter stops it, as a second tap of the key would, and so do
+Ctrl+C and 15 seconds of silence.
 
 Nothing is typed anywhere: the words go only to your terminal, over
 voice's socket, and are never logged. Otherwise it is a dictation like
 any other: it stops what an agent is saying, plays the sounds, and is
 kept in history if history is on.
 
-It needs listen on, and says so when it isn't: `voice start listen`
-turns it on. While another dictation runs, it says listen is busy.
+It needs listen on, and says so when it isn't: `voice listen on` turns
+it on. While another dictation runs, it says listen is busy.
 
-### Hearing a file
+    voice transcribe WAV [--timings] [--chunk-ms MS]
 
-    voice transcribe WAV [--chunk-ms MS]
-
-hears a WAV file as listen would and prints the text, then the timings:
-how fast it heard, how long the model took to load and warm up, and how
-long after the audio ended the last words came. `--chunk-ms` is how much
-audio is pushed at a time, 80 ms as a microphone would deliver it.
+hears a WAV file instead, as dictation would, and prints the text; voice
+needn't be running. `--timings` adds, on stderr, how fast it heard, how
+long the model took to load and warm up, and how long after the audio
+ended the last words came. `--chunk-ms` is how much audio is pushed at a
+time, 80 ms as a microphone would deliver it.
 
 ### The key on Linux
 
@@ -936,20 +919,20 @@ Wayland lets no app see global keys, so bind one in your compositor to
 
 `toggle` taps the key, starting a dictation or stopping the one
 running, and `cancel` cancels one, as Esc does. Run voice from the
-compositor's session, and turn listen on in it once with `voice start
-listen`. In sway:
+compositor's session, and turn listen on in it once with `voice listen
+on`. In sway:
 
     exec voice run
     bindsym --no-repeat F9 exec voice key press
     bindsym --release F9 exec voice key release
 
-listen types through the compositor's virtual keyboard (sway, Hyprland)
+voice types through the compositor's virtual keyboard (sway, Hyprland)
 or X11. Wayland doesn't say which app is in front, so typing can't stop
 when you switch.
 
 ### The key on Windows
 
-listen watches its key with a keyboard hook, so it needs no binding:
+voice watches its key with a keyboard hook, so it needs no binding:
 Right Command in the config is the right Windows key there, Right
 Option is Right Alt, and `fn`, which Windows doesn't see, acts as Right
 Control.
@@ -1010,15 +993,15 @@ logs.
 The only network traffic is fetching the models from Hugging Face, each
 once: Pocket's English pack and your voice on the first start, another
 language's pack the first time it is spoken, a voice the first time it
-speaks, and Parakeet on the first `voice start listen`, for the
+speaks, and Parakeet on the first `voice listen on`, for the
 language listen is set to. `voice clone`
 adds Mimi's encoder on the first clone, and 66 KB of each language's
 model the first time a voice of yours needs it.
 
 On a Mac, voice holds the Microphone and Accessibility for listen, and
-the Microphone for `voice clone`'s recording too; say uses neither. It
+the Microphone for `voice clone`'s recording too; speech uses neither. It
 checks them without asking, and asks macOS for them only when `voice
-start listen` tells it to, never on its own.
+listen on` tells it to, never on its own.
 
 `voice clone` reads your Hugging Face token to fetch the encoder, and
 sends it to Hugging Face alone, never on a command line, in the log or
@@ -1083,7 +1066,7 @@ tap-or-hold key follows VoiceInk's hybrid mode.
 is Kyutai's, under CC BY 4.0, with terms in its model card that forbid,
 among other things, voice impersonation or cloning without consent and
 passing speech off as a real recording (quoted in
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)). say speaks Kyutai's
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)). voice speaks Kyutai's
 6-layer model of each language, from lineofflight's conversions:
 [pocket-tts-coreml](https://huggingface.co/lineofflight/pocket-tts-coreml)
 on a Mac, made with FluidInference's
@@ -1091,7 +1074,7 @@ on a Mac, made with FluidInference's
 and [pocket-tts-onnx](https://huggingface.co/lineofflight/pocket-tts-onnx)
 elsewhere, made with lomotron's
 [pocket-tts-onnx-export](https://github.com/lomotron/pocket-tts-onnx-export)
-(MIT). say runs them as [FluidAudio](https://github.com/FluidInference/FluidAudio)'s
+(MIT). voice runs them as [FluidAudio](https://github.com/FluidInference/FluidAudio)'s
 Swift runs Pocket (Apache-2.0), and as KevinAHM's
 [pocket-tts-onnx](https://huggingface.co/KevinAHM/pocket-tts-onnx) runs
 its bundles (Apache-2.0).

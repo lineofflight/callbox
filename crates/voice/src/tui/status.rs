@@ -308,7 +308,7 @@ mod tests {
         let waiting = state(PartState::Waiting, "waiting for Accessibility");
         assert_eq!(
             listen_daemon(Some(&waiting)).unwrap(),
-            ["on, waiting for Accessibility; `voice start listen` asks for it"]
+            ["on, waiting for Accessibility; `voice listen on` asks for it"]
         );
 
         let on = with_listen(PartStatus {

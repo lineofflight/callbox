@@ -117,7 +117,7 @@ import Testing
     @Test func itSaysWhatListenWaitsForOrWhyItStopped() {
         let waiting = dictationSwitch(status: status(listen: .waiting), turning: nil)
         #expect(waiting.on && waiting.enabled)
-        #expect(waiting.note == "Waiting for macOS's permission; run voice start listen in a terminal to give it.")
+        #expect(waiting.note == "Waiting for macOS's permission; run voice listen on in a terminal to give it.")
         let failed = dictationSwitch(status: status(listen: .failed), turning: nil)
         #expect(!failed.on && failed.enabled)
         #expect(failed.note == "It could not start; voice status says why.")

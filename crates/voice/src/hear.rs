@@ -1,4 +1,4 @@
-//! `voice listen`: a dictation for a client, whose words come back over
+//! `voice transcribe`: a dictation for a client, whose words come back over
 //! the socket as they are heard and are never typed. The client asks with
 //! `hear` and prints them; the daemon writes them to the connection and
 //! watches it for the client's `stop`, or for the client going away.
@@ -222,14 +222,14 @@ mod tests {
         let socket = daemon(dir.path(), |mut client| {
             let _ = writeln!(
                 client,
-                "error: listen is off; `voice start listen` turns it on"
+                "error: listen is off; `voice listen on` turns it on"
             );
         });
         let mut out = Vec::new();
         let e = block_on(listen_once_with(&socket, None, &mut out)).unwrap_err();
         assert_eq!(
             e.to_string(),
-            "listen is off; `voice start listen` turns it on"
+            "listen is off; `voice listen on` turns it on"
         );
         assert!(out.is_empty(), "{out:?}");
     }

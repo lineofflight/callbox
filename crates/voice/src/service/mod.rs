@@ -1,13 +1,13 @@
-//! `voice start` and `voice stop`, clients of the one daemon. `voice
-//! start` has the OS service manager run voice if its socket does not
-//! answer, registering it first if it isn't yet, like `brew services
-//! start`, and starts it again when its say has failed; `voice stop` asks
-//! voice to end, then takes it out of the service manager. With `listen`,
-//! each asks the daemon to turn listen on or off, which it remembers:
-//! `voice start listen` runs voice first if it does not answer, and
-//! `voice stop listen` with no daemon saves listen off in `parts.toml`.
-//! On a Mac, `voice start listen` in a terminal then walks you through
-//! the grants listen waits for (`checklist`).
+//! `voice start`, `voice stop` and `voice listen`, clients of the one
+//! daemon. `voice start` has the OS service manager run voice if its
+//! socket does not answer, registering it first if it isn't yet, like
+//! `brew services start`, and starts it again when its say has failed;
+//! `voice stop` asks voice to end, then takes it out of the service
+//! manager. `voice listen on` and `off` ask the daemon to turn listen on
+//! or off, which it remembers: `voice listen on` runs voice first if it
+//! does not answer, and `voice listen off` with no daemon saves listen
+//! off in `parts.toml`. On a Mac, `voice listen on` in a terminal then
+//! walks you through the grants listen waits for (`checklist`).
 //!
 //! macOS registers one LaunchAgent (`macos`) and Windows one logon task
 //! with Task Scheduler (`windows`), each behind its own `cfg`; Linux has
@@ -26,7 +26,6 @@ mod windows;
 use crate::checklist::{self, Checklist, Pane, Step};
 use crate::daemon::parts::{self, Parts};
 use crate::daemon::protocol::{self, DaemonStatus, PartState, Request};
-use crate::part::Switch;
 use say::mcp::{self, Probe};
 use std::ffi::OsString;
 use std::path::Path;
@@ -37,25 +36,6 @@ use std::time::{Duration, Instant};
 /// The daemon's label with the service manager: its launchd job on a
 /// Mac.
 pub const LABEL: &str = "ht.lineofflig.voice";
-
-/// Runs voice, now and at every login, or with `listen`, turns listen on
-/// in it, running voice first if it does not answer.
-pub async fn start(part: Option<Switch>) -> anyhow::Result<()> {
-    match part {
-        None => start_voice().await,
-        Some(Switch::Listen) => start_listen().await,
-    }
-}
-
-/// Stops voice, and takes it out of the service manager, so it no longer
-/// starts at login; or with `listen`, turns listen off in it, which it
-/// remembers. The user's files are left alone.
-pub async fn stop(part: Option<Switch>) -> anyhow::Result<()> {
-    match part {
-        None => stop_voice().await,
-        Some(Switch::Listen) => stop_listen(),
-    }
-}
 
 /// What `voice start` does about voice, as `start_plan` decides it.
 #[derive(Debug, PartialEq, Eq)]
@@ -118,9 +98,9 @@ fn start_plan(daemon: Option<&DaemonStatus>, probe: &Probe, managed: bool) -> St
     }
 }
 
-/// Starts the daemon unless it answers, or again when its say failed,
-/// then waits for say to come on.
-async fn start_voice() -> anyhow::Result<()> {
+/// Runs voice, now and at every login: starts the daemon unless it
+/// answers, or again when its say failed, then waits for say to come on.
+pub async fn start() -> anyhow::Result<()> {
     let socket = common::paths::socket();
     let probe = mcp::probe(common::port()).await;
     let mut daemon = protocol::status(&socket);
@@ -156,7 +136,7 @@ async fn start_voice() -> anyhow::Result<()> {
 /// in a terminal, walks through the grants listen waits for; from a
 /// script, fails saying which it waits for; else waits for listen to come
 /// on.
-async fn start_listen() -> anyhow::Result<()> {
+pub async fn listen_on() -> anyhow::Result<()> {
     let (config, _) = listen::config::Config::load(&common::paths::config_file());
     listen::models::ensure(&common::paths::cache_dir(), config.language)?;
     ensure_daemon().await?;
@@ -228,8 +208,8 @@ fn open(pane: Pane) {
 
 /// Stops voice, then takes it out of the service manager, if this home
 /// registered it there: even when voice would not stop, or not in time,
-/// since booting its job out ends it.
-async fn stop_voice() -> anyhow::Result<()> {
+/// since booting its job out ends it. The user's files are left alone.
+pub async fn stop() -> anyhow::Result<()> {
     let ended = end_voice().await;
     let unloaded = unregister(ran(&ended)).map_err(|e| match &ended {
         Err(stop) => anyhow::anyhow!("{stop:#}; {e:#}"),
@@ -280,9 +260,10 @@ fn stop_report(
     }
 }
 
-/// Turns listen off in the daemon. With no daemon answering, listen is
-/// saved off all the same, so the next start of voice leaves it off.
-fn stop_listen() -> anyhow::Result<()> {
+/// Turns listen off in the daemon, which remembers it. With no daemon
+/// answering, listen is saved off all the same, so the next start of
+/// voice leaves it off.
+pub fn listen_off() -> anyhow::Result<()> {
     let socket = common::paths::socket();
     if protocol::status(&socket).is_some() {
         let stopped = listen_stopped(&protocol::ask(&socket, &Request::Off)?)?;
@@ -530,7 +511,7 @@ async fn wait_for_health(socket: &Path, logs: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// How long `voice start listen` waits for listen to come on.
+/// How long `voice listen on` waits for listen to come on.
 const LISTEN_PATIENCE: Duration = Duration::from_secs(60);
 
 /// Asks the daemon at `socket` how listen is doing once a second until it
@@ -574,7 +555,7 @@ async fn stop_say() -> anyhow::Result<()> {
     anyhow::bail!("say did not stop within 12s")
 }
 
-/// What `voice stop listen` says, having `stopped` listen or found it not
+/// What `voice listen off` says, having `stopped` listen or found it not
 /// running.
 fn said(stopped: bool) -> String {
     if stopped {

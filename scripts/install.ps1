@@ -186,5 +186,5 @@ if ($paths -notcontains $bin) {
 }
 
 ''
-'For dictation, run `voice start listen`: it fetches listen''s model, about 0.7 GB.'
+'For dictation, run `voice listen on`: it fetches listen''s model, about 0.7 GB.'
 "Logs: $logs"

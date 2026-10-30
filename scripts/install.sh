@@ -61,7 +61,7 @@ cat <<EOT
 Connect your agents next: their MCP server is voice, at
 http://127.0.0.1:8642/mcp (see "Agent integrations" in the README).
 
-For dictation, run \`voice start listen\`: it fetches listen's model, about
+For dictation, run \`voice listen on\`: it fetches listen's model, about
 610 MB for English, and walks you through the Microphone and Accessibility.
 
 Logs: $HOME/Library/Logs/voice

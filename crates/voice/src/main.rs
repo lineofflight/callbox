@@ -12,7 +12,7 @@ use tracing::info;
 use voice::daemon::protocol::{self, DaemonStatus, Request, Verb};
 use voice::daemon::{self, Forced};
 use voice::logging::{self, noted};
-use voice::part::{self, Part, Switch};
+use voice::part::{self, Part};
 use voice::{hear, service, status};
 
 #[derive(Parser)]
@@ -35,17 +35,15 @@ fn cli() -> Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Run voice in the background, now and at every login; or turn
-    /// listen on, starting voice if it isn't running.
-    Start {
-        #[arg(value_enum)]
-        part: Option<Switch>,
-    },
-    /// Stop voice, and no longer start it at login; or turn listen off,
-    /// now and at every login.
-    Stop {
-        #[arg(value_enum)]
-        part: Option<Switch>,
+    /// Run voice in the background, now and at every login.
+    Start,
+    /// Stop voice, and no longer start it at login.
+    Stop,
+    /// Turn listen on or off, now and at every login. On starts voice too
+    /// if it isn't running.
+    Listen {
+        #[arg(value_enum, value_name = "on|off")]
+        switch: Switch,
     },
     /// Show voice and each part: say's agents and listen's key.
     Status {
@@ -94,39 +92,40 @@ enum Command {
     },
     /// Let agents speak again.
     Unmute,
-    /// List the last dictations, newest first.
+    /// List the last dictations, newest first; or copy one, or forget
+    /// them all.
+    #[command(args_conflicts_with_subcommands = true)]
     History {
-        /// Forget them all.
-        #[arg(long, conflicts_with = "json")]
-        clear: bool,
-        /// Print them as JSON, numbered as `voice copy` takes them.
+        #[command(subcommand)]
+        action: Option<HistoryAction>,
+        /// Print them as JSON, numbered as `voice history copy` takes
+        /// them.
         #[arg(long)]
         json: bool,
     },
-    /// Copy a dictation to the clipboard: the last, or the one with this
-    /// number in `voice history`.
-    Copy {
-        #[arg(default_value_t = 1)]
-        number: usize,
+    /// Hear you once, or a WAV file, and print the words.
+    Transcribe {
+        /// A WAV file to hear instead of you; voice needn't be running.
+        wav: Option<PathBuf>,
+        /// With a file: print how fast it was heard, the model's load and
+        /// warm-up, and how soon after its end the last words came.
+        #[arg(long, requires = "wav")]
+        timings: bool,
+        /// With a file: milliseconds of audio per push, as a microphone
+        /// would deliver it.
+        #[arg(long, default_value_t = 80, value_name = "MS", requires = "wav")]
+        chunk_ms: u32,
     },
-    /// Press, release, tap or cancel listen's key, for a key bound in a
-    /// compositor.
+    /// Press, release, toggle or cancel listen's key, for a key bound in
+    /// a compositor, which the README's Linux section binds.
+    #[command(hide = true)]
     Key {
         #[arg(value_enum)]
         verb: Verb,
     },
-    /// Hear you once and print what you said, through voice.
-    Listen,
-    /// Hear a WAV file as listen would and print the text, with timings.
-    Transcribe {
-        wav: PathBuf,
-        /// Milliseconds of audio per push, as a microphone would deliver
-        /// it.
-        #[arg(long, default_value_t = 80, value_name = "MS")]
-        chunk_ms: u32,
-    },
     /// Show each part's models, present or missing; --fetch gets what is
-    /// missing.
+    /// missing, as voice does by itself, for the tests and scripts.
+    #[command(hide = true)]
     Models {
         /// One part's models; both parts' when none is named.
         part: Option<Part>,
@@ -134,8 +133,6 @@ enum Command {
         #[arg(long)]
         fetch: bool,
     },
-    /// List audio devices.
-    Devices,
     /// Run voice in the foreground, with say, and listen if it is on; or
     /// one part alone, for a developer run.
     Run {
@@ -161,6 +158,27 @@ enum Command {
     /// it did when that process started.
     #[command(hide = true)]
     Trusted,
+}
+
+/// Whether `voice transcribe` turns listen on or off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+#[value(rename_all = "lower")]
+enum Switch {
+    On,
+    Off,
+}
+
+/// What `voice history` does besides listing the dictations.
+#[derive(Subcommand)]
+enum HistoryAction {
+    /// Copy a dictation to the clipboard: the last, or the one with this
+    /// number.
+    Copy {
+        #[arg(default_value_t = 1)]
+        number: usize,
+    },
+    /// Forget them all.
+    Clear,
 }
 
 /// What `voice config` does without its screen, for scripts and the menu
@@ -489,15 +507,16 @@ fn listen_models(fetch: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The dictations kept, newest first, as JSON with `json`; or, with
-/// `clear`, none any more.
-fn history(clear: bool, json: bool) -> anyhow::Result<()> {
+/// Forgets the dictations kept.
+fn clear_history() -> anyhow::Result<()> {
+    listen::history::clear(&common::paths::history_file())?;
+    println!("the dictations kept are forgotten");
+    Ok(())
+}
+
+/// The dictations kept, newest first, as JSON with `json`.
+fn history(json: bool) -> anyhow::Result<()> {
     let path = common::paths::history_file();
-    if clear {
-        listen::history::clear(&path)?;
-        println!("the dictations kept are forgotten");
-        return Ok(());
-    }
     let entries = listen::history::load(&path);
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -527,7 +546,7 @@ fn history(clear: bool, json: bool) -> anyhow::Result<()> {
 }
 
 /// `entries` as `voice history --json` prints them, on one line: each
-/// numbered as `voice copy` takes it, with its time, how long before
+/// numbered as `voice history copy` takes it, with its time, how long before
 /// `now` that was, and its text.
 fn dictations(entries: &[listen::history::Entry], now: u64) -> serde_json::Result<String> {
     #[derive(serde::Serialize)]
@@ -571,8 +590,9 @@ fn key(verb: Verb) -> anyhow::Result<()> {
 }
 
 /// Hears `wav` through listen's recogniser for the language set, as the
-/// daemon would, printing the text, then the timings to stderr.
-fn transcribe(wav: &Path, chunk_ms: u32) -> anyhow::Result<()> {
+/// daemon would, printing the text, then with `timings` the timings to
+/// stderr.
+fn transcribe(wav: &Path, timings: bool, chunk_ms: u32) -> anyhow::Result<()> {
     use listen::engine::{self, SAMPLE_RATE};
     let (config, _) = listen::config::Config::load(&common::paths::config_file());
     let samples = engine::read_wav(wav)?;
@@ -599,6 +619,9 @@ fn transcribe(wav: &Path, chunk_ms: u32) -> anyhow::Result<()> {
     let total = hearing.elapsed();
 
     println!("{}", text.trim());
+    if !timings {
+        return Ok(());
+    }
     eprintln!(
         "{}: {:.1} s of audio heard in {:.2} s ({:.0}x real time); load {:.2} s, warm-up {:.2} s, last words {:.0} ms after the audio ended",
         engine.name(),
@@ -715,8 +738,12 @@ fn dispatch(command: Command) -> anyhow::Result<()> {
             runtime.shutdown_background();
             noted(ended, log_files)
         }
-        Command::Start { part } => runtime.block_on(service::start(part)),
-        Command::Stop { part } => runtime.block_on(service::stop(part)),
+        Command::Start => runtime.block_on(service::start()),
+        Command::Stop => runtime.block_on(service::stop()),
+        Command::Listen { switch: Switch::On } => runtime.block_on(service::listen_on()),
+        Command::Listen {
+            switch: Switch::Off,
+        } => service::listen_off(),
         #[cfg(windows)]
         Command::Supervise => noted(service::supervise(), true),
         Command::Status { json } => runtime.block_on(status(&Config::load(), json)),
@@ -731,16 +758,27 @@ fn dispatch(command: Command) -> anyhow::Result<()> {
         Command::Clone { name, from } => {
             voice::clone::run(&name, from.as_deref(), &common::paths::socket())
         }
-        Command::History { clear, json } => history(clear, json),
-        Command::Copy { number } => copy(number),
+        Command::History { action: None, json } => history(json),
+        Command::History {
+            action: Some(HistoryAction::Copy { number }),
+            ..
+        } => copy(number),
+        Command::History {
+            action: Some(HistoryAction::Clear),
+            ..
+        } => clear_history(),
         Command::Key { verb } => key(verb),
-        Command::Listen => {
+        Command::Transcribe { wav: None, .. } => {
             let heard = runtime.block_on(hear::listen_once(&common::paths::socket()));
             // Not waiting on stdin for an Enter that will not come now.
             runtime.shutdown_background();
             heard
         }
-        Command::Transcribe { wav, chunk_ms } => transcribe(&wav, chunk_ms),
+        Command::Transcribe {
+            wav: Some(wav),
+            timings,
+            chunk_ms,
+        } => transcribe(&wav, timings, chunk_ms),
         Command::Models { part, fetch } => runtime.block_on(models(&Config::load(), part, fetch)),
         Command::Config { action: None } => {
             voice::tui::run(runtime.handle().clone(), Config::load().base_url())
@@ -751,10 +789,6 @@ fn dispatch(command: Command) -> anyhow::Result<()> {
         Command::Config {
             action: Some(ConfigAction::Set { key, value }),
         } => voice::settings::set(&key, &value),
-        Command::Devices => {
-            print!("{}", say::audio::playback::list_devices()?);
-            Ok(())
-        }
         Command::Prompt => {
             println!("{}", mcp::instructions());
             Ok(())
@@ -843,21 +877,99 @@ mod tests {
         assert!(Cli::try_parse_from(["voice", "press"]).is_err());
     }
 
-    #[test]
-    fn listen_takes_nothing() {
-        assert!(matches!(
-            Cli::try_parse_from(["voice", "listen"]).unwrap().command,
-            Command::Listen
-        ));
-        assert!(Cli::try_parse_from(["voice", "listen", "now"]).is_err());
+    /// The long help of `voice` itself.
+    fn help() -> String {
         let mut help = Vec::new();
         Cli::command().write_long_help(&mut help).unwrap();
-        let help = String::from_utf8(help).unwrap();
+        String::from_utf8(help).unwrap()
+    }
+
+    #[test]
+    fn listen_turns_listen_on_or_off() {
+        let parse = |args: &[&str]| Cli::try_parse_from(args).map(|cli| cli.command);
+        assert!(matches!(
+            parse(&["voice", "listen", "on"]),
+            Ok(Command::Listen { switch: Switch::On })
+        ));
+        assert!(matches!(
+            parse(&["voice", "listen", "off"]),
+            Ok(Command::Listen {
+                switch: Switch::Off
+            })
+        ));
+        assert!(parse(&["voice", "listen"]).is_err(), "on or off");
+        assert!(parse(&["voice", "listen", "now"]).is_err());
         // The doc comment's period is clap's to drop here.
         assert!(
-            help.contains("  listen      Hear you once and print what you said, through voice\n"),
-            "{help}"
+            help().contains(
+                "  listen      Turn listen on or off, now and at every login. On starts voice too if it isn't running\n"
+            ),
+            "{}",
+            help()
         );
+    }
+
+    #[test]
+    fn transcribe_hears_you_once_or_a_file() {
+        let parse = |args: &[&str]| Cli::try_parse_from(args).map(|cli| cli.command);
+        assert!(matches!(
+            parse(&["voice", "transcribe"]),
+            Ok(Command::Transcribe {
+                wav: None,
+                timings: false,
+                chunk_ms: 80
+            })
+        ));
+        assert!(matches!(
+            parse(&["voice", "transcribe", "a.wav"]),
+            Ok(Command::Transcribe { wav: Some(wav), timings: false, chunk_ms: 80 })
+                if wav == Path::new("a.wav")
+        ));
+        assert!(matches!(
+            parse(&[
+                "voice",
+                "transcribe",
+                "a.wav",
+                "--timings",
+                "--chunk-ms",
+                "40"
+            ]),
+            Ok(Command::Transcribe {
+                wav: Some(_),
+                timings: true,
+                chunk_ms: 40
+            })
+        ));
+        assert!(
+            parse(&["voice", "transcribe", "--timings"]).is_err(),
+            "voice's log has a dictation's timings"
+        );
+        assert!(parse(&["voice", "transcribe", "--chunk-ms", "40"]).is_err());
+        assert!(
+            parse(&["voice", "transcribe", "a.wav", "--latency", "320"]).is_err(),
+            "no latency now"
+        );
+        assert!(
+            help().contains("  transcribe  Hear you once, or a WAV file, and print the words\n"),
+            "{}",
+            help()
+        );
+    }
+
+    /// What only a compositor's binding or a script runs is left out of
+    /// the help, and the device list is gone: no setting picks a device.
+    #[test]
+    fn key_and_models_are_hidden_and_devices_gone() {
+        assert!(Cli::try_parse_from(["voice", "key", "press"]).is_ok());
+        assert!(Cli::try_parse_from(["voice", "models", "--fetch"]).is_ok());
+        assert!(Cli::try_parse_from(["voice", "devices"]).is_err());
+        let help = help();
+        for hidden in ["key", "models", "devices"] {
+            assert!(
+                !help.contains(&format!("\n  {hidden} ")),
+                "{hidden}: {help}"
+            );
+        }
     }
 
     #[test]
@@ -983,38 +1095,20 @@ mod tests {
     }
 
     #[test]
-    fn start_and_stop_take_listen_or_nothing() {
+    fn start_and_stop_take_nothing() {
         assert!(matches!(
             Cli::try_parse_from(["voice", "start"]).unwrap().command,
-            Command::Start { part: None }
-        ));
-        assert!(matches!(
-            Cli::try_parse_from(["voice", "stop", "listen"])
-                .unwrap()
-                .command,
-            Command::Stop {
-                part: Some(Switch::Listen)
-            }
-        ));
-        assert!(matches!(
-            Cli::try_parse_from(["voice", "start", "listen"])
-                .unwrap()
-                .command,
-            Command::Start {
-                part: Some(Switch::Listen)
-            }
+            Command::Start
         ));
         assert!(matches!(
             Cli::try_parse_from(["voice", "stop"]).unwrap().command,
-            Command::Stop { part: None }
+            Command::Stop
         ));
         for verb in ["start", "stop"] {
-            for part in ["say", "both"] {
-                let refused = Cli::try_parse_from(["voice", verb, part]).err();
-                assert_eq!(
-                    refused.map(|e| e.kind()),
-                    Some(clap::error::ErrorKind::InvalidValue),
-                    "{verb} {part}"
+            for part in ["listen", "say", "both"] {
+                assert!(
+                    Cli::try_parse_from(["voice", verb, part]).is_err(),
+                    "{verb} {part}: `voice listen on` switches listen"
                 );
             }
         }
@@ -1260,63 +1354,50 @@ mod tests {
         assert_eq!(dictations(&[], 0).unwrap(), "[]");
     }
 
-    /// listen's commands, as dictation took them.
     #[test]
-    fn history_copy_and_transcribe_take_what_dictation_s_did() {
+    fn history_lists_copies_or_clears_the_dictations() {
+        let parse = |args: &[&str]| Cli::try_parse_from(args).map(|cli| cli.command);
         assert!(matches!(
-            Cli::try_parse_from(["voice", "history"]).unwrap().command,
-            Command::History {
-                clear: false,
+            parse(&["voice", "history"]),
+            Ok(Command::History {
+                action: None,
                 json: false
-            }
+            })
         ));
         assert!(matches!(
-            Cli::try_parse_from(["voice", "history", "--clear"])
-                .unwrap()
-                .command,
-            Command::History {
-                clear: true,
-                json: false
-            }
-        ));
-        assert!(matches!(
-            Cli::try_parse_from(["voice", "history", "--json"])
-                .unwrap()
-                .command,
-            Command::History {
-                clear: false,
+            parse(&["voice", "history", "--json"]),
+            Ok(Command::History {
+                action: None,
                 json: true
-            }
+            })
+        ));
+        assert!(matches!(
+            parse(&["voice", "history", "copy"]),
+            Ok(Command::History {
+                action: Some(HistoryAction::Copy { number: 1 }),
+                ..
+            })
+        ));
+        assert!(matches!(
+            parse(&["voice", "history", "copy", "3"]),
+            Ok(Command::History {
+                action: Some(HistoryAction::Copy { number: 3 }),
+                ..
+            })
+        ));
+        assert!(matches!(
+            parse(&["voice", "history", "clear"]),
+            Ok(Command::History {
+                action: Some(HistoryAction::Clear),
+                ..
+            })
         ));
         assert!(
-            Cli::try_parse_from(["voice", "history", "--clear", "--json"]).is_err(),
+            parse(&["voice", "history", "--json", "clear"]).is_err(),
             "nothing to list once cleared"
         );
-        assert!(matches!(
-            Cli::try_parse_from(["voice", "copy"]).unwrap().command,
-            Command::Copy { number: 1 }
-        ));
-        assert!(matches!(
-            Cli::try_parse_from(["voice", "copy", "3"]).unwrap().command,
-            Command::Copy { number: 3 }
-        ));
-        let Command::Transcribe { wav, chunk_ms } =
-            Cli::try_parse_from(["voice", "transcribe", "a.wav"])
-                .unwrap()
-                .command
-        else {
-            panic!("not transcribe");
-        };
-        assert_eq!(wav, PathBuf::from("a.wav"));
-        assert_eq!(chunk_ms, 80);
-        assert!(
-            Cli::try_parse_from(["voice", "transcribe", "a.wav", "--latency", "320"]).is_err(),
-            "no latency now"
-        );
-        assert!(
-            Cli::try_parse_from(["voice", "transcribe"]).is_err(),
-            "no file"
-        );
+        assert!(parse(&["voice", "history", "--clear"]).is_err());
+        assert!(parse(&["voice", "copy"]).is_err(), "under history now");
     }
 
     /// say refuses a voice as it would a setting in the file; on the

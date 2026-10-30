@@ -1,4 +1,4 @@
-//! `voice start listen` in a terminal, on a Mac: the checklist that walks
+//! `voice listen on` in a terminal, on a Mac: the checklist that walks
 //! you through the grants listen waits for, the Microphone first, then
 //! Accessibility, until listen is on. A pure state machine, which
 //! `service` drives once a second with the daemon's status, doing each
@@ -53,7 +53,7 @@ impl Pane {
     }
 }
 
-/// Where `voice start listen` is in the grants. Each is asked for once.
+/// Where `voice listen on` is in the grants. Each is asked for once.
 pub struct Checklist {
     /// The key to hold, as the ready line names it.
     key: String,
@@ -127,7 +127,7 @@ impl Checklist {
     /// has waited for a grant; else nothing, to end the line ^C is on.
     pub fn interrupted(&self) -> &'static str {
         if self.missed {
-            "listen stays on; the next `voice start listen`, or the next login, picks it up once the grants are there"
+            "listen stays on; the next `voice listen on`, or the next login, picks it up once the grants are there"
         } else {
             ""
         }
@@ -217,12 +217,12 @@ fn print(line: &str) -> Step {
     Step::Print(line.to_string())
 }
 
-/// What `voice start listen` says from a script, which no prompt can be
+/// What `voice listen on` says from a script, which no prompt can be
 /// shown to, when listen waits for a grant: `None` otherwise.
 pub fn scripted(status: Option<&DaemonStatus>) -> Option<String> {
     let missing = waiting_for(&status?.listen)?;
     Some(format!(
-        "listen is waiting for {missing}: run `voice start listen` in a terminal to grant {}",
+        "listen is waiting for {missing}: run `voice listen on` in a terminal to grant {}",
         pronoun(missing)
     ))
 }
@@ -370,7 +370,7 @@ mod tests {
         checklist.next(Some(&starting), at + secs(3));
         assert_eq!(
             checklist.interrupted(),
-            "listen stays on; the next `voice start listen`, or the next login, picks it up once the grants are there"
+            "listen stays on; the next `voice listen on`, or the next login, picks it up once the grants are there"
         );
     }
 
@@ -459,17 +459,17 @@ mod tests {
     }
 
     #[test]
-    fn a_scripted_start_listen_says_what_is_missing_and_exits_1() {
+    fn a_scripted_listen_on_says_what_is_missing_and_exits_1() {
         assert_eq!(
             scripted(Some(&waiting(false, Microphone::NotAsked))).as_deref(),
             Some(
-                "listen is waiting for the Microphone and Accessibility: run `voice start listen` in a terminal to grant them"
+                "listen is waiting for the Microphone and Accessibility: run `voice listen on` in a terminal to grant them"
             )
         );
         let one = scripted(Some(&waiting(false, Microphone::Granted))).unwrap();
         assert_eq!(
             one,
-            "listen is waiting for Accessibility: run `voice start listen` in a terminal to grant it"
+            "listen is waiting for Accessibility: run `voice listen on` in a terminal to grant it"
         );
         assert_eq!(scripted(Some(&listen(PartState::On, None))), None);
         assert_eq!(scripted(None), None);

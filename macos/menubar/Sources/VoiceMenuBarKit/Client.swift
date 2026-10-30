@@ -20,7 +20,7 @@ public protocol Runner {
 }
 
 /// `voice` at a path, run as a child process, its output collected. No
-/// timeout: `voice start listen` may fetch a model first, and every call
+/// timeout: `voice listen on` may fetch a model first, and every call
 /// is made off the main thread.
 public final class Shell: Runner {
     public let path: String
@@ -111,12 +111,12 @@ public final class Client {
     }
 
     public func copy(_ number: Int) -> String? {
-        failure(["copy", String(number)])
+        failure(["history", "copy", String(number)])
     }
 
-    /// `voice history --clear`.
+    /// `voice history clear`.
     public func deleteHistory() -> String? {
-        failure(["history", "--clear"])
+        failure(["history", "clear"])
     }
 
     /// `voice mute` for `span`, or until unmuted without one.
@@ -128,9 +128,9 @@ public final class Client {
         failure(["unmute"])
     }
 
-    /// `voice start listen` or `voice stop listen`.
+    /// `voice listen on` or `voice listen off`.
     public func listen(on: Bool) -> String? {
-        failure([on ? "start" : "stop", "listen"])
+        failure(["listen", on ? "on" : "off"])
     }
 
     /// `voice say --voice ID "Hi, I'm Name."`, as `voice config` previews

@@ -56,7 +56,7 @@ final class FakeRunner: Runner {
 
     @Test func eachActionIsItsCommand() {
         let runner = FakeRunner()
-        for line in ["copy 2", "history --clear", "mute 30m", "mute", "unmute", "start listen", "stop listen", "say --voice emma Hi, I'm Emma."] {
+        for line in ["history copy 2", "history clear", "mute 30m", "mute", "unmute", "listen on", "listen off", "say --voice emma Hi, I'm Emma."] {
             runner.replies[line] = Outcome(status: 0, stdout: "", stderr: "")
         }
         let client = Client(runner: runner)
@@ -69,15 +69,15 @@ final class FakeRunner: Runner {
         #expect(client.listen(on: false) == nil)
         #expect(client.preview(voice: "emma", name: "Emma") == nil)
         #expect(runner.calls == [
-            ["copy", "2"], ["history", "--clear"], ["mute", "30m"], ["mute"], ["unmute"],
-            ["start", "listen"], ["stop", "listen"],
+            ["history", "copy", "2"], ["history", "clear"], ["mute", "30m"], ["mute"], ["unmute"],
+            ["listen", "on"], ["listen", "off"],
             ["say", "--voice", "emma", "Hi, I'm Emma."],
         ])
     }
 
     @Test func anErrorIsWhatVoiceSaidWithoutItsName() {
         let runner = FakeRunner()
-        runner.replies["copy 9"] = Outcome(status: 1, stdout: "", stderr: "voice: there is no dictation 9; see `voice history`\n")
+        runner.replies["history copy 9"] = Outcome(status: 1, stdout: "", stderr: "voice: there is no dictation 9; see `voice history`\n")
         #expect(Client(runner: runner).copy(9) == "there is no dictation 9; see `voice history`")
         runner.replies["unmute"] = Outcome(status: 1, stdout: "", stderr: "")
         #expect(Client(runner: runner).unmute() == "voice unmute failed (exit 1)")

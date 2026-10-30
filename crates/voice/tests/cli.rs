@@ -469,16 +469,16 @@ async fn stop_says_voice_is_not_running_with_nothing_on_its_port() {
     assert_eq!(stdout, "voice is not running\n");
 }
 
-/// `voice stop listen` with no daemon on the socket: listen is not
+/// `voice listen off` with no daemon on the socket: listen is not
 /// running, and is saved off, so the next start of voice leaves it off.
 #[test]
-fn stop_listen_without_voice_saves_listen_off() {
+fn listen_off_without_voice_saves_listen_off() {
     let home = tempfile::tempdir().unwrap();
     let data = paths(home.path()).data;
     std::fs::create_dir_all(&data).unwrap();
     std::fs::write(data.join("parts.toml"), "listen = true\n").unwrap();
     let output = voice(home.path(), free_port())
-        .args(["stop", "listen"])
+        .args(["listen", "off"])
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");

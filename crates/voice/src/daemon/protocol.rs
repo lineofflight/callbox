@@ -55,7 +55,7 @@ pub const RECORD_SECONDS: u32 = 10;
 /// sound dull.
 pub const RECORD_RATE: u32 = 24_000;
 
-/// What `voice start listen` has the daemon ask macOS for: the daemon
+/// What `voice listen on` has the daemon ask macOS for: the daemon
 /// asks, so the grant is its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Grant {
@@ -120,7 +120,7 @@ impl Request {
 
 /// Why `record` is refused on a Mac without the Microphone, and why
 /// `voice clone` will not count down there.
-pub const NO_MICROPHONE: &str = "voice has no Microphone grant; `voice start listen` asks for it";
+pub const NO_MICROPHONE: &str = "voice has no Microphone grant; `voice listen on` asks for it";
 
 /// Why `on say` and `off say` are refused.
 pub const SAY_ALWAYS: &str =

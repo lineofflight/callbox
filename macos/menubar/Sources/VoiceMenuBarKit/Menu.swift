@@ -2,9 +2,9 @@ import Foundation
 
 /// One line of the dropdown, as the app draws it.
 public enum MenuEntry: Equatable {
-    /// A dictation; clicking it copies it, as `voice copy <number>`.
+    /// A dictation; clicking it copies it, as `voice history copy <number>`.
     case dictation(number: Int, label: String)
-    /// Forget every dictation kept, as `voice history --clear`.
+    /// Forget every dictation kept, as `voice history clear`.
     case deleteHistory
     case separator
     /// A line that says something and does nothing.
@@ -72,7 +72,7 @@ public struct DictationSwitch: Equatable {
 
 /// The switch for `status`, nil when `voice status` did not answer, while
 /// `turning` it on or off, or nil when nothing is: on while listen is on
-/// or on its way, held while `voice start listen` or `stop listen` runs.
+/// or on its way, held while `voice listen on` or `off` runs.
 public func dictationSwitch(status: Status?, turning: Bool?) -> DictationSwitch {
     guard let status, status.running else {
         return DictationSwitch(on: false, enabled: false, note: "Voice is not running.")
@@ -82,7 +82,7 @@ public func dictationSwitch(status: Status?, turning: Bool?) -> DictationSwitch 
     }
     let note: String? = switch status.listen {
     case .starting: "Starting…"
-    case .waiting: "Waiting for macOS's permission; run voice start listen in a terminal to give it."
+    case .waiting: "Waiting for macOS's permission; run voice listen on in a terminal to give it."
     case .failed: "It could not start; voice status says why."
     case .on, .off: nil
     }

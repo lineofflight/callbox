@@ -33,7 +33,7 @@ pub fn summary(daemon: Option<&DaemonStatus>, say: &Probe) -> String {
 pub fn listen_word(listen: &PartStatus) -> String {
     match waiting_for(listen) {
         Some(missing) => format!(
-            "on, waiting for {missing}; `voice start listen` asks for {}",
+            "on, waiting for {missing}; `voice listen on` asks for {}",
             pronoun(missing)
         ),
         None => part_word(listen),
@@ -324,12 +324,12 @@ mod tests {
         assert_eq!(
             summary(Some(&waiting("waiting for Accessibility")), &Probe::Free),
             "voice: running, v0.1.0, pid 4242\n\
-             listen: on, waiting for Accessibility; `voice start listen` asks for it"
+             listen: on, waiting for Accessibility; `voice listen on` asks for it"
         );
         let both = waiting("waiting for the Microphone and Accessibility");
         assert_eq!(
             listen_word(&both.listen),
-            "on, waiting for the Microphone and Accessibility; `voice start listen` asks for them"
+            "on, waiting for the Microphone and Accessibility; `voice listen on` asks for them"
         );
         assert_eq!(listen_word(&part(PartState::Off, None)), "off");
     }

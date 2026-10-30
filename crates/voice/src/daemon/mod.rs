@@ -6,7 +6,7 @@
 //! On a Mac listen turns on only once macOS has granted it what it needs,
 //! Accessibility and the Microphone, which the daemon checks without
 //! prompting; until then listen waits, saying which is missing, and the
-//! daemon asks only when `voice start listen` tells it to. Accessibility
+//! daemon asks only when `voice listen on` tells it to. Accessibility
 //! granted after voice started has voice start itself again, since a key
 //! tap sees keys only in a process started after the grant. macOS answers
 //! voice as it did when voice started, so while listen waits for
@@ -15,7 +15,7 @@
 //! in a terminal it runs itself again in place, once: still unable to
 //! see the grant, it waits and says so.
 //!
-//! A client can have listen hear it once, `voice listen`: the words go
+//! A client can have listen hear it once, `voice transcribe`: the words go
 //! back over its connection as they come, never typed, and the daemon
 //! logs only that a dictation started and stopped. `voice clone` has it
 //! record the client, whose samples go back the same way, with the
@@ -712,12 +712,12 @@ impl Daemon {
             ListenPart::Starting { .. } => return error("listen is starting"),
             ListenPart::Waiting(missing) => {
                 return error(&format!(
-                    "listen is waiting for {missing}; `voice start listen` asks for {}",
+                    "listen is waiting for {missing}; `voice listen on` asks for {}",
                     pronoun(missing)
                 ));
             }
             ListenPart::Off | ListenPart::Failed { .. } => {
-                return error("listen is off; `voice start listen` turns it on");
+                return error("listen is off; `voice listen on` turns it on");
             }
         };
         let (output, watched) = match connection.try_clone().and_then(|output| {
@@ -832,7 +832,7 @@ impl Daemon {
             ListenPart::Starting { .. } => error("listen is starting"),
             ListenPart::Waiting(missing) => error(&format!("listen is waiting for {missing}")),
             ListenPart::Off | ListenPart::Failed { .. } => {
-                error("listen is off; `voice start listen` turns it on")
+                error("listen is off; `voice listen on` turns it on")
             }
         }
     }
@@ -1393,8 +1393,8 @@ mod tests {
     /// there is nothing to grant, as there is nothing for a file heard
     /// instead.
     #[test]
-    fn record_without_the_microphone_grant_points_at_voice_start_listen() {
-        let refused = "error: voice has no Microphone grant; `voice start listen` asks for it";
+    fn record_without_the_microphone_grant_points_at_voice_listen_on() {
+        let refused = "error: voice has no Microphone grant; `voice listen on` asks for it";
         let unheard = Grants {
             accessibility: true,
             microphone: Microphone::NotAsked,
@@ -1555,7 +1555,7 @@ mod tests {
     #[test]
     fn hear_is_refused_until_listen_is_on() {
         let refused = |part| daemon(part, Grants::BOTH, true).hear(&Nowhere);
-        let off = "error: listen is off; `voice start listen` turns it on";
+        let off = "error: listen is off; `voice listen on` turns it on";
         assert_eq!(refused(ListenPart::Off), off);
         let failed = ListenPart::Failed {
             why: "listen panicked".into(),
@@ -1564,13 +1564,13 @@ mod tests {
         assert_eq!(refused(failed), off);
         assert_eq!(
             refused(ListenPart::Waiting("Accessibility".into())),
-            "error: listen is waiting for Accessibility; `voice start listen` asks for it"
+            "error: listen is waiting for Accessibility; `voice listen on` asks for it"
         );
         assert_eq!(
             refused(ListenPart::Waiting(
                 "the Microphone and Accessibility".into()
             )),
-            "error: listen is waiting for the Microphone and Accessibility; `voice start listen` asks for them"
+            "error: listen is waiting for the Microphone and Accessibility; `voice listen on` asks for them"
         );
         let starting = ListenPart::Starting {
             generation: 1,
@@ -1906,7 +1906,7 @@ mod tests {
         }
     }
 
-    /// The daemon asks for a grant when `voice start listen` tells it to,
+    /// The daemon asks for a grant when `voice listen on` tells it to,
     /// so the grant is its own; only a Mac has any to ask for.
     #[test]
     fn a_grant_is_asked_of_macos_on_a_mac_alone() {

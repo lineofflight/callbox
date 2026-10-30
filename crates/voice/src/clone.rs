@@ -306,13 +306,13 @@ mod tests {
         let socket = daemon(dir.path(), |mut client| {
             let _ = writeln!(
                 client,
-                "error: voice has no Microphone grant; `voice start listen` asks for it"
+                "error: voice has no Microphone grant; `voice listen on` asks for it"
             );
         });
         let e = record(&socket, &mut Vec::new()).unwrap_err();
         assert_eq!(
             e.to_string(),
-            "voice has no Microphone grant; `voice start listen` asks for it"
+            "voice has no Microphone grant; `voice listen on` asks for it"
         );
     }
 

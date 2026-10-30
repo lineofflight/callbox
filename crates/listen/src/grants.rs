@@ -1,7 +1,7 @@
 //! What macOS grants listen before it can run: Accessibility, to watch
 //! the key and to type, and the Microphone. The daemon checks both
 //! without asking whenever listen is to turn on, and asks only when `voice
-//! start listen` tells it to; elsewhere there is nothing to grant.
+//! listen on` tells it to; elsewhere there is nothing to grant.
 //!
 //! A process keeps the Accessibility it had when it started, so one given
 //! since shows only in a fresh process: voice's own binary, run with

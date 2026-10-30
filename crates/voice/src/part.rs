@@ -1,6 +1,5 @@
-//! voice's two parts, say and listen: named on the command line where a
-//! command takes one or both, and listen alone where it is the part that
-//! switches.
+//! voice's two parts, say and listen, named on the command line where a
+//! command takes one or both.
 
 use clap::ValueEnum;
 
@@ -17,15 +16,6 @@ pub enum Part {
 impl Part {
     /// Both parts, say first.
     pub const BOTH: [Part; 2] = [Part::Say, Part::Listen];
-}
-
-/// What `voice start` and `voice stop` switch beside voice itself: listen,
-/// since say is on whenever voice runs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
-#[value(rename_all = "lower")]
-pub enum Switch {
-    /// The key that types what you say.
-    Listen,
 }
 
 /// The parts a command named: `part`, or both when it named none.

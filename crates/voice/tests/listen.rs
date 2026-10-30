@@ -1,6 +1,6 @@
 //! listen end to end: a recording heard as if spoken, dictations started
 //! and stopped over the socket as a key would, and what it types written
-//! to a file, or what `voice listen` prints; and the recording `voice
+//! to a file, or what `voice transcribe` prints; and the recording `voice
 //! clone` takes of the same file. Needs the models: `cargo
 //! test --release -p voice --test listen -- --ignored`. Each daemon's
 //! home is a temporary directory whose cache links to the real cache's
@@ -83,10 +83,10 @@ impl Daemon {
         String::from_utf8_lossy(&out.stdout).into_owned()
     }
 
-    /// `voice listen`, with nothing on its stdin and its stdout a pipe.
-    fn listen(&self) -> Client {
+    /// `voice transcribe`, with nothing on its stdin and its stdout a pipe.
+    fn transcribe(&self) -> Client {
         let child = voice(self.home.path(), self.port)
-            .arg("listen")
+            .arg("transcribe")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -119,7 +119,7 @@ impl Drop for Daemon {
     }
 }
 
-/// `voice listen`, killed when dropped, even when a test fails.
+/// `voice transcribe`, killed when dropped, even when a test fails.
 struct Client(Option<Child>);
 
 impl Client {
@@ -297,9 +297,9 @@ fn the_vocabulary_is_read_at_each_dictation() {
 
 #[test]
 #[ignore = "needs the models"]
-fn voice_listen_prints_a_fixture_s_words_and_types_nothing() {
+fn voice_transcribe_prints_a_fixture_s_words_and_types_nothing() {
     let d = Daemon::start("short");
-    let heard = d.listen().ended_within(Duration::from_secs(40));
+    let heard = d.transcribe().ended_within(Duration::from_secs(40));
     let printed = String::from_utf8_lossy(&heard.stdout).to_lowercase();
     assert!(
         heard.status.success(),
@@ -315,7 +315,7 @@ fn voice_listen_prints_a_fixture_s_words_and_types_nothing() {
 #[ignore = "needs the models"]
 fn a_client_that_goes_away_ends_its_dictation_and_the_key_still_works() {
     let d = Daemon::start("refactor");
-    let client = d.listen();
+    let client = d.transcribe();
     sleep(Duration::from_secs(1));
     let status = d.cli(&["status"]);
     assert!(status.contains("now         recording"), "{status}");

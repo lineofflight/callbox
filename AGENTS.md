@@ -97,8 +97,8 @@ to change it.
   run the eval scripts, unless the user asks.
 - Prompt for a grant. The daemon checks the Microphone and
   Accessibility through `listen::grants::Granter`, so a test gives it
-  `grants::Fake`; nor does a test run `voice start` or `voice start
-  listen`, which register a job with the real launchd and fetch a model.
+  `grants::Fake`; nor does a test run `voice start` or `voice listen
+  on`, which register a job with the real launchd and fetch a model.
 - Run `ps aux` or `pgrep -fl`: a process listing on this Mac prints a
   live token.
 - Run the menu bar from an Applications folder, or install it, unless
@@ -276,8 +276,8 @@ dictation's key, in `crates/listen/`.
 The one binary, in `crates/voice/`.
 
 - `src/main.rs`: the command line.
-- `src/part.rs`: say and listen, as commands name them, and `Switch`,
-  listen alone, which `voice start` and `voice stop` take.
+- `src/part.rs`: say and listen, as `voice models` and `voice run` name
+  them.
 - `src/daemon/`: `voice run`, the one daemon (`mod.rs`): it serves the
   socket, runs say for as long as it runs, turns listen on and off,
   holds listen back until its grants are there, starts itself again
@@ -285,15 +285,15 @@ The one binary, in `crates/voice/`.
   change, and records a client for `voice clone` with its own
   Microphone grant. `parts.rs` is `parts.toml`, whether listen is on;
   `protocol.rs` what is asked and answered over the socket.
-- `src/service/`: `voice start` and `voice stop`, clients of the daemon:
-  `macos.rs` registers its one launchd job, `windows.rs` its one Task
-  Scheduler task and the supervisor that starts a crashed daemon again,
-  as launchd does, and `mod.rs` holds what they share, and Linux, where
-  nothing registers it.
-- `src/checklist.rs`: `voice start listen` in a terminal, walking you
+- `src/service/`: `voice start`, `voice stop` and `voice listen`,
+  clients of the daemon: `macos.rs` registers its one launchd job,
+  `windows.rs` its one Task Scheduler task and the supervisor that
+  starts a crashed daemon again, as launchd does, and `mod.rs` holds
+  what they share, and Linux, where nothing registers it.
+- `src/checklist.rs`: `voice listen on` in a terminal, walking you
   through the grants; a pure state machine `service` drives.
-- `src/hear.rs`: `voice listen`, a dictation whose words come back over
-  the socket.
+- `src/hear.rs`: `voice transcribe` without a file, a dictation whose
+  words come back over the socket.
 - `src/clone.rs`: `voice clone`, a voice made of a WAV file, or of you
   reading a passage, recorded by the daemon and sent back over the
   socket.
