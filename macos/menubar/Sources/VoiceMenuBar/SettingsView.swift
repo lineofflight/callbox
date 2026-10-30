@@ -26,7 +26,7 @@ struct SettingsView: View {
                 .tabItem { label(.about) }
                 .tag(SettingsTab.about)
         }
-        .frame(width: 480)
+        .frame(width: 520)
         .onAppear { model.load() }
     }
 
@@ -35,84 +35,67 @@ struct SettingsView: View {
     }
 }
 
-/// Launch at login, and where the settings are saved, laid out as the
-/// other tabs are.
+/// Launch at login, and where the settings are saved.
 struct GeneralTab: View {
     @ObservedObject var model: SettingsModel
 
     var body: some View {
-        Form {
-            Section {
-                LabeledContent("Startup:") {
-                    Toggle("Launch at login", isOn: Binding(
-                        get: { model.launchAtLogin },
-                        set: { model.setLaunchAtLogin($0) }
-                    ))
-                    .disabled(!model.canLaunchAtLogin)
-                }
-                if !model.canLaunchAtLogin {
-                    Help("Only from an Applications folder.")
-                }
+        Rows {
+            Row("Startup:", help: model.canLaunchAtLogin ? nil : "Only from an Applications folder.") {
+                Toggle("Launch at login", isOn: Binding(
+                    get: { model.launchAtLogin },
+                    set: { model.setLaunchAtLogin($0) }
+                ))
+                .disabled(!model.canLaunchAtLogin)
             }
             if let config = model.config {
-                Section {
-                    LabeledContent("Settings:") {
-                        Text((config.file as NSString).abbreviatingWithTildeInPath)
-                            .textSelection(.enabled)
-                    }
+                Row("Settings:") {
+                    Text((config.file as NSString).abbreviatingWithTildeInPath)
+                        .textSelection(.enabled)
                 }
             }
             Errors(error: model.error)
         }
-        .formStyle(.columns)
-        .padding(24)
-        .navigationTitle("Voice")
     }
 }
 
-/// The voice, with a button to hear it, and the volume, laid out as
-/// macOS's own settings are: labels in a column, and help, small and
-/// muted, only under a setting its label and value don't explain.
+/// The voice, with a button to hear it, and the volume.
 struct AgentsTab: View {
     @ObservedObject var model: SettingsModel
 
     var body: some View {
-        Form {
+        Rows {
             if let config = model.config {
-                Section {
-                    LabeledContent("Voice:") {
-                        HStack {
-                            Picker("Voice", selection: Binding(
-                                get: { model.voice },
-                                set: { model.voice = $0; model.change(.voice($0)) }
-                            )) {
-                                ForEach(voiceSections(config.say.voice.choices), id: \.title) { section in
-                                    Section(section.title) {
-                                        ForEach(section.voices) { voice in
-                                            Text(voice.name).tag(voice.id)
-                                        }
+                Row("Voice:") {
+                    HStack {
+                        Picker("Voice", selection: Binding(
+                            get: { model.voice },
+                            set: { model.voice = $0; model.change(.voice($0)) }
+                        )) {
+                            ForEach(voiceSections(config.say.voice.choices), id: \.title) { section in
+                                Section(section.title) {
+                                    ForEach(section.voices) { voice in
+                                        Text(voice.name).tag(voice.id)
                                     }
                                 }
                             }
-                            .labelsHidden()
-                            .fixedSize()
-                            Button { model.preview() } label: {
-                                Image(systemName: "play.fill")
-                            }
-                            .help("Hear \(model.voiceName)")
                         }
+                        .labelsHidden()
+                        .fixedSize()
+                        Button { model.preview() } label: {
+                            Image(systemName: "play.fill")
+                        }
+                        .help("Hear \(model.voiceName)")
                     }
                 }
-                Section {
-                    LabeledContent("Volume:") {
-                        HStack {
-                            Slider(value: $model.volume, in: config.say.volume.min...config.say.volume.max)
-                                .frame(width: 180)
-                                .onChange(of: model.volume) { _, _ in model.volumeChanged() }
-                            Text(String(format: "%.2f", model.steppedVolume))
-                                .monospacedDigit()
-                                .foregroundStyle(.secondary)
-                        }
+                Row("Volume:") {
+                    HStack {
+                        Slider(value: $model.volume, in: config.say.volume.min...config.say.volume.max)
+                            .frame(width: 180)
+                            .onChange(of: model.volume) { _, _ in model.volumeChanged() }
+                        Text(String(format: "%.2f", model.steppedVolume))
+                            .monospacedDigit()
+                            .foregroundStyle(.secondary)
                     }
                 }
                 Errors(error: model.error)
@@ -120,88 +103,78 @@ struct AgentsTab: View {
                 Loading(error: model.error)
             }
         }
-        .formStyle(.columns)
-        .padding(24)
-        .navigationTitle("Voice")
     }
 }
 
 /// Dictation's switch, then the key, the language, the volume while you
-/// dictate, the sound, history and the command run as one starts, laid
-/// out as `AgentsTab` is, and grayed out while the switch is off.
+/// dictate, the sound, history and the command run as one starts, grayed
+/// out while the switch is off.
 struct YouTab: View {
     @ObservedObject var model: SettingsModel
 
     var body: some View {
         let dictation = model.dictation
-        Form {
-            Section {
-                LabeledContent("Dictation:") {
-                    Toggle("Dictation", isOn: Binding(
-                        get: { dictation.on },
-                        set: { model.turnListen($0) }
-                    ))
-                    .toggleStyle(.switch)
-                    .labelsHidden()
-                    .disabled(!dictation.enabled)
-                }
-                if let note = dictation.note {
-                    Help(note)
-                }
+        Rows {
+            Row("Dictation:", help: dictation.note) {
+                Toggle("Dictation", isOn: Binding(
+                    get: { dictation.on },
+                    set: { model.turnListen($0) }
+                ))
+                .toggleStyle(.switch)
+                .labelsHidden()
+                .disabled(!dictation.enabled)
             }
             if let config = model.config {
                 Group {
-                    Section {
-                        Picker("Key:", selection: Binding(
+                    Row("Key:", help: config.listen.key.help) {
+                        Picker("Key", selection: Binding(
                             get: { model.key },
                             set: { model.key = $0; model.change(.listenKey($0)) }
                         )) {
                             ForEach(config.listen.key.choices) { Text($0.label).tag($0.id) }
                         }
+                        .labelsHidden()
                         .fixedSize()
-                        Help(config.listen.key.help)
                     }
-                    Section {
-                        Picker("Language:", selection: Binding(
+                    Row("Language:") {
+                        Picker("Language", selection: Binding(
                             get: { model.language },
                             set: { model.language = $0; model.change(.listenLanguage($0)) }
                         )) {
                             ForEach(config.listen.language.choices) { Text($0.label).tag($0.id) }
                         }
+                        .labelsHidden()
                         .fixedSize()
-                        Help(config.listen.language.help)
                     }
-                    Section {
-                        Picker("Volume:", selection: Binding(
+                    Row("Volume:", help: config.listen.volume.help) {
+                        Picker("Volume", selection: Binding(
                             get: { model.level },
                             set: { model.level = $0; model.change(.listenVolume($0)) }
                         )) {
                             ForEach(config.listen.volume.choices, id: \.self) { Text("\($0)%").tag($0) }
                         }
+                        .labelsHidden()
                         .fixedSize()
-                        Help(config.listen.volume.help)
                     }
-                    Section {
-                        LabeledContent("Sound:") {
-                            Toggle("Play a sound as dictation starts and stops", isOn: Binding(
-                                get: { model.sounds },
-                                set: { model.sounds = $0; model.change(.listenSounds($0)) }
-                            ))
-                        }
-                        LabeledContent("History:") {
-                            Toggle("Keep the last 10 dictations", isOn: Binding(
-                                get: { model.history },
-                                set: { model.history = $0; model.change(.listenHistory($0)) }
-                            ))
-                        }
+                    Row("Sound:") {
+                        Toggle("Play a sound as dictation starts and stops", isOn: Binding(
+                            get: { model.sounds },
+                            set: { model.sounds = $0; model.change(.listenSounds($0)) }
+                        ))
                     }
-                    Section {
-                        TextField("On start:", text: Binding(
+                    Row("History:") {
+                        Toggle("Keep the last 10 dictations", isOn: Binding(
+                            get: { model.history },
+                            set: { model.history = $0; model.change(.listenHistory($0)) }
+                        ))
+                    }
+                    Row("On start:", help: config.listen.onStart.help) {
+                        TextField("On start", text: Binding(
                             get: { model.onStart },
                             set: { model.typeCommand($0) }
                         ), prompt: Text("none"))
-                            .onSubmit { model.saveCommand() }
-                        Help(config.listen.onStart.help)
+                        .labelsHidden()
+                        .onSubmit { model.saveCommand() }
                     }
                 }
                 .disabled(!dictation.on)
@@ -210,14 +183,57 @@ struct YouTab: View {
                 Loading(error: model.error)
             }
         }
-        .formStyle(.columns)
+    }
+}
+
+/// A tab's settings, laid out as Tailscale's are: labels bold and
+/// right-aligned in a column of their own, each setting beside its label
+/// with its help under it, and room between them.
+private struct Rows<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 10, verticalSpacing: 18) {
+            content
+        }
         .padding(24)
+        .frame(maxWidth: .infinity)
         .navigationTitle("Voice")
     }
 }
 
-/// A setting's help under it, small and muted, as macOS's own settings
-/// have it.
+/// One setting: its label, the control, and the help, if any.
+private struct Row<Content: View>: View {
+    let label: String
+    let help: String?
+    @ViewBuilder let content: Content
+
+    init(_ label: String, help: String? = nil, @ViewBuilder content: () -> Content) {
+        self.label = label
+        self.help = help
+        self.content = content()
+    }
+
+    var body: some View {
+        GridRow {
+            Text(label)
+                .fontWeight(.semibold)
+                .frame(minWidth: 90, alignment: .trailing)
+                .gridColumnAlignment(.trailing)
+            // At a width of its own, so help wraps there and every tab's
+            // columns line up.
+            VStack(alignment: .leading, spacing: 6) {
+                content
+                if let help {
+                    Help(help)
+                }
+            }
+            .frame(width: 360, alignment: .leading)
+        }
+    }
+}
+
+/// A setting's help under it, small and muted.
 private struct Help: View {
     let text: String
 
@@ -230,7 +246,6 @@ private struct Help: View {
             .font(.callout)
             .foregroundStyle(.secondary)
             .fixedSize(horizontal: false, vertical: true)
-            .padding(.bottom, 8)
     }
 }
 
@@ -279,29 +294,21 @@ struct AboutTab: View {
     }
 }
 
-/// Report an Issue…, large, in glass where macOS has it, as Tailscale's
-/// About has it.
+/// Report an Issue…, large, as Tailscale's About has it.
 private struct ReportButton: View {
     var body: some View {
-        let button = Button("Report an Issue…") { NSWorkspace.shared.open(About.reportIssue) }
+        Button("Report an Issue…") { NSWorkspace.shared.open(About.reportIssue) }
             .controlSize(.large)
-        if #available(macOS 26, *) {
-            button.buttonStyle(.glass)
-        } else {
-            button
-        }
     }
 }
 
-/// Why the last read or write failed, if one did.
+/// Why the last read or write failed, if one did, across both columns.
 private struct Errors: View {
     let error: String?
 
     var body: some View {
         if let error {
-            Section {
-                Text(error).foregroundStyle(.red)
-            }
+            Text(error).foregroundStyle(.red)
         }
     }
 }
@@ -311,12 +318,10 @@ private struct Loading: View {
     let error: String?
 
     var body: some View {
-        Section {
-            if let error {
-                Text(error).foregroundStyle(.red)
-            } else {
-                ProgressView().controlSize(.small)
-            }
+        if let error {
+            Text(error).foregroundStyle(.red)
+        } else {
+            ProgressView().controlSize(.small)
         }
     }
 }
