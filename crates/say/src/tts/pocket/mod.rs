@@ -27,6 +27,7 @@ pub mod onnx;
 pub mod onnx_files;
 pub mod packs;
 pub mod prompt;
+pub mod respellings;
 pub mod safetensors;
 pub mod state;
 pub mod text;
@@ -654,7 +655,8 @@ impl Pocket {
     pub fn synthesize_raw(&self, text: &str, language: Language, voice: &str) -> Result<Pcm> {
         let pack = self.pack(language, voice)?;
         let snapshot = self.voice(&pack, language, voice)?;
-        let prepared = text::prepare(text, language, &self.respellings());
+        let respellings = respellings::with_built_in(self.respellings(), language);
+        let prepared = text::prepare(text, language, &respellings);
         ensure!(
             prepared.chars().any(char::is_alphanumeric),
             "nothing to speak in {} characters",
