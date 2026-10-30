@@ -26,6 +26,7 @@ mod windows;
 use crate::checklist::{self, Checklist, Pane, Step};
 use crate::daemon::parts::{self, Parts};
 use crate::daemon::protocol::{self, DaemonStatus, PartState, Request};
+use crate::out;
 use say::mcp::{self, Probe};
 use std::ffi::OsString;
 use std::path::Path;
@@ -115,12 +116,12 @@ pub async fn start() -> anyhow::Result<()> {
     match start_plan(daemon.as_ref(), &probe, managed) {
         Start::Refused(why) => anyhow::bail!("{why}"),
         Start::Running(pid) => {
-            println!("voice running (pid {pid}).");
+            out!("voice running (pid {pid}).");
             return Ok(());
         }
         Start::Register => ensure_daemon().await?,
         Start::Restart(why) => {
-            println!("say failed: {why}; starting voice again");
+            out!("say failed: {why}; starting voice again");
             stopping(&protocol::ask(&socket, &Request::Stop)?)?;
             wait_for_end(&socket).await?;
             ensure_daemon().await?;
@@ -168,7 +169,7 @@ async fn grant_listen(socket: &Path) -> anyhow::Result<()> {
     match walked {
         Some(walked) => walked,
         None => {
-            println!("{}", checklist.interrupted());
+            out!("{}", checklist.interrupted());
             Ok(())
         }
     }
@@ -182,13 +183,13 @@ async fn walk(socket: &Path, checklist: &mut Checklist) -> anyhow::Result<()> {
         let status = protocol::status(socket);
         for step in checklist.next(status.as_ref(), Instant::now()) {
             match step {
-                Step::Print(line) => println!("{line}"),
+                Step::Print(line) => out!("{line}"),
                 Step::Ask(grant) => {
                     protocol::outcome(&protocol::ask(socket, &Request::Grant(grant))?)?;
                 }
                 Step::Open(pane) => open(pane),
                 Step::Ready(line) => {
-                    println!("{line}");
+                    out!("{line}");
                     return Ok(());
                 }
                 Step::Fail(why) => anyhow::bail!("{why}"),
@@ -217,7 +218,7 @@ pub async fn stop() -> anyhow::Result<()> {
     })?;
     let (line, outcome) = stop_report(ended, unloaded);
     if let Some(line) = line {
-        println!("{line}");
+        out!("{line}");
     }
     outcome
 }
@@ -267,7 +268,7 @@ pub fn listen_off() -> anyhow::Result<()> {
     let socket = common::paths::socket();
     if protocol::status(&socket).is_some() {
         let stopped = listen_stopped(&protocol::ask(&socket, &Request::Off)?)?;
-        println!("{}", said(stopped));
+        out!("{}", said(stopped));
         return Ok(());
     }
     let file = parts::file();
@@ -276,7 +277,7 @@ pub fn listen_off() -> anyhow::Result<()> {
         parts.listen = false;
         parts.save(&file)?;
     }
-    println!("{}", said(false));
+    out!("{}", said(false));
     Ok(())
 }
 
@@ -489,12 +490,12 @@ async fn wait_for_health(socket: &Path, logs: &Path) -> anyhow::Result<()> {
         }
         if let Probe::Running(v) = mcp::probe(port).await {
             if mcp::starting(&v).is_none() {
-                println!("voice running (pid {}).", v["pid"]);
+                out!("voice running (pid {}).", v["pid"]);
                 return Ok(());
             }
             let now = Instant::now();
             if let Some(line) = progress.line(&v, now) {
-                println!("{line}");
+                out!("{line}");
             }
             if v.get("downloading") != download.as_ref() {
                 download = v.get("downloading").cloned();
@@ -523,7 +524,7 @@ async fn wait_for_listen(socket: &Path) -> anyhow::Result<()> {
         match protocol::status(socket).map(|daemon| daemon.listen) {
             Some(part) if part.state == PartState::On => {
                 let (config, _) = listen::config::Config::load(&common::paths::config_file());
-                println!("listen ready: hold {} to dictate", config.key.label());
+                out!("listen ready: hold {} to dictate", config.key.label());
                 return Ok(());
             }
             Some(part) if part.state == PartState::Failed => {

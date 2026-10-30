@@ -341,6 +341,33 @@ fn history_json_is_an_empty_list_in_an_empty_home() {
     );
 }
 
+#[test]
+fn a_reader_that_stops_early_ends_a_command_quietly() {
+    let home = tempfile::tempdir().unwrap();
+    for args in [
+        &["status"][..],
+        &["config", "get"],
+        &["history", "--json"],
+        &["prompt"],
+    ] {
+        // A pipe whose reader is gone before voice prints, as `head`'s is
+        // once it has its lines.
+        let (reader, writer) = std::io::pipe().unwrap();
+        drop(reader);
+        let output = voice(home.path(), free_port())
+            .args(args)
+            .stdout(writer)
+            .output()
+            .unwrap();
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(
+            (stderr.as_str(), output.status.code()),
+            ("", Some(0)),
+            "{args:?}"
+        );
+    }
+}
+
 /// A daemon still downloading its models, on a free port, as `voice run
 /// say` serves one: over fakes, its speech waiting for an engine that
 /// never comes.

@@ -3,6 +3,7 @@
 //! the daemon, which holds the Microphone grant.
 
 use crate::daemon::protocol::{self, NO_MICROPHONE, RECORD_RATE, RECORD_SECONDS, Request, outcome};
+use crate::out;
 use anyhow::{Context, Result, anyhow, bail};
 use common::ipc;
 use listen::grants::Microphone;
@@ -49,9 +50,9 @@ pub fn run(name: &str, from: Option<&Path>, socket: &Path) -> Result<()> {
         rate,
         channels,
         token.as_ref(),
-        &mut |line| println!("{line}"),
+        &mut |line| out!("{line}"),
     )?;
-    println!(
+    out!(
         "`{name}` is yours: set `voice = \"{name}\"` in `voice config`, or hear it with `voice say --voice {name} hello`; other languages are made the first time an agent speaks them."
     );
     Ok(())

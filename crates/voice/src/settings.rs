@@ -20,7 +20,10 @@ use std::path::Path;
 pub fn get(key: Option<&str>, json: bool) -> Result<()> {
     let path = file()?;
     voices::scan(&common::paths::voices_dir());
-    print!("{}", read(&path, config::home().as_deref(), key, json)?);
+    crate::print(format_args!(
+        "{}",
+        read(&path, config::home().as_deref(), key, json)?
+    ));
     Ok(())
 }
 

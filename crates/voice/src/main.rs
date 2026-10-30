@@ -13,7 +13,7 @@ use voice::daemon::protocol::{self, DaemonStatus, Request, Verb};
 use voice::daemon::{self, Forced};
 use voice::logging::{self, noted};
 use voice::part::{self, Part};
-use voice::{hear, service, status};
+use voice::{hear, out, service, status};
 
 #[derive(Parser)]
 #[command(name = "voice", version)]
@@ -333,10 +333,10 @@ async fn status(config: &Config, json: bool) -> anyhow::Result<()> {
             say,
             recent_mutes,
         };
-        println!("{}", serde_json::to_string_pretty(&both)?);
+        out!("{}", serde_json::to_string_pretty(&both)?);
         return Ok(());
     }
-    println!("{}", status::summary(daemon.as_ref(), &say));
+    out!("{}", status::summary(daemon.as_ref(), &say));
     Ok(())
 }
 
@@ -373,9 +373,9 @@ async fn mute(config: &Config, ending: Option<Ending>) -> anyhow::Result<()> {
         say::mute::remember(&say::mute::recent_file(), ending);
     }
     match ending {
-        None => println!("Agents are muted until `voice unmute`."),
-        Some(Ending::After(span)) => println!("Agents are muted for {}.", say::mute::words(span)),
-        Some(Ending::At(time)) => println!("Agents are muted until {time}."),
+        None => out!("Agents are muted until `voice unmute`."),
+        Some(Ending::After(span)) => out!("Agents are muted for {}.", say::mute::words(span)),
+        Some(Ending::At(time)) => out!("Agents are muted until {time}."),
     }
     Ok(())
 }
@@ -387,7 +387,7 @@ async fn unmute(config: &Config) -> anyhow::Result<()> {
         .send()
         .await?
         .error_for_status()?;
-    println!("Agents are unmuted.");
+    out!("Agents are unmuted.");
     Ok(())
 }
 
@@ -475,11 +475,11 @@ async fn say_models(config: &Config, fetch: bool) -> anyhow::Result<()> {
     let width = rows.iter().map(|(name, ..)| name.len()).max().unwrap_or(0);
     for (name, path, present) in rows {
         if present {
-            println!("{name:<width$} {}", path.display());
+            out!("{name:<width$} {}", path.display());
         } else if first.iter().any(|file| file.name == name) {
-            println!("{name:<width$} missing: run `voice models say --fetch`");
+            out!("{name:<width$} missing: run `voice models say --fetch`");
         } else {
-            println!("{name:<width$} missing: fetched the first time it is spoken");
+            out!("{name:<width$} missing: fetched the first time it is spoken");
         }
     }
     Ok(())
@@ -493,9 +493,9 @@ fn listen_models(fetch: bool) -> anyhow::Result<()> {
     if fetch {
         listen::models::fetch(&dir, config.language)?;
     }
-    println!("models in {}", dir.display());
+    out!("models in {}", dir.display());
     for (name, whole) in listen::tui::status::models(config.language) {
-        println!(
+        out!(
             "  {name}  {}",
             if whole {
                 "present"
@@ -510,7 +510,7 @@ fn listen_models(fetch: bool) -> anyhow::Result<()> {
 /// Forgets the dictations kept.
 fn clear_history() -> anyhow::Result<()> {
     listen::history::clear(&common::paths::history_file())?;
-    println!("the dictations kept are forgotten");
+    out!("the dictations kept are forgotten");
     Ok(())
 }
 
@@ -522,20 +522,20 @@ fn history(json: bool) -> anyhow::Result<()> {
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_secs());
     if json {
-        println!("{}", dictations(&entries, now)?);
+        out!("{}", dictations(&entries, now)?);
         return Ok(());
     }
     if entries.is_empty() {
         let (config, _) = listen::config::Config::load(&common::paths::config_file());
         if config.history {
-            println!("no dictations yet");
+            out!("no dictations yet");
         } else {
-            println!("history is off; turn it on in `voice config`");
+            out!("history is off; turn it on in `voice config`");
         }
         return Ok(());
     }
     for (i, entry) in entries.iter().enumerate() {
-        println!(
+        out!(
             "{:>2}  {:<11} {}",
             i + 1,
             listen::history::ago(entry.at, now),
@@ -578,7 +578,7 @@ fn copy(number: usize) -> anyhow::Result<()> {
         .and_then(|i| entries.get(i))
         .with_context(|| format!("there is no dictation {number}; see `voice history`"))?;
     listen::history::copy(&entry.text)?;
-    println!("copied dictation {number}");
+    out!("copied dictation {number}");
     Ok(())
 }
 
@@ -618,7 +618,7 @@ fn transcribe(wav: &Path, timings: bool, chunk_ms: u32) -> anyhow::Result<()> {
     let finished = finishing.elapsed();
     let total = hearing.elapsed();
 
-    println!("{}", text.trim());
+    out!("{}", text.trim());
     if !timings {
         return Ok(());
     }
@@ -790,7 +790,7 @@ fn dispatch(command: Command) -> anyhow::Result<()> {
             action: Some(ConfigAction::Set { key, value }),
         } => voice::settings::set(&key, &value),
         Command::Prompt => {
-            println!("{}", mcp::instructions());
+            out!("{}", mcp::instructions());
             Ok(())
         }
         Command::Trusted => {
