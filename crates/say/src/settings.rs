@@ -2,7 +2,7 @@
 //! the file writer, and `voice config` all read `SETTINGS`, so a new setting
 //! of an existing kind needs no screen code.
 
-use crate::config::{AGENTS, MAX_VOLUME, MIN_VOLUME, Overrides, PROJECTS, Settings};
+use crate::config::{AGENTS, CHARACTER, MAX_VOLUME, MIN_VOLUME, Overrides, PROJECTS, Settings};
 use crate::voices::{self, Voice};
 use anyhow::{Context, Result, anyhow};
 use std::fmt;
@@ -218,10 +218,15 @@ pub fn invalid(text: &str, span: Option<Range<usize>>, message: &str) -> String 
 /// Sets `key` to `value` in `table`, keeping the comments around it and
 /// the other keys as they were. Numbers are written to 2 places.
 fn set(table: &mut dyn TableLike, key: &str, value: Value) {
-    let mut new = match value {
+    let new = match value {
         Value::Voice(voice) => toml_edit::Value::from(voice.id),
         Value::Number(n) => toml_edit::Value::from(rounded(n)),
     };
+    put(table, key, new);
+}
+
+/// Sets `key` to `new` in `table`, keeping the comments around it.
+fn put(table: &mut dyn TableLike, key: &str, mut new: toml_edit::Value) {
     let item = table.entry(key).or_insert(Item::None);
     if let Some(old) = item.as_value() {
         *new.decor_mut() = old.decor().clone();
@@ -235,6 +240,22 @@ pub fn save(path: &Path, key: &str, value: Value) -> Result<()> {
     edit(path, |doc| {
         set(doc.as_table_mut(), key, value);
         Ok(true)
+    })
+}
+
+/// Writes the character agents speak in into the user settings of the
+/// TOML file at `path`, or with `None` takes it out, so the default
+/// stands. See `edit` for how the file is replaced.
+pub fn save_character(path: &Path, text: Option<&str>) -> Result<()> {
+    edit(path, |doc| {
+        let table = doc.as_table_mut();
+        Ok(match text {
+            Some(text) => {
+                put(table, CHARACTER, toml_edit::Value::from(text));
+                true
+            }
+            None => table.remove(CHARACTER).is_some(),
+        })
     })
 }
 
@@ -403,6 +424,23 @@ mod tests {
         assert_eq!(
             saved(before, "voice", voice_named("vera")),
             "# voice\n\n# The voice.\nvoice = \"vera\"  # English\n\n# Volume.\nvolume = 0.8\nextra = true\n"
+        );
+    }
+
+    #[test]
+    fn a_character_is_saved_above_listen_s_table_and_none_takes_it_out() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "voice = \"charles\"\n\n[listen]\nkey = \"fn\"\n").unwrap();
+        save_character(&path, Some("Calm, and brief.")).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "voice = \"charles\"\ncharacter = \"Calm, and brief.\"\n\n[listen]\nkey = \"fn\"\n"
+        );
+        save_character(&path, None).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "voice = \"charles\"\n\n[listen]\nkey = \"fn\"\n"
         );
     }
 

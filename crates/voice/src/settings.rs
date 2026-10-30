@@ -1,7 +1,7 @@
 //! `voice config get` and `voice config set`: the settings the screen
-//! edits, read and written one at a time, for scripts and the menu bar
-//! app. say's two user-wide settings go by their keys in the file,
-//! listen's six as `listen.<key>`; a project's or an agent's entry is the
+//! edits, and the character agents speak in, read and written one at a
+//! time, for scripts and the menu bar app. say's three user-wide settings
+//! go by their keys in the file, listen's six as `listen.<key>`; a project's or an agent's entry is the
 //! screen's alone. A value is written as the screen writes it, keeping
 //! the file's comments, and a value the setting cannot take is refused,
 //! never clamped.
@@ -9,7 +9,8 @@
 use anyhow::{Context, Result, anyhow, bail};
 use listen::config::{Key as Hotkey, Language};
 use listen::tui::app::{ROWS, Row, Setting as Listened, VOLUMES};
-use say::config;
+use say::config::{self, CHARACTER, MAX_CHARACTER};
+use say::mcp::PERSONA;
 use say::settings::{self as said, Kind, Os, SETTINGS, Setting, Value};
 use say::voices::{self, Voice};
 use serde::{Serialize, Serializer};
@@ -39,11 +40,17 @@ fn file() -> Result<std::path::PathBuf> {
     config::path().context("no home directory, so no config file")
 }
 
+/// What `get --json` says the character is for.
+const CHARACTER_HELP: &str = "Restart an agent to hear a change.";
+
 /// A setting, as `get` and `set` name it.
 #[derive(Clone, Copy)]
 enum Key {
     /// One of say's, at the top of the file.
     Say(&'static Setting),
+    /// The character agents speak in, also at the top: text, which no
+    /// screen setting is.
+    Character,
     /// One of listen's, under `[listen]`.
     Listen(Row),
 }
@@ -54,6 +61,7 @@ impl Key {
         SETTINGS
             .into_iter()
             .map(Key::Say)
+            .chain([Key::Character])
             .chain(ROWS.into_iter().map(Key::Listen))
     }
 
@@ -61,6 +69,7 @@ impl Key {
     fn key(self) -> &'static str {
         match self {
             Key::Say(setting) => setting.key,
+            Key::Character => CHARACTER,
             Key::Listen(row) => match row {
                 Row::Key => "key",
                 Row::Language => "language",
@@ -76,7 +85,7 @@ impl Key {
     /// `listen.<key>`.
     fn name(self) -> String {
         match self {
-            Key::Say(_) => self.key().to_string(),
+            Key::Say(_) | Key::Character => self.key().to_string(),
             Key::Listen(_) => format!("{}.{}", listen::config::TABLE, self.key()),
         }
     }
@@ -100,6 +109,7 @@ fn names() -> Vec<String> {
 /// What each part reads from the file.
 struct Current {
     say: say::config::Settings,
+    character: Option<String>,
     listen: listen::config::Config,
 }
 
@@ -122,8 +132,10 @@ impl Current {
                 config::invalid(&text, e.span(), e.message())
             );
         }
+        let (said, _) = say::config::Config::parse(&text, home);
         Ok(Current {
-            say: say::config::Config::parse(&text, home).0.settings(),
+            say: said.settings(),
+            character: said.character,
             listen: listen::config::Config::parse(&text).0,
         })
     }
@@ -136,6 +148,7 @@ impl Current {
                 Value::Voice(voice) => voice.id.into(),
                 Value::Number(n) => n.into(),
             },
+            Key::Character => self.character.as_deref().unwrap_or(PERSONA).into(),
             Key::Listen(row) => match row {
                 Row::Key => listen.key.name().into(),
                 Row::Language => listen.language.name().into(),
@@ -164,8 +177,19 @@ impl Current {
                     help: setting.help(Os::HERE),
                     choices,
                     range,
+                    text: None,
                 }
             }
+            Key::Character => Shown {
+                value,
+                help: CHARACTER_HELP,
+                choices: None,
+                range: None,
+                text: Some(Text {
+                    default: PERSONA,
+                    max: MAX_CHARACTER,
+                }),
+            },
             Key::Listen(row) => {
                 let choices = match row {
                     Row::Key => Some(Choices::Named(
@@ -192,6 +216,7 @@ impl Current {
                     help: row.help(),
                     choices,
                     range: None,
+                    text: None,
                 }
             }
         }
@@ -208,6 +233,8 @@ struct Shown {
     choices: Option<Choices>,
     #[serde(flatten)]
     range: Option<Range>,
+    #[serde(flatten)]
+    text: Option<Text>,
 }
 
 /// What a setting can be, where it is one of a list.
@@ -253,6 +280,14 @@ struct Range {
     min: f64,
     max: f64,
     step: f64,
+}
+
+/// What text can be: what stands when there is none, and the most
+/// characters it may have.
+#[derive(Serialize)]
+struct Text {
+    default: &'static str,
+    max: usize,
 }
 
 /// Pairs as a JSON object, in their order.
@@ -309,7 +344,8 @@ pub fn read(path: &Path, home: Option<&Path>, key: Option<&str>, json: bool) -> 
         }
         (None, true) => {
             let part = |say: bool| {
-                let keys = Key::all().filter(|key| matches!(key, Key::Say(_)) == say);
+                let keys =
+                    Key::all().filter(|key| matches!(key, Key::Say(_) | Key::Character) == say);
                 Object(keys.map(|key| (key.key(), current.shown(key))).collect())
             };
             serde_json::to_string_pretty(&All {
@@ -327,6 +363,10 @@ pub fn read(path: &Path, home: Option<&Path>, key: Option<&str>, json: bool) -> 
 pub fn write(path: &Path, key: &str, value: &str) -> Result<()> {
     match Key::find(key)? {
         Key::Say(setting) => said::save(path, setting.key, said_value(setting, value)?),
+        Key::Character => {
+            let character = config::character(value).map_err(|e| anyhow!(e))?;
+            said::save_character(path, character.as_deref())
+        }
         Key::Listen(row) => listen::tui::save(path, &listened(row, value)?),
     }
 }
@@ -390,6 +430,7 @@ fn listened(row: Row, value: &str) -> Result<Listened> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use say::mcp::PERSONA;
     use say::settings::{VOICE, VOLUME};
     use serde_json::json;
     use std::path::PathBuf;
@@ -429,12 +470,13 @@ mod tests {
     }
 
     #[test]
-    fn the_settings_are_say_s_two_then_listen_s_six() {
+    fn the_settings_are_say_s_three_then_listen_s_six() {
         assert_eq!(
             names(),
             [
                 "voice",
                 "volume",
+                "character",
                 "listen.key",
                 "listen.language",
                 "listen.sounds",
@@ -448,7 +490,7 @@ mod tests {
     #[test]
     fn an_unknown_setting_names_the_settings() {
         let (_dir, path) = file("");
-        let why = "no setting \"colour\"; the settings are voice, volume, listen.key, listen.language, listen.sounds, listen.volume, listen.on_start, listen.history";
+        let why = "no setting \"colour\"; the settings are voice, volume, character, listen.key, listen.language, listen.sounds, listen.volume, listen.on_start, listen.history";
         for json in [false, true] {
             let e = read(&path, None, Some("colour"), json).unwrap_err();
             assert_eq!(e.to_string(), why);
@@ -461,11 +503,12 @@ mod tests {
     #[test]
     fn get_prints_a_setting_bare() {
         let (_dir, path) = file(
-            "voice = \"emma\"\n\n[listen]\nkey = \"f13\"\non_start = \"voice hush\"\nvolume = 0\n",
+            "voice = \"emma\"\ncharacter = \"Calm.\"\n\n[listen]\nkey = \"f13\"\non_start = \"voice hush\"\nvolume = 0\n",
         );
         for (key, want) in [
             ("voice", "emma\n"),
             ("volume", "0.8\n"),
+            ("character", "Calm.\n"),
             ("listen.key", "f13\n"),
             ("listen.language", "english\n"),
             ("listen.sounds", "true\n"),
@@ -483,7 +526,9 @@ mod tests {
         let path = dir.path().join("config.toml");
         assert_eq!(
             get(&path, None, false),
-            "voice = \"charles\"\nvolume = 0.8\nlisten.key = \"right-command\"\nlisten.language = \"english\"\nlisten.sounds = true\nlisten.volume = 50\nlisten.history = true\n"
+            format!(
+                "voice = \"charles\"\nvolume = 0.8\ncharacter = \"{PERSONA}\"\nlisten.key = \"right-command\"\nlisten.language = \"english\"\nlisten.sounds = true\nlisten.volume = 50\nlisten.history = true\n"
+            )
         );
         assert_eq!(get(&path, Some("listen.on_start"), false), "\n");
         assert!(!path.exists(), "reading writes nothing");
@@ -515,7 +560,7 @@ mod tests {
         };
         let mut say = keys("say");
         say.sort();
-        assert_eq!(say, ["voice", "volume"]);
+        assert_eq!(say, ["character", "voice", "volume"]);
         let mut listen = keys("listen");
         listen.sort();
         assert_eq!(
@@ -530,6 +575,7 @@ mod tests {
                     "\"say\"",
                     "\"voice\"",
                     "\"volume\"",
+                    "\"character\"",
                     "\"listen\"",
                     "\"key\"",
                     "\"language\"",
@@ -557,6 +603,10 @@ mod tests {
         assert_eq!(
             json["say"]["volume"],
             json!({"value": 0.8, "help": VOLUME.help(Os::HERE), "min": 0.1, "max": 1.0, "step": 0.05})
+        );
+        assert_eq!(
+            json["say"]["character"],
+            json!({"value": PERSONA, "help": "Restart an agent to hear a change.", "default": PERSONA, "max": 500})
         );
 
         let listen = &json["listen"];
@@ -628,6 +678,7 @@ mod tests {
         for (key, value) in [
             ("voice", "emma"),
             ("volume", "0.5"),
+            ("character", "Calm, and brief."),
             ("listen.key", "right-option"),
             ("listen.language", "any"),
             ("listen.sounds", "false"),
@@ -640,7 +691,7 @@ mod tests {
         }
         assert_eq!(
             text(&path),
-            "# mine\nvoice = \"emma\"  # the voice\nvolume = 0.5\n\n[listen]\nkey = \"right-option\"\nlanguage = \"any\"\nsounds = false\nvolume = 20\non_start = \"voice hush\"\nhistory = false\n"
+            "# mine\nvoice = \"emma\"  # the voice\nvolume = 0.5\ncharacter = \"Calm, and brief.\"\n\n[listen]\nkey = \"right-option\"\nlanguage = \"any\"\nsounds = false\nvolume = 20\non_start = \"voice hush\"\nhistory = false\n"
         );
     }
 
@@ -649,6 +700,34 @@ mod tests {
         let (_dir, path) = file("[listen]\non_start = \"voice hush\"\nsounds = false\n");
         write(&path, "listen.on_start", "  ").unwrap();
         assert_eq!(text(&path), "[listen]\nsounds = false\n");
+    }
+
+    #[test]
+    fn a_character_runs_its_spaces_together_and_an_empty_or_the_default_one_removes_it() {
+        let (_dir, path) = file("volume = 0.5\n");
+        write(&path, "character", "  Calm,\n  and brief. ").unwrap();
+        assert_eq!(
+            text(&path),
+            "volume = 0.5\ncharacter = \"Calm, and brief.\"\n"
+        );
+        for value in ["", PERSONA] {
+            write(&path, "character", "Calm.").unwrap();
+            write(&path, "character", value).unwrap();
+            assert_eq!(text(&path), "volume = 0.5\n", "{value:?}");
+            assert_eq!(get(&path, Some("character"), false), format!("{PERSONA}\n"));
+        }
+    }
+
+    #[test]
+    fn a_character_over_500_characters_is_refused() {
+        let (_dir, path) = file("volume = 0.5\n");
+        let e = write(&path, "character", &"a".repeat(501)).unwrap_err();
+        assert_eq!(
+            e.to_string(),
+            "character: 501 characters, over the 500 it can be"
+        );
+        assert_eq!(text(&path), "volume = 0.5\n");
+        write(&path, "character", &"a".repeat(500)).unwrap();
     }
 
     #[test]

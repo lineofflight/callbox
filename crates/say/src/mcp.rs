@@ -43,7 +43,7 @@ use tokio_util::sync::CancellationToken;
 
 const BEFORE_PERSONA: &str = "Every user turn, typed or dictated, call `say` before anything else; if it must be loaded, load it on its own, not alongside another tool. Speak as a person would: a sentence or two, a few words when they say it all. If you know the answer, give its gist, and if it comes down to a choice of theirs, ask them which, naming the options; if work is needed, say what you will do, not that it is done. Then do the work and write the full reply. If you opened by saying what you will do, speak once more, last, just before the written reply, with what it came to: what you found, how it ended, what failed and why, or the choice they must make, naming the options. Never narrate progress, and never speak more than twice in a turn. Speech accompanies the writing and never reads it out. Say no code, identifiers, file names, paths or URLs, not even read out in words; name things as a person would, even ones the user typed: \"the config file\", \"the retry function\", \"the Rust docs\". If speech fails, carry on in writing. Do not mention the tool.";
 
-/// The one character every voice speaks in.
+/// The character every voice speaks in, unless the user wrote their own.
 pub const PERSONA: &str = "Upbeat and dry at once: every problem is fixable and every win worth a word, but say it with understatement, never hype. Treat a disaster as a mild inconvenience, and let the odd deadpan aside do the work.";
 
 /// Follows the persona, so it is played, not just described.
@@ -71,11 +71,13 @@ fn rule(languages: &[Language]) -> String {
     )
 }
 
-/// The server instructions every agent receives, whatever its voice.
-pub fn instructions() -> String {
+/// The server instructions every agent receives, whatever its voice,
+/// with the user's `character` in place of `PERSONA` when they wrote one.
+pub fn instructions(character: Option<&str>) -> String {
     let offered: Vec<_> = Language::offered().collect();
     format!(
-        "{BEFORE_PERSONA} {PERSONA} {AFTER_PERSONA} {}",
+        "{BEFORE_PERSONA} {} {AFTER_PERSONA} {}",
+        character.unwrap_or(PERSONA),
         rule(&offered)
     )
 }
@@ -165,6 +167,12 @@ pub struct Speaker {
 
 #[tool_router]
 impl Speaker {
+    /// The instructions, with the character in the user file as of now,
+    /// so a session started after it changed takes it up.
+    fn instructions(&self) -> String {
+        instructions(self.projects.character().as_deref())
+    }
+
     pub fn new(
         speech: Arc<Speech>,
         projects: Arc<Projects>,
@@ -233,7 +241,7 @@ impl Speaker {
     )]
     async fn guide(&self) -> Result<CallToolResult, McpError> {
         Ok(CallToolResult::success(vec![ContentBlock::text(
-            instructions(),
+            self.instructions(),
         )]))
     }
 }
@@ -244,7 +252,7 @@ impl ServerHandler for Speaker {
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
             .with_server_info(Implementation::new("voice", env!("CARGO_PKG_VERSION")))
-            .with_instructions(instructions())
+            .with_instructions(self.instructions())
     }
 
     /// The instructions, fixed for the session: MCP sends them only here.
@@ -261,7 +269,7 @@ impl ServerHandler for Speaker {
         result.instructions = Some(if name.as_deref() == Some(PI) {
             PI_POINTER.to_string()
         } else {
-            instructions()
+            self.instructions()
         });
         Ok(result)
     }
@@ -280,7 +288,7 @@ impl ServerHandler for Speaker {
         let mut tools = self.tool_router.list_all();
         tools.retain(|tool| pi || tool.name != "guide");
         if pi {
-            let instructions = instructions();
+            let instructions = self.instructions();
             for tool in tools.iter_mut().filter(|tool| tool.name == "say") {
                 let described = tool.description.take().unwrap_or_default();
                 tool.description = Some(format!("{described}\n\n{instructions}").into());
@@ -977,7 +985,7 @@ mod tests {
     fn the_instructions_read_in_full() {
         let offered: Vec<_> = Language::offered().collect();
         assert_eq!(
-            instructions(),
+            instructions(None),
             format!(
                 "Every user turn, typed or dictated, call `say` before anything else; if it must be loaded, load it on its own, not alongside another tool. Speak as a person would: a sentence or two, a few words when they say it all. If you know the answer, give its gist, and if it comes down to a choice of theirs, ask them which, naming the options; if work is needed, say what you will do, not that it is done. Then do the work and write the full reply. If you opened by saying what you will do, speak once more, last, just before the written reply, with what it came to: what you found, how it ended, what failed and why, or the choice they must make, naming the options. Never narrate progress, and never speak more than twice in a turn. Speech accompanies the writing and never reads it out. Say no code, identifiers, file names, paths or URLs, not even read out in words; name things as a person would, even ones the user typed: \"the config file\", \"the retry function\", \"the Rust docs\". If speech fails, carry on in writing. Do not mention the tool. Upbeat and dry at once: every problem is fixable and every win worth a word, but say it with understatement, never hype. Treat a disaster as a mild inconvenience, and let the odd deadpan aside do the work. That is how you sound: let it colour every line you speak, the first included. {}",
                 rule(&offered)
@@ -1000,7 +1008,7 @@ mod tests {
 
     #[test]
     fn the_speak_rule_names_only_the_languages_that_are_ready() {
-        let rule = instructions();
+        let rule = instructions(None);
         for language in Language::ALL {
             let named = rule.contains(language.name());
             assert_eq!(named, language.ready(), "{language:?}");
@@ -1104,7 +1112,7 @@ mod tests {
 
     #[test]
     fn the_instructions_carry_one_persona_and_seven_languages() {
-        let instructions = instructions();
+        let instructions = instructions(None);
         assert!(instructions.contains(PERSONA), "{instructions}");
         assert!(
             instructions.contains(

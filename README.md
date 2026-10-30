@@ -419,10 +419,11 @@ them.
 The instructions ask the agent to speak first in every turn, a sentence
 or two, and once more at the end when it began by saying what it would
 do. It speaks in your language when voice speaks it and in English
-otherwise (see [Other languages](#other-languages)), in one persona
-whatever the voice: upbeat and dry at once, every problem fixable, said
-with understatement and never hype. Models drift now and then, and
-nothing enforces it.
+otherwise (see [Other languages](#other-languages)), in one character
+whatever the voice: by default upbeat and dry at once, every problem
+fixable, said with understatement and never hype. You can write your
+own (see [Configuration](#configuration)). Models drift now and then,
+and nothing enforces it.
 
 Not yet: Cursor, and the ChatGPT desktop app, which does not speak.
 
@@ -479,6 +480,7 @@ settings sit at the top of the file:
 
     voice = "charles"   # a voice id, as voice config lists them
     volume = 0.8        # 0.1 to 1.0, under your computer's volume
+    # character = "..." # how your agents sound, in up to 500 characters
 
 Those are the defaults. Pocket speaks at one pace, so there is no
 speed: a `speed` left in the file is logged as `speed is no longer a
@@ -502,6 +504,12 @@ voice reads the file again when it changes, so a change applies from the
 next reply without a restart. A new voice downloads when it first
 speaks, up to 12 MB.
 
+`character` replaces the character agents speak in, which by default
+is upbeat and dry at once. An agent is told it as it connects, so
+restart an agent to hear a change. Left out, empty, or the default
+again, the default stands. The menu bar app's Agents tab edits it in a
+box, starting from the default.
+
 A bad value or an unknown key is logged and ignored, and a number out
 of range is moved to the nearest limit. A file that is not valid TOML is
 logged and not used: voice keeps the settings it had, or the defaults
@@ -509,12 +517,13 @@ when it starts.
 
 `voice config get` and `voice config set KEY VALUE` read and write the
 same file without the screen, one setting at a time. The keys are
-`voice` and `volume`, then listen's: `listen.key`, `listen.language`,
-`listen.sounds`, `listen.volume`, `listen.on_start` and
-`listen.history`. `voice config get` alone lists them as TOML:
+`voice`, `volume` and `character`, then listen's: `listen.key`,
+`listen.language`, `listen.sounds`, `listen.volume`, `listen.on_start`
+and `listen.history`. `voice config get` alone lists them as TOML:
 
     voice = "charles"
     volume = 0.8
+    character = "Upbeat and dry at once: every problem is fixable and every win worth a word, but say it with understatement, never hype. Treat a disaster as a mild inconvenience, and let the odd deadpan aside do the work."
     listen.key = "right-command"
     listen.language = "english"
     listen.sounds = true

@@ -78,7 +78,7 @@ fn prompt_prints_the_mcp_instructions() {
     assert!(output.status.success());
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
-        format!("{}\n", say::mcp::instructions())
+        format!("{}\n", say::mcp::instructions(None))
     );
     let personas = voice(home.path(), free_port())
         .args(["prompt", "--personas"])
@@ -87,6 +87,14 @@ fn prompt_prints_the_mcp_instructions() {
     assert!(
         !personas.status.success(),
         "one persona, so no list of them"
+    );
+
+    let config = paths(home.path()).config;
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(config.join("config.toml"), "character = \"Calm.\"\n").unwrap();
+    assert_eq!(
+        run(home.path(), &["prompt"]).0,
+        format!("{}\n", say::mcp::instructions(Some("Calm.")))
     );
 }
 
@@ -253,7 +261,10 @@ fn config_set_writes_a_setting_that_get_reads_back() {
     );
     assert_eq!(
         run(home.path(), &["config", "get"]).0,
-        "voice = \"charles\"\nvolume = 0.5\nlisten.key = \"right-option\"\nlisten.language = \"english\"\nlisten.sounds = true\nlisten.volume = 50\nlisten.history = true\n"
+        format!(
+            "voice = \"charles\"\nvolume = 0.5\ncharacter = \"{}\"\nlisten.key = \"right-option\"\nlisten.language = \"english\"\nlisten.sounds = true\nlisten.volume = 50\nlisten.history = true\n",
+            say::mcp::PERSONA
+        )
     );
 }
 
@@ -276,7 +287,7 @@ fn config_set_refuses_what_a_setting_cannot_take_and_leaves_the_file() {
     assert_eq!((stdout.as_str(), code), ("", Some(1)));
     assert_eq!(
         stderr,
-        "voice: no setting \"colour\"; the settings are voice, volume, listen.key, listen.language, listen.sounds, listen.volume, listen.on_start, listen.history\n"
+        "voice: no setting \"colour\"; the settings are voice, volume, character, listen.key, listen.language, listen.sounds, listen.volume, listen.on_start, listen.history\n"
     );
 }
 
@@ -299,7 +310,7 @@ fn config_get_json_shows_every_setting_and_what_it_can_be() {
         keys.sort();
         keys
     };
-    assert_eq!(keys("say"), ["voice", "volume"]);
+    assert_eq!(keys("say"), ["character", "voice", "volume"]);
     assert_eq!(
         keys("listen"),
         ["history", "key", "language", "on_start", "sounds", "volume"]
@@ -315,6 +326,8 @@ fn config_get_json_shows_every_setting_and_what_it_can_be() {
     assert_eq!(json["say"]["volume"]["min"], 0.1);
     assert_eq!(json["say"]["volume"]["max"], 1.0);
     assert_eq!(json["say"]["volume"]["step"], 0.05);
+    assert_eq!(json["say"]["character"]["value"], say::mcp::PERSONA);
+    assert_eq!(json["say"]["character"]["max"], 500);
 
     let listen = &json["listen"];
     assert_eq!(listen["key"]["choices"].as_array().unwrap().len(), 12);
@@ -590,7 +603,7 @@ async fn serve_only_serves_the_instructions_and_speak_and_nothing_else() {
     .unwrap();
     assert_eq!(
         client.peer_info().unwrap().instructions.as_deref(),
-        Some(say::mcp::instructions().as_str())
+        Some(say::mcp::instructions(None).as_str())
     );
     let speak = serde_json::from_value(serde_json::json!({
         "name": "say",

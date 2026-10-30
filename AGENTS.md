@@ -210,6 +210,8 @@ PSST's speech, in `crates/say/`.
   synthesized one at a time.
 - `src/mcp.rs`: the `say` tool, its instructions, which Pi reads in
   `say`'s description or from the `guide` tool, and the HTTP endpoints.
+  The instructions carry `PERSONA`, or the user's `character` in its
+  place, read as each session starts.
 - `src/mute.rs`: the user's mute, for a span, until a time of day or
   until unmuted, kept in `mute.json` beside `parts.toml` so it outlasts
   voice restarting; a hold, as for a recording, in memory alone; and
@@ -303,8 +305,8 @@ The one binary, in `crates/voice/`.
 - `src/tui/`: `voice config`, a pure state machine (`app.rs`) drawn by
   `view.rs` and driven by `mod.rs`.
 - `src/settings.rs`: `voice config get` and `set`, say's two user-wide
-  settings and listen's six without the screen, and the JSON the menu
-  bar app reads.
+  settings, the character agents speak in, and listen's six without the
+  screen, and the JSON the menu bar app reads.
 - `tests/config_tui.rs` drives `voice config` in a real pseudo-terminal;
   `tests/daemon.rs` runs the daemon end to end, and `tests/listen.rs`
   listen; `tests/cli.rs` the commands.
@@ -367,7 +369,8 @@ fresh Claude Code sessions with only a throwaway plugin named voice,
 talking to `voice run say --serve-only --speak-log` on a free port, so
 nothing is heard and neither 7778 nor 8642 is touched. There is one
 case, a failing command to run and explain; each grader is one rule of
-the instructions, the persona one of them. The tool is
+the instructions, the default persona one of them: the empty home sets
+no `character`. The tool is
 `mcp__plugin_voice_voice__say`.
 
 - Run it after changing the instructions in `crates/say/src/mcp.rs`

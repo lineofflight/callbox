@@ -29,6 +29,13 @@ pub const AGENTS: &str = "agents";
 /// listen's table in the user file, read past here without a warning.
 pub const LISTEN: &str = "listen";
 
+/// The key for the character agents speak in, in place of
+/// `mcp::PERSONA`.
+pub const CHARACTER: &str = "character";
+
+/// The most characters a character may have.
+pub const MAX_CHARACTER: usize = 500;
+
 /// listen's settings, which go under `[listen]`. At the top of the file,
 /// where a PSST that dictated kept them, neither part reads them, so the
 /// warning says whose they are and where they go. `volume` at the top is
@@ -362,6 +369,9 @@ pub struct Config {
     /// The agent entries, each over `voice`, and over a matching
     /// project's too.
     pub agents: Vec<Agent>,
+    /// The character agents speak in, written by the user; `None` for
+    /// `mcp::PERSONA`.
+    pub character: Option<String>,
 }
 
 impl Default for Config {
@@ -374,6 +384,7 @@ impl Default for Config {
             vocabulary: Vocabulary::default(),
             projects: Vec::new(),
             agents: Vec::new(),
+            character: None,
         }
     }
 }
@@ -444,9 +455,19 @@ impl Config {
         let projects = table.remove(PROJECTS);
         let agents = table.remove(AGENTS);
         table.remove(LISTEN);
+        let written = table.remove(CHARACTER);
         let defaults = Settings::default();
         let (file, mut warnings) =
             Overrides::parse(&table, defaults, false, "unknown key, ignored");
+        let character = written.and_then(|item| {
+            let text = item.as_str().ok_or_else(|| {
+                format!("{CHARACTER}: expected a string, found {}", item.type_str())
+            });
+            text.and_then(character)
+                .map_err(|e| warnings.push(format!("{e}; using the default")))
+                .ok()
+                .flatten()
+        });
         let user = defaults.overlay(file);
         let projects = projects
             .map(|projects| Project::parse_all(projects, user, home, &mut warnings))
@@ -460,9 +481,27 @@ impl Config {
             volume,
             projects,
             agents,
+            character,
             ..Self::default()
         };
         (config, warnings)
+    }
+}
+
+/// `text` as a character: its spaces and line breaks run together into
+/// one space each, as it reads in the instructions; `None` for an empty
+/// one or `mcp::PERSONA`, the default; or why it is too long.
+pub fn character(text: &str) -> Result<Option<String>, String> {
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let n = text.chars().count();
+    if n > MAX_CHARACTER {
+        Err(format!(
+            "{CHARACTER}: {n} characters, over the {MAX_CHARACTER} it can be"
+        ))
+    } else if text.is_empty() || text == crate::mcp::PERSONA {
+        Ok(None)
+    } else {
+        Ok(Some(text))
     }
 }
 
@@ -820,6 +859,43 @@ mod tests {
                 "on_start: listen's setting; put it under `[listen]`",
                 "sounds: listen's setting; put it under `[listen]`",
             ]
+        );
+    }
+
+    #[test]
+    fn a_character_is_read_with_its_spaces_run_together() {
+        let (c, warnings) = parse("character = \"  Calm,\\n  and brief.  \"");
+        assert_eq!(
+            (c.character.as_deref(), warnings),
+            (Some("Calm, and brief."), vec![])
+        );
+    }
+
+    #[test]
+    fn an_empty_character_or_the_default_one_is_none() {
+        for text in [
+            "character = \"  \"".to_string(),
+            format!("character = {:?}", crate::mcp::PERSONA),
+        ] {
+            let (c, warnings) = parse(&text);
+            assert_eq!((c.character, warnings), (None, vec![]), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_character_too_long_or_not_text_warns_and_keeps_the_default() {
+        let long = "a".repeat(MAX_CHARACTER + 1);
+        let (c, warnings) = parse(&format!("character = \"{long}\""));
+        assert_eq!(c.character, None);
+        assert_eq!(
+            warnings,
+            ["character: 501 characters, over the 500 it can be; using the default"]
+        );
+        let (c, warnings) = parse("character = 3");
+        assert_eq!(c.character, None);
+        assert_eq!(
+            warnings,
+            ["character: expected a string, found integer; using the default"]
         );
     }
 

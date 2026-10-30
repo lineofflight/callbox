@@ -790,7 +790,7 @@ fn dispatch(command: Command) -> anyhow::Result<()> {
             action: Some(ConfigAction::Set { key, value }),
         } => voice::settings::set(&key, &value),
         Command::Prompt => {
-            out!("{}", mcp::instructions());
+            out!("{}", mcp::instructions(Config::load().character.as_deref()));
             Ok(())
         }
         Command::Trusted => {

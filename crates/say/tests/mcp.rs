@@ -281,6 +281,39 @@ async fn initialize_lists_speak_and_instructions() {
     shutdown.cancel();
 }
 
+/// The character in the user file is what a session is told as it
+/// starts; one written since reaches the next session, not this one.
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+#[tokio::test]
+async fn a_new_session_is_told_the_character_in_the_file() {
+    let home = tempfile::tempdir().unwrap();
+    let file = home.path().join("config.toml");
+    std::fs::write(&file, "character = \"Calm, and brief.\"\n").unwrap();
+    let tts = Arc::new(say::engine::RecordingTts::default());
+    let (port, shutdown, _speech) = start_watching(tts, &file, |_| None).await;
+    let connect = || async {
+        let transport =
+            StreamableHttpClientTransport::from_uri(format!("http://127.0.0.1:{port}/mcp"));
+        ().serve(transport).await.unwrap()
+    };
+
+    let first = connect().await;
+    let told = first.peer_info().unwrap().instructions.clone().unwrap();
+    assert_eq!(told, mcp::instructions(Some("Calm, and brief.")));
+    assert!(!told.contains(mcp::PERSONA), "{told}");
+
+    std::fs::write(&file, "").unwrap();
+    let second = connect().await;
+    assert_eq!(
+        second.peer_info().unwrap().instructions.as_deref(),
+        Some(mcp::instructions(None).as_str())
+    );
+
+    first.cancel().await.unwrap();
+    second.cancel().await.unwrap();
+    shutdown.cancel();
+}
+
 /// The test process is the agent, named "pi" over the MCP handshake. Pi
 /// shows its model one line of a server's instructions, so that line
 /// points at `guide`, which returns what other agents are given outright.
@@ -305,7 +338,10 @@ async fn pi_is_pointed_at_a_guide_that_returns_the_instructions() {
 
     let guide = serde_json::from_value(serde_json::json!({ "name": "guide" })).unwrap();
     let ok = client.call_tool(guide).await.unwrap();
-    assert_eq!(ok.content[0].as_text().unwrap().text, mcp::instructions());
+    assert_eq!(
+        ok.content[0].as_text().unwrap().text,
+        mcp::instructions(None)
+    );
 
     client.cancel().await.unwrap();
     shutdown.cancel();
@@ -325,7 +361,7 @@ async fn pi_reads_the_instructions_in_the_description_of_say() {
     let say = tools.iter().find(|t| t.name == "say").unwrap();
     let described = say.description.as_deref().unwrap();
     assert!(described.starts_with("Speak a brief"), "{described}");
-    assert!(described.ends_with(&mcp::instructions()), "{described}");
+    assert!(described.ends_with(&mcp::instructions(None)), "{described}");
 
     client.cancel().await.unwrap();
     shutdown.cancel();
@@ -344,7 +380,7 @@ async fn every_voice_gets_the_one_persona_and_its_own_shows_in_health() {
     let info = client.peer_info().unwrap().clone();
     assert_eq!(
         info.instructions.as_deref(),
-        Some(mcp::instructions().as_str())
+        Some(mcp::instructions(None).as_str())
     );
     let health = health(port).await;
     assert_eq!(health["voice"], "eve");
@@ -534,7 +570,7 @@ async fn a_project_sets_its_agents_voice_in_the_one_persona() {
     let info = client.peer_info().unwrap().clone();
     assert_eq!(
         info.instructions.as_deref(),
-        Some(mcp::instructions().as_str())
+        Some(mcp::instructions(None).as_str())
     );
     client.call_tool(call("hello".into())).await.unwrap();
     wait_until_quiet(&speech).await;
@@ -591,7 +627,7 @@ async fn an_agent_entry_overrides_its_project_and_the_user() {
     let info = client.peer_info().unwrap().clone();
     assert_eq!(
         info.instructions.as_deref(),
-        Some(mcp::instructions().as_str()),
+        Some(mcp::instructions(None).as_str()),
         "the one persona, whatever codex's own voice"
     );
     client.call_tool(call("hello".into())).await.unwrap();

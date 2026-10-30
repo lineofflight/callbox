@@ -102,6 +102,7 @@ struct Loaded {
     settings: Settings,
     projects: Vec<Project>,
     agents: Vec<Agent>,
+    character: Option<String>,
     file: Option<(PathBuf, Option<Option<Stamp>>)>,
 }
 
@@ -144,6 +145,7 @@ impl Projects {
                 settings: config.settings(),
                 projects: config.projects.clone(),
                 agents: config.agents.clone(),
+                character: config.character.clone(),
                 file: None,
             }),
             home,
@@ -175,6 +177,7 @@ impl Projects {
             settings,
             projects,
             agents,
+            character,
             file,
         } = &mut *loaded;
         if let Some((path, checked)) = file {
@@ -186,6 +189,7 @@ impl Projects {
                     *settings = fresh.settings();
                     *projects = fresh.projects;
                     *agents = fresh.agents;
+                    *character = fresh.character;
                 }
             }
         }
@@ -196,6 +200,12 @@ impl Projects {
     /// the file system.
     pub fn user(&self) -> Settings {
         self.loaded().settings
+    }
+
+    /// The character the user wrote for agents to speak in, if any.
+    /// Blocks on the file system.
+    pub fn character(&self) -> Option<String> {
+        self.loaded().character.clone()
     }
 
     /// The file the settings and entries are read again from when it

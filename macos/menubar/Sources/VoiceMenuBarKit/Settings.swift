@@ -1,6 +1,6 @@
 import Foundation
 
-/// The settings as `voice config get --json` prints them: say's two and
+/// The settings as `voice config get --json` prints them: say's three and
 /// listen's six, each with its value, its help line and its choices,
 /// so the Settings window offers what `voice config` does.
 public struct Config: Decodable, Equatable {
@@ -11,6 +11,7 @@ public struct Config: Decodable, Equatable {
     public struct Say: Decodable, Equatable {
         public let voice: VoiceSetting
         public let volume: VolumeSetting
+        public let character: CharacterSetting
     }
 
     public struct Listen: Decodable, Equatable {
@@ -87,6 +88,18 @@ public struct LevelSetting: Decodable, Equatable {
     public let choices: [Int]
 }
 
+/// The character agents speak in: the user's, else the default, and the
+/// most characters it may have.
+public struct CharacterSetting: Decodable, Equatable {
+    public let value: String
+    public let help: String
+    public let `default`: String
+    public let max: Int
+
+    /// Whether it is the default, so there is nothing to reset.
+    public var isDefault: Bool { value == self.default }
+}
+
 /// A line of text, or none.
 public struct TextSetting: Decodable, Equatable {
     public let value: String?
@@ -117,6 +130,8 @@ public func voiceSections(_ voices: [VoiceChoice]) -> [VoiceSection] {
 public enum Change: Equatable {
     case voice(String)
     case volume(Double)
+    /// Empty, or the default, removes it.
+    case character(String)
     case listenKey(String)
     case listenLanguage(String)
     case listenSounds(Bool)
@@ -130,6 +145,7 @@ public enum Change: Equatable {
         let (key, value): (String, String) = switch self {
         case .voice(let id): ("voice", id)
         case .volume(let level): ("volume", Change.number(level))
+        case .character(let text): ("character", text)
         case .listenKey(let key): ("listen.key", key)
         case .listenLanguage(let language): ("listen.language", language)
         case .listenSounds(let on): ("listen.sounds", String(on))

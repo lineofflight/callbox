@@ -59,7 +59,8 @@ struct GeneralTab: View {
     }
 }
 
-/// The voice, with a button to hear it, and the volume.
+/// The voice, with a button to hear it, the volume, and the character
+/// agents speak in.
 struct AgentsTab: View {
     @ObservedObject var model: SettingsModel
 
@@ -96,6 +97,22 @@ struct AgentsTab: View {
                         Text(String(format: "%.2f", model.steppedVolume))
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
+                    }
+                }
+                Row("Character:") {
+                    TextField("Character", text: Binding(
+                        get: { model.character },
+                        set: { model.typeCharacter($0) }
+                    ), axis: .vertical)
+                    .labelsHidden()
+                    .lineLimit(4...8)
+                    .onSubmit { model.saveCharacter() }
+                    HStack(alignment: .firstTextBaseline) {
+                        Help(config.say.character.help)
+                        Spacer()
+                        Button("Reset") { model.resetCharacter() }
+                            .controlSize(.small)
+                            .disabled(model.characterIsDefault)
                     }
                 }
                 Errors(error: model.error)
