@@ -18,7 +18,6 @@ let sampleConfig = """
     "language": {"value": "english", "help": "which model hears you", "choices": [{"id": "english", "label": "English"}, {"id": "any", "label": "Any language"}]},
     "sounds": {"value": true, "help": "a sound as dictation starts and stops"},
     "volume": {"value": 30, "help": "the Mac's volume while you dictate, as a percentage of yours", "choices": [0, 10, 20, 30, 50, 100]},
-    "on_start": {"value": null, "help": "command run as a dictation starts"},
     "history": {"value": true, "help": "keeps the last 10 for voice history; off forgets them"}
   }
 }
@@ -38,13 +37,7 @@ let sampleConfig = """
         #expect(config.listen.language.choices.map(\.id) == ["english", "any"])
         #expect(config.listen.sounds.value == true)
         #expect(config.listen.volume.choices == [0, 10, 20, 30, 50, 100])
-        #expect(config.listen.onStart.value == nil)
         #expect(config.listen.history.help.hasPrefix("keeps"))
-    }
-
-    @Test func anOnStartCommandIsAString() throws {
-        let json = sampleConfig.replacingOccurrences(of: #""on_start": {"value": null"#, with: #""on_start": {"value": "voice hush""#)
-        #expect(try Config.decode(json).listen.onStart.value == "voice hush")
     }
 
     @Test func voicesAreSectionedByLanguageInOrderTheOwnOnesLast() throws {
@@ -64,8 +57,6 @@ let sampleConfig = """
         #expect(Change.listenLanguage("any").arguments == ["config", "set", "listen.language", "any"])
         #expect(Change.listenSounds(false).arguments == ["config", "set", "listen.sounds", "false"])
         #expect(Change.listenVolume(0).arguments == ["config", "set", "listen.volume", "0"])
-        #expect(Change.listenOnStart("voice hush").arguments == ["config", "set", "listen.on_start", "voice hush"])
-        #expect(Change.listenOnStart("").arguments == ["config", "set", "listen.on_start", ""])
         #expect(Change.listenHistory(true).arguments == ["config", "set", "listen.history", "true"])
     }
 }

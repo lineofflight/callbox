@@ -31,7 +31,7 @@ const QUIET: Duration = Duration::from_secs(15);
 /// Any dictation stops after this long.
 pub const LONGEST: Duration = Duration::from_secs(600);
 /// A press is a dictation, not the start of a shortcut, once it has lasted
-/// this long with no other key: then say is hushed and `on_start` runs.
+/// this long with no other key: then say is hushed.
 /// Recording and the start sound begin with the press, so no word is lost
 /// and none waits.
 const ANNOUNCE: Duration = Duration::from_millis(250);
@@ -117,7 +117,7 @@ struct Dictation {
     last_speech: Instant,
     /// Typing stopped: the app in front changed, or a password field.
     halted: bool,
-    /// `on_start` has run: the press is no shortcut.
+    /// say is hushed: the press is no shortcut.
     announced: bool,
     /// The speakers, turned down as the key went down, and up again at
     /// once if it was a shortcut.
@@ -295,8 +295,7 @@ impl Session {
         self.status.lock().unwrap().recording = recording;
     }
 
-    /// The press is a dictation: hush say, which waits until it ends, and
-    /// run `on_start`.
+    /// The press is a dictation: hush say, which waits until it ends.
     fn announce(&mut self) {
         let Some(d) = self.current.as_mut() else {
             return;
@@ -306,9 +305,6 @@ impl Session {
         }
         d.announced = true;
         d.hushed = self.hush.as_ref().map(|hush| hush());
-        if let Some(command) = &self.config.on_start {
-            spawn(command);
-        }
     }
 
     fn start(&mut self) {
@@ -645,14 +641,8 @@ mod system_sound {
     }
 }
 
-/// Run `command` through the shell without waiting for it.
-fn spawn(command: &str) {
-    #[cfg(windows)]
-    spawn_args("cmd", &["/C", command]);
-    #[cfg(not(windows))]
-    spawn_args("sh", &["-c", command]);
-}
-
+/// Run `program` without waiting for it: a sound, on Linux.
+#[cfg(target_os = "linux")]
 fn spawn_args(program: &str, args: &[&str]) {
     match std::process::Command::new(program)
         .args(args)
@@ -950,33 +940,6 @@ pub(crate) mod tests {
         s.key(KeyEvent::Up, t + Duration::from_millis(100));
         s.tick();
         assert_eq!(*typed.text.lock().unwrap(), "");
-    }
-
-    #[test]
-    fn a_shortcut_does_not_run_on_start_but_a_tap_does() {
-        let dir = tempfile::tempdir().unwrap();
-        let marker = dir.path().join("started");
-        let config = Config {
-            sounds: false,
-            history: false,
-            on_start: Some(format!("touch '{}'", marker.display())),
-            ..Config::default()
-        };
-        let typed = Typed::default();
-        let mut s = with_config(vec![], &typed, config);
-        let t = Instant::now();
-        s.key(KeyEvent::Down, t);
-        s.tick();
-        s.key(KeyEvent::Other, t);
-        s.key(KeyEvent::Up, t + Duration::from_millis(90));
-        std::thread::sleep(Duration::from_millis(300));
-        assert!(!marker.exists(), "a shortcut ran on_start");
-        press(&mut s, Duration::from_millis(100));
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while !marker.exists() && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        assert!(marker.exists(), "a tap did not run on_start");
     }
 
     #[test]

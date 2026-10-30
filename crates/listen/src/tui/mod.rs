@@ -35,10 +35,6 @@ pub fn save(path: &Path, setting: &Setting) -> Result<()> {
         Setting::Sounds(on) => set(table, "sounds", value(*on)),
         Setting::Volume(percent) => set(table, "volume", value(i64::from(*percent))),
         Setting::History(on) => set(table, "history", value(*on)),
-        Setting::OnStart(command) if command.is_empty() => {
-            table.remove("on_start");
-        }
-        Setting::OnStart(command) => set(table, "on_start", value(command.as_str())),
     }
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
@@ -66,7 +62,6 @@ pub fn mapped(code: KeyCode, modifiers: KeyModifiers) -> Option<Key> {
         KeyCode::Right => Key::Right,
         KeyCode::Enter => Key::Enter,
         KeyCode::Esc => Key::Esc,
-        KeyCode::Backspace => Key::Backspace,
         _ => return None,
     })
 }
@@ -109,26 +104,10 @@ mod tests {
         )
         .unwrap();
         save(&path, &Setting::Key(Hotkey::F13)).unwrap();
-        save(&path, &Setting::OnStart("voice hush".into())).unwrap();
+        save(&path, &Setting::History(false)).unwrap();
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
-            "[listen]\n# my keys\nkey = \"f13\" # hold it\nengine = \"onnx\"\nsounds = true\non_start = \"voice hush\"\n"
-        );
-    }
-
-    #[test]
-    fn an_empty_command_removes_on_start() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("config.toml");
-        std::fs::write(
-            &path,
-            "[listen]\non_start = \"voice hush\"\nsounds = false\n",
-        )
-        .unwrap();
-        save(&path, &Setting::OnStart(String::new())).unwrap();
-        assert_eq!(
-            std::fs::read_to_string(&path).unwrap(),
-            "[listen]\nsounds = false\n"
+            "[listen]\n# my keys\nkey = \"f13\" # hold it\nengine = \"onnx\"\nsounds = true\nhistory = false\n"
         );
     }
 
@@ -151,14 +130,14 @@ mod tests {
         )
         .unwrap();
         save(&path, &Setting::Volume(0)).unwrap();
-        save(&path, &Setting::OnStart("say hi".into())).unwrap();
+        save(&path, &Setting::History(false)).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(
             text.starts_with("voice = \"charles\" # mine\n\n[projects.\"~/x\"]\nvoice = \"eve\"\n"),
             "{text}"
         );
         let (c, warnings) = Config::parse(&text);
-        assert_eq!((c.volume, c.on_start.as_deref()), (0, Some("say hi")));
+        assert_eq!((c.volume, c.history), (0, false));
         assert!(warnings.is_empty());
     }
 }

@@ -245,10 +245,10 @@ dictation's key, in `crates/listen/`.
   since is checked in a fresh one, the hidden `voice trusted`, once a
   second while listen waits for it.
 - `src/session.rs`: a dictation from key to typed text: when it records,
-  hushes say, which waits until it ends, and runs `on_start`, types
-  (live, or after the release where a held modifier would reach the
-  keys), stops, and what it keeps in history; or, for a client, its
-  words sent back instead of typed.
+  hushes say, which waits until it ends, types (live, or after the
+  release where a held modifier would reach the keys), stops, and what
+  it keeps in history; or, for a client, its words sent back instead of
+  typed.
 - `src/trigger.rs`: the key's tap-or-hold state machine.
 - `src/engine/`: the recognisers, one for each `language`, which `load`
   and `model` choose between. Parakeet TDT v3, for any language,
@@ -305,8 +305,8 @@ The one binary, in `crates/voice/`.
 - `src/tui/`: `voice config`, a pure state machine (`app.rs`) drawn by
   `view.rs` and driven by `mod.rs`.
 - `src/settings.rs`: `voice config get` and `set`, say's two user-wide
-  settings, the character agents speak in, and listen's six without the
-  screen, and the JSON the menu bar app reads.
+  settings, the character agents speak in, and listen's five without
+  the screen, and the JSON the menu bar app reads.
 - `tests/config_tui.rs` drives `voice config` in a real pseudo-terminal;
   `tests/daemon.rs` runs the daemon end to end, and `tests/listen.rs`
   listen; `tests/cli.rs` the commands.

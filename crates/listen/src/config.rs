@@ -126,8 +126,6 @@ pub struct Config {
     /// The Mac's volume while you dictate, as a percentage of yours: 0
     /// mutes it, 100 leaves it alone.
     pub volume: u32,
-    /// A command run, without waiting, as each dictation starts.
-    pub on_start: Option<String>,
     /// Keep the last few dictations, for `voice history`.
     pub history: bool,
 }
@@ -139,7 +137,6 @@ impl Default for Config {
             language: Language::English,
             sounds: true,
             volume: 50,
-            on_start: None,
             history: true,
         }
     }
@@ -179,6 +176,14 @@ impl Config {
                 );
                 continue;
             }
+            // It ran `psst hush` as dictation began, which a dictation
+            // now does itself.
+            if name == "on_start" {
+                warnings.push(
+                    "on_start is no longer a setting: a dictation hushes agents by itself".into(),
+                );
+                continue;
+            }
             let one = toml::Table::from_iter([(name.clone(), value)]);
             match Config::deserialize(one) {
                 Ok(parsed) => match name.as_str() {
@@ -186,7 +191,6 @@ impl Config {
                     "language" => config.language = parsed.language,
                     "sounds" => config.sounds = parsed.sounds,
                     "volume" => config.volume = parsed.volume,
-                    "on_start" => config.on_start = parsed.on_start,
                     "history" => config.history = parsed.history,
                     _ => {}
                 },
@@ -196,13 +200,6 @@ impl Config {
         if config.volume > 100 {
             warnings.push(format!("volume {} is over 100; using 50", config.volume));
             config.volume = 50;
-        }
-        if config
-            .on_start
-            .as_deref()
-            .is_some_and(|c| c.trim().is_empty())
-        {
-            config.on_start = None;
         }
         (config, warnings)
     }
@@ -234,13 +231,12 @@ mod tests {
     #[test]
     fn every_setting_parses() {
         let (config, warnings) = Config::parse(
-            "[listen]\nkey = \"right-option\"\nsounds = false\nvolume = 0\non_start = \"voice hush\"\nhistory = false\n",
+            "[listen]\nkey = \"right-option\"\nsounds = false\nvolume = 0\nhistory = false\n",
         );
         assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!(config.key, Key::RightOption);
         assert!(!config.sounds);
         assert_eq!(config.volume, 0);
-        assert_eq!(config.on_start.as_deref(), Some("voice hush"));
         assert!(!config.history);
     }
 
@@ -313,9 +309,13 @@ mod tests {
     }
 
     #[test]
-    fn a_blank_on_start_is_none() {
-        let (config, _) = Config::parse("[listen]\non_start = \"  \"\n");
-        assert_eq!(config.on_start, None);
+    fn an_on_start_key_is_no_longer_a_setting() {
+        let (config, warnings) = Config::parse("[listen]\non_start = \"voice hush\"\n");
+        assert_eq!(config, Config::default());
+        assert_eq!(
+            warnings,
+            ["on_start is no longer a setting: a dictation hushes agents by itself"]
+        );
     }
 
     #[test]

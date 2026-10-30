@@ -1,8 +1,8 @@
 //! `voice config get` and `voice config set`: the settings the screen
 //! edits, and the character agents speak in, read and written one at a
 //! time, for scripts and the menu bar app. say's three user-wide settings
-//! go by their keys in the file, listen's six as `listen.<key>`; a project's or an agent's entry is the
-//! screen's alone. A value is written as the screen writes it, keeping
+//! go by their keys in the file, listen's five as `listen.<key>`; a
+//! project's or an agent's entry is the screen's alone. A value is written as the screen writes it, keeping
 //! the file's comments, and a value the setting cannot take is refused,
 //! never clamped.
 
@@ -75,7 +75,6 @@ impl Key {
                 Row::Language => "language",
                 Row::Sounds => "sounds",
                 Row::Volume => "volume",
-                Row::OnStart => "on_start",
                 Row::History => "history",
             },
         }
@@ -140,7 +139,7 @@ impl Current {
         })
     }
 
-    /// `key`'s value: null for an `on_start` that is not set.
+    /// `key`'s value.
     fn value(&self, key: Key) -> serde_json::Value {
         let listen = &self.listen;
         match key {
@@ -154,7 +153,6 @@ impl Current {
                 Row::Language => listen.language.name().into(),
                 Row::Sounds => listen.sounds.into(),
                 Row::Volume => listen.volume.into(),
-                Row::OnStart => listen.on_start.clone().into(),
                 Row::History => listen.history.into(),
             },
         }
@@ -209,7 +207,7 @@ impl Current {
                             .into(),
                     )),
                     Row::Volume => Some(Choices::Numbers(&VOLUMES)),
-                    Row::Sounds | Row::OnStart | Row::History => None,
+                    Row::Sounds | Row::History => None,
                 };
                 Shown {
                     value,
@@ -385,8 +383,7 @@ fn said_value(setting: &Setting, value: &str) -> Result<Value> {
     }
 }
 
-/// `value` as listen's `row` takes it, or why it cannot. An empty
-/// `on_start` removes it.
+/// `value` as listen's `row` takes it, or why it cannot.
 fn listened(row: Row, value: &str) -> Result<Listened> {
     let name = Key::Listen(row).name();
     let one_of = |what: &str, names: &[&str]| {
@@ -422,7 +419,6 @@ fn listened(row: Row, value: &str) -> Result<Listened> {
                 .filter(|percent| *percent <= 100)
                 .ok_or_else(|| anyhow!("{name}: {value:?} is not a whole number from 0 to 100"))?,
         ),
-        Row::OnStart => Listened::OnStart(value.trim().to_string()),
         Row::History => Listened::History(truth()?),
     })
 }
@@ -470,7 +466,7 @@ mod tests {
     }
 
     #[test]
-    fn the_settings_are_say_s_three_then_listen_s_six() {
+    fn the_settings_are_say_s_three_then_listen_s_five() {
         assert_eq!(
             names(),
             [
@@ -481,7 +477,6 @@ mod tests {
                 "listen.language",
                 "listen.sounds",
                 "listen.volume",
-                "listen.on_start",
                 "listen.history",
             ]
         );
@@ -490,7 +485,7 @@ mod tests {
     #[test]
     fn an_unknown_setting_names_the_settings() {
         let (_dir, path) = file("");
-        let why = "no setting \"colour\"; the settings are voice, volume, character, listen.key, listen.language, listen.sounds, listen.volume, listen.on_start, listen.history";
+        let why = "no setting \"colour\"; the settings are voice, volume, character, listen.key, listen.language, listen.sounds, listen.volume, listen.history";
         for json in [false, true] {
             let e = read(&path, None, Some("colour"), json).unwrap_err();
             assert_eq!(e.to_string(), why);
@@ -503,7 +498,7 @@ mod tests {
     #[test]
     fn get_prints_a_setting_bare() {
         let (_dir, path) = file(
-            "voice = \"emma\"\ncharacter = \"Calm.\"\n\n[listen]\nkey = \"f13\"\non_start = \"voice hush\"\nvolume = 0\n",
+            "voice = \"emma\"\ncharacter = \"Calm.\"\n\n[listen]\nkey = \"f13\"\nvolume = 0\n",
         );
         for (key, want) in [
             ("voice", "emma\n"),
@@ -513,7 +508,6 @@ mod tests {
             ("listen.language", "english\n"),
             ("listen.sounds", "true\n"),
             ("listen.volume", "0\n"),
-            ("listen.on_start", "voice hush\n"),
             ("listen.history", "true\n"),
         ] {
             assert_eq!(get(&path, Some(key), false), want, "{key}");
@@ -521,7 +515,7 @@ mod tests {
     }
 
     #[test]
-    fn with_no_file_get_lists_the_defaults_as_toml_without_on_start() {
+    fn with_no_file_get_lists_the_defaults_as_toml() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
         assert_eq!(
@@ -530,17 +524,16 @@ mod tests {
                 "voice = \"charles\"\nvolume = 0.8\ncharacter = \"{PERSONA}\"\nlisten.key = \"right-command\"\nlisten.language = \"english\"\nlisten.sounds = true\nlisten.volume = 50\nlisten.history = true\n"
             )
         );
-        assert_eq!(get(&path, Some("listen.on_start"), false), "\n");
         assert!(!path.exists(), "reading writes nothing");
     }
 
     #[test]
     fn the_list_is_toml_that_reads_back() {
-        let (_dir, path) = file("volume = 1\n\n[listen]\non_start = 'say \"hi\"'\n");
+        let (_dir, path) = file("volume = 1\ncharacter = 'Say \"hi\".'\n");
         let list = get(&path, None, false);
         assert!(list.contains("\nvolume = 1.0\n"), "{list}");
         let table: toml::Table = list.parse().unwrap();
-        assert_eq!(table["listen"]["on_start"].as_str(), Some("say \"hi\""));
+        assert_eq!(table["character"].as_str(), Some("Say \"hi\"."));
         assert_eq!(table["voice"].as_str(), Some("charles"));
     }
 
@@ -563,10 +556,7 @@ mod tests {
         assert_eq!(say, ["character", "voice", "volume"]);
         let mut listen = keys("listen");
         listen.sort();
-        assert_eq!(
-            listen,
-            ["history", "key", "language", "on_start", "sounds", "volume"]
-        );
+        assert_eq!(listen, ["history", "key", "language", "sounds", "volume"]);
         assert!(
             in_order(
                 &printed,
@@ -581,7 +571,6 @@ mod tests {
                     "\"language\"",
                     "\"sounds\"",
                     "\"volume\"",
-                    "\"on_start\"",
                     "\"history\"",
                 ]
             ),
@@ -643,10 +632,6 @@ mod tests {
             })
         );
         assert_eq!(
-            listen["on_start"],
-            json!({"value": null, "help": "command run as a dictation starts"})
-        );
-        assert_eq!(
             listen["history"],
             json!({"value": true, "help": "keeps the last 10 for voice history; off forgets them"})
         );
@@ -654,10 +639,10 @@ mod tests {
 
     #[test]
     fn json_for_one_setting_is_its_object_alone() {
-        let (_dir, path) = file("[listen]\non_start = \"voice hush\"\n");
+        let (_dir, path) = file("[listen]\nsounds = false\n");
         assert_eq!(
-            get_json(&path, "listen.on_start"),
-            json!({"value": "voice hush", "help": "command run as a dictation starts"})
+            get_json(&path, "listen.sounds"),
+            json!({"value": false, "help": "a sound as dictation starts and stops"})
         );
         assert_eq!(get_json(&path, "volume")["value"], 0.8);
         assert_eq!(get_json(&path, "voice")["value"], "charles");
@@ -683,7 +668,6 @@ mod tests {
             ("listen.language", "any"),
             ("listen.sounds", "false"),
             ("listen.volume", "20"),
-            ("listen.on_start", "voice hush"),
             ("listen.history", "false"),
         ] {
             write(&path, key, value).unwrap();
@@ -691,15 +675,8 @@ mod tests {
         }
         assert_eq!(
             text(&path),
-            "# mine\nvoice = \"emma\"  # the voice\nvolume = 0.5\ncharacter = \"Calm, and brief.\"\n\n[listen]\nkey = \"right-option\"\nlanguage = \"any\"\nsounds = false\nvolume = 20\non_start = \"voice hush\"\nhistory = false\n"
+            "# mine\nvoice = \"emma\"  # the voice\nvolume = 0.5\ncharacter = \"Calm, and brief.\"\n\n[listen]\nkey = \"right-option\"\nlanguage = \"any\"\nsounds = false\nvolume = 20\nhistory = false\n"
         );
-    }
-
-    #[test]
-    fn an_empty_on_start_removes_it() {
-        let (_dir, path) = file("[listen]\non_start = \"voice hush\"\nsounds = false\n");
-        write(&path, "listen.on_start", "  ").unwrap();
-        assert_eq!(text(&path), "[listen]\nsounds = false\n");
     }
 
     #[test]

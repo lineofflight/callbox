@@ -187,8 +187,8 @@ enum HistoryAction {
 enum ConfigAction {
     /// Print a setting's value, or every one's as TOML.
     Get {
-        /// The setting: voice, volume, listen.key, listen.language,
-        /// listen.sounds, listen.volume, listen.on_start or
+        /// The setting: voice, volume, character, listen.key,
+        /// listen.language, listen.sounds, listen.volume or
         /// listen.history.
         key: Option<String>,
         /// Print JSON instead, with each setting's help and choices.
@@ -199,7 +199,7 @@ enum ConfigAction {
     Set {
         /// The setting, as get takes it.
         key: String,
-        /// Its new value; "" removes listen.on_start.
+        /// Its new value; "" puts the default character back.
         #[arg(allow_hyphen_values = true)]
         value: String,
     },
@@ -1323,7 +1323,7 @@ mod tests {
             "refused as a value, not taken for a flag"
         );
         assert!(matches!(
-            parse(&["voice", "config", "set", "listen.on_start", ""]),
+            parse(&["voice", "config", "set", "character", ""]),
             Ok(Command::Config {
                 action: Some(ConfigAction::Set { value, .. })
             }) if value.is_empty()

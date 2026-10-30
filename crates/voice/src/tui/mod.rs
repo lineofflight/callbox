@@ -766,28 +766,16 @@ mod tests {
     }
 
     #[test]
-    fn on_listen_s_tab_letters_and_the_space_type_rather_than_play_or_change() {
+    fn on_listen_s_tab_p_and_r_neither_play_nor_change_anything() {
         let mut app = on_listen();
-        for _ in 0..4 {
-            keyed(&mut app, KeyCode::Down, KeyModifiers::NONE);
-        }
-        keyed(&mut app, KeyCode::Enter, KeyModifiers::NONE);
-        for c in "say hi".chars() {
+        let before = app.listen.clone();
+        for c in ['p', 'r', ' '] {
             assert!(
                 keyed(&mut app, KeyCode::Char(c), KeyModifiers::NONE).is_empty(),
                 "{c:?}"
             );
         }
-        assert_eq!(
-            app.listen.mode,
-            listen::tui::app::Mode::Edit("say hi".into())
-        );
-        assert_eq!(
-            keyed(&mut app, KeyCode::Enter, KeyModifiers::NONE),
-            vec![Effect::Listen(listen::tui::app::Setting::OnStart(
-                "say hi".into()
-            ))]
-        );
+        assert_eq!(app.listen, before);
     }
 
     #[test]

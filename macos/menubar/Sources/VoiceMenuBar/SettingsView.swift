@@ -108,8 +108,7 @@ struct AgentsTab: View {
 }
 
 /// Dictation's switch, then the key, the language, the volume while you
-/// dictate, the sound, history and the command run as one starts, grayed
-/// out while the switch is off.
+/// dictate, the sound and history, grayed out while the switch is off.
 struct YouTab: View {
     @ObservedObject var model: SettingsModel
 
@@ -168,14 +167,6 @@ struct YouTab: View {
                             get: { model.history },
                             set: { model.history = $0; model.change(.listenHistory($0)) }
                         ))
-                    }
-                    Row("On start:", help: config.listen.onStart.help) {
-                        TextField("On start", text: Binding(
-                            get: { model.onStart },
-                            set: { model.typeCommand($0) }
-                        ), prompt: Text("none"))
-                        .labelsHidden()
-                        .onSubmit { model.saveCommand() }
                     }
                 }
                 .disabled(!dictation.on)

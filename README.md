@@ -519,8 +519,8 @@ when it starts.
 `voice config get` and `voice config set KEY VALUE` read and write the
 same file without the screen, one setting at a time. The keys are
 `voice`, `volume` and `character`, then listen's: `listen.key`,
-`listen.language`, `listen.sounds`, `listen.volume`, `listen.on_start`
-and `listen.history`. `voice config get` alone lists them as TOML:
+`listen.language`, `listen.sounds`, `listen.volume` and
+`listen.history`. `voice config get` alone lists them as TOML:
 
     voice = "charles"
     volume = 0.8
@@ -851,7 +851,6 @@ and on the You tab of `voice config`. These are the defaults:
     sounds = true           # macOS's recording sounds as a dictation starts and stops
     volume = 50             # the Mac's volume while you dictate, as a percentage of yours
     history = true          # keep the last 10 dictations
-    # on_start = "..."      # a command run as each dictation starts; none by default
 
 As you press the key, the Mac's sound fades down to `volume` percent of
 yours, so an agent speaking aloud, or music, neither talks over you nor
@@ -860,8 +859,6 @@ sound, unless you changed it meanwhile.
 
 A `volume` of 0 mutes it, and 100 leaves it alone. Linux and Windows
 leave it alone for now.
-
-`on_start` runs without waiting, as each dictation starts.
 
 `language` picks the model, and only that one is fetched: Unified for
 `"english"`, about 610 MB on a Mac and 660 MB elsewhere, or v3 for

@@ -1,7 +1,7 @@
 import Foundation
 
 /// The settings as `voice config get --json` prints them: say's two and
-/// listen's six, each with its value, its help line and its choices,
+/// listen's five, each with its value, its help line and its choices,
 /// so the Settings window offers what `voice config` does. The character
 /// agents speak in, which only `voice config set` changes, is left out.
 public struct Config: Decodable, Equatable {
@@ -19,13 +19,7 @@ public struct Config: Decodable, Equatable {
         public let language: ChoiceSetting
         public let sounds: BoolSetting
         public let volume: LevelSetting
-        public let onStart: TextSetting
         public let history: BoolSetting
-
-        enum CodingKeys: String, CodingKey {
-            case key, language, sounds, volume, history
-            case onStart = "on_start"
-        }
     }
 
     /// `{"daemon": ..., "say": ...}` as the command prints it.
@@ -88,12 +82,6 @@ public struct LevelSetting: Decodable, Equatable {
     public let choices: [Int]
 }
 
-/// A line of text, or none.
-public struct TextSetting: Decodable, Equatable {
-    public let value: String?
-    public let help: String
-}
-
 /// The voice picker's sections: each language's voices in the order
 /// given, then the user's own under "Your voices".
 public struct VoiceSection: Equatable {
@@ -122,8 +110,6 @@ public enum Change: Equatable {
     case listenLanguage(String)
     case listenSounds(Bool)
     case listenVolume(Int)
-    /// Empty removes the command.
-    case listenOnStart(String)
     case listenHistory(Bool)
 
     /// The arguments to `voice`.
@@ -135,7 +121,6 @@ public enum Change: Equatable {
         case .listenLanguage(let language): ("listen.language", language)
         case .listenSounds(let on): ("listen.sounds", String(on))
         case .listenVolume(let percent): ("listen.volume", String(percent))
-        case .listenOnStart(let command): ("listen.on_start", command)
         case .listenHistory(let on): ("listen.history", String(on))
         }
         return ["config", "set", key, value]

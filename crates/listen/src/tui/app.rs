@@ -15,7 +15,6 @@ pub enum Key {
     Right,
     Enter,
     Esc,
-    Backspace,
     Char(char),
     /// Ctrl-C.
     Quit,
@@ -28,16 +27,14 @@ pub enum Row {
     Language,
     Sounds,
     Volume,
-    OnStart,
     History,
 }
 
-pub const ROWS: [Row; 6] = [
+pub const ROWS: [Row; 5] = [
     Row::Key,
     Row::Language,
     Row::Sounds,
     Row::Volume,
-    Row::OnStart,
     Row::History,
 ];
 
@@ -48,7 +45,6 @@ impl Row {
             Row::Language => "Language",
             Row::Sounds => "Sounds",
             Row::Volume => "Volume",
-            Row::OnStart => "On start",
             Row::History => "History",
         }
     }
@@ -63,7 +59,6 @@ impl Row {
             }
             Row::Sounds => "a sound as dictation starts and stops",
             Row::Volume => "the Mac's volume while you dictate, as a percentage of yours",
-            Row::OnStart => "command run as a dictation starts",
             Row::History => "keeps the last 10 for voice history; off forgets them",
         }
     }
@@ -76,8 +71,6 @@ pub enum Setting {
     Language(Language),
     Sounds(bool),
     Volume(u32),
-    /// Empty removes the setting.
-    OnStart(String),
     History(bool),
 }
 
@@ -94,8 +87,6 @@ pub enum Mode {
     List,
     /// Choosing a key; the index is into `Hotkey::ALL`.
     Picker(usize),
-    /// Typing the On start command.
-    Edit(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -104,7 +95,6 @@ pub struct App {
     pub language: Language,
     pub sounds: bool,
     pub volume: u32,
-    pub on_start: String,
     pub history: bool,
     pub cursor: usize,
     pub mode: Mode,
@@ -129,7 +119,6 @@ impl App {
             language: config.language,
             sounds: config.sounds,
             volume: config.volume,
-            on_start: config.on_start.clone().unwrap_or_default(),
             history: config.history,
             cursor: 0,
             mode: Mode::List,
@@ -148,7 +137,6 @@ impl App {
         match self.mode.clone() {
             Mode::List => self.list(key),
             Mode::Picker(at) => self.picker(at, key),
-            Mode::Edit(text) => self.edit(text, key),
         }
     }
 
@@ -168,7 +156,6 @@ impl App {
                     let at = Hotkey::ALL.iter().position(|k| *k == self.key).unwrap_or(0);
                     self.mode = Mode::Picker(at);
                 }
-                Row::OnStart => self.mode = Mode::Edit(self.on_start.clone()),
                 Row::Language | Row::Sounds | Row::Volume | Row::History => {
                     return self.cycle(true);
                 }
@@ -203,7 +190,6 @@ impl App {
                 self.history = !self.history;
                 self.save(Setting::History(self.history))
             }
-            Row::OnStart => vec![],
         }
     }
 
@@ -216,27 +202,6 @@ impl App {
                 self.mode = Mode::List;
                 self.key = Hotkey::ALL[at];
                 return self.save(Setting::Key(self.key));
-            }
-            _ => {}
-        }
-        vec![]
-    }
-
-    fn edit(&mut self, mut text: String, key: Key) -> Vec<Effect> {
-        match key {
-            Key::Char(c) => {
-                text.push(c);
-                self.mode = Mode::Edit(text);
-            }
-            Key::Backspace => {
-                text.pop();
-                self.mode = Mode::Edit(text);
-            }
-            Key::Esc => self.mode = Mode::List,
-            Key::Enter => {
-                self.mode = Mode::List;
-                self.on_start = text.trim().to_string();
-                return self.save(Setting::OnStart(self.on_start.clone()));
             }
             _ => {}
         }
@@ -318,7 +283,6 @@ mod tests {
                 "English, typed as you speak, or any of 25 languages, typed about 2 s behind you",
                 "a sound as dictation starts and stops",
                 "the Mac's volume while you dictate, as a percentage of yours",
-                "command run as a dictation starts",
                 "keeps the last 10 for voice history; off forgets them",
             ]
         );
@@ -363,38 +327,6 @@ mod tests {
             vec![Effect::Save(Setting::Key(Hotkey::RightControl))]
         );
         assert_eq!(a.mode, Mode::List);
-    }
-
-    #[test]
-    fn on_start_is_typed_then_saved() {
-        let mut a = app();
-        for _ in 0..4 {
-            a.update(Key::Down);
-        }
-        a.update(Key::Enter);
-        for c in "voice hush".chars() {
-            a.update(Key::Char(c));
-        }
-        a.update(Key::Char('x'));
-        a.update(Key::Backspace);
-        assert_eq!(
-            a.update(Key::Enter),
-            vec![Effect::Save(Setting::OnStart("voice hush".into()))]
-        );
-    }
-
-    #[test]
-    fn esc_cancels_an_edit_and_q_types_in_it() {
-        let mut a = app();
-        for _ in 0..4 {
-            a.update(Key::Down);
-        }
-        a.update(Key::Enter);
-        assert!(a.update(Key::Char('q')).is_empty());
-        assert!(a.update(Key::Esc).is_empty());
-        assert_eq!(a.mode, Mode::List);
-        assert_eq!(a.on_start, "");
-        assert!(!a.changed);
     }
 
     #[test]

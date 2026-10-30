@@ -22,7 +22,6 @@ final class SettingsModel: ObservableObject {
     @Published var language = ""
     @Published var sounds = true
     @Published var level = 30
-    @Published var onStart = ""
     @Published var history = true
     /// voice's state as last read, for the Dictation switch.
     @Published private(set) var status: Status?
@@ -35,9 +34,7 @@ final class SettingsModel: ObservableObject {
     let about = About(info: Bundle.main.infoDictionary ?? [:])
     private let client: Client?
     private let queue = DispatchQueue(label: "ht.lineofflig.voice.menubar.settings")
-    /// The on-start command and the volume as last written, so the same
-    /// again writes nothing.
-    private var savedCommand = ""
+    /// The volume as last written, so the same again writes nothing.
     private var savedVolume = 0.8
     /// Writes waiting for the typing or sliding to stop, by setting.
     private var waiting: [String: DispatchWorkItem] = [:]
@@ -84,8 +81,6 @@ final class SettingsModel: ObservableObject {
         language = config.listen.language.value
         sounds = config.listen.sounds.value
         level = config.listen.volume.value
-        onStart = config.listen.onStart.value ?? ""
-        savedCommand = onStart
         history = config.listen.history.value
         error = nil
     }
@@ -117,21 +112,6 @@ final class SettingsModel: ObservableObject {
             let status = client.status()
             DispatchQueue.main.async { self.status = status }
         }
-    }
-
-    /// The on-start command as typed; written 0.6 s after the last
-    /// keystroke, or on Return, so no focus is watched.
-    func typeCommand(_ text: String) {
-        onStart = text
-        later("on_start") { [weak self] in self?.saveCommand() }
-    }
-
-    /// Writes the command as typed, trimmed; empty removes it.
-    func saveCommand() {
-        waiting["on_start"]?.cancel()
-        let trimmed = onStart.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed != savedCommand else { return }
-        change(.listenOnStart(trimmed)) { self.savedCommand = trimmed }
     }
 
     /// The volume as slid, or stepped by a key; written 0.6 s after it

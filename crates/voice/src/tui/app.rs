@@ -488,7 +488,7 @@ impl App {
 
     /// Whether keys go to listen's settings right now: the You tab,
     /// with its list rather than the tab bar focused. The loop then maps
-    /// them as listen does, so every letter and the space type too.
+    /// them as listen does, so `q` quits as on its own list.
     pub fn listen_focused(&self) -> bool {
         self.tab == Tab::You && self.focus == Focus::List
     }
@@ -861,9 +861,9 @@ impl App {
 }
 
 /// listen's key for one of this screen's, on the You tab: the arrows,
-/// Enter, Esc and ⌫ are the same there, and `p` and `r` are letters, so
-/// typed into On start rather than playing or cycling anything. Tab and
-/// Ctrl-C never reach here; `update` takes them first.
+/// Enter and Esc are the same there, and nothing else does anything, so
+/// `p` neither plays nor `r` cycles. Tab and Ctrl-C never reach here;
+/// `update` takes them first.
 fn listen_key(key: Key) -> Option<listen_app::Key> {
     Some(match key {
         Key::Up => listen_app::Key::Up,
@@ -872,10 +872,7 @@ fn listen_key(key: Key) -> Option<listen_app::Key> {
         Key::Right => listen_app::Key::Right,
         Key::Enter => listen_app::Key::Enter,
         Key::Esc => listen_app::Key::Esc,
-        Key::Backspace => listen_app::Key::Backspace,
-        Key::Play => listen_app::Key::Char('p'),
-        Key::Range => listen_app::Key::Char('r'),
-        Key::Tab | Key::Quit => return None,
+        Key::Backspace | Key::Play | Key::Range | Key::Tab | Key::Quit => return None,
     })
 }
 
@@ -1498,27 +1495,6 @@ mod tests {
         assert_eq!((app.tab, app.focus), (Tab::You, Focus::Tabs));
         assert!(app.update(Key::Down).is_empty());
         assert_eq!(app.focus, Focus::List, "back down to listen's rows");
-    }
-
-    #[test]
-    fn typing_on_start_types_p_rather_than_previewing() {
-        let mut app = to_listen(app());
-        for _ in 0..4 {
-            app.update(Key::Down);
-        }
-        assert_eq!(app.listen.row(), listen_app::Row::OnStart);
-        app.update(Key::Enter);
-        assert_eq!(app.listen.mode, listen_app::Mode::Edit(String::new()));
-        for key in [Key::Play, Key::Range] {
-            assert!(app.update(key).is_empty(), "{key:?} previews nothing");
-        }
-        assert_eq!(app.listen.mode, listen_app::Mode::Edit("pr".into()));
-        assert_eq!(
-            app.update_listen(listen_app::Key::Char(' ')),
-            vec![],
-            "a space is typed too"
-        );
-        assert_eq!(app.listen.mode, listen_app::Mode::Edit("pr ".into()));
     }
 
     #[test]

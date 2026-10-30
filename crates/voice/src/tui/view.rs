@@ -567,7 +567,7 @@ fn stats_hints(app: &App) -> Line<'static> {
 
 /// The You tab's hints, from listen's mode: on its list Enter changes
 /// the row and ←/→ cycle it, `↑ tabs` from its top row; the key picker
-/// browses and chooses; the On start edit saves on Enter.
+/// browses and chooses.
 fn listen_hints(app: &App) -> Line<'static> {
     match &app.listen.mode {
         listen_app::Mode::List => {
@@ -581,7 +581,6 @@ fn listen_hints(app: &App) -> Line<'static> {
         listen_app::Mode::Picker(_) => {
             hint_line(&[("↑/↓", "browse"), ("Enter", "choose"), ("Esc", "cancel")])
         }
-        listen_app::Mode::Edit(_) => hint_line(&[("Enter", "save"), ("Esc", "cancel")]),
     }
 }
 
@@ -2040,13 +2039,12 @@ mod tests {
             rows[1]
         );
         assert_eq!(
-            rows[3..9],
+            rows[3..8],
             [
                 "  > Key       Right Command         tap or hold to dictate",
                 "    Language  English               English only, typed about 0.6 s behind you",
                 "    Sounds    on                    a sound as dictation starts and stops",
                 "    Volume    50%                   of your volume, while you dictate",
-                "    On start  none                  command run as a dictation starts",
                 "    History   on                    keeps the last 10 for voice history; off forgets them",
             ]
         );
@@ -2082,11 +2080,6 @@ mod tests {
         for key in ["Right Option", "Right Shift", "F19"] {
             row_with(&rows, key);
         }
-        let app = pressed(
-            listen_tab(),
-            &[Key::Down, Key::Down, Key::Down, Key::Down, Key::Enter],
-        );
-        assert_eq!(hints(&app), "Enter to save · Esc to cancel");
         let app = pressed(listen_tab(), &[Key::Up]);
         assert_eq!(
             hints(&app),

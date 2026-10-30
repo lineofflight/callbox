@@ -17,11 +17,6 @@ fn value(app: &App, row: Row) -> String {
         Row::Sounds => (if app.sounds { "on" } else { "off" }).to_string(),
         Row::Volume => format!("{}%", app.volume),
         Row::History => (if app.history { "on" } else { "off" }).to_string(),
-        Row::OnStart => match &app.mode {
-            Mode::Edit(text) => format!("{text}▏"),
-            _ if app.on_start.is_empty() => "none".to_string(),
-            _ => app.on_start.clone(),
-        },
     }
 }
 
@@ -37,7 +32,7 @@ fn hint(app: &App, row: Row) -> &'static str {
             100 => "the Mac's volume is left alone",
             _ => "of your volume, while you dictate",
         },
-        Row::Key | Row::Sounds | Row::OnStart | Row::History => row.help(),
+        Row::Key | Row::Sounds | Row::History => row.help(),
     }
 }
 
@@ -168,8 +163,6 @@ mod tests {
             "on",
             "Volume",
             "50%",
-            "On start",
-            "none",
             "Daemon      on",
             "            recogniser  Core ML",
             "/c/config.toml",

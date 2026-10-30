@@ -287,7 +287,7 @@ fn config_set_refuses_what_a_setting_cannot_take_and_leaves_the_file() {
     assert_eq!((stdout.as_str(), code), ("", Some(1)));
     assert_eq!(
         stderr,
-        "voice: no setting \"colour\"; the settings are voice, volume, character, listen.key, listen.language, listen.sounds, listen.volume, listen.on_start, listen.history\n"
+        "voice: no setting \"colour\"; the settings are voice, volume, character, listen.key, listen.language, listen.sounds, listen.volume, listen.history\n"
     );
 }
 
@@ -313,7 +313,7 @@ fn config_get_json_shows_every_setting_and_what_it_can_be() {
     assert_eq!(keys("say"), ["character", "voice", "volume"]);
     assert_eq!(
         keys("listen"),
-        ["history", "key", "language", "on_start", "sounds", "volume"]
+        ["history", "key", "language", "sounds", "volume"]
     );
 
     let voices = json["say"]["voice"]["choices"].as_array().unwrap();
@@ -342,7 +342,6 @@ fn config_get_json_shows_every_setting_and_what_it_can_be() {
         listen["volume"]["choices"],
         serde_json::json!([0, 10, 20, 30, 50, 100])
     );
-    assert_eq!(listen["on_start"]["value"], serde_json::Value::Null);
 }
 
 #[test]
