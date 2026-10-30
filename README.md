@@ -505,10 +505,11 @@ next reply without a restart. A new voice downloads when it first
 speaks, up to 12 MB.
 
 `character` replaces the character agents speak in, which by default
-is upbeat and dry at once. An agent is told it as it connects, so
-restart an agent to hear a change. Left out, empty, or the default
-again, the default stands. The menu bar app's Agents tab edits it in a
-box, starting from the default.
+is upbeat and dry at once. It's for tinkering: the default is the one
+the instructions are tested with, so no settings screen offers it, and
+`voice config set character "..."` or the file sets it. An agent is
+told it as it connects, so restart an agent to hear a change. Left out,
+empty, or the default again, the default stands.
 
 A bad value or an unknown key is logged and ignored, and a number out
 of range is moved to the nearest limit. A file that is not valid TOML is

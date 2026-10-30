@@ -5,9 +5,9 @@ import VoiceMenuBarKit
 /// The Settings window: General, then a tab for each side of the
 /// conversation, your agents' and yours, each a form of what `voice
 /// config` offers, with the same choices and help, then About. The
-/// window is titled Voice whichever tab shows. Each tab's form carries
-/// the title; one on the `TabView` is ignored, and the window would take
-/// the tab's name.
+/// window is titled Voice Settings whichever tab shows. Each tab's form
+/// carries the title; one on the `TabView` is ignored, and the window
+/// would take the tab's name.
 struct SettingsView: View {
     @ObservedObject var model: SettingsModel
 
@@ -59,8 +59,8 @@ struct GeneralTab: View {
     }
 }
 
-/// The voice, with a button to hear it, the volume, and the character
-/// agents speak in.
+/// The voice, with a button to hear it, and the volume. The character
+/// agents speak in is left to `voice config set character`.
 struct AgentsTab: View {
     @ObservedObject var model: SettingsModel
 
@@ -97,22 +97,6 @@ struct AgentsTab: View {
                         Text(String(format: "%.2f", model.steppedVolume))
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
-                    }
-                }
-                Row("Character:") {
-                    TextField("Character", text: Binding(
-                        get: { model.character },
-                        set: { model.typeCharacter($0) }
-                    ), axis: .vertical)
-                    .labelsHidden()
-                    .lineLimit(4...8)
-                    .onSubmit { model.saveCharacter() }
-                    HStack(alignment: .firstTextBaseline) {
-                        Help(config.say.character.help)
-                        Spacer()
-                        Button("Reset") { model.resetCharacter() }
-                            .controlSize(.small)
-                            .disabled(model.characterIsDefault)
                     }
                 }
                 Errors(error: model.error)
@@ -215,7 +199,7 @@ private struct Rows<Content: View>: View {
         }
         .padding(24)
         .frame(maxWidth: .infinity)
-        .navigationTitle("Voice")
+        .navigationTitle("Voice Settings")
     }
 }
 
@@ -307,7 +291,7 @@ struct AboutTab: View {
         }
         .padding(24)
         .frame(maxWidth: .infinity)
-        .navigationTitle("Voice")
+        .navigationTitle("Voice Settings")
     }
 }
 

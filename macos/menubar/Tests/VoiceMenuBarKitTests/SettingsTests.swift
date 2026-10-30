@@ -33,9 +33,6 @@ let sampleConfig = """
         #expect(config.say.voice.choices[3].language == nil)
         #expect(config.say.volume.value == 0.8)
         #expect(config.say.volume.step == 0.05)
-        #expect(config.say.character.value == "Upbeat and dry.")
-        #expect(config.say.character.isDefault)
-        #expect(config.say.character.max == 500)
         #expect(config.listen.key.value == "right-command")
         #expect(config.listen.key.choices.map(\.label) == ["Right Command", "Right Option"])
         #expect(config.listen.language.choices.map(\.id) == ["english", "any"])
@@ -48,13 +45,6 @@ let sampleConfig = """
     @Test func anOnStartCommandIsAString() throws {
         let json = sampleConfig.replacingOccurrences(of: #""on_start": {"value": null"#, with: #""on_start": {"value": "voice hush""#)
         #expect(try Config.decode(json).listen.onStart.value == "voice hush")
-    }
-
-    @Test func aCharacterOfYourOwnIsNotTheDefault() throws {
-        let json = sampleConfig.replacingOccurrences(of: #""character": {"value": "Upbeat and dry.""#, with: #""character": {"value": "Calm.""#)
-        let character = try Config.decode(json).say.character
-        #expect(character.value == "Calm.")
-        #expect(!character.isDefault)
     }
 
     @Test func voicesAreSectionedByLanguageInOrderTheOwnOnesLast() throws {
@@ -70,8 +60,6 @@ let sampleConfig = """
         #expect(Change.volume(0.75).arguments == ["config", "set", "volume", "0.75"])
         #expect(Change.volume(0.8).arguments == ["config", "set", "volume", "0.8"])
         #expect(Change.volume(1).arguments == ["config", "set", "volume", "1.0"])
-        #expect(Change.character("Calm.").arguments == ["config", "set", "character", "Calm."])
-        #expect(Change.character("").arguments == ["config", "set", "character", ""])
         #expect(Change.listenKey("right-option").arguments == ["config", "set", "listen.key", "right-option"])
         #expect(Change.listenLanguage("any").arguments == ["config", "set", "listen.language", "any"])
         #expect(Change.listenSounds(false).arguments == ["config", "set", "listen.sounds", "false"])

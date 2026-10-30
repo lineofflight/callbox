@@ -18,7 +18,6 @@ final class SettingsModel: ObservableObject {
     @Published private(set) var config: Config?
     @Published var voice = ""
     @Published var volume = 0.8
-    @Published var character = ""
     @Published var key = ""
     @Published var language = ""
     @Published var sounds = true
@@ -36,11 +35,10 @@ final class SettingsModel: ObservableObject {
     let about = About(info: Bundle.main.infoDictionary ?? [:])
     private let client: Client?
     private let queue = DispatchQueue(label: "ht.lineofflig.voice.menubar.settings")
-    /// The on-start command, the volume and the character as last
-    /// written, so the same again writes nothing.
+    /// The on-start command and the volume as last written, so the same
+    /// again writes nothing.
     private var savedCommand = ""
     private var savedVolume = 0.8
-    private var savedCharacter = ""
     /// Writes waiting for the typing or sliding to stop, by setting.
     private var waiting: [String: DispatchWorkItem] = [:]
 
@@ -82,8 +80,6 @@ final class SettingsModel: ObservableObject {
         voice = config.say.voice.value
         volume = config.say.volume.value
         savedVolume = volume
-        character = config.say.character.value
-        savedCharacter = character
         key = config.listen.key.value
         language = config.listen.language.value
         sounds = config.listen.sounds.value
@@ -136,34 +132,6 @@ final class SettingsModel: ObservableObject {
         let trimmed = onStart.trimmingCharacters(in: .whitespacesAndNewlines)
         guard trimmed != savedCommand else { return }
         change(.listenOnStart(trimmed)) { self.savedCommand = trimmed }
-    }
-
-    /// The character as typed, cut at its most; written 0.6 s after the
-    /// last keystroke, or on Return.
-    func typeCharacter(_ text: String) {
-        character = String(text.prefix(config?.say.character.max ?? text.count))
-        later("character") { [weak self] in self?.saveCharacter() }
-    }
-
-    /// Writes the character as typed, trimmed; empty puts the default
-    /// back.
-    func saveCharacter() {
-        waiting["character"]?.cancel()
-        let trimmed = character.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard trimmed != savedCharacter else { return }
-        change(.character(trimmed)) { self.savedCharacter = trimmed }
-    }
-
-    /// Whether the character is the default, so Reset has nothing to do.
-    var characterIsDefault: Bool {
-        character == config?.say.character.default
-    }
-
-    /// Puts the default character back.
-    func resetCharacter() {
-        guard let standard = config?.say.character.default else { return }
-        character = standard
-        saveCharacter()
     }
 
     /// The volume as slid, or stepped by a key; written 0.6 s after it
