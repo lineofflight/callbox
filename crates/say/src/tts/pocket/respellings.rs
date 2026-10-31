@@ -1,7 +1,8 @@
 //! Words English's pack says wrong, each respelled as Pocket should read
 //! it: the ones a run of Hacker News' most posted words through Pocket,
-//! heard back by Parakeet and then by ear, found it missed. The user's
-//! vocabulary wins over any of them.
+//! heard back by Parakeet and then by ear, found it missed; and live,
+//! which it reads as in "where they live" where it is said as in "go
+//! live". The user's vocabulary wins over any of them.
 
 use crate::language::Language;
 
@@ -21,6 +22,7 @@ pub const ENGLISH: &[(&str, &str)] = &[
     ("Ollama", "oh-lah-ma"),
     ("pnpm", "P N P M"),
     ("PoC", "P O C"),
+    ("read-only", "reed-only"),
     ("rustc", "rust C"),
     ("stdin", "standard in"),
     ("stdout", "standard out"),
@@ -48,6 +50,69 @@ pub fn with_built_in(mut user: Vec<(String, String)>, language: Language) -> Vec
     user
 }
 
+/// The words after which live is said as in "go live", which English's
+/// pack, heard by ear, reads as in "where they live": a form of be or go.
+const BEFORE_LIVE: &[&str] = &[
+    "is", "isn't", "are", "aren't", "was", "wasn't", "were", "weren't", "be", "been", "being",
+    "it's", "that's", "what's", "go", "goes", "going", "gone", "went",
+];
+/// A word that may stand between one of `BEFORE_LIVE` and live.
+const BETWEEN: &[&str] = &[
+    "now",
+    "already",
+    "still",
+    "not",
+    "also",
+    "finally",
+    "officially",
+];
+
+/// `text`, in English, with live respelled where it is said as in "go
+/// live": after one of `BEFORE_LIVE`, or starting a sentence. Left as it
+/// is if `respellings`, the user's among them, respell live themselves.
+pub fn live(text: &str, language: Language, respellings: &[(String, String)]) -> String {
+    if language != Language::English
+        || respellings
+            .iter()
+            .any(|(term, _)| term.eq_ignore_ascii_case("live"))
+    {
+        return text.to_string();
+    }
+    // ASCII lowercase keeps every byte where it was.
+    let lower = text.to_ascii_lowercase();
+    let mut out = String::with_capacity(text.len());
+    let mut last = 0;
+    for (i, _) in lower.match_indices("live") {
+        let whole = !text[..i].ends_with(char::is_alphanumeric)
+            && !text[i + 4..].starts_with(char::is_alphanumeric);
+        if whole && said_as_in_five(&lower[..i]) {
+            out.push_str(&text[last..i]);
+            out.push_str(if text[i..].starts_with('L') {
+                "Lyive"
+            } else {
+                "lyive"
+            });
+            last = i + 4;
+        }
+    }
+    out.push_str(&text[last..]);
+    out
+}
+
+/// Whether live after `before`, lowercased, is said as in "go live".
+fn said_as_in_five(before: &str) -> bool {
+    let before = before.trim_end();
+    if before.is_empty() || before.ends_with(['.', '!', '?']) {
+        return true;
+    }
+    let mut words = before.rsplit(' ');
+    let mut word = words.next().unwrap_or_default();
+    if BETWEEN.contains(&word) {
+        word = words.next().unwrap_or_default();
+    }
+    BEFORE_LIVE.contains(&word)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -73,6 +138,60 @@ mod tests {
             prepare("Phoenix LiveView runs on Godot.", English, &respellings),
             "Phoenix lyive view runs on go-doh."
         );
+        assert_eq!(
+            prepare("The volume is mounted read-only.", English, &respellings),
+            "The volume is mounted reed-only."
+        );
+    }
+
+    #[test]
+    fn live_after_be_or_go_or_starting_a_sentence_is_said_as_in_go_live() {
+        let respellings = with_built_in(Vec::new(), English);
+        for (text, said) in [
+            (
+                "The fix is live in production.",
+                "The fix is lyive in production.",
+            ),
+            (
+                "The site went live an hour ago.",
+                "The site went lyive an hour ago.",
+            ),
+            ("The new build is now live.", "The new build is now lyive."),
+            (
+                "Once it\u{2019}s live, it goes away.",
+                "Once it's lyive, it goes away.",
+            ),
+            ("It isn't live yet.", "It isn't lyive yet."),
+            ("Live reload picks it up.", "Lyive reload picks it up."),
+            ("Done. Live reload is on.", "Done. Lyive reload is on."),
+        ] {
+            assert_eq!(prepare(text, English, &respellings), said);
+        }
+    }
+
+    #[test]
+    fn live_as_in_where_they_live_is_left_alone() {
+        let respellings = with_built_in(Vec::new(), English);
+        for text in [
+            "Where do the config files live now?",
+            "I can live with that.",
+            "Let's live with it.",
+            "It is, live or not.",
+            "Watch the live demo first.",
+            "It's alive, and it lives on.",
+        ] {
+            assert_eq!(prepare(text, English, &respellings), text);
+        }
+        assert_eq!(prepare("C'est live.", French, &[]), "C'est live.");
+    }
+
+    #[test]
+    fn the_user_s_live_wins() {
+        let respellings = with_built_in(vec![pair("Live", "liv")], English);
+        assert_eq!(
+            prepare("The fix is live.", English, &respellings),
+            "The fix is liv."
+        );
     }
 
     #[test]
@@ -89,12 +208,17 @@ mod tests {
         assert_eq!(with_built_in(user.clone(), French), user);
     }
 
-    /// As the vocabulary takes them: one word, in letters, each once.
+    /// As the vocabulary takes them: one word, in letters with single
+    /// hyphens inside, each once.
     #[test]
     fn each_word_is_one_word_in_letters_once() {
         let mut seen = std::collections::HashSet::new();
         for (term, said) in ENGLISH {
-            assert!(term.chars().all(char::is_alphabetic), "{term}");
+            assert!(
+                term.split('-')
+                    .all(|part| !part.is_empty() && part.chars().all(char::is_alphabetic)),
+                "{term}"
+            );
             assert!(!said.is_empty(), "{term}");
             assert!(seen.insert(term.to_lowercase()), "{term} twice");
         }
