@@ -220,7 +220,7 @@ impl Speaker {
         let settings = effective(&self.projects, pid, name).await.settings;
         match self
             .speech
-            .speak_for(&agent, &text, language(code.as_deref()), settings)
+            .speak_for(&agent, pid, &text, language(code.as_deref()), settings)
         {
             Ok(()) => Ok(queued()),
             Err(e) if e.downcast_ref::<InvalidText>().is_some() => {

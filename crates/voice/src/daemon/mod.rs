@@ -2057,6 +2057,7 @@ mod tests {
         speech
             .speak_for(
                 "claude",
+                None,
                 "one two three",
                 Language::English,
                 Settings::default(),

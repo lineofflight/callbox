@@ -766,7 +766,9 @@ language.
 - `say` returns at once and the audio plays in the background, a
   sentence at a time: a reply starts as soon as its first sentence is
   synthesized, the next made while it plays, and its sentences play
-  400 ms apart. Consecutive calls play in order.
+  400 ms apart. Consecutive calls play in order, and a reply that
+  follows another agent's, or another session's, waits 800 ms, so you
+  hear a new speaker start.
 - `voice hush` stops speech in progress and clears the queue. Nothing is
   muted: the next `say` plays.
 - `voice mute` silences agents, for when other sound should play
