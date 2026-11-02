@@ -187,31 +187,52 @@ impl Session {
     pub fn run(mut self, events: Receiver<Event>) {
         loop {
             match events.recv_timeout(POLL) {
-                Ok(Event::Key(event, at)) => self.key(event, at),
-                Ok(Event::Hear {
-                    client,
-                    id,
-                    started,
-                }) => {
-                    let heard = self.hear(client, id);
-                    let running = heard.is_ok();
-                    // Nobody waits for it any more: no one would hear it.
-                    if started.send(heard).is_err() && running {
-                        let action = self.trigger.on(Input::Escape);
-                        self.act(action);
+                Ok(event) => {
+                    if !self.handle(event) {
+                        return;
                     }
-                }
-                Ok(Event::ClientDone(id)) => self.client_done(id),
-                Ok(Event::Off) => {
-                    let action = self.trigger.on(Input::Escape);
-                    self.act(action);
-                    return;
+                    // And whatever queued meanwhile, before the tick: a key
+                    // pressed while the microphone opened makes the press
+                    // a shortcut, which the tick must know before it
+                    // would hush say.
+                    while let Ok(event) = events.try_recv() {
+                        if !self.handle(event) {
+                            return;
+                        }
+                    }
                 }
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return,
             }
             self.tick();
         }
+    }
+
+    /// Acts on `event`; false once the session is to end.
+    fn handle(&mut self, event: Event) -> bool {
+        match event {
+            Event::Key(event, at) => self.key(event, at),
+            Event::Hear {
+                client,
+                id,
+                started,
+            } => {
+                let heard = self.hear(client, id);
+                let running = heard.is_ok();
+                // Nobody waits for it any more: no one would hear it.
+                if started.send(heard).is_err() && running {
+                    let action = self.trigger.on(Input::Escape);
+                    self.act(action);
+                }
+            }
+            Event::ClientDone(id) => self.client_done(id),
+            Event::Off => {
+                let action = self.trigger.on(Input::Escape);
+                self.act(action);
+                return false;
+            }
+        }
+        true
     }
 
     /// Start a dictation for `client`, as a tap would, unless one runs,
@@ -1097,6 +1118,27 @@ pub(crate) mod tests {
         s.key(KeyEvent::Down, Instant::now());
         s.tick();
         assert_eq!(say.hushes(), 1, "hushed at the first tick");
+    }
+
+    /// The other key of a shortcut, pressed while a slow microphone
+    /// opens, waits in the queue behind the press: it is seen before the
+    /// tick after the press decides whether to hush say.
+    #[test]
+    fn a_shortcut_pressed_while_the_microphone_opens_hushes_say_never() {
+        let say = Say::default();
+        let mic = SlowMic {
+            delay: ANNOUNCE + Duration::from_millis(50),
+            say: say.clone(),
+            held_as_opening: Arc::default(),
+        };
+        let (tx, _thread) = running(with_mic(mic, &say));
+        let t = Instant::now();
+        tx.send(Event::Key(KeyEvent::Down, t)).unwrap();
+        tx.send(Event::Key(KeyEvent::Other, t + Duration::from_millis(20)))
+            .unwrap();
+        assert!(within_2s(|| say.held() == 1), "the press never held say");
+        assert!(within_2s(|| say.held() == 0), "the shortcut never let go");
+        assert_eq!(say.hushes(), 0, "a shortcut hushed say");
     }
 
     #[test]
