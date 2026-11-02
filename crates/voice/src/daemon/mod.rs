@@ -38,7 +38,7 @@ use protocol::{
     refused,
 };
 use say::part::{Say, State};
-use say::speech::Speech;
+use say::speech::{Deferred, Speech};
 use std::io::Write;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::Path;
@@ -323,16 +323,32 @@ fn send(client: &mut dyn Write, samples: &[f32], left: &mut usize) -> std::io::R
     Ok(())
 }
 
-/// listen's hush: say, in this process, stops speaking, and what agents
-/// say meanwhile waits until the dictation lets go of what this returns;
-/// in a run of listen alone, nothing.
-fn hush_for(slot: Hush) -> impl Fn() -> Box<dyn Send> + Send + 'static {
+/// listen's hush: say, in this process, held as the key goes down, so
+/// what agents say meanwhile waits until the dictation lets go of what
+/// this returns, and stopped once the press is a dictation; in a run of
+/// listen alone, nothing.
+fn hush_for(slot: Hush) -> impl Fn() -> Box<dyn listen::session::Hush> + Send + 'static {
     move || {
         let speech = slot.lock().unwrap_or_else(PoisonError::into_inner).clone();
         match speech {
-            Some(speech) => Box::new(speech.defer(DICTATION)),
+            Some(speech) => Box::new(Dictating {
+                _deferred: speech.defer(DICTATION),
+                speech,
+            }),
             None => Box::new(()),
         }
+    }
+}
+
+/// say, held for a dictation: what agents say waits while this lives.
+struct Dictating {
+    speech: Arc<Speech>,
+    _deferred: Deferred,
+}
+
+impl listen::session::Hush for Dictating {
+    fn hush(&self) {
+        self.speech.hush();
     }
 }
 
@@ -989,7 +1005,7 @@ fn load(
     config: listen::config::Config,
     options: &listen::part::Options,
     models: &Path,
-    hush: impl Fn() -> Box<dyn Send> + Send + 'static,
+    hush: impl Fn() -> Box<dyn listen::session::Hush> + Send + 'static,
     doing: &Mutex<&'static str>,
 ) -> anyhow::Result<Listen> {
     fetched(models, config.language)?;
@@ -1999,7 +2015,9 @@ mod tests {
     fn a_dictation_hushes_the_say_in_this_process_and_nothing_without_one() {
         let slot: Hush = Arc::new(Mutex::new(None));
         let hush = hush_for(slot.clone());
-        drop(hush());
+        let none = hush();
+        none.hush();
+        drop(none);
 
         let speech = Arc::new(Speech::new(
             Arc::new(ToneTts),
@@ -2012,7 +2030,10 @@ mod tests {
             .speak("one two three", Language::English, Settings::default())
             .unwrap();
         assert!(speech.speaking());
-        let _dictation = hush();
+        let dictation = hush();
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(speech.speaking(), "stopped by the key alone");
+        dictation.hush();
         let deadline = Instant::now() + Duration::from_secs(1);
         while speech.speaking() && Instant::now() < deadline {
             std::thread::sleep(Duration::from_millis(10));

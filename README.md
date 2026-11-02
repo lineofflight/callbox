@@ -835,10 +835,11 @@ If another app comes to the front, or a password field takes the
 keyboard, typing stops. A dictation ends with a space, so the next one
 follows on.
 
-Starting a dictation stops what an agent is saying, as `voice hush`
-does, so say never talks over you. What agents say while you dictate
-waits, and plays in order once the dictation ends; `voice hush` drops
-it.
+Pressing the key holds what agents say next, and once the press is a
+dictation rather than a shortcut, it stops what an agent is saying, as
+`voice hush` does, so say never talks over you. What agents say while
+you dictate waits, and plays in order once the dictation ends; `voice
+hush` drops it.
 
 ### Settings
 

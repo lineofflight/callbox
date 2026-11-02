@@ -101,6 +101,14 @@ impl Trigger {
     pub fn key_down(&self) -> bool {
         matches!(self.phase, Phase::Pressed(_) | Phase::Closing)
     }
+
+    /// When the key went down, while the press is still being timed.
+    pub fn pressed(&self) -> Option<Instant> {
+        match self.phase {
+            Phase::Pressed(at) => Some(at),
+            _ => None,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -117,8 +125,10 @@ mod tests {
         let mut t = Trigger::new();
         assert_eq!(t.on(Input::Down(t0)), Action::Start);
         assert!(t.key_down());
+        assert_eq!(t.pressed(), Some(t0));
         assert_eq!(t.on(Input::Up(at(120, t0))), Action::Latch);
         assert!(t.recording() && !t.key_down());
+        assert_eq!(t.pressed(), None);
         assert_eq!(t.on(Input::Down(at(4000, t0))), Action::Stop);
         assert!(!t.recording() && t.key_down());
         assert_eq!(t.on(Input::Up(at(4100, t0))), Action::None);

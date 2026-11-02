@@ -329,15 +329,14 @@ impl Speech {
         Held(self.held.clone())
     }
 
-    /// Stops what is playing and drops what is queued, as `hush` does,
-    /// and keeps what is said next waiting until the `Deferred` is
-    /// dropped, or for `span` at most, should it never be: then it plays,
-    /// in order. For a dictation, which is not to be talked over. Nothing
-    /// is muted, and `hush` still drops what waits.
+    /// Keeps what is said next waiting until the `Deferred` is dropped,
+    /// or for `span` at most, should it never be: then it plays, in
+    /// order. What is playing plays on. For the key going down, which may
+    /// be a shortcut; once the press is a dictation, which is not to be
+    /// talked over, `hush` stops what is playing and drops what waits,
+    /// and the `Deferred` holds. Nothing is muted.
     pub fn defer(&self, span: Duration) -> Deferred {
-        // Closed first: what is queued after the interrupt waits.
         let until = self.gate.close(span);
-        self.interrupt();
         Deferred {
             gate: self.gate.clone(),
             until,
@@ -961,14 +960,33 @@ mod tests {
         assert!(!s.muted());
     }
 
+    /// The key going down may be a shortcut: what plays is let finish,
+    /// and the rest held, until the press is known to be a dictation.
     #[test]
-    fn deferring_stops_what_is_playing_and_drops_what_is_queued() {
+    fn deferring_lets_what_is_playing_finish_and_holds_the_rest() {
+        let (s, output) = speech(Duration::from_millis(200));
+        for text in ["a", "bb", "ccc"] {
+            say(&s, text).unwrap();
+        }
+        wait_until("the first utterance", || !output.played().is_empty());
+        let deferred = s.defer(Duration::from_secs(60));
+        std::thread::sleep(Duration::from_millis(400));
+        assert_eq!(output.played(), vec![sentence(1)], "the rest waits");
+        assert!(s.speaking(), "waiting counts as speaking");
+        drop(deferred);
+        wait_until("the queue to drain", || !s.speaking());
+        assert_eq!(output.played(), [1, 2, 3].map(sentence));
+    }
+
+    #[test]
+    fn a_hush_while_deferred_stops_what_is_playing_and_drops_what_is_queued() {
         let (s, output) = speech(Duration::from_millis(500));
         for text in ["a", "bb", "ccc"] {
             say(&s, text).unwrap();
         }
         wait_until("the first utterance", || !output.played().is_empty());
         let _deferred = s.defer(Duration::from_secs(60));
+        s.hush();
         wait_until("the queue to clear", || !s.speaking());
         assert_eq!(output.played(), vec![sentence(1)]);
     }

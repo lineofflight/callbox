@@ -249,7 +249,8 @@ dictation's key, in `crates/listen/`.
   since is checked in a fresh one, the hidden `voice trusted`, once a
   second while listen waits for it.
 - `src/session.rs`: a dictation from key to typed text: when it records,
-  hushes say, which waits until it ends, types (live, or after the
+  holds say as the key goes down and hushes it once the press is a
+  dictation, which waits until it ends, types (live, or after the
   release where a held modifier would reach the keys), stops, and what
   it keeps in history; or, for a client, its words sent back instead of
   typed.

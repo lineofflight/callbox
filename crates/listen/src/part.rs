@@ -9,7 +9,7 @@ use crate::engine::{self, Recognizer, SAMPLE_RATE};
 use crate::history;
 use crate::keys::{self, KeyEvent, Listener};
 use crate::output::{self, Capture, Output};
-use crate::session::{Event, Files, Refusal, Session, Status};
+use crate::session::{Event, Files, Hush, Refusal, Session, Status};
 use anyhow::{Context, Result, anyhow, bail};
 use std::any::Any;
 use std::panic::{self, AssertUnwindSafe};
@@ -59,7 +59,7 @@ impl Listen {
         options: &Options,
         models: &Path,
         files: Files,
-        hush: impl Fn() -> Box<dyn Send> + Send + 'static,
+        hush: impl Fn() -> Box<dyn Hush> + Send + 'static,
     ) -> Result<Listen> {
         let started = Instant::now();
         let mut engine = engine::load(config.language, models)?;
@@ -99,7 +99,7 @@ impl Listen {
         output: Box<dyn Output>,
         files: Files,
         watch_key: bool,
-        hush: impl Fn() -> Box<dyn Send> + Send + 'static,
+        hush: impl Fn() -> Box<dyn Hush> + Send + 'static,
     ) -> Result<Listen> {
         let status = Arc::new(Mutex::new(Status {
             engine: engine.name().to_string(),
