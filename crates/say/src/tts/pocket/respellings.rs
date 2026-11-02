@@ -51,10 +51,12 @@ pub fn with_built_in(mut user: Vec<(String, String)>, language: Language) -> Vec
 }
 
 /// The words after which live is said as in "go live", which English's
-/// pack, heard by ear, reads as in "where they live": a form of be or go.
+/// pack, heard by ear, reads as in "where they live": a form of be or go,
+/// and "and", as in "done and live", where the verb seldom follows in what
+/// agents say. A word ending in 's or 're is one of be's too.
 const BEFORE_LIVE: &[&str] = &[
     "is", "isn't", "are", "aren't", "was", "wasn't", "were", "weren't", "be", "been", "being",
-    "it's", "that's", "what's", "go", "goes", "going", "gone", "went",
+    "go", "goes", "going", "gone", "went", "and",
 ];
 /// A word that may stand between one of `BEFORE_LIVE` and live.
 const BETWEEN: &[&str] = &[
@@ -110,7 +112,9 @@ fn said_as_in_five(before: &str) -> bool {
     if BETWEEN.contains(&word) {
         word = words.next().unwrap_or_default();
     }
+    // "Let's live with it" is the verb.
     BEFORE_LIVE.contains(&word)
+        || (word.ends_with("'s") || word.ends_with("'re")) && word != "let's"
 }
 
 #[cfg(test)]
@@ -145,7 +149,7 @@ mod tests {
     }
 
     #[test]
-    fn live_after_be_or_go_or_starting_a_sentence_is_said_as_in_go_live() {
+    fn live_after_be_go_or_and_or_starting_a_sentence_is_said_as_in_go_live() {
         let respellings = with_built_in(Vec::new(), English);
         for (text, said) in [
             (
@@ -164,6 +168,11 @@ mod tests {
             ("It isn't live yet.", "It isn't lyive yet."),
             ("Live reload picks it up.", "Lyive reload picks it up."),
             ("Done. Live reload is on.", "Done. Lyive reload is on."),
+            ("Done and live.", "Done and lyive."),
+            ("Merged, built and live.", "Merged, built and lyive."),
+            ("Everything's live now.", "Everything's lyive now."),
+            ("The site\u{2019}s live.", "The site's lyive."),
+            ("We're live.", "We're lyive."),
         ] {
             assert_eq!(prepare(text, English, &respellings), said);
         }
