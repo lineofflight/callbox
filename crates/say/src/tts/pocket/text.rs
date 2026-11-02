@@ -35,10 +35,10 @@ pub struct Chunk {
 /// `text` as Pocket reads it: quotes made plain (and French guillemets),
 /// whitespace collapsed, English's words said two ways respelled where
 /// its pack reads them in the wrong sense, live where it rhymes with five
-/// among them (see `respellings::senses`), each of `respellings`' terms replaced
-/// whole and in any case by its respelling, digits read as words where the
-/// language's pack stumbles over them (see `numbers`), then ended as a
-/// sentence (see `finish`).
+/// among them (see `respellings::senses`), each of `respellings`' terms
+/// replaced whole and in any case by its respelling, digits read as words
+/// where the language's pack stumbles over them (see `numbers`), then
+/// ended as a sentence (see `finish`).
 pub fn prepare(text: &str, language: Language, respellings: &[(String, String)]) -> String {
     let mut plain: String = text
         .chars()
