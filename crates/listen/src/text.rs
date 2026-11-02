@@ -2,9 +2,9 @@
 //! words dropped, and words joined by single spaces.
 //!
 //! Text arrives a few words at a time while you speak. A word is typed once
-//! the recogniser has moved past it, and the last few complete words wait
-//! as long as a replacement could still span them ("cloud" waits to see
-//! whether "code" follows).
+//! the recogniser has moved past it, and a complete word that may begin a
+//! replacement of more words waits to see whether the rest follows
+//! ("cloud" waits for "code").
 
 use crate::vocabulary::{Rule, Vocabulary, normalise};
 
@@ -12,7 +12,7 @@ const FILLERS: [&str; 6] = ["um", "uh", "uhm", "erm", "hmm", "mm"];
 
 pub struct TextFilter {
     rules: Vec<Rule>,
-    /// Complete words held back for a replacement still to come.
+    /// The most complete words held back for a replacement still to come.
     hold: usize,
     /// Heard and not yet typed.
     pending: String,
@@ -68,7 +68,7 @@ impl TextFilter {
         let upto = if all {
             complete
         } else {
-            complete.saturating_sub(self.hold)
+            complete - self.waiting(&words[..complete])
         };
 
         // A word ending in a comma waits for the word after it, which may be
@@ -149,6 +149,21 @@ impl TextFilter {
         text
     }
 
+    /// How many of the last `words` wait for a replacement they may begin:
+    /// the most, up to `hold`, that begin a rule of more words.
+    fn waiting(&self, words: &[String]) -> usize {
+        (1..=self.hold.min(words.len()))
+            .rev()
+            .find(|&n| {
+                let last = &words[words.len() - n..];
+                self.rules.iter().any(|rule| {
+                    rule.heard.len() > n
+                        && rule.heard.iter().zip(last).all(|(h, w)| *h == normalise(w))
+                })
+            })
+            .unwrap_or(0)
+    }
+
     /// The longest rule whose words begin `words`.
     fn matching(&self, words: &[String]) -> Option<(usize, String)> {
         self.rules.iter().find_map(|rule| {
@@ -212,7 +227,7 @@ mod tests {
         let mut f = filter("Claude Code: cloud code\n");
         assert_eq!(
             run(&mut f, &["open cloud ", "code now "]),
-            ["open", " Claude Code", " now "]
+            ["open", " Claude Code now", " "]
         );
     }
 
@@ -228,8 +243,8 @@ mod tests {
     #[test]
     fn the_longest_rule_wins() {
         let mut f = filter("Claude: clawed\nClaude Code: clawed code\n");
-        assert_eq!(f.push("the clawed code works "), "the Claude Code");
-        assert_eq!(f.finish(), " works ");
+        assert_eq!(f.push("the clawed code works "), "the Claude Code works");
+        assert_eq!(f.finish(), " ");
     }
 
     #[test]
@@ -281,6 +296,15 @@ mod tests {
         let mut f = filter("");
         assert_eq!(run(&mut f, &["one "]).concat(), "one ");
         assert_eq!(run(&mut f, &["two "]).concat(), "two ");
+    }
+
+    #[test]
+    fn only_words_that_may_begin_a_replacement_wait() {
+        let mut f = filter("Omarchy: oma chi\n");
+        assert_eq!(f.push("so hello world "), "so hello world");
+        assert_eq!(f.push("on oma "), " on");
+        assert_eq!(f.push("chi now "), " Omarchy now");
+        assert_eq!(f.finish(), " ");
     }
 
     #[test]
