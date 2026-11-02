@@ -190,8 +190,9 @@ PSST's speech, in `crates/say/`.
   `safetensors.rs` read a pack's tokenizer and a voice's state;
   `coreml.rs` is the backend on a Mac and `onnx.rs` elsewhere.
   `respellings.rs` holds the words English's pack says wrong, respelled,
-  and the rule for live said as in "go live", which the user's
-  vocabulary overrides.
+  and `SENSES`, the words said two ways it reads in the wrong sense in
+  some places, each with the words around it that mean that sense, live
+  as in "go live" among them; the user's vocabulary overrides both.
   `packs.rs` is the one table of which pack each language speaks from;
   `lineofflight_files.rs` and `onnx_files.rs` pin their files, made by
   `scripts/pin-models.py`.

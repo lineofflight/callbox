@@ -970,11 +970,13 @@ term stands as a word of its own, in any case, say reads the respelling
 in its place, in every language. A respelling is plain words, so
 `nginx: engine x` is said as those 2 words.
 
-In English, say already respells 24 words Pocket gets wrong on its
+In English, say already respells 25 words Pocket gets wrong on its
 own, such as tmux, OAuth and stdin, which it says as "tee mux",
-"oh-auth" and "standard in". It also says live as in "go live" after
-words like is and went, where Pocket would say it as in "where they
-live". A line of yours for one of them wins.
+"oh-auth" and "standard in". It also respells a few words said 2 ways
+where Pocket picks the wrong one: live as in "go live" after words like
+is and went, minute as in tiny after is or are, and verbs such as
+record, separate and estimate starting a sentence, as in "Record a
+clip". A line of yours for one of them wins.
 
 A pronunciation is for a single word in letters. On a term with digits
 such as `k8s`, say ignores it and logs a warning naming the term, once

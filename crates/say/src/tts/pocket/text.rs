@@ -33,8 +33,9 @@ pub struct Chunk {
 }
 
 /// `text` as Pocket reads it: quotes made plain (and French guillemets),
-/// whitespace collapsed, English's live respelled where it rhymes with
-/// five (see `respellings::live`), each of `respellings`' terms replaced
+/// whitespace collapsed, English's words said two ways respelled where
+/// its pack reads them in the wrong sense, live where it rhymes with five
+/// among them (see `respellings::senses`), each of `respellings`' terms replaced
 /// whole and in any case by its respelling, digits read as words where the
 /// language's pack stumbles over them (see `numbers`), then ended as a
 /// sentence (see `finish`).
@@ -50,7 +51,7 @@ pub fn prepare(text: &str, language: Language, respellings: &[(String, String)])
         .collect();
     // No-break spaces, French's before `!?:;` among them, are whitespace.
     plain = plain.split_whitespace().collect::<Vec<_>>().join(" ");
-    plain = super::respellings::live(&plain, language, respellings);
+    plain = super::respellings::senses(&plain, language, respellings);
     finish(&numbers(&respell(&plain, respellings), language))
 }
 
