@@ -4,7 +4,9 @@
 //! Text arrives a few words at a time while you speak. A word is typed once
 //! the recogniser has moved past it, and a complete word that may begin a
 //! replacement of more words waits to see whether the rest follows
-//! ("cloud" waits for "code").
+//! ("cloud" waits for "code"). Once the recogniser pauses, what waits is
+//! typed; what it says next with no space before it goes on with the last
+//! word.
 
 use crate::vocabulary::{Rule, Vocabulary, normalise};
 
@@ -23,6 +25,19 @@ pub struct TextFilter {
     /// The last character typed, so a mark moved off a dropped filler does
     /// not land after a comma already typed.
     last: Option<char>,
+    /// A pause typed the last word, or dropped it, before it was known to
+    /// be whole.
+    tail: Option<Tail>,
+    /// The first word pending goes on with the word a pause typed.
+    joins: bool,
+}
+
+/// The last word a pause took, should more of it follow.
+enum Tail {
+    /// Typed: the rest is typed on after it, as heard.
+    Typed,
+    /// Dropped as a filler: heard again with the rest, as "um" and "?".
+    Dropped(String),
 }
 
 impl TextFilter {
@@ -34,13 +49,33 @@ impl TextFilter {
             typed: false,
             capitalise: false,
             last: None,
+            tail: None,
+            joins: false,
         }
     }
 
     /// Add text the recogniser has committed to; return what can be typed now.
     pub fn push(&mut self, heard: &str) -> String {
+        // A word a pause took goes on if what follows has no space before
+        // it: the rest of it, or its punctuation, as Unified gives a
+        // sentence's full stop only once speech goes on.
+        if !heard.is_empty()
+            && let Some(tail) = self.tail.take()
+            && !heard.starts_with(char::is_whitespace)
+        {
+            match tail {
+                Tail::Typed => self.joins = true,
+                Tail::Dropped(word) => self.pending.push_str(&word),
+            }
+        }
         self.pending.push_str(heard);
         self.take(false)
+    }
+
+    /// The recogniser has paused: everything held, as `finish` gives it but
+    /// with no closing space, and the dictation goes on.
+    pub fn flush(&mut self) -> String {
+        self.take(true)
     }
 
     /// The dictation is over: everything left, ending in a space so the next
@@ -54,6 +89,8 @@ impl TextFilter {
         self.typed = false;
         self.capitalise = false;
         self.last = None;
+        self.tail = None;
+        self.joins = false;
         out
     }
 
@@ -83,6 +120,15 @@ impl TextFilter {
         // typed: it goes on with no space.
         let mut mark = String::new();
         let mut i = 0;
+        // The rest of the word a pause typed, or its punctuation.
+        let joined = self.joins && upto > 0;
+        if joined {
+            out.push(words[0].clone());
+            self.joins = false;
+            i = 1;
+        }
+        // Whether the last word heard was dropped as a filler.
+        let mut dropped = false;
         while i < upto {
             if let Some((len, term)) = self.matching(&words[i..complete]) {
                 let first = &words[i];
@@ -117,6 +163,7 @@ impl TextFilter {
                 } else if word.starts_with(char::is_uppercase) {
                     self.capitalise = true;
                 }
+                dropped = i + 1 == words.len();
                 i += 1;
                 continue;
             }
@@ -134,10 +181,20 @@ impl TextFilter {
         if !ends_open && !rest.is_empty() {
             self.pending.push(' ');
         }
+        if all
+            && ends_open
+            && let Some(word) = words.last()
+        {
+            self.tail = Some(if dropped {
+                Tail::Dropped(word.clone())
+            } else {
+                Tail::Typed
+            });
+        }
 
         let mut text = mark;
         if !out.is_empty() {
-            if self.typed {
+            if self.typed && !joined {
                 text.push(' ');
             }
             text.push_str(&out.join(" "));
@@ -296,6 +353,59 @@ mod tests {
         let mut f = filter("");
         assert_eq!(run(&mut f, &["one "]).concat(), "one ");
         assert_eq!(run(&mut f, &["two "]).concat(), "two ");
+    }
+
+    #[test]
+    fn a_pause_types_the_last_word_without_the_closing_space() {
+        let mut f = filter("");
+        assert_eq!(f.push("Hello world"), "Hello");
+        assert_eq!(f.flush(), " world");
+        assert_eq!(f.flush(), "");
+        assert_eq!(f.push(" and more"), " and");
+        assert_eq!(f.finish(), " more ");
+    }
+
+    #[test]
+    fn a_word_typed_at_a_pause_goes_on_unspaced() {
+        let mut f = filter("");
+        assert_eq!(f.push("Hello wor"), "Hello");
+        assert_eq!(f.flush(), " wor");
+        assert_eq!(f.push("ld and"), "ld");
+        assert_eq!(f.finish(), " and ");
+    }
+
+    #[test]
+    fn a_full_stop_heard_after_the_pause_goes_on_the_word_typed() {
+        let mut f = filter("");
+        assert_eq!(f.push("Is it ready"), "Is it");
+        assert_eq!(f.flush(), " ready");
+        assert_eq!(f.push(". Yes "), ". Yes");
+        assert_eq!(f.finish(), " ");
+    }
+
+    #[test]
+    fn a_filler_dropped_at_a_pause_still_gives_its_question_mark() {
+        let mut f = filter("");
+        assert_eq!(f.push("Is it ready um"), "Is it ready");
+        assert_eq!(f.flush(), "");
+        assert_eq!(f.push("? yes "), "? Yes");
+        assert_eq!(f.finish(), " ");
+    }
+
+    #[test]
+    fn a_dropped_filler_capitalises_the_word_a_pause_types() {
+        let mut f = filter("");
+        assert_eq!(f.push("Um, so"), "");
+        assert_eq!(f.flush(), "So");
+        assert_eq!(f.finish(), " ");
+    }
+
+    #[test]
+    fn a_pause_types_a_word_a_replacement_waited_on() {
+        let mut f = filter("Claude Code: cloud code\n");
+        assert_eq!(f.push("open cloud "), "open");
+        assert_eq!(f.flush(), " cloud");
+        assert_eq!(f.push(" code "), " code");
     }
 
     #[test]

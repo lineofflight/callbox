@@ -11,7 +11,7 @@
 
 use crate::audio::{Capturer, Lowered, Recorded};
 use crate::config::Config;
-use crate::engine::Recognizer;
+use crate::engine::{self, Recognizer};
 use crate::history;
 use crate::keys::KeyEvent;
 use crate::output::Output;
@@ -35,6 +35,13 @@ pub const LONGEST: Duration = Duration::from_secs(600);
 /// press, so nothing it is told meanwhile starts; recording and the start
 /// sound begin with the press too, so no word is lost and none waits.
 const ANNOUNCE: Duration = Duration::from_millis(250);
+/// A dictation has paused once its recogniser has given no text for one of
+/// its steps and this long more: then what the filter holds back is typed,
+/// not left for the next word or the release. Speech gives text every step
+/// (`engine::step`); the margin covers a poll and a step's work, under 60
+/// ms. A shorter wait would type each step's last word on its own, and
+/// split the vocabulary's names of two words.
+const SETTLE: Duration = Duration::from_millis(250);
 
 /// What `voice status` reports.
 #[derive(Debug, Clone, Default)]
@@ -424,7 +431,10 @@ impl Session {
         if !heard.trim().is_empty() {
             d.last_speech = now;
         }
-        let text = d.filter.push(&heard);
+        let mut text = d.filter.push(&heard);
+        if now.duration_since(d.last_speech) >= engine::step(self.config.language) + SETTLE {
+            text.push_str(&d.filter.flush());
+        }
         d.held.push_str(&text);
         d.said.push_str(&text);
         let due = !d.announced && now.duration_since(d.started) >= ANNOUNCE;
@@ -711,6 +721,7 @@ fn spawn_args(program: &str, args: &[&str]) {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+    use crate::config::Language;
     use crate::trigger::HOLD;
     use anyhow::Result;
     use std::sync::atomic::AtomicUsize;
@@ -885,6 +896,69 @@ pub(crate) mod tests {
         assert_eq!(*typed.text.lock().unwrap(), "Hello world");
         s.key(KeyEvent::Up, t + Duration::from_secs(2));
         assert_eq!(*typed.text.lock().unwrap(), "Hello world ");
+    }
+
+    /// As if the recogniser last gave text `gap` ago.
+    fn quiet_for(s: &mut Session, gap: Duration) {
+        s.current.as_mut().unwrap().last_speech = Instant::now() - gap;
+    }
+
+    fn english() -> Duration {
+        engine::step(Language::English)
+    }
+
+    #[test]
+    fn a_pause_types_the_word_held_and_the_rest_goes_on_with_it() {
+        let typed = Typed::default();
+        let mut s = session(vec!["Hello wor", "", "", "ld and "], &typed);
+        press(&mut s, Duration::from_millis(100));
+        s.tick();
+        assert_eq!(*typed.text.lock().unwrap(), "Hello");
+        quiet_for(&mut s, english());
+        s.tick();
+        assert_eq!(*typed.text.lock().unwrap(), "Hello", "a step is no pause");
+        quiet_for(&mut s, english() + SETTLE);
+        s.tick();
+        assert_eq!(*typed.text.lock().unwrap(), "Hello wor");
+        s.tick();
+        assert_eq!(*typed.text.lock().unwrap(), "Hello world and");
+        press(&mut s, Duration::from_millis(50));
+        assert_eq!(*typed.text.lock().unwrap(), "Hello world and ");
+    }
+
+    #[test]
+    fn any_language_waits_out_its_longer_step() {
+        let typed = Typed::default();
+        let config = Config {
+            sounds: false,
+            history: false,
+            language: Language::Any,
+            ..Config::default()
+        };
+        let mut s = with_config(vec!["Hello world", "", ""], &typed, config);
+        press(&mut s, Duration::from_millis(100));
+        s.tick();
+        quiet_for(&mut s, english() + SETTLE);
+        s.tick();
+        assert_eq!(*typed.text.lock().unwrap(), "Hello");
+        quiet_for(&mut s, engine::step(Language::Any) + SETTLE);
+        s.tick();
+        assert_eq!(*typed.text.lock().unwrap(), "Hello world");
+    }
+
+    #[test]
+    fn a_pause_types_nothing_while_the_key_would_reach_the_typing() {
+        let typed = Typed::default();
+        let mut s = session(vec!["Hello wor"], &typed);
+        let t = Instant::now();
+        s.key(KeyEvent::Down, t);
+        std::thread::sleep(ANNOUNCE);
+        s.tick();
+        quiet_for(&mut s, english() + SETTLE);
+        s.tick();
+        assert_eq!(*typed.text.lock().unwrap(), "", "nothing typed while held");
+        s.key(KeyEvent::Up, t + Duration::from_secs(2));
+        assert_eq!(*typed.text.lock().unwrap(), "Hello wor ");
     }
 
     #[test]

@@ -13,6 +13,7 @@
 use crate::config::Language;
 use anyhow::Result;
 use std::path::Path;
+use std::time::Duration;
 
 #[cfg(target_os = "macos")]
 pub mod coreml;
@@ -46,6 +47,18 @@ pub trait Recognizer: Send {
     /// The dictation is over: hear out the audio still buffered and return
     /// its text. The recogniser is then ready for the next dictation.
     fn finish(&mut self) -> Result<String>;
+}
+
+/// How often the recogniser for `language` gives text while speech goes
+/// on: once a step of its window, 0.56 s for Unified and 0.96 s for v3.
+/// Heard through the test recordings, 80 ms at a time, each step gives
+/// some; only a pause leaves one with none.
+pub fn step(language: Language) -> Duration {
+    let frames = match language {
+        Language::English => unified::LAYOUT.chunk,
+        Language::Any => CHUNK,
+    };
+    Duration::from_secs_f64((frames * window::FRAME_SAMPLES) as f64 / SAMPLE_RATE as f64)
 }
 
 /// v3's directory on this system, and the file fetched last.

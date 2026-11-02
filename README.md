@@ -824,7 +824,9 @@ The key is Right Command unless you set another.
 
 Either way the words are typed as you go: in English about 1.1 seconds
 behind you, in any language about 2, as voice hears each word again
-with what follows it before it types it.
+with what follows it before it types it. The word before a pause
+follows once voice has heard nothing new for a moment, 0.8 seconds in
+English and 1.2 in any language.
 
 - Esc cancels: nothing more is typed, and Esc doesn't reach the agent.
 - Pressed with another key, as in ⌘C, the key is a shortcut: you hear
@@ -995,7 +997,8 @@ instead.
 For listen, the other ways are what Parakeet mishears the term as. A
 real word you also say, like "herder", is replaced too, so list only
 names with no English look-alike. Phonemes, and ways with punctuation
-in them, are never heard.
+in them, are never heard. A way of several words, as in `Claude Code:
+cloud code`, is put right only when said without a pause.
 
 The vocabulary is user-wide; a project can't set one. say checks the
 file each time it speaks and listen reads it at each dictation, so an

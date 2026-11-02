@@ -268,7 +268,8 @@ dictation's key, in `crates/listen/`.
   with its mel front end and RNN-T decoder, and `unified/onnx.rs`
   elsewhere, through parakeet-rs.
 - `src/text.rs` and `src/vocabulary.rs`: fillers dropped, words held
-  until whole, the user's names put right.
+  until whole or until the recogniser pauses, the user's names put
+  right.
 - `src/keys/` and `src/output/`: watching the key and typing, per
   system. `src/history.rs`: the last 10 dictations.
 - `src/audio/`: the microphone, and in `speakers.rs` the Mac's volume,
