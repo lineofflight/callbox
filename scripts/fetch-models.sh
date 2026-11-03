@@ -25,7 +25,7 @@ get() { # repo rev path outdir
 if [ "$(uname)" = Darwin ]; then
 UCM="$DEST/parakeet-unified-en-0.6b-coreml"
 for f in config.json metadata.json vocab.json; do get FluidInference/parakeet-unified-en-0.6b-coreml $UCM_REV $f "$UCM"; done
-for m in parakeet_unified_decoder parakeet_unified_joint_decision_single_step parakeet_unified_encoder_streaming_70_7_1_int8; do
+for m in parakeet_unified_decoder parakeet_unified_joint_decision_single_step parakeet_unified_encoder_streaming_70_7_7_int8; do
   for p in analytics/coremldata.bin coremldata.bin model.mil weights/weight.bin; do
     get FluidInference/parakeet-unified-en-0.6b-coreml $UCM_REV "$m.mlmodelc/$p" "$UCM"
   done

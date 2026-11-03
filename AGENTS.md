@@ -263,7 +263,7 @@ dictation's key, in `crates/listen/`.
   in `mod.rs`, 12 frames each, picked by `examples/sweep.rs`);
   `coreml.rs` is the backend on a Mac and `onnx.rs` elsewhere.
   `unified/`: Parakeet Unified, for English, trained to stream, at one
-  window, `LAYOUT` (70/7/1 frames, 0.64 s); `unified/coreml/` is the
+  window, `LAYOUT` (70/7/7 frames, 1.12 s); `unified/coreml/` is the
   backend on a Mac, ported from FluidAudio's `StreamingUnifiedAsrManager`
   with its mel front end and RNN-T decoder, and `unified/onnx.rs`
   elsewhere, through parakeet-rs.

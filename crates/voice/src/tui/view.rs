@@ -2042,7 +2042,7 @@ mod tests {
             rows[3..8],
             [
                 "  > Key       Right Command         tap or hold to dictate",
-                "    Language  English               English only, typed about 0.6 s behind you",
+                "    Language  English               English only, typed about 1.1 s behind you",
                 "    Sounds    on                    a sound as dictation starts and stops",
                 "    Volume    50%                   of your volume, while you dictate",
                 "    History   on                    keeps the last 10 for voice history; off forgets them",

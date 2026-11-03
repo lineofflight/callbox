@@ -42,10 +42,10 @@ const UNIFIED: Pin = Pin {
         ("parakeet_unified_joint_decision_single_step.mlmodelc/coremldata.bin", "68a081570a48b52ec9379e153bd56748a5408a50be16767601563f231eaeff03", 556),
         ("parakeet_unified_joint_decision_single_step.mlmodelc/model.mil", "03c21096090bcd0b71c896c5ae0eb815db31a91c6676f572a7868eee4299abe3", 9_611),
         ("parakeet_unified_joint_decision_single_step.mlmodelc/weights/weight.bin", "06831afa6d1beb0c0b10350ebf7886bc37638e951d14e738d7e06fbd2a05012f", 3_446_978),
-        ("parakeet_unified_encoder_streaming_70_7_1_int8.mlmodelc/analytics/coremldata.bin", "532a29eef8fb961a6670b82912bcfba6c5969de5f2a444192df917ba6f68ba24", 243),
-        ("parakeet_unified_encoder_streaming_70_7_1_int8.mlmodelc/coremldata.bin", "aebf6dec20848b9d6412e8a6643925479159314fcbee15ea0363350ce9fe732b", 513),
-        ("parakeet_unified_encoder_streaming_70_7_1_int8.mlmodelc/model.mil", "6a26ecda0a7c19e0caec5640ac3c49c2111496e63230ec9e146f391f10f456e8", 928_896),
-        ("parakeet_unified_encoder_streaming_70_7_1_int8.mlmodelc/weights/weight.bin", "4d2056957de09ac202ffd17127e32acfe7e8c381978bf727400de64f88c7c4ff", 589_683_392),
+        ("parakeet_unified_encoder_streaming_70_7_7_int8.mlmodelc/analytics/coremldata.bin", "2e1831ca50902be65664ab7dd1182f0d096eaef387e424b135f8cf896ffcec2e", 243),
+        ("parakeet_unified_encoder_streaming_70_7_7_int8.mlmodelc/coremldata.bin", "5f174a7cf6b1a9dd77fb479194f8a286e99d4375b67a86ffc66a42fb36e4d0dc", 513),
+        ("parakeet_unified_encoder_streaming_70_7_7_int8.mlmodelc/model.mil", "ce508730f3ea72cc8459ac491a8afd3477cee7f88b13d2eb5628ea60eef94f22", 935_329),
+        ("parakeet_unified_encoder_streaming_70_7_7_int8.mlmodelc/weights/weight.bin", "f145c8da6226eb2ad1c312d1a44c7757c97b0b941c73725b36b28ff17d12285b", 589_979_840),
     ],
 };
 
@@ -240,6 +240,26 @@ mod tests {
             assert_eq!(pin.dir, dir);
             assert_eq!(pin.files.last().unwrap().0, marker);
         }
+    }
+
+    /// The encoder Unified loads on a Mac is fetched whole, and no other
+    /// encoder with it.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn unified_s_pinned_encoder_is_the_one_loaded() {
+        let encoder = engine::unified::coreml::MARKER
+            .strip_suffix("/weights/weight.bin")
+            .unwrap();
+        let pinned: Vec<&str> = UNIFIED
+            .files
+            .iter()
+            .map(|f| f.0)
+            .filter(|path| path.contains("_encoder"))
+            .collect();
+        let whole = ["analytics/coremldata.bin", "coremldata.bin", "model.mil"]
+            .map(|file| format!("{encoder}/{file}"));
+        assert_eq!(pinned[..3], whole, "{pinned:?}");
+        assert_eq!(pinned.len(), 4, "{pinned:?}");
     }
 
     /// Only the model of the language chosen is looked for, so someone

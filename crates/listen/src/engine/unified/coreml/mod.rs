@@ -35,9 +35,9 @@ const VOCABULARY: &str = "vocab.json";
 
 /// The streaming encoder exported for `LAYOUT`, which has the window baked
 /// in, and its weights, which are fetched last.
-const ENCODER: &str = "parakeet_unified_encoder_streaming_70_7_1_int8.mlmodelc";
+const ENCODER: &str = "parakeet_unified_encoder_streaming_70_7_7_int8.mlmodelc";
 pub const MARKER: &str =
-    "parakeet_unified_encoder_streaming_70_7_1_int8.mlmodelc/weights/weight.bin";
+    "parakeet_unified_encoder_streaming_70_7_7_int8.mlmodelc/weights/weight.bin";
 
 /// The encoder runs on the Neural Engine; it must not be offered the GPU,
 /// where Core ML fails to compile the int8 export. The decoder and joint

@@ -24,7 +24,7 @@ fn value(app: &App, row: Row) -> String {
 fn hint(app: &App, row: Row) -> &'static str {
     match row {
         Row::Language => match app.language {
-            Language::English => "English only, typed about 0.6 s behind you",
+            Language::English => "English only, typed about 1.1 s behind you",
             Language::Any => "25 languages, typed about 2 s behind you",
         },
         Row::Volume => match app.volume {
@@ -158,7 +158,7 @@ mod tests {
         for want in [
             "Right Command",
             "Language  English",
-            "English only, typed about 0.6 s behind you",
+            "English only, typed about 1.1 s behind you",
             "Sounds",
             "on",
             "Volume",

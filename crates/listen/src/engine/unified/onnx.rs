@@ -99,7 +99,7 @@ mod tests {
         let config = streaming();
         assert!((config.left_context_secs - 5.6).abs() < 1e-6);
         assert!((config.chunk_secs - 0.56).abs() < 1e-6);
-        assert!((config.right_context_secs - 0.08).abs() < 1e-6);
+        assert!((config.right_context_secs - 0.56).abs() < 1e-6);
         assert_eq!(config.chunk_samples(), 7 * FRAME_SAMPLES);
     }
 }

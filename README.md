@@ -800,7 +800,7 @@ Runtime.
 It hears English unless you set `language = "any"` (see
 [Settings](#settings)). English is heard by Parakeet Unified, which was
 made to stream: on clean English it mishears about 2% of words and
-types each one about 0.6 s after you say it.
+types each one about 1.1 s after you say it.
 
 Any language is heard by Parakeet TDT v3, which hears 25 European
 languages, English, French, German, Spanish, Swedish and Ukrainian among
@@ -822,7 +822,7 @@ The key is Right Command unless you set another.
 - Tap it and speak. Tap again to stop, or it stops after 15 seconds of
   silence.
 
-Either way the words are typed as you go: in English about 0.6 seconds
+Either way the words are typed as you go: in English about 1.1 seconds
 behind you, in any language about 2, as voice hears each word again
 with what follows it before it types it.
 
