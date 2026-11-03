@@ -622,8 +622,8 @@ fn sound(cue: Cue) {
     #[cfg(target_os = "linux")]
     {
         let file = match cue {
-            Cue::Start => "/usr/share/sounds/freedesktop/stereo/message.oga",
-            Cue::Stop => "/usr/share/sounds/freedesktop/stereo/complete.oga",
+            Cue::Start => "/usr/share/sounds/freedesktop/stereo/device-added.oga",
+            Cue::Stop => "/usr/share/sounds/freedesktop/stereo/device-removed.oga",
         };
         if std::path::Path::new(file).exists() {
             spawn_args("pw-play", &[file]);
