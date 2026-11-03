@@ -1,8 +1,10 @@
 //! Recording: the default microphone, or a WAV file played as if spoken,
-//! both as mono f32, at 16 kHz unless asked for another rate; and the
-//! speakers, turned down meanwhile.
+//! both as mono f32, at 16 kHz unless asked for another rate; the
+//! speakers, turned down meanwhile; and the sounds a dictation starts and
+//! stops with.
 
 pub mod capture;
+pub mod cue;
 pub mod speakers;
 
 pub use capture::{Capturer, Mic, Recorded};

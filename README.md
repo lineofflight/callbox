@@ -853,7 +853,7 @@ and on the You tab of `voice config`. These are the defaults:
     [listen]
     key = "right-command"   # right-option, right-control, right-shift, fn, f13 to f19
     language = "english"    # or "any", any of 25 languages
-    sounds = true           # macOS's recording sounds as a dictation starts and stops
+    sounds = true           # a soft note as a dictation starts, a lower one as it stops
     volume = 50             # the Mac's volume while you dictate, as a percentage of yours
     history = true          # keep the last 10 dictations
 

@@ -9,6 +9,7 @@
 //! text waits for the key to come up. Typing stops for good if another
 //! app comes to the front or a password field takes the keyboard.
 
+use crate::audio::cue::{self, Cue, sound};
 use crate::audio::{Capturer, Lowered, Recorded};
 use crate::config::Config;
 use crate::engine::{self, Recognizer};
@@ -161,10 +162,9 @@ impl Session {
         recording: Arc<AtomicBool>,
         status: Arc<Mutex<Status>>,
     ) -> Session {
-        // Loaded now, so the first start sound isn't late.
-        #[cfg(target_os = "macos")]
+        // Written and loaded now, so the first start sound isn't late.
         if config.sounds {
-            system_sound::loaded();
+            cue::ready();
         }
         Session {
             config,
@@ -606,11 +606,6 @@ fn guard(output: &dyn Output, front: Option<i64>) -> Result<(), &'static str> {
     }
 }
 
-enum Cue {
-    Start,
-    Stop,
-}
-
 /// Turn the speakers back up, if they were turned down, and then play the
 /// stop sound if `cue`, so it is heard whole.
 fn turn_up(lowered: Option<Lowered>, cue: bool) {
@@ -622,99 +617,6 @@ fn turn_up(lowered: Option<Lowered>, cue: bool) {
     match lowered {
         Some(lowered) => lowered.raise(then),
         None => then(),
-    }
-}
-
-/// A short system sound, without waiting for it.
-fn sound(cue: Cue) {
-    #[cfg(target_os = "macos")]
-    system_sound::play(cue);
-    #[cfg(target_os = "linux")]
-    {
-        let file = match cue {
-            Cue::Start => "/usr/share/sounds/freedesktop/stereo/device-added.oga",
-            Cue::Stop => "/usr/share/sounds/freedesktop/stereo/device-removed.oga",
-        };
-        if std::path::Path::new(file).exists() {
-            spawn_args("pw-play", &[file]);
-        }
-    }
-    #[cfg(windows)]
-    let _ = cue;
-}
-
-/// macOS plays the cues through its sound server, loaded once, so they
-/// sound at once, where `afplay` took a moment to start.
-#[cfg(target_os = "macos")]
-mod system_sound {
-    use super::Cue;
-    use core_foundation::base::TCFType;
-    use core_foundation::url::{CFURL, CFURLRef};
-    use std::sync::OnceLock;
-
-    #[link(name = "AudioToolbox", kind = "framework")]
-    unsafe extern "C" {
-        fn AudioServicesCreateSystemSoundID(url: CFURLRef, id: *mut u32) -> i32;
-        fn AudioServicesPlaySystemSound(id: u32);
-    }
-
-    /// Where macOS keeps its own recording sounds; not a published place,
-    /// so each has an alert sound to fall back on.
-    const RECORD: &str =
-        "/System/Library/Components/CoreAudio.component/Contents/SharedSupport/SystemSounds/system";
-
-    /// Start's and Stop's sounds, by `Cue` order.
-    pub fn loaded() -> &'static [Option<u32>; 2] {
-        static IDS: OnceLock<[Option<u32>; 2]> = OnceLock::new();
-        IDS.get_or_init(|| {
-            [
-                ("begin_record.caf", "/System/Library/Sounds/Tink.aiff"),
-                ("end_record.caf", "/System/Library/Sounds/Pop.aiff"),
-            ]
-            .map(|(own, fallback)| load(&format!("{RECORD}/{own}")).or_else(|| load(fallback)))
-        })
-    }
-
-    fn load(path: &str) -> Option<u32> {
-        if !std::path::Path::new(path).exists() {
-            return None;
-        }
-        let url = CFURL::from_path(path, false)?;
-        let mut id = 0;
-        // SAFETY: `url` is a live CFURL and `id` a valid place to write.
-        let status =
-            unsafe { AudioServicesCreateSystemSoundID(url.as_concrete_TypeRef(), &mut id) };
-        if status != 0 {
-            tracing::debug!("could not load {path}: {status}");
-        }
-        (status == 0).then_some(id)
-    }
-
-    pub fn play(cue: Cue) {
-        if let Some(id) = loaded()[cue as usize] {
-            // SAFETY: `id` came from AudioServicesCreateSystemSoundID.
-            unsafe { AudioServicesPlaySystemSound(id) }
-        }
-    }
-}
-
-/// Run `program` without waiting for it: a sound, on Linux.
-#[cfg(target_os = "linux")]
-fn spawn_args(program: &str, args: &[&str]) {
-    match std::process::Command::new(program)
-        .args(args)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-    {
-        // Reaped on its own thread, so it leaves no zombie behind.
-        Ok(mut child) => {
-            std::thread::spawn(move || {
-                let _ = child.wait();
-            });
-        }
-        Err(e) => tracing::debug!("could not run {program}: {e}"),
     }
 }
 
@@ -1670,11 +1572,5 @@ pub(crate) mod tests {
         assert_eq!(s.hear(Box::new(Typed::default()), 1), unrecorded);
         assert_eq!(s.hear(Box::new(Typed::default()), 2), unrecorded);
         assert!(!s.trigger.key_down());
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn both_sounds_load() {
-        assert!(system_sound::loaded().iter().all(Option::is_some));
     }
 }
