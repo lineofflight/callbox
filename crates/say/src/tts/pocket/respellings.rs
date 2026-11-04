@@ -28,6 +28,9 @@ pub const ENGLISH: &[(&str, &str)] = &[
     ("rustc", "rust C"),
     ("stdin", "standard in"),
     ("stdout", "standard out"),
+    // Heard by ear, as agents say it of themselves.
+    ("subagent", "sub agent"),
+    ("subagents", "sub agents"),
     ("Thiel", "teal"),
     ("tmux", "tee mux"),
     ("Twilio", "twill-ee-oh"),
@@ -269,6 +272,19 @@ mod tests {
         assert_eq!(
             prepare("That's an invalid path.", English, &respellings),
             "That's an in-valid path."
+        );
+    }
+
+    #[test]
+    fn subagents_are_said_as_two_words() {
+        let respellings = with_built_in(Vec::new(), English);
+        assert_eq!(
+            prepare(
+                "Two subagents finished and one subagent failed.",
+                English,
+                &respellings
+            ),
+            "Two sub agents finished and one sub agent failed."
         );
     }
 

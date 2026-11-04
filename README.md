@@ -975,7 +975,7 @@ term stands as a word of its own, in any case, say reads the respelling
 in its place, in every language. A respelling is plain words, so
 `nginx: engine x` is said as those 2 words.
 
-In English, say already respells 25 words Pocket gets wrong on its
+In English, say already respells 27 words Pocket gets wrong on its
 own, such as tmux, OAuth and stdin, which it says as "tee mux",
 "oh-auth" and "standard in". It also respells a few words said 2 ways
 where Pocket picks the wrong one: live as in "go live" after words like
