@@ -191,6 +191,19 @@ mod tests {
     }
 
     #[test]
+    fn a_release_with_nothing_held_changes_nothing() {
+        // On Linux the key's release is bound on its letter alone, so it
+        // fires for every one let go of, voice's own typed ones included.
+        let t0 = Instant::now();
+        let mut t = Trigger::new();
+        assert_eq!(t.on(Input::Up(t0)), Action::None);
+        t.on(Input::Down(at(100, t0)));
+        assert_eq!(t.on(Input::Up(at(200, t0))), Action::Latch);
+        assert_eq!(t.on(Input::Up(at(2000, t0))), Action::None);
+        assert!(t.recording() && !t.key_down());
+    }
+
+    #[test]
     fn idle_ignores_everything_but_a_press() {
         let mut t = Trigger::new();
         for input in [

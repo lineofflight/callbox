@@ -6,6 +6,8 @@ use anyhow::Result;
 use std::io::Write;
 use std::path::PathBuf;
 
+#[cfg(any(target_os = "linux", all(test, unix)))]
+mod hyprland;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]

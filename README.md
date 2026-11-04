@@ -949,6 +949,32 @@ voice types through the compositor's virtual keyboard (sway, Hyprland)
 or X11. Wayland doesn't say which app is in front, so typing can't stop
 when you switch.
 
+Hyprland matches its binds against the modifiers held on any keyboard,
+so a Super still down after Super+D would turn the letters voice types
+into shortcuts: Super+W closes the window. voice types in a submap of
+its own, `voice`, where none of yours is matched, and leaves it after
+each burst; declare it, with Escape as the way out should voice crash
+while typing. Bind the release on the letter alone, ignoring modifiers,
+so it fires whichever key comes up first; voice ignores a release with
+no dictation on. In `hyprland.conf`:
+
+    exec-once = voice run
+    bind = SUPER, D, exec, voice key press
+    bindrin = , D, exec, voice key release
+    submap = voice
+    bind = , escape, submap, reset
+    submap = reset
+
+Or in a Lua config, as Omarchy's `~/.config/hypr/bindings.lua`:
+
+    o.bind("SUPER + D", "Dictation", "voice key press")
+    o.bind("D", nil, "voice key release", { release = true, ignore_mods = true, non_consuming = true })
+    hl.define_submap("voice", function()
+      hl.bind("ESCAPE", hl.dsp.submap("reset"))
+    end)
+
+Hold Super+D and speak, or tap it to start and tap again to stop.
+
 ### The key on Windows
 
 voice watches its key with a keyboard hook, so it needs no binding:
