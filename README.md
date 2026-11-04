@@ -828,6 +828,9 @@ with what follows it before it types it. The word before a pause
 follows once voice has heard nothing new for a moment, 0.8 seconds in
 English and 1.2 in any language.
 
+voice hears 0.3 seconds past the stop, so a word you're still finishing
+as you let go isn't cut off. The stop sound still plays at once.
+
 - Esc cancels: nothing more is typed, and Esc doesn't reach the agent.
 - Pressed with another key, as in ⌘C, the key is a shortcut: you hear
   the start sound, as the key goes down, but nothing is typed.
@@ -1155,6 +1158,8 @@ itself is MIT-licensed ([LICENSE](LICENSE)).
     cargo test --release -p say --lib tts::pocket -- --ignored --test-threads=1
                                                                 # Pocket's own checks, on the packs in the cache
     cargo test --release -p listen --test coreml -- --ignored   # listen's recognizer on the test recordings
+    cargo test --release -p listen --lib audio::cue -- --ignored
+                                                                # the stop sound, heard past the stop, types nothing
     cargo test --release -p voice --test daemon -- --ignored    # voice end to end, with say's models
     cargo test --release -p voice --test listen -- --ignored    # listen end to end, through voice's socket
     cargo run --release -p say --example pocket_bench -- --only en,de

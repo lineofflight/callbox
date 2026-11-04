@@ -3,6 +3,10 @@
 //! can also be started for a client, which takes its words instead of
 //! the keyboard.
 //!
+//! A stopped dictation records on for a moment, its tail, so a word
+//! still being said as the key comes up is heard whole; a cancelled one
+//! ends at once.
+//!
 //! Text is typed as it comes, held or tapped, once the press is known to
 //! be no shortcut. Where a held modifier would reach the typed keys and
 //! make shortcuts of them (all but macOS, which types without modifiers),
@@ -43,6 +47,11 @@ const ANNOUNCE: Duration = Duration::from_millis(250);
 /// ms. A shorter wait would type each step's last word on its own, and
 /// split the vocabulary's names of two words.
 const SETTLE: Duration = Duration::from_millis(250);
+/// A stopped dictation records on this long before it finishes: people
+/// let go while still saying the last word, and the microphone hands its
+/// audio over a little late, so without it the end of the word is lost.
+/// A cancelled one has none.
+pub const TAIL: Duration = Duration::from_millis(300);
 
 /// What `voice status` reports.
 #[derive(Debug, Clone, Default)]
@@ -74,8 +83,8 @@ pub enum Event {
 /// Why a dictation for a client did not start.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Refusal {
-    /// Another dictation runs, its text waits for the key, or the key
-    /// that stopped it is still down.
+    /// Another dictation runs or records its tail, its text waits for the
+    /// key, or the key that stopped it is still down.
     Busy,
     /// The recording would not start: why, as the last error says it.
     Unrecorded(String),
@@ -150,6 +159,8 @@ struct Dictation {
     /// say, held: hushed once the press is a dictation, and let go as this
     /// is dropped with the dictation, however that ends.
     say: Option<Box<dyn Hush>>,
+    /// When it was stopped: it records on for `TAIL` from then.
+    stopped: Option<Instant>,
 }
 
 impl Session {
@@ -192,11 +203,11 @@ impl Session {
 
     /// Run until `Event::Off`, or until every sender of `events` is gone.
     pub fn run(mut self, events: Receiver<Event>) {
-        loop {
-            match events.recv_timeout(POLL) {
+        'events: loop {
+            match events.recv_timeout(self.wait()) {
                 Ok(event) => {
                     if !self.handle(event) {
-                        return;
+                        break;
                     }
                     // And whatever queued meanwhile, before the tick: a key
                     // pressed while the microphone opened makes the press
@@ -204,15 +215,37 @@ impl Session {
                     // would hush say.
                     while let Ok(event) = events.try_recv() {
                         if !self.handle(event) {
-                            return;
+                            break 'events;
                         }
                     }
                 }
                 Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => return,
+                Err(RecvTimeoutError::Disconnected) => break,
             }
             self.tick();
         }
+        // A dictation in its tail was stopped: it ends as it would have,
+        // with what it heard so far.
+        if self.ending() {
+            self.finish();
+            self.publish(self.holds_esc());
+        }
+    }
+
+    /// How long to wait for an event before the next tick: a poll, or
+    /// until a dictation's tail has passed, if sooner.
+    fn wait(&self) -> Duration {
+        match self.current.as_ref().and_then(|d| d.stopped) {
+            Some(at) => (at + TAIL)
+                .saturating_duration_since(Instant::now())
+                .min(POLL),
+            None => POLL,
+        }
+    }
+
+    /// The dictation is stopped, and records its tail.
+    fn ending(&self) -> bool {
+        self.current.as_ref().is_some_and(|d| d.stopped.is_some())
     }
 
     /// Acts on `event`; false once the session is to end.
@@ -305,7 +338,7 @@ impl Session {
         // Esc is dictation's: while recording, and while a stopped
         // dictation's text waits for the key to come up.
         let stopping = action == Action::Stop && !self.may_type();
-        self.publish(self.trigger.recording() || self.waiting.is_some() || stopping);
+        self.publish(self.holds_esc() || stopping);
         match action {
             Action::None => {}
             Action::Start => self.start(),
@@ -322,7 +355,14 @@ impl Session {
             self.type_final(&text, front);
             self.live = None;
         }
-        self.publish(self.trigger.recording() || self.waiting.is_some());
+        self.publish(self.holds_esc());
+    }
+
+    /// Esc is dictation's: while it records, and while what a stopped one
+    /// has yet to type would wait for the key to come up, in its tail or
+    /// after.
+    fn holds_esc(&self) -> bool {
+        self.trigger.recording() || self.waiting.is_some() || (self.ending() && !self.may_type())
     }
 
     /// Text may be typed now: the key is up, or doesn't reach the typing,
@@ -354,7 +394,12 @@ impl Session {
     }
 
     fn start(&mut self) {
-        self.waiting = None;
+        // A press in the last dictation's tail ends it first. Where the key
+        // would reach the typing, what it types waits for this press to
+        // come up, and goes before anything of the next.
+        if self.ending() {
+            self.finish();
+        }
         self.live = None;
         // Held before the microphone opens, which takes a moment, so
         // nothing an agent says meanwhile starts over the first word.
@@ -397,6 +442,7 @@ impl Session {
             lowered,
             client: None,
             say,
+            stopped: None,
         });
         tracing::info!(
             "dictation started, the microphone open in {} ms",
@@ -408,12 +454,16 @@ impl Session {
         let Some(d) = self.current.as_mut() else {
             return;
         };
+        if d.stopped.is_some_and(|at| at.elapsed() >= TAIL) {
+            self.finish();
+            self.publish(self.holds_esc());
+            return;
+        }
         let samples = match d.recording.take_new() {
             Ok(s) => s,
             Err(e) => {
                 self.fail(format!("recording failed: {e:#}"));
-                let action = self.trigger.on(Input::Escape);
-                self.act(action);
+                self.failed();
                 return;
             }
         };
@@ -422,8 +472,7 @@ impl Session {
             Ok(h) => h,
             Err(e) => {
                 self.fail(format!("recogniser failed: {e:#}"));
-                let action = self.trigger.on(Input::Escape);
-                self.act(action);
+                self.failed();
                 return;
             }
         };
@@ -444,7 +493,8 @@ impl Session {
         if self.may_type() {
             self.type_held();
         }
-        let Some(d) = self.current.as_ref() else {
+        // A stopped one only waits out its tail.
+        let Some(d) = self.current.as_ref().filter(|d| d.stopped.is_none()) else {
             return;
         };
         let quiet = !self.trigger.key_down() && now.duration_since(d.last_speech) > QUIET;
@@ -455,13 +505,44 @@ impl Session {
         }
     }
 
+    /// The recording or the recogniser failed: a dictation in its tail
+    /// ends with what it heard, as it was stopped, and any other as Esc
+    /// would end it.
+    fn failed(&mut self) {
+        if self.ending() {
+            self.finish();
+            self.publish(self.holds_esc());
+        } else {
+            let action = self.trigger.on(Input::Escape);
+            self.act(action);
+        }
+    }
+
+    /// Stop the dictation at the key: the speakers come back up and the
+    /// stop sound plays now, and what waited for the key is typed, but it
+    /// records on for `TAIL` before it finishes.
     fn stop(&mut self) {
+        let Some(d) = self.current.as_mut() else {
+            return;
+        };
+        turn_up(d.lowered.take(), self.config.sounds);
+        d.stopped = Some(Instant::now());
+        if self.may_type() {
+            self.type_held();
+        }
+    }
+
+    /// End the stopped dictation: the rest of its recording heard, and
+    /// what it has yet to type typed, sent to its client, or left for the
+    /// key to come up.
+    fn finish(&mut self) {
         let Some(mut d) = self.current.take() else {
             return;
         };
-        let elapsed = d.started.elapsed();
-        // Before the recogniser finishes, so the sound comes with the key.
-        turn_up(d.lowered.take(), self.config.sounds);
+        let elapsed = d
+            .stopped
+            .unwrap_or_else(Instant::now)
+            .saturating_duration_since(d.started);
         let rest = d.recording.stop().unwrap_or_else(|e| {
             tracing::warn!("recording ended badly: {e:#}");
             Vec::new()
@@ -513,13 +594,25 @@ impl Session {
     /// does not run on; cancelled by another key, the user's own typing
     /// already follows.
     fn cancel(&mut self, escape: bool) {
+        // One in its tail was stopped: only Esc before the key that stopped
+        // it comes up, where what it types would wait for that, drops it.
+        if self.ending() && self.may_type() {
+            return;
+        }
+        let recording = self.current.as_ref().is_some_and(|d| d.stopped.is_none());
         if let Some(mut d) = self.current.take() {
             d.recording.cancel();
             self.engine.reset();
-            turn_up(d.lowered.take(), self.config.sounds && d.announced);
+            // Played at the key already, for one stopped.
+            let cue = self.config.sounds && d.announced && d.stopped.is_none();
+            turn_up(d.lowered.take(), cue);
             tracing::info!("dictation cancelled");
         }
-        self.waiting = None;
+        // The one a press ended in its tail was stopped, not cancelled:
+        // what it left waiting goes as this key comes up.
+        if !recording {
+            self.waiting = None;
+        }
         if let Some(front) = self.live.take()
             && escape
         {
@@ -534,7 +627,8 @@ impl Session {
         let Some(d) = self.current.as_mut() else {
             return;
         };
-        if d.held.is_empty() || d.halted || !d.announced {
+        // What a dictation ended in its tail left waiting goes first.
+        if d.held.is_empty() || d.halted || !d.announced || self.waiting.is_some() {
             return;
         }
         if let Some((_, client)) = d.client.as_mut() {
@@ -797,6 +891,7 @@ pub(crate) mod tests {
         s.tick();
         assert_eq!(*typed.text.lock().unwrap(), "Hello world");
         s.key(KeyEvent::Up, t + Duration::from_secs(2));
+        past_the_tail(&mut s);
         assert_eq!(*typed.text.lock().unwrap(), "Hello world ");
     }
 
@@ -825,6 +920,7 @@ pub(crate) mod tests {
         s.tick();
         assert_eq!(*typed.text.lock().unwrap(), "Hello world and");
         press(&mut s, Duration::from_millis(50));
+        past_the_tail(&mut s);
         assert_eq!(*typed.text.lock().unwrap(), "Hello world and ");
     }
 
@@ -860,6 +956,7 @@ pub(crate) mod tests {
         s.tick();
         assert_eq!(*typed.text.lock().unwrap(), "", "nothing typed while held");
         s.key(KeyEvent::Up, t + Duration::from_secs(2));
+        past_the_tail(&mut s);
         assert_eq!(*typed.text.lock().unwrap(), "Hello wor ");
     }
 
@@ -877,6 +974,7 @@ pub(crate) mod tests {
         s.key(KeyEvent::Down, t);
         assert_eq!(*typed.text.lock().unwrap(), "Hello world");
         s.key(KeyEvent::Up, t + Duration::from_millis(80));
+        past_the_tail(&mut s);
         assert_eq!(*typed.text.lock().unwrap(), "Hello world ");
     }
 
@@ -891,6 +989,8 @@ pub(crate) mod tests {
         s.tick();
         assert_eq!(*typed.text.lock().unwrap(), "", "nothing typed while held");
         s.key(KeyEvent::Up, t + Duration::from_secs(2));
+        assert_eq!(*typed.text.lock().unwrap(), "Hello world", "at the release");
+        past_the_tail(&mut s);
         assert_eq!(*typed.text.lock().unwrap(), "Hello world ");
     }
 
@@ -1131,12 +1231,14 @@ pub(crate) mod tests {
         s.tick();
         assert_eq!(say.held(), 1, "while it records");
         press(&mut s, Duration::from_millis(50));
+        assert_eq!(say.held(), 1, "in its tail");
+        past_the_tail(&mut s);
         assert_eq!(*typed.text.lock().unwrap(), "Hello ");
         assert_eq!(say.held(), 0, "once it is typed");
     }
 
     #[test]
-    fn say_waits_for_a_held_dictation_until_the_key_comes_up() {
+    fn say_waits_for_a_held_dictation_until_its_tail_has_passed() {
         let say = Say::default();
         let typed = Typed::default();
         let mut s = session(vec!["Hello "], &typed).hushing(say.hush());
@@ -1146,6 +1248,8 @@ pub(crate) mod tests {
         s.tick();
         assert_eq!(say.held(), 1, "while it records");
         s.key(KeyEvent::Up, t + Duration::from_secs(2));
+        assert_eq!(say.held(), 1, "in its tail");
+        past_the_tail(&mut s);
         assert_eq!(*typed.text.lock().unwrap(), "Hello ");
         assert_eq!(say.held(), 0);
     }
@@ -1250,6 +1354,9 @@ pub(crate) mod tests {
         assert_eq!(*typed.text.lock().unwrap(), "Hello world ");
     }
 
+    /// Past a held key the rest is typed as the stopping press goes down,
+    /// and its tail as it ends: Esc meanwhile is the app's, and drops
+    /// nothing.
     #[test]
     fn past_a_held_key_the_stopping_press_types_the_rest_and_esc_is_the_apps() {
         let typed = past_held();
@@ -1259,13 +1366,14 @@ pub(crate) mod tests {
         s.tick();
         let t = Instant::now();
         s.key(KeyEvent::Down, t);
-        assert_eq!(*typed.text.lock().unwrap(), "Hello world and more ");
+        assert_eq!(*typed.text.lock().unwrap(), "Hello world");
         assert!(
             !s.recording.load(Ordering::SeqCst),
             "Esc is no longer dictation's"
         );
         s.key(KeyEvent::Escape, t);
         s.key(KeyEvent::Up, t + Duration::from_millis(50));
+        past_the_tail(&mut s);
         assert_eq!(*typed.text.lock().unwrap(), "Hello world and more ");
     }
 
@@ -1296,6 +1404,7 @@ pub(crate) mod tests {
         *typed.front.lock().unwrap() = Some(2);
         s.tick();
         press(&mut s, Duration::from_millis(50));
+        past_the_tail(&mut s);
         assert_eq!(*typed.text.lock().unwrap(), "kept");
         let kept = history::load(&path);
         assert_eq!(kept.len(), 1);
@@ -1572,5 +1681,234 @@ pub(crate) mod tests {
         assert_eq!(s.hear(Box::new(Typed::default()), 1), unrecorded);
         assert_eq!(s.hear(Box::new(Typed::default()), 2), unrecorded);
         assert!(!s.trigger.key_down());
+    }
+
+    /// Records in silence, and notes when its recording was stopped, or
+    /// that it was cancelled.
+    #[derive(Clone, Default)]
+    struct Tape {
+        stopped: Arc<Mutex<Option<Instant>>>,
+        cancelled: Arc<AtomicBool>,
+    }
+
+    impl Tape {
+        fn stopped(&self) -> Option<Instant> {
+            *self.stopped.lock().unwrap()
+        }
+
+        fn cancelled(&self) -> bool {
+            self.cancelled.load(Ordering::SeqCst)
+        }
+    }
+
+    impl Capturer for Tape {
+        fn start(&self) -> Result<Box<dyn Recorded>> {
+            Ok(Box::new(self.clone()))
+        }
+    }
+
+    impl Recorded for Tape {
+        fn take_new(&mut self) -> Result<Vec<f32>> {
+            Ok(vec![0.0; 160])
+        }
+        fn stop(self: Box<Self>) -> Result<Vec<f32>> {
+            *self.stopped.lock().unwrap() = Some(Instant::now());
+            Ok(Vec::new())
+        }
+        fn cancel(self: Box<Self>) {
+            self.cancelled.store(true, Ordering::SeqCst);
+        }
+    }
+
+    fn taped(script: Vec<&'static str>, typed: &Typed, tape: &Tape) -> Session {
+        let config = Config {
+            sounds: false,
+            history: false,
+            ..Config::default()
+        };
+        with_capturer(script, typed, config, Box::new(tape.clone()))
+    }
+
+    /// A dictation held for 2 s, heard for one tick, and let go now.
+    fn held(s: &mut Session) {
+        s.key(KeyEvent::Down, Instant::now() - Duration::from_secs(2));
+        s.tick();
+        s.key(KeyEvent::Up, Instant::now());
+    }
+
+    /// As if the tail of the dictation stopped had passed: it ends at this
+    /// tick.
+    fn past_the_tail(s: &mut Session) {
+        if let Some(stopped) = s.current.as_mut().and_then(|d| d.stopped.as_mut()) {
+            *stopped -= TAIL;
+        }
+        s.tick();
+    }
+
+    fn typed_now(typed: &Typed) -> String {
+        typed.text.lock().unwrap().clone()
+    }
+
+    #[test]
+    fn a_dictation_records_on_for_the_tail_after_the_key_comes_up() {
+        let tape = Tape::default();
+        let typed = Typed::default();
+        let mut s = taped(vec!["Hello ", "world ", "again "], &typed, &tape);
+        held(&mut s);
+        assert_eq!(tape.stopped(), None, "stopped at the key");
+        assert_eq!(typed_now(&typed), "Hello", "the release types what waited");
+        s.tick();
+        assert_eq!(typed_now(&typed), "Hello world", "heard in the tail");
+        past_the_tail(&mut s);
+        assert!(tape.stopped().is_some(), "the tail never ended");
+        assert_eq!(typed_now(&typed), "Hello world again ");
+        assert_eq!(s.status.lock().unwrap().dictations, 1);
+    }
+
+    /// The session ends the tail on its own, once it has passed, with no
+    /// event to wake it.
+    #[test]
+    fn the_tail_ends_on_time_without_another_event() {
+        let tape = Tape::default();
+        let typed = Typed::default();
+        let (tx, _thread) = running(taped(vec!["Hello "], &typed, &tape));
+        let up = Instant::now();
+        tx.send(Event::Key(KeyEvent::Down, up - HOLD)).unwrap();
+        tx.send(Event::Key(KeyEvent::Up, up)).unwrap();
+        assert!(
+            within_2s(|| tape.stopped().is_some()),
+            "the tail never ended"
+        );
+        let after = tape.stopped().unwrap() - up;
+        assert!(after >= TAIL, "stopped {after:?} after the key");
+        assert!(after < TAIL + POLL, "stopped {after:?} after the key");
+        assert!(within_2s(|| typed_now(&typed) == "Hello "));
+    }
+
+    #[test]
+    fn a_cancel_has_no_tail() {
+        let tape = Tape::default();
+        let mut s = taped(vec![], &Typed::default(), &tape);
+        press(&mut s, Duration::from_millis(100));
+        s.tick();
+        s.key(KeyEvent::Escape, Instant::now());
+        assert!(tape.cancelled() && s.current.is_none(), "Esc");
+
+        let tape = Tape::default();
+        let mut s = taped(vec![], &Typed::default(), &tape);
+        let t = Instant::now();
+        s.key(KeyEvent::Down, t);
+        s.key(KeyEvent::Other, t);
+        assert!(tape.cancelled() && s.current.is_none(), "a shortcut");
+    }
+
+    #[test]
+    fn a_client_s_dictation_records_on_for_the_tail_too() {
+        let tape = Tape::default();
+        let keyboard = Typed::default();
+        let mut s = taped(vec!["Hello ", "world "], &keyboard, &tape);
+        let client = Typed::default();
+        assert_eq!(s.hear(Box::new(client.clone()), 1), Ok(()));
+        s.tick();
+        s.client_done(1);
+        assert_eq!(tape.stopped(), None, "stopped at once");
+        assert_eq!(typed_now(&client), "Hello");
+        let another = s.hear(Box::new(Typed::default()), 2);
+        assert_eq!(another, Err(Refusal::Busy), "heard over the tail");
+        past_the_tail(&mut s);
+        assert!(tape.stopped().is_some());
+        assert_eq!(typed_now(&client), "Hello world ");
+        assert_eq!(typed_now(&keyboard), "");
+    }
+
+    /// A press during the tail ends that dictation there and then, and
+    /// starts the next.
+    #[test]
+    fn a_press_in_the_tail_ends_that_dictation_and_starts_the_next() {
+        let typed = past_held();
+        let tape = Tape::default();
+        let mut s = taped(vec!["Hello ", "world "], &typed, &tape);
+        held(&mut s);
+        s.key(KeyEvent::Down, Instant::now());
+        assert!(tape.stopped().is_some(), "the first still records");
+        assert_eq!(typed_now(&typed), "Hello world ");
+        assert!(s.trigger.recording());
+        assert!(s.current.as_ref().is_some_and(|d| d.stopped.is_none()));
+    }
+
+    /// Where the key reaches the typing, the dictation a press ended in its
+    /// tail waits for the key to come up, and is typed before the next.
+    #[test]
+    fn a_press_in_the_tail_types_that_dictation_at_its_release_before_the_next() {
+        let typed = Typed::default();
+        let mut s = session(vec!["Hello ", "world "], &typed);
+        held(&mut s);
+        let t = Instant::now();
+        s.key(KeyEvent::Down, t);
+        assert_eq!(typed_now(&typed), "Hello", "typed with the key down");
+        assert!(s.recording.load(Ordering::SeqCst));
+        s.engine = Box::new(Script(vec!["Next "]));
+        s.tick();
+        s.key(KeyEvent::Up, t + Duration::from_millis(100));
+        s.tick();
+        assert_eq!(typed_now(&typed), "Hello world Next");
+    }
+
+    /// Turning listen off in the tail ends the dictation there, typed, as
+    /// it would have been at the key.
+    #[test]
+    fn off_in_the_tail_ends_the_dictation_typed() {
+        let typed = Typed::default();
+        let s = session(vec!["Hello ", "world "], &typed);
+        let status = s.status.clone();
+        let (tx, thread) = running(s);
+        let up = Instant::now();
+        tx.send(Event::Key(KeyEvent::Down, up - HOLD)).unwrap();
+        tx.send(Event::Key(KeyEvent::Up, up)).unwrap();
+        tx.send(Event::Off).unwrap();
+        assert!(within_2s(|| thread.is_finished()), "the session ran on");
+        assert_eq!(typed_now(&typed), "Hello world ");
+        assert_eq!(status.lock().unwrap().dictations, 1);
+    }
+
+    /// Records in silence for so many takes, then fails.
+    struct UnpluggedAfter(usize);
+    impl Capturer for UnpluggedAfter {
+        fn start(&self) -> Result<Box<dyn Recorded>> {
+            Ok(Box::new(UnpluggedAfter(self.0)))
+        }
+    }
+    impl Recorded for UnpluggedAfter {
+        fn take_new(&mut self) -> Result<Vec<f32>> {
+            anyhow::ensure!(self.0 > 0, "unplugged");
+            self.0 -= 1;
+            Ok(vec![0.0; 160])
+        }
+        fn stop(self: Box<Self>) -> Result<Vec<f32>> {
+            Ok(Vec::new())
+        }
+        fn cancel(self: Box<Self>) {}
+    }
+
+    /// A dictation was stopped, not cancelled: a recording that fails in
+    /// its tail ends it there, with what was heard.
+    #[test]
+    fn a_recording_that_fails_in_the_tail_ends_the_dictation_with_what_was_heard() {
+        let config = Config {
+            sounds: false,
+            history: false,
+            ..Config::default()
+        };
+        let typed = past_held();
+        let mut s = with_capturer(
+            vec!["Hello ", "world "],
+            &typed,
+            config,
+            Box::new(UnpluggedAfter(1)),
+        );
+        held(&mut s);
+        s.tick();
+        assert_eq!(typed_now(&typed), "Hello world ");
+        assert_eq!(s.status.lock().unwrap().dictations, 1, "cancelled");
     }
 }

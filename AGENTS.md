@@ -45,7 +45,10 @@ to change it.
   --release -p say --lib tts::pocket -- --ignored --test-threads=1`),
   its Core ML backend's on a Mac and its ONNX one's elsewhere; listen's
   `tests/onnx.rs`, v3's, runs off the Mac, in the Linux VM, as does
-  `tests/unified.rs` there. `voice models say --fetch` gets English's
+  `tests/unified.rs` there. listen's lib has one more, in `audio::cue`,
+  which hears the stop sound over a dictation's tail through both
+  Parakeets (`cargo test --release -p listen --lib audio::cue --
+  --ignored`). `voice models say --fetch` gets English's
   pack and the default voice, `voice models listen --fetch` the Parakeet
   of the language set, and `scripts/fetch-models.sh` both Parakeets,
   which the tests need; another language's pack lands in the cache
@@ -251,7 +254,8 @@ dictation's key, in `crates/listen/`.
 - `src/session.rs`: a dictation from key to typed text: when it records,
   holds say as the key goes down and hushes it once the press is a
   dictation, which waits until it ends, types (live, or after the
-  release where a held modifier would reach the keys), stops, and what
+  release where a held modifier would reach the keys), stops, recording
+  a 0.3 s tail past the key so the last word is heard whole, and what
   it keeps in history; or, for a client, its words sent back instead of
   typed.
 - `src/trigger.rs`: the key's tap-or-hold state machine.

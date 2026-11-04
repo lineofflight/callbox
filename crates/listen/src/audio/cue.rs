@@ -241,6 +241,8 @@ mod system {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::Language;
+    use crate::engine::{self, SAMPLE_RATE};
     use common::Os;
     use common::paths::Paths;
     use std::ffi::OsString;
@@ -319,6 +321,73 @@ mod tests {
             std::fs::write(&path, b"not a sound").unwrap();
             assert_eq!(written(&cache, cue).unwrap(), path);
             assert_eq!(std::fs::read(&path).unwrap(), wav(cue));
+        }
+    }
+
+    /// Speech ends with its last 10 ms louder than 2% of its loudest.
+    fn speech_end(audio: &[f32]) -> usize {
+        let frame = (SAMPLE_RATE / 100) as usize;
+        let loudness: Vec<f32> = audio
+            .chunks(frame)
+            .map(|f| (f.iter().map(|s| s * s).sum::<f32>() / f.len() as f32).sqrt())
+            .collect();
+        let top = loudness.iter().fold(0.0, |top: f32, l| top.max(*l));
+        let last = loudness.iter().rposition(|&l| l > 0.02 * top).unwrap();
+        (last + 1) * frame
+    }
+
+    /// The words of `text`, without case or punctuation.
+    fn words(text: &str) -> Vec<String> {
+        text.split_whitespace()
+            .map(|w| {
+                w.chars()
+                    .filter(|c| c.is_alphanumeric())
+                    .collect::<String>()
+            })
+            .filter(|w| !w.is_empty())
+            .map(|w| w.to_lowercase())
+            .collect()
+    }
+
+    /// The stop sound plays as the key comes up, and the microphone hears
+    /// it in the tail a dictation records past the key, over the end of
+    /// the last word. Neither model hears a word more or less for it, at
+    /// its own level or 3 times that, played with the key or 100 ms after,
+    /// once the speakers are back up. Needs both models: `cargo test
+    /// --release -p listen --lib audio::cue -- --ignored`.
+    #[test]
+    #[ignore = "needs both models"]
+    fn the_stop_sound_heard_in_the_tail_adds_no_words() {
+        let ms = |ms: u64| (SAMPLE_RATE as u64 * ms / 1000) as usize;
+        let tail = ms(crate::session::TAIL.as_millis() as u64);
+        let stop: Vec<f32> = samples(Cue::Stop).iter().map(|&s| s as f32).collect();
+        let stop = crate::audio::resample(&stop, RATE, SAMPLE_RATE).unwrap();
+        let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        for language in [Language::English, Language::Any] {
+            let mut engine = engine::load(language, &common::paths::cache_dir()).unwrap();
+            let mut hear =
+                |audio: &[f32]| words(&engine::transcribe(engine.as_mut(), audio, ms(80)).unwrap());
+            for name in ["short", "refactor", "pause", "question", "review", "long"] {
+                let audio = engine::read_wav(&fixtures.join(format!("{name}.wav"))).unwrap();
+                // The key comes up as speech ends, or up to 200 ms before.
+                for early in [0, 100, 200] {
+                    let key = speech_end(&audio) - ms(early);
+                    let mut recorded = audio[..(key + tail).min(audio.len())].to_vec();
+                    recorded.resize(key + tail, 0.0);
+                    let clean = hear(&recorded);
+                    for (after, gain) in [(0, 1.0), (0, 3.0), (100, 1.0), (100, 3.0)] {
+                        let mut heard = recorded.clone();
+                        for (s, c) in heard[key + ms(after)..].iter_mut().zip(&stop) {
+                            *s += gain * c;
+                        }
+                        assert_eq!(
+                            hear(&heard),
+                            clean,
+                            "{language:?}, {name}: the key {early} ms early, the sound {after} ms after it at {gain}x"
+                        );
+                    }
+                }
+            }
         }
     }
 
