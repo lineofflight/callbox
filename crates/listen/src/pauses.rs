@@ -7,10 +7,13 @@
 //! of 6 to 30 s lost 62 to 68 of 978 words whole in English, and 2 cut
 //! short, as a pause of 1.5 s does.
 //!
-//! Only the strict kind of quiet is a pause (`audio::speech`), and 60 ms
-//! in a row that are not end it: speech a little over the room is not
-//! cut, and a frame of the room's own noise a little louder than the
-//! rest, or a click, does not end it. After Hex's stream (MIT,
+//! Only the strict kind of quiet is cut (`audio::speech`), and 60 ms in a
+//! row that are not are heard, with the end before them: speech a little
+//! over the room is not cut, and a frame of the room's own noise a little
+//! louder than the rest, or a click, is not heard. Only speech, 100 ms of
+//! it, starts a pause's head again: a breath or a chair in a pause is
+//! heard, and the pause goes on, where before 2 of them in 6 s had it
+//! heard whole. After Hex's stream (MIT,
 //! <https://github.com/anomalyco/hex>), which ends a pause on one frame.
 
 use crate::audio::speech::{FRAME, Floor};
@@ -24,8 +27,10 @@ use std::collections::VecDeque;
 pub const HEAD: usize = SAMPLE_RATE as usize * 5 / 2;
 /// And the end heard, before speech starts again.
 pub const END: usize = SAMPLE_RATE as usize * 3 / 10;
-/// Frames in a row not quiet, 60 ms, that end a pause.
+/// Frames in a row not quiet, 60 ms, that are heard.
 const ENDS: usize = 3;
+/// Frames of speech among them, 100 ms, that end the pause.
+const SPOKEN: usize = 5;
 
 /// A recogniser that hears long pauses cut to their ends.
 pub struct Pauses {
@@ -33,10 +38,15 @@ pub struct Pauses {
     floor: Floor,
     /// Samples short of a frame.
     part: Vec<f32>,
-    /// Samples of the pause so far.
+    /// Samples of the pause so far that were quiet.
     pause: usize,
     /// Frames in a row not quiet.
     loud: usize,
+    /// Frames of speech among them.
+    spoken: usize,
+    /// Samples since speech, and of them those heard, for the log.
+    since: usize,
+    heard: usize,
     /// The newest quiet past the head, heard if speech starts again.
     end: VecDeque<f32>,
 }
@@ -49,6 +59,9 @@ impl Pauses {
             part: Vec::with_capacity(FRAME),
             pause: 0,
             loud: 0,
+            spoken: 0,
+            since: 0,
+            heard: 0,
             end: VecDeque::with_capacity(END),
         }
     }
@@ -63,18 +76,27 @@ impl Pauses {
             if self.part.len() < FRAME {
                 break;
             }
-            self.loud = match self.floor.level(&self.part).quiet {
-                true => 0,
-                false => self.loud + 1,
-            };
+            let level = self.floor.level(&self.part);
+            if level.quiet {
+                self.loud = 0;
+                self.spoken = 0;
+            } else {
+                self.loud += 1;
+                self.spoken += usize::from(level.speech);
+            }
+            self.since += FRAME;
+            if self.spoken >= SPOKEN {
+                self.spoke();
+            }
             if self.loud >= ENDS {
+                self.heard += self.end.len() + FRAME;
                 kept.extend(self.end.drain(..));
                 kept.append(&mut self.part);
-                self.pause = 0;
                 continue;
             }
             self.pause += FRAME;
             if self.pause <= HEAD {
+                self.heard += FRAME;
                 kept.append(&mut self.part);
                 continue;
             }
@@ -86,11 +108,32 @@ impl Pauses {
         kept
     }
 
+    /// Speech again: a pause of over 2 s is logged, in seconds, and the
+    /// room's level, never what was said.
+    fn spoke(&mut self) {
+        if self.since > SAMPLE_RATE as usize * 2 {
+            let s = |n: usize| n as f32 / SAMPLE_RATE as f32;
+            tracing::info!(
+                "{:.1} s without speech heard as {:.1} s, {:.1} s of it quiet, the room at {:.0} dBFS",
+                s(self.since),
+                s(self.heard),
+                s(self.pause),
+                self.floor.db().unwrap_or(f32::NAN)
+            );
+        }
+        self.pause = 0;
+        self.since = 0;
+        self.heard = 0;
+    }
+
     fn forget(&mut self) {
         self.floor = Floor::default();
         self.part.clear();
         self.pause = 0;
         self.loud = 0;
+        self.spoken = 0;
+        self.since = 0;
+        self.heard = 0;
         self.end.clear();
     }
 }
@@ -226,7 +269,10 @@ mod tests {
             audio.extend(noise(240, -54.0, &mut seed));
             audio.extend(noise(60, -60.0, &mut seed));
         }
-        assert_eq!(heard(&audio, 1280), audio);
+        // Speech that faint never ends the pause, so the room after it, at
+        // the release, is past the head and not heard.
+        let end = audio.len() - ms(60);
+        assert_eq!(heard(&audio, 1280), audio[..end]);
     }
 
     /// A frame of the room louder than the rest, or a click, is still the
@@ -244,6 +290,29 @@ mod tests {
         audio.extend(noise(1000, -20.0, &mut seed));
         let kept = heard(&audio, 1280);
         assert_eq!(kept.len(), ms(1500) + HEAD + END + ms(1000));
+    }
+
+    /// A sound in a pause that isn't speech, as a breath or a chair is, 10
+    /// dB over the room for 200 ms, is heard, but the pause goes on.
+    #[test]
+    fn a_sound_that_is_not_speech_does_not_start_a_pause_again() {
+        let mut seed = 8;
+        let mut audio = paused(0, &mut seed);
+        audio.truncate(ms(1500));
+        for _ in 0..2 {
+            audio.extend(noise(2000, -60.0, &mut seed));
+            audio.extend(noise(200, -50.0, &mut seed));
+        }
+        audio.extend(noise(3600, -60.0, &mut seed));
+        audio.extend(noise(1000, -20.0, &mut seed));
+        let kept = heard(&audio, 1280);
+        // The first sound falls in the head, which runs on past it; the
+        // second is heard with the end before it, and so is the speech.
+        let head = HEAD + ms(160);
+        assert_eq!(
+            kept.len(),
+            ms(1500) + head + (END + ms(200)) + (END + ms(1000))
+        );
     }
 
     #[test]

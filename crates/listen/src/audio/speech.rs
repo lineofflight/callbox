@@ -40,6 +40,11 @@ pub struct Floor {
 }
 
 impl Floor {
+    /// The floor in dBFS, once a frame has set it.
+    pub fn db(&self) -> Option<f32> {
+        self.db
+    }
+
     /// How `frame`, the next `FRAME` samples, sits against the floor, which
     /// it moves.
     pub fn level(&mut self, frame: &[f32]) -> Level {
