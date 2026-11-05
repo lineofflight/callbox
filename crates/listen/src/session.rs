@@ -3,9 +3,9 @@
 //! can also be started for a client, which takes its words instead of
 //! the keyboard.
 //!
-//! A stopped dictation records on for a moment, its tail, so a word
-//! still being said as the key comes up is heard whole; a cancelled one
-//! ends at once.
+//! A stopped dictation records on for a moment, its tail, longer while
+//! speech goes on, so a word still being said as the key comes up is
+//! heard whole (see `tail`); a cancelled one ends at once.
 //!
 //! Text is typed as it comes, held or tapped, once the press is known to
 //! be no shortcut. Where a held modifier would reach the typed keys and
@@ -20,6 +20,7 @@ use crate::engine::{self, Recognizer};
 use crate::history;
 use crate::keys::KeyEvent;
 use crate::output::Output;
+use crate::tail::{self, Tail};
 use crate::text::TextFilter;
 use crate::trigger::{Action, Input, Trigger};
 use crate::vocabulary::Vocabulary;
@@ -47,11 +48,6 @@ const ANNOUNCE: Duration = Duration::from_millis(250);
 /// ms. A shorter wait would type each step's last word on its own, and
 /// split the vocabulary's names of two words.
 const SETTLE: Duration = Duration::from_millis(250);
-/// A stopped dictation records on this long before it finishes: people
-/// let go while still saying the last word, and the microphone hands its
-/// audio over a little late, so without it the end of the word is lost.
-/// A cancelled one has none.
-pub const TAIL: Duration = Duration::from_millis(300);
 
 /// What `voice status` reports.
 #[derive(Debug, Clone, Default)]
@@ -159,8 +155,13 @@ struct Dictation {
     /// say, held: hushed once the press is a dictation, and let go as this
     /// is dropped with the dictation, however that ends.
     say: Option<Box<dyn Hush>>,
-    /// When it was stopped: it records on for `TAIL` from then.
+    /// When it was stopped: it records on for its tail from then.
     stopped: Option<Instant>,
+    /// The audio heard, told speech or not, which says when the tail is
+    /// over.
+    tail: Tail,
+    /// When the recording was last taken.
+    taken: Instant,
 }
 
 impl Session {
@@ -233,13 +234,16 @@ impl Session {
     }
 
     /// How long to wait for an event before the next tick: a poll, or
-    /// until a dictation's tail has passed, if sooner.
+    /// until a dictation's base tail has passed, if sooner.
     fn wait(&self) -> Duration {
-        match self.current.as_ref().and_then(|d| d.stopped) {
-            Some(at) => (at + TAIL)
-                .saturating_duration_since(Instant::now())
-                .min(POLL),
-            None => POLL,
+        let base = self
+            .current
+            .as_ref()
+            .and_then(|d| d.stopped)
+            .map(|at| (at + tail::BASE).saturating_duration_since(Instant::now()));
+        match base {
+            Some(left) if !left.is_zero() => left.min(POLL),
+            _ => POLL,
         }
     }
 
@@ -443,6 +447,8 @@ impl Session {
             client: None,
             say,
             stopped: None,
+            tail: Tail::default(),
+            taken: now,
         });
         tracing::info!(
             "dictation started, the microphone open in {} ms",
@@ -454,11 +460,6 @@ impl Session {
         let Some(d) = self.current.as_mut() else {
             return;
         };
-        if d.stopped.is_some_and(|at| at.elapsed() >= TAIL) {
-            self.finish();
-            self.publish(self.holds_esc());
-            return;
-        }
         let samples = match d.recording.take_new() {
             Ok(s) => s,
             Err(e) => {
@@ -468,6 +469,8 @@ impl Session {
             }
         };
         let now = Instant::now();
+        d.taken = now;
+        d.tail.push(&samples);
         let heard = match self.engine.push(&samples) {
             Ok(h) => h,
             Err(e) => {
@@ -493,10 +496,17 @@ impl Session {
         if self.may_type() {
             self.type_held();
         }
-        // A stopped one only waits out its tail.
-        let Some(d) = self.current.as_ref().filter(|d| d.stopped.is_none()) else {
+        let Some(d) = self.current.as_ref() else {
             return;
         };
+        // A stopped one only waits out its tail.
+        if let Some(at) = d.stopped {
+            if d.tail.over(at.elapsed()) {
+                self.finish();
+                self.publish(self.holds_esc());
+            }
+            return;
+        }
         let quiet = !self.trigger.key_down() && now.duration_since(d.last_speech) > QUIET;
         if quiet || now.duration_since(d.started) > LONGEST {
             tracing::info!("dictation timed out");
@@ -520,13 +530,15 @@ impl Session {
 
     /// Stop the dictation at the key: the speakers come back up and the
     /// stop sound plays now, and what waited for the key is typed, but it
-    /// records on for `TAIL` before it finishes.
+    /// records on for its tail before it finishes.
     fn stop(&mut self) {
         let Some(d) = self.current.as_mut() else {
             return;
         };
         turn_up(d.lowered.take(), self.config.sounds);
-        d.stopped = Some(Instant::now());
+        let now = Instant::now();
+        d.stopped = Some(now);
+        d.tail.stop(now.saturating_duration_since(d.taken));
         if self.may_type() {
             self.type_held();
         }
@@ -567,9 +579,11 @@ impl Session {
             status.dictations += 1;
         }
         self.remember(&d.said);
+        let tail = d.stopped.map_or(Duration::ZERO, |at| at.elapsed());
         tracing::info!(
-            "dictation stopped after {:.1} s, {} characters to type",
+            "dictation stopped after {:.1} s and a {:.2} s tail, {} characters to type",
             elapsed.as_secs_f32(),
+            tail.as_secs_f32(),
             text.len()
         );
         if d.halted {
@@ -1740,7 +1754,7 @@ pub(crate) mod tests {
     /// tick.
     fn past_the_tail(s: &mut Session) {
         if let Some(stopped) = s.current.as_mut().and_then(|d| d.stopped.as_mut()) {
-            *stopped -= TAIL;
+            *stopped -= tail::BASE;
         }
         s.tick();
     }
@@ -1780,8 +1794,8 @@ pub(crate) mod tests {
             "the tail never ended"
         );
         let after = tape.stopped().unwrap() - up;
-        assert!(after >= TAIL, "stopped {after:?} after the key");
-        assert!(after < TAIL + POLL, "stopped {after:?} after the key");
+        assert!(after >= tail::BASE, "stopped {after:?} after the key");
+        assert!(after < tail::BASE + POLL, "stopped {after:?} after the key");
         assert!(within_2s(|| typed_now(&typed) == "Hello "));
     }
 
@@ -1869,6 +1883,62 @@ pub(crate) mod tests {
         assert!(within_2s(|| thread.is_finished()), "the session ran on");
         assert_eq!(typed_now(&typed), "Hello world ");
         assert_eq!(status.lock().unwrap().dictations, 1);
+    }
+
+    /// Records the room for its first take, then speech for as long as
+    /// it is taken, and notes when it was stopped.
+    #[derive(Clone, Default)]
+    struct Talker {
+        takes: Arc<AtomicUsize>,
+        stopped: Arc<Mutex<Option<Instant>>>,
+    }
+
+    impl Capturer for Talker {
+        fn start(&self) -> Result<Box<dyn Recorded>> {
+            Ok(Box::new(self.clone()))
+        }
+    }
+
+    impl Recorded for Talker {
+        fn take_new(&mut self) -> Result<Vec<f32>> {
+            let mut seed = self.takes.fetch_add(1, Ordering::SeqCst) as u32 + 1;
+            Ok(match seed {
+                1 => crate::audio::speech::tests::noise(1000, -60.0, &mut seed),
+                _ => crate::audio::speech::tests::noise(80, -20.0, &mut seed),
+            })
+        }
+        fn stop(self: Box<Self>) -> Result<Vec<f32>> {
+            *self.stopped.lock().unwrap() = Some(Instant::now());
+            Ok(Vec::new())
+        }
+        fn cancel(self: Box<Self>) {}
+    }
+
+    /// Still talking as the key comes up: the dictation records on past
+    /// its base tail, until speech stops or the longest tail.
+    #[test]
+    fn speech_going_on_at_the_key_records_on_past_the_base_tail() {
+        let config = Config {
+            sounds: false,
+            history: false,
+            ..Config::default()
+        };
+        let talker = Talker::default();
+        let mut s = with_capturer(
+            vec!["Hello "],
+            &Typed::default(),
+            config,
+            Box::new(talker.clone()),
+        );
+        held(&mut s);
+        s.tick();
+        past_the_tail(&mut s);
+        assert!(talker.stopped.lock().unwrap().is_none(), "at the base tail");
+        if let Some(stopped) = s.current.as_mut().and_then(|d| d.stopped.as_mut()) {
+            *stopped -= tail::LONGEST;
+        }
+        s.tick();
+        assert!(talker.stopped.lock().unwrap().is_some(), "past the longest");
     }
 
     /// Records in silence for so many takes, then fails.

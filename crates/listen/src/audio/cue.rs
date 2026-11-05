@@ -23,7 +23,7 @@ pub enum Cue {
 
 impl Cue {
     /// Its note: C6 to start, the B flat below to stop.
-    fn pitch(self) -> f64 {
+    pub fn pitch(self) -> f64 {
         match self {
             Cue::Start => 1047.0,
             Cue::Stop => 932.0,
@@ -35,6 +35,13 @@ impl Cue {
             Cue::Start => "start.wav",
             Cue::Stop => "stop.wav",
         }
+    }
+
+    /// Its samples as a dictation records them, at `SAMPLE_RATE`, peaking
+    /// at the level it is played at.
+    pub fn heard(self) -> Vec<f32> {
+        let cue: Vec<f32> = samples(self).iter().map(|&s| s as f32).collect();
+        crate::audio::resample(&cue, RATE, crate::engine::SAMPLE_RATE).expect("48 kHz to 16")
     }
 }
 
@@ -359,9 +366,8 @@ mod tests {
     #[ignore = "needs both models"]
     fn the_stop_sound_heard_in_the_tail_adds_no_words() {
         let ms = |ms: u64| (SAMPLE_RATE as u64 * ms / 1000) as usize;
-        let tail = ms(crate::session::TAIL.as_millis() as u64);
-        let stop: Vec<f32> = samples(Cue::Stop).iter().map(|&s| s as f32).collect();
-        let stop = crate::audio::resample(&stop, RATE, SAMPLE_RATE).unwrap();
+        let tail = ms(crate::tail::BASE.as_millis() as u64);
+        let stop = Cue::Stop.heard();
         let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
         for language in [Language::English, Language::Any] {
             let mut engine = engine::load(language, &common::paths::cache_dir()).unwrap();

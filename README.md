@@ -828,8 +828,10 @@ with what follows it before it types it. The word before a pause
 follows once voice has heard nothing new for a moment, 0.8 seconds in
 English and 1.2 in any language.
 
-voice hears 0.3 seconds past the stop, so a word you're still finishing
-as you let go isn't cut off. The stop sound still plays at once.
+voice hears 0.3 seconds past the stop, and while you're still talking,
+on until you stop, up to 0.8 seconds, so a word you're still finishing
+as you let go isn't cut off. The stop sound still plays at once, and
+voice doesn't take it for you talking.
 
 - Esc cancels: nothing more is typed, and Esc doesn't reach the agent.
 - Pressed with another key, as in ⌘C, the key is a shortcut: you hear
@@ -1160,6 +1162,7 @@ itself is MIT-licensed ([LICENSE](LICENSE)).
     cargo test --release -p listen --test coreml -- --ignored   # listen's recognizer on the test recordings
     cargo test --release -p listen --lib audio::cue -- --ignored
                                                                 # the stop sound, heard past the stop, types nothing
+    cargo test --release -p listen --test tail -- --ignored     # a word said as the key comes up early is heard whole
     cargo test --release -p voice --test daemon -- --ignored    # voice end to end, with say's models
     cargo test --release -p voice --test listen -- --ignored    # listen end to end, through voice's socket
     cargo run --release -p say --example pocket_bench -- --only en,de

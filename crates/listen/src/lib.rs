@@ -15,6 +15,7 @@ pub mod models;
 pub mod output;
 pub mod part;
 pub mod session;
+pub mod tail;
 pub mod text;
 pub mod trigger;
 pub mod tui;
