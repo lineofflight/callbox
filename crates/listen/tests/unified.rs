@@ -18,6 +18,7 @@ use wer::wer;
 const FIXTURES: [&str; 6] = ["short", "refactor", "pause", "question", "review", "long"];
 /// Names said by a macOS voice (`say -o`), which Parakeet writes as
 /// "GOSTI" and "voice inc" until the vocabulary names them.
+#[cfg(target_os = "macos")]
 const NAMED: [(&str, &str); 2] = [("ghostty", "Ghostty"), ("voiceink", "VoiceInk")];
 /// A list like one a user keeps, none of it said in `FIXTURES`.
 const LIST: &str = "Herdr: herder, hurder\nGhostty\nKokoro\nVoiceInk: voice ink\nHyprland\nOmarchy\nFluidAudio\nTailscale\nKyutai\nMoshi, Mimi\nAntigravity\nNeovim\nratatui\nTokio\nSerde\nLima\nlaunchd\nParakeet\nSuperwhisper\nZellij\nNushell\nWaybar\nCodex\n";
@@ -158,6 +159,8 @@ fn the_encoder_runs_on_the_neural_engine() {
 
 #[test]
 #[ignore = "needs the Unified model"]
+// Only Core ML rescores; ONNX hears the names as the text filter has them.
+#[cfg(target_os = "macos")]
 fn a_name_in_the_vocabulary_is_heard_where_its_letters_were_not() {
     let mut engine = engine();
     for (name, term) in NAMED {
