@@ -13,15 +13,17 @@ mod rnnt;
 
 use super::LAYOUT;
 use crate::engine::Recognizer;
+use crate::engine::bias::{self, Flow, Pending, Terms, Token};
 use crate::engine::window::{Plan, Windower};
+use crate::vocabulary::Vocabulary;
 use anyhow::{Context, Result};
 use common::coreml as ml;
 pub use common::coreml::Placement;
 use mel::Mel;
 use objc2::rc::{Retained, autoreleasepool};
-use objc2_core_ml::{MLComputeUnits, MLModel};
+use objc2_core_ml::{MLComputeUnits, MLModel, MLMultiArray};
 use objc2_foundation::NSString;
-use rnnt::Rnnt;
+use rnnt::{Rnnt, Scorer, Step};
 use std::path::Path;
 use std::time::Instant;
 
@@ -64,6 +66,13 @@ pub struct CoreMl {
     samples: Vec<f32>,
     start: usize,
     window: Vec<f32>,
+    /// Words decoded and held for the vocabulary, and the encoder frames
+    /// they may be scored on; `frames[0]` is frame `first_frame`.
+    pending: Pending<Step>,
+    frames: Vec<Retained<MLMultiArray>>,
+    first_frame: usize,
+    /// Encoder frames decoded so far.
+    decoded: usize,
 }
 
 // SAFETY: the Core ML objects are owned by this one value and only touched
@@ -108,6 +117,7 @@ impl CoreMl {
             }
         }
         let window = LAYOUT.window_samples();
+        let pending = Pending::new(Terms::compile(&Vocabulary::default(), &pieces), bias::BOOST);
         Ok(CoreMl {
             encoder,
             names: Names {
@@ -123,6 +133,10 @@ impl CoreMl {
             samples: Vec::new(),
             start: 0,
             window: vec![0.0; window],
+            pending,
+            frames: Vec::new(),
+            first_frame: 0,
+            decoded: 0,
         })
     }
 
@@ -149,7 +163,34 @@ impl CoreMl {
                 self.start += drop;
             }
         }
+        if last {
+            autoreleasepool(|_| self.resolve(Flow::Final, &mut text))?;
+        }
         Ok(text)
+    }
+
+    /// Give out the words that need wait no longer, and drop the frames no
+    /// word held still needs.
+    fn resolve(&mut self, flow: Flow, text: &mut String) -> Result<()> {
+        let started = Instant::now();
+        let mut scorer = Scorer {
+            rnnt: &self.rnnt,
+            frames: &self.frames,
+            first: self.first_frame,
+        };
+        let out = self.pending.resolve(&mut scorer, self.decoded, flow)?;
+        let took = started.elapsed();
+        if took.as_millis() >= 20 {
+            tracing::debug!("rescoring the vocabulary took {} ms", took.as_millis());
+        }
+        text.push_str(&out);
+        let keep = self.pending.first_frame(self.decoded);
+        if keep > self.first_frame {
+            let drop = (keep - self.first_frame).min(self.frames.len());
+            self.frames.drain(..drop);
+            self.first_frame += drop;
+        }
+        Ok(())
     }
 
     /// Encode one window and decode its new frames into `text`.
@@ -181,12 +222,30 @@ impl CoreMl {
         let Some(range) = self.windower.decode_range(encoded_frames, plan) else {
             return Ok(());
         };
-        for token in self.rnnt.decode(&encoded, dim, total, range)? {
-            if let Some(piece) = self.pieces.get(token as usize) {
-                text.push_str(piece);
-            }
+        let first = plan.start_frame + range.start;
+        let frames: Vec<Retained<MLMultiArray>> = range
+            .clone()
+            .map(|t| Rnnt::frame(&encoded, dim, total, t))
+            .collect::<Result<_>>()?;
+        let tokens = self.rnnt.decode(&frames)?;
+        if self.frames.is_empty() {
+            self.first_frame = first;
         }
-        Ok(())
+        self.frames.extend(frames);
+        self.decoded = plan.start_frame + range.end;
+        let flow = if tokens.is_empty() {
+            Flow::Paused
+        } else {
+            Flow::Streaming
+        };
+        for token in tokens {
+            self.pending.push(Token {
+                id: token.id,
+                frame: first + token.frame,
+                state: token.step,
+            });
+        }
+        self.resolve(flow, text)
     }
 }
 
@@ -200,6 +259,14 @@ impl Recognizer for CoreMl {
         self.start = 0;
         self.windower.reset();
         self.rnnt.reset();
+        self.pending.reset();
+        self.frames.clear();
+        self.first_frame = 0;
+        self.decoded = 0;
+    }
+
+    fn bias(&mut self, vocabulary: &Vocabulary) {
+        self.pending = Pending::new(Terms::compile(vocabulary, &self.pieces), bias::BOOST);
     }
 
     fn push(&mut self, samples: &[f32]) -> Result<String> {

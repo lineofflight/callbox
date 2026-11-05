@@ -1,0 +1,1 @@
+Compare our latency with VoiceInk on the same clip.

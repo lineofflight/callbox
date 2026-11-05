@@ -431,13 +431,15 @@ impl Session {
         };
         let opened = opening.elapsed();
         self.engine.reset();
+        let vocabulary = Vocabulary::load(&self.files.vocabulary);
+        self.engine.bias(&vocabulary);
         let now = Instant::now();
         // From the press, which the recording began with: a microphone
         // slow to open eats into `ANNOUNCE`, rather than adding to it.
         let started = self.trigger.pressed().unwrap_or(now);
         self.current = Some(Dictation {
             recording,
-            filter: TextFilter::new(&Vocabulary::load(&self.files.vocabulary)),
+            filter: TextFilter::new(&vocabulary),
             front: self.output.front(),
             held: String::new(),
             said: String::new(),

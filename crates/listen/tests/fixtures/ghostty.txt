@@ -1,0 +1,1 @@
+The Ghostty config lives in the dot config folder.

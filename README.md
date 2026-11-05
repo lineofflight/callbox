@@ -975,7 +975,10 @@ and only the first 200 terms count.
 say speaks a term as the first way after its colon. listen types the
 term wherever it hears the term itself, or any of its ways, as whole
 words, whatever their case. A term with nothing after it changes
-nothing for say, and helps listen only by its spelling.
+nothing for say. In English on a Mac, listen hears for it: where what
+it heard looks or sounds like the term, it scores the term against
+those words on the audio, and types the term when it comes close
+enough. Elsewhere, such a term helps listen only by its spelling.
 
 For say, a respelling such as `meez` is what it speaks: wherever the
 term stands as a word of its own, in any case, say reads the respelling
@@ -1001,11 +1004,13 @@ spoken: Pocket reads text alone, so say skips them, with one line in
 the log at debug, and reads the term as written. Respell the word
 instead.
 
-For listen, the other ways are what Parakeet mishears the term as. A
-real word you also say, like "herder", is replaced too, so list only
-names with no English look-alike. Phonemes, and ways with punctuation
-in them, are never heard. A way of several words, as in `Claude Code:
-cloud code`, is put right only when said without a pause.
+For listen, the other ways are what Parakeet mishears the term as,
+and what a Mac hearing English still needs for a name it cannot spell
+at all, like Herdr. A real word you also say, like "herder", is
+replaced too, so list only names with no English look-alike. Phonemes,
+and ways with punctuation in them, are never heard. A way of several
+words, as in `Claude Code: cloud code`, is put right only when said
+without a pause.
 
 The vocabulary is user-wide; a project can't set one. say checks the
 file each time it speaks and listen reads it at each dictation, so an

@@ -2,13 +2,18 @@
 //! single-step joint, which picks the token itself. Ported from
 //! FluidAudio's `UnifiedRnntDecoder`. Only the LSTM state and the last
 //! token carry from one window to the next.
+//!
+//! The same joint scores the vocabulary's terms (`engine::bias`): beside
+//! its pick it gives the 64 best tokens' logits and the pick's
+//! probability, which place every one of them on the log scale, and bound
+//! the rest by the 64th.
 
+use crate::engine::bias::{Joint, Probs};
 use anyhow::Result;
 use common::coreml as ml;
 use objc2::rc::Retained;
 use objc2_core_ml::{MLModel, MLMultiArray};
 use objc2_foundation::NSString;
-use std::ops::Range;
 
 const LAYERS: usize = 2;
 const HIDDEN: usize = 640;
@@ -27,13 +32,25 @@ struct Names {
     encoder_step: Retained<NSString>,
     decoder_step: Retained<NSString>,
     token_id: Retained<NSString>,
+    token_prob: Retained<NSString>,
+    top_k_ids: Retained<NSString>,
+    top_k_logits: Retained<NSString>,
 }
 
 /// The prediction network's output for one token, and its state after it.
-struct Step {
+#[derive(Clone)]
+pub struct Step {
     output: Retained<MLMultiArray>,
     h: Retained<MLMultiArray>,
     c: Retained<MLMultiArray>,
+}
+
+/// A token decoded: at which of the frames given, and the prediction
+/// network's step the joint picked it with.
+pub struct Emitted {
+    pub id: i32,
+    pub frame: usize,
+    pub step: Step,
 }
 
 pub struct Rnnt {
@@ -65,6 +82,9 @@ impl Rnnt {
                 encoder_step: name("encoder_step"),
                 decoder_step: name("decoder_step"),
                 token_id: name("token_id"),
+                token_prob: name("token_prob"),
+                top_k_ids: name("top_k_ids"),
+                top_k_logits: name("top_k_logits"),
             },
             h: zero.clone(),
             c: zero.clone(),
@@ -80,33 +100,27 @@ impl Rnnt {
         self.last = BLANK;
     }
 
-    /// Decode `frames` of the encoder output `encoded`, `dim` values per
-    /// frame over `length` frames (row-major `[dim, length]`), and return
-    /// the tokens emitted.
-    pub fn decode(
-        &mut self,
+    /// One encoder frame as the joint takes it, from the encoder's output
+    /// `encoded`, `dim` values a frame over `length` frames (row-major
+    /// `[dim, length]`).
+    pub fn frame(
         encoded: &[f32],
         dim: usize,
         length: usize,
-        frames: Range<usize>,
-    ) -> Result<Vec<i32>> {
+        t: usize,
+    ) -> Result<Retained<MLMultiArray>> {
+        let column: Vec<f32> = (0..dim).map(|d| encoded[d * length + t]).collect();
+        ml::array_f32(&[1, dim, 1], &column)
+    }
+
+    /// Decode `frames`, in order, and return the tokens emitted.
+    pub fn decode(&mut self, frames: &[Retained<MLMultiArray>]) -> Result<Vec<Emitted>> {
         let mut tokens = Vec::new();
         let (mut token, mut h, mut c) = (self.last, self.h.clone(), self.c.clone());
         let mut step = self.predict(token, &h, &c)?;
-        let mut column = vec![0.0; dim];
-        for t in frames {
-            for (d, x) in column.iter_mut().enumerate() {
-                *x = encoded[d * length + t];
-            }
-            let frame = ml::array_f32(&[1, dim, 1], &column)?;
+        for (t, frame) in frames.iter().enumerate() {
             for _ in 0..MAX_SYMBOLS_PER_FRAME {
-                let out = ml::predict(
-                    &self.joint,
-                    &[
-                        (&self.names.encoder_step, &frame),
-                        (&self.names.decoder_step, &step.output),
-                    ],
-                )?;
+                let out = self.joint(frame, &step)?;
                 let id = ml::read_i32(&*ml::output(&out, &self.names.token_id)?)?
                     .first()
                     .copied()
@@ -114,7 +128,11 @@ impl Rnnt {
                 if id == BLANK {
                     break;
                 }
-                tokens.push(id);
+                tokens.push(Emitted {
+                    id,
+                    frame: t,
+                    step: step.clone(),
+                });
                 (token, h, c) = (id, step.h, step.c);
                 step = self.predict(token, &h, &c)?;
             }
@@ -122,6 +140,16 @@ impl Rnnt {
         // Keep the state only once the whole pass has gone through.
         (self.last, self.h, self.c) = (token, h, c);
         Ok(tokens)
+    }
+
+    fn joint(&self, frame: &MLMultiArray, step: &Step) -> Result<ml::Output> {
+        ml::predict(
+            &self.joint,
+            &[
+                (&self.names.encoder_step, frame),
+                (&self.names.decoder_step, &step.output),
+            ],
+        )
     }
 
     fn predict(&self, token: i32, h: &MLMultiArray, c: &MLMultiArray) -> Result<Step> {
@@ -140,6 +168,69 @@ impl Rnnt {
             output: ml::output(&out, &self.names.decoder)?,
             h: ml::output(&out, &self.names.h_out)?,
             c: ml::output(&out, &self.names.c_out)?,
+        })
+    }
+}
+
+/// The joint's 64 best tokens at one frame, each on the log scale, and
+/// the 64th's score, which no other token beats.
+pub struct TopK {
+    ids: Vec<i32>,
+    log_probs: Vec<f32>,
+    floor: f32,
+}
+
+impl Probs for TopK {
+    fn log_prob(&self, token: i32) -> f32 {
+        self.ids
+            .iter()
+            .position(|&id| id == token)
+            .map_or(self.floor, |i| self.log_probs[i])
+    }
+}
+
+/// The decoder as rescoring runs it, over the encoder frames kept, of
+/// which `frames[0]` is frame `first` of the dictation.
+pub struct Scorer<'a> {
+    pub rnnt: &'a Rnnt,
+    pub frames: &'a [Retained<MLMultiArray>],
+    pub first: usize,
+}
+
+impl Joint for Scorer<'_> {
+    type State = Step;
+    type Probs = TopK;
+
+    fn blank(&self) -> i32 {
+        BLANK
+    }
+
+    fn advance(&mut self, state: &Step, token: i32) -> Result<Step> {
+        self.rnnt.predict(token, &state.h, &state.c)
+    }
+
+    fn probs(&mut self, frame: usize, state: &Step) -> Result<TopK> {
+        let frame = frame
+            .checked_sub(self.first)
+            .and_then(|i| self.frames.get(i))
+            .ok_or_else(|| anyhow::anyhow!("frame {frame} is no longer kept"))?;
+        let out = self.rnnt.joint(frame, state)?;
+        let names = &self.rnnt.names;
+        let ids = ml::read_i32(&*ml::output(&out, &names.top_k_ids)?)?;
+        let (logits, _) = ml::read_f32(&*ml::output(&out, &names.top_k_logits)?)?;
+        let (prob, _) = ml::read_f32(&*ml::output(&out, &names.token_prob)?)?;
+        // The pick's logit and probability place the partition function:
+        // log Z = logit - log p.
+        let (Some(&top), Some(&p)) = (logits.first(), prob.first()) else {
+            anyhow::bail!("the joint gave no top tokens");
+        };
+        let log_z = top - p.max(f32::MIN_POSITIVE).ln();
+        let log_probs: Vec<f32> = logits.iter().map(|l| l - log_z).collect();
+        let floor = log_probs.last().copied().unwrap_or(f32::NEG_INFINITY);
+        Ok(TopK {
+            ids,
+            log_probs,
+            floor,
         })
     }
 }

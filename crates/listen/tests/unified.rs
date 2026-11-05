@@ -9,12 +9,18 @@ mod wer;
 use common::paths;
 use listen::config::Language;
 use listen::engine::{self, Recognizer, SAMPLE_RATE};
+use listen::vocabulary::Vocabulary;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::Instant;
 use wer::wer;
 
 const FIXTURES: [&str; 6] = ["short", "refactor", "pause", "question", "review", "long"];
+/// Names said by a macOS voice (`say -o`), which Parakeet writes as
+/// "GOSTI" and "voice inc" until the vocabulary names them.
+const NAMED: [(&str, &str); 2] = [("ghostty", "Ghostty"), ("voiceink", "VoiceInk")];
+/// A list like one a user keeps, none of it said in `FIXTURES`.
+const LIST: &str = "Herdr: herder, hurder\nGhostty\nKokoro\nVoiceInk: voice ink\nHyprland\nOmarchy\nFluidAudio\nTailscale\nKyutai\nMoshi, Mimi\nAntigravity\nNeovim\nratatui\nTokio\nSerde\nLima\nlaunchd\nParakeet\nSuperwhisper\nZellij\nNushell\nWaybar\nCodex\n";
 /// 80 ms, as the microphone delivers it.
 const PIECE: usize = SAMPLE_RATE as usize * 80 / 1000;
 
@@ -148,4 +154,44 @@ fn the_encoder_runs_on_the_neural_engine() {
     );
     assert!(placement.neural_engine_share() > 0.95);
     assert!(placement.neural_engine_cost_share() > 0.95);
+}
+
+#[test]
+#[ignore = "needs the Unified model"]
+fn a_name_in_the_vocabulary_is_heard_where_its_letters_were_not() {
+    let mut engine = engine();
+    for (name, term) in NAMED {
+        engine.bias(&Vocabulary::default());
+        let plain = hear(engine.as_mut(), name, PIECE);
+        assert!(
+            !plain.contains(term),
+            "{name}: {plain:?} with no vocabulary"
+        );
+        engine.bias(&Vocabulary::parse(LIST));
+        let heard = hear(engine.as_mut(), name, PIECE);
+        assert!(
+            heard.contains(term),
+            "{name}: {heard:?} for {:?}",
+            said(name)
+        );
+        // The rest of the sentence as it was.
+        assert!(
+            wer(&said(name), &heard) <= wer(&said(name), &plain),
+            "{heard:?}"
+        );
+    }
+    engine.bias(&Vocabulary::default());
+}
+
+#[test]
+#[ignore = "needs the Unified model"]
+fn the_vocabulary_leaves_ordinary_speech_as_it_was() {
+    let mut engine = engine();
+    for name in FIXTURES {
+        engine.bias(&Vocabulary::default());
+        let plain = hear(engine.as_mut(), name, PIECE);
+        engine.bias(&Vocabulary::parse(LIST));
+        assert_eq!(hear(engine.as_mut(), name, PIECE), plain, "{name}");
+    }
+    engine.bias(&Vocabulary::default());
 }

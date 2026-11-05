@@ -11,10 +11,12 @@
 //! else. `coreml` and `onnx` are v3's.
 
 use crate::config::Language;
+use crate::vocabulary::Vocabulary;
 use anyhow::Result;
 use std::path::Path;
 use std::time::Duration;
 
+pub mod bias;
 #[cfg(target_os = "macos")]
 pub mod coreml;
 pub mod onnx;
@@ -39,6 +41,10 @@ pub trait Recognizer: Send {
 
     /// Drop all state, for a new dictation.
     fn reset(&mut self);
+
+    /// Hear for the vocabulary's terms (`bias`), where the recogniser can:
+    /// the text filter's replacement covers the rest.
+    fn bias(&mut self, _vocabulary: &Vocabulary) {}
 
     /// Take recorded audio, of any length, and return the text it has newly
     /// committed to, often empty.
