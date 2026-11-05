@@ -1015,10 +1015,6 @@ dependencies = [
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",
- "tempfile",
- "wayland-client",
- "wayland-protocols-misc",
- "wayland-protocols-wlr",
  "windows 0.61.3",
  "x11rb",
  "xkbcommon",
@@ -1901,6 +1897,7 @@ dependencies = [
  "cpal",
  "enigo",
  "hound",
+ "libc",
  "objc2",
  "objc2-core-ml",
  "objc2-foundation",
@@ -1914,6 +1911,8 @@ dependencies = [
  "toml",
  "toml_edit",
  "tracing",
+ "wayland-client",
+ "wayland-protocols-misc",
  "windows-sys 0.61.2",
 ]
 
@@ -4964,19 +4963,6 @@ name = "wayland-protocols-misc"
 version = "0.3.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6e9567599ef23e09b8dad6e429e5738d4509dfc46b3b21f32841a304d16b29c8"
-dependencies = [
- "bitflags 2.13.2",
- "wayland-backend",
- "wayland-client",
- "wayland-protocols",
- "wayland-scanner",
-]
-
-[[package]]
-name = "wayland-protocols-wlr"
-version = "0.3.12"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "eb04e52f7836d7c7976c78ca0250d61e33873c34156a2a1fc9474828ec268234"
 dependencies = [
  "bitflags 2.13.2",
  "wayland-backend",

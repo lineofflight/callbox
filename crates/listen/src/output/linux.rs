@@ -1,34 +1,33 @@
-//! Linux: enigo types through the compositor's virtual keyboard on Wayland
-//! (sway, Hyprland) or through X11. Wayland does not say which app is in
-//! front, so the focus guard has nothing to compare there. On Hyprland
-//! each burst is typed in a submap of its own, so a key still held can't
-//! make shortcuts of the letters.
+//! Linux: on Wayland a virtual keyboard of voice's own, in `wayland.rs`;
+//! on X11, enigo. Neither says which app is in front, so the focus guard
+//! has nothing to compare here.
 
-use super::hyprland::Hyprland;
 use anyhow::{Result, anyhow};
 use enigo::{Enigo, Keyboard as _, Settings};
 
-pub struct Keyboard {
-    enigo: Enigo,
-    hyprland: Option<Hyprland>,
+/// The session's keyboard: Wayland's where there is a display, else X11's.
+pub fn system() -> Result<Box<dyn super::Output>> {
+    if std::env::var_os("WAYLAND_DISPLAY").is_some() {
+        return Ok(Box::new(super::wayland::Keyboard::new()?));
+    }
+    Ok(Box::new(X11::new()?))
 }
 
-impl Keyboard {
-    pub fn new() -> Result<Keyboard> {
+pub struct X11 {
+    enigo: Enigo,
+}
+
+impl X11 {
+    pub fn new() -> Result<X11> {
         let enigo = Enigo::new(&Settings::default()).map_err(|e| anyhow!("cannot type: {e}"))?;
-        // A crash while typing would have left Hyprland in the submap.
-        let hyprland = Hyprland::here();
-        if let Some(hyprland) = &hyprland {
-            hyprland.leave();
-        }
-        Ok(Keyboard { enigo, hyprland })
+        Ok(X11 { enigo })
     }
 }
 
 // Enigo's connection is used from the session thread only.
-unsafe impl Send for Keyboard {}
+unsafe impl Send for X11 {}
 
-impl super::Output for Keyboard {
+impl super::Output for X11 {
     fn front(&self) -> Option<i64> {
         None
     }
@@ -38,7 +37,6 @@ impl super::Output for Keyboard {
     }
 
     fn type_text(&mut self, text: &str) -> Result<()> {
-        let _submap = self.hyprland.as_ref().map(Hyprland::enter);
         self.enigo
             .text(text)
             .map_err(|e| anyhow!("typing failed: {e}"))

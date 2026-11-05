@@ -1,13 +1,13 @@
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 //! Hyprland matches its binds against the modifiers held on every
 //! keyboard at once, so with Super still down after Super+D, the letters
-//! voice types through its virtual keyboard are Super+letter to it, and
-//! its binds fire: Super+W closes the window. While voice types, it puts
-//! Hyprland in its `voice` submap, where no bind of the user's is matched,
-//! and leaves it after, whatever happened; and as listen starts, should a
-//! crash have left it there. The user declares the submap, with a way out
-//! bound in it, as the README says. Apart from Linux so that it is tested
-//! anywhere.
+//! voice types through its virtual keyboard would be Super+letter to it,
+//! and its binds would fire: Super+W closes the window. Before each burst,
+//! voice has Hyprland match no bind against its keyboard, by the device
+//! rule `keybinds = false` on `hl-virtual-keyboard-voice`, the name
+//! Hyprland gives a virtual keyboard of voice's; before each, since a
+//! config reload drops a rule set this way. Apart from Linux so that it is
+//! tested anywhere.
 
 use std::cell::Cell;
 use std::io::{Read, Write};
@@ -15,8 +15,8 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// The submap voice types in.
-pub const SUBMAP: &str = "voice";
+/// What Hyprland names a virtual keyboard of voice's.
+pub const DEVICE: &str = "hl-virtual-keyboard-voice";
 
 /// How long Hyprland gets to answer; it takes microseconds.
 const PATIENCE: Duration = Duration::from_secs(2);
@@ -29,8 +29,8 @@ pub fn socket(runtime_dir: &Path, signature: &str) -> PathBuf {
         .join(".socket.sock")
 }
 
-/// The two ways `dispatch` is written: hyprlang's, and under a Lua config
-/// the Lua it stands for, where the hyprlang is an error.
+/// The two ways the rule is set: hyprlang's keyword, and under a Lua
+/// config the Lua it stands for, where the keyword is refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Form {
     Hyprlang,
@@ -40,10 +40,10 @@ enum Form {
 impl Form {
     const EACH: [Form; 2] = [Form::Hyprlang, Form::Lua];
 
-    fn request(self, submap: &str) -> String {
+    fn request(self) -> String {
         match self {
-            Form::Hyprlang => format!("dispatch submap {submap}"),
-            Form::Lua => format!("dispatch hl.dsp.submap(\"{submap}\")"),
+            Form::Hyprlang => format!("keyword device[{DEVICE}]:keybinds false"),
+            Form::Lua => format!("eval hl.device({{ name = \"{DEVICE}\", keybinds = false }})"),
         }
     }
 }
@@ -78,42 +78,28 @@ impl Hyprland {
         }
     }
 
-    /// Leaves the submap: after a burst, and as listen starts, in case a
-    /// crash left Hyprland in it.
-    pub fn leave(&self) {
-        if let Err(why) = self.dispatch("reset") {
-            tracing::debug!("Hyprland did not leave the submap: {why}");
+    /// Has Hyprland match no bind against voice's keyboard. Where it
+    /// won't, says so once, and typing goes on as it would have.
+    pub fn exempt(&self) {
+        if let Err(why) = self.ask()
+            && !self.warned.replace(true)
+        {
+            tracing::warn!(
+                "Hyprland did not exempt voice's keyboard from its binds ({why}), so a key still held while voice types can fire a shortcut; declare the device rule as the README says"
+            );
         }
     }
 
-    /// Enters the submap for as long as what this returns lives. Where
-    /// Hyprland won't, says so once, and typing goes on as it would have.
-    pub fn enter(&self) -> Submap<'_> {
-        match self.dispatch(SUBMAP) {
-            Ok(()) => Submap {
-                hyprland: Some(self),
-            },
-            Err(why) => {
-                if !self.warned.replace(true) {
-                    tracing::warn!(
-                        "Hyprland did not enter the `{SUBMAP}` submap ({why}), so a key still held while voice types can fire a shortcut; declare the submap as the README says"
-                    );
-                }
-                Submap { hyprland: None }
-            }
-        }
-    }
-
-    /// Asks for `submap`, in the form Hyprland answers; until one has,
-    /// in each. Why not, when it won't.
-    fn dispatch(&self, submap: &str) -> Result<(), String> {
+    /// Asks in the form Hyprland answers; until one has, in each. Why not,
+    /// when it won't.
+    fn ask(&self) -> Result<(), String> {
         let forms = match self.form.get() {
             Some(form) => vec![form],
             None => Form::EACH.to_vec(),
         };
         let mut why = String::new();
         for form in forms {
-            match request(&self.socket, &form.request(submap)) {
+            match request(&self.socket, &form.request()) {
                 Ok(reply) if ok(&reply) => {
                     self.form.set(Some(form));
                     return Ok(());
@@ -126,20 +112,7 @@ impl Hyprland {
     }
 }
 
-/// Hyprland in the submap, until dropped.
-pub struct Submap<'a> {
-    hyprland: Option<&'a Hyprland>,
-}
-
-impl Drop for Submap<'_> {
-    fn drop(&mut self) {
-        if let Some(hyprland) = self.hyprland {
-            hyprland.leave();
-        }
-    }
-}
-
-/// `dispatch` answers ok, or says what was wrong.
+/// A request answers ok, or says what was wrong.
 fn ok(reply: &str) -> bool {
     reply.trim() == "ok"
 }
@@ -184,10 +157,8 @@ mod tests {
         (dir, socket, requests)
     }
 
-    const ENTER: &str = "dispatch submap voice";
-    const RESET: &str = "dispatch submap reset";
-    const LUA_ENTER: &str = "dispatch hl.dsp.submap(\"voice\")";
-    const LUA_RESET: &str = "dispatch hl.dsp.submap(\"reset\")";
+    const KEYWORD: &str = "keyword device[hl-virtual-keyboard-voice]:keybinds false";
+    const EVAL: &str = "eval hl.device({ name = \"hl-virtual-keyboard-voice\", keybinds = false })";
 
     #[test]
     fn the_socket_is_in_the_runtime_dir_under_the_instance() {
@@ -207,69 +178,52 @@ mod tests {
     }
 
     #[test]
-    fn typing_enters_the_submap_and_leaves_it_after() {
+    fn voice_s_keyboard_is_exempted_from_binds_each_time() {
         let (_dir, socket, requests) = fake(|_| "ok");
         let hyprland = Hyprland::at(socket);
-        {
-            let _typing = hyprland.enter();
-            assert_eq!(*requests.lock().unwrap(), vec![ENTER]);
-        }
-        assert_eq!(*requests.lock().unwrap(), vec![ENTER, RESET]);
+        hyprland.exempt();
+        hyprland.exempt();
+        assert_eq!(
+            *requests.lock().unwrap(),
+            vec![KEYWORD, KEYWORD],
+            "again each burst, as a config reload drops the rule"
+        );
     }
 
     #[test]
-    fn the_submap_is_left_even_when_typing_panics() {
-        let (_dir, socket, requests) = fake(|_| "ok");
-        let hyprland = Hyprland::at(socket);
-        let typing = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let _typing = hyprland.enter();
-            panic!("the keyboard broke");
-        }));
-        assert!(typing.is_err());
-        assert_eq!(*requests.lock().unwrap(), vec![ENTER, RESET]);
-    }
-
-    #[test]
-    fn under_a_lua_config_dispatch_is_lua() {
+    fn under_a_lua_config_the_rule_is_set_in_lua() {
         let (_dir, socket, requests) = fake(|request| {
-            if request.contains("hl.dsp.submap") {
+            if request.starts_with("eval ") {
                 "ok"
             } else {
-                "error: [string \"return hl.dispatch(submap voice);\"]:1: ')' expected near 'voice'\n\n → Note: dispatch in lua is a shorthand for hl.dispatch(...), your syntax might need to be updated."
+                "keyword can't work with non-legacy parsers. Use eval."
             }
         });
         let hyprland = Hyprland::at(socket);
-        hyprland.leave();
+        hyprland.exempt();
         assert_eq!(
             *requests.lock().unwrap(),
-            vec![RESET, LUA_RESET],
+            vec![KEYWORD, EVAL],
             "each form, until one answers"
         );
-        drop(hyprland.enter());
+        hyprland.exempt();
         assert_eq!(
             *requests.lock().unwrap(),
-            vec![RESET, LUA_RESET, LUA_ENTER, LUA_RESET],
+            vec![KEYWORD, EVAL, EVAL],
             "then the form that did"
         );
     }
 
     #[test]
-    fn a_missing_submap_does_not_stop_typing() {
-        let (_dir, socket, requests) = fake(|request| {
-            if request == RESET {
-                "ok"
-            } else {
-                "Cannot set submap voice, submap doesn't exist (wasn't registered!)"
-            }
-        });
+    fn a_hyprland_that_will_not_does_not_stop_typing() {
+        let (_dir, socket, requests) = fake(|_| "Invalid input: no space found");
         let hyprland = Hyprland::at(socket);
-        hyprland.leave();
-        drop(hyprland.enter());
-        drop(hyprland.enter());
+        hyprland.exempt();
+        hyprland.exempt();
         assert_eq!(
             *requests.lock().unwrap(),
-            vec![RESET, ENTER, ENTER],
-            "nothing entered, nothing to leave"
+            vec![KEYWORD, EVAL, KEYWORD, EVAL],
+            "each form, each time, until one answers"
         );
     }
 
@@ -277,7 +231,6 @@ mod tests {
     fn no_hyprland_answering_does_not_stop_typing() {
         let dir = tempfile::tempdir().unwrap();
         let hyprland = Hyprland::at(dir.path().join("gone"));
-        drop(hyprland.enter());
-        hyprland.leave();
+        hyprland.exempt();
     }
 }

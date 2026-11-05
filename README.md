@@ -945,35 +945,41 @@ on`. In sway:
     bindsym --no-repeat F9 exec voice key press
     bindsym --release F9 exec voice key release
 
-voice types through the compositor's virtual keyboard (sway, Hyprland)
-or X11. Wayland doesn't say which app is in front, so typing can't stop
-when you switch.
+voice types through the compositor's virtual keyboard (sway, Hyprland),
+a keyboard of its own with a keymap for each burst, an input method such
+as fcitx5 in between or not; or through X11. Wayland doesn't say which
+app is in front, so typing can't stop when you switch.
 
 Hyprland matches its binds against the modifiers held on any keyboard,
 so a Super still down after Super+D would turn the letters voice types
-into shortcuts: Super+W closes the window. voice types in a submap of
-its own, `voice`, where none of yours is matched, and leaves it after
-each burst; declare it, with Escape as the way out should voice crash
-while typing. Bind the release on the letter alone, ignoring modifiers,
-so it fires whichever key comes up first; voice ignores a release with
-no dictation on. In `hyprland.conf`:
+into shortcuts: Super+W closes the window. Before each burst, voice has
+Hyprland match no bind against its keyboard, `hl-virtual-keyboard-voice`,
+over Hyprland's socket, so Super+D goes on working while it types. Bind
+the release on the letter alone, ignoring modifiers, so it fires
+whichever key comes up first; voice ignores a release with no dictation
+on. In `hyprland.conf`:
 
     exec-once = voice run
     bind = SUPER, D, exec, voice key press
     bindrin = , D, exec, voice key release
-    submap = voice
-    bind = , escape, submap, reset
-    submap = reset
 
 Or in a Lua config, as Omarchy's `~/.config/hypr/bindings.lua`:
 
     o.bind("SUPER + D", "Dictation", "voice key press")
     o.bind("D", nil, "voice key release", { release = true, ignore_mods = true, non_consuming = true })
-    hl.define_submap("voice", function()
-      hl.bind("ESCAPE", hl.dsp.submap("reset"))
-    end)
 
-Hold Super+D and speak, or tap it to start and tap again to stop.
+Hold Super+D and speak, or tap it to start and tap again to stop. Should
+voice's log say Hyprland did not exempt its keyboard, declare the rule
+yourself, in `hyprland.conf`:
+
+    device {
+        name = hl-virtual-keyboard-voice
+        keybinds = false
+    }
+
+or in Lua:
+
+    hl.device({ name = "hl-virtual-keyboard-voice", keybinds = false })
 
 ### The key on Windows
 
