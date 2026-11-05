@@ -53,6 +53,7 @@ you make with `voice clone` is your own.
  - [onnx-asr](https://github.com/istupakov/onnx-asr) by Ilya Stupakov ([MIT])
  - [OpenWhisperer](https://github.com/PerIPan/OpenWhisperer) by PerIPan ([MIT])
  - [Hex](https://github.com/anomalyco/hex) by Christopher Langton ([MIT]), whose speech detector, release tail and pause cut listen's follow
+ - [transcribe.cpp](https://github.com/anomalyco/transcribe.cpp) by the transcribe.cpp authors ([MIT]), whose vocabulary rescoring for Parakeet listen's follows
  - [mobius](https://github.com/FluidInference/mobius) by FluidInference ([Apache-2.0]), for the Core ML conversion
  - [pocket-tts-onnx-export](https://github.com/lomotron/pocket-tts-onnx-export) by lomotron ([MIT]), for the ONNX export
  - [SQLite](https://sqlite.org) ([public domain](https://sqlite.org/copyright.html))

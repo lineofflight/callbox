@@ -281,7 +281,11 @@ dictation's key, in `crates/listen/`.
   window, `LAYOUT` (70/7/7 frames, 1.12 s); `unified/coreml/` is the
   backend on a Mac, ported from FluidAudio's `StreamingUnifiedAsrManager`
   with its mel front end and RNN-T decoder, and `unified/onnx.rs`
-  elsewhere, through parakeet-rs.
+  elsewhere, through parakeet-rs. `bias.rs`: the vocabulary's terms
+  heard, after Hex's rescoring: a span that looks or sounds like a term
+  is scored again as the term on its own frames, and a word that may
+  begin one waits until that is settled; only Unified on Core ML feeds
+  it, from its joint's top 64 logits.
 - `src/text.rs` and `src/vocabulary.rs`: fillers dropped, words held
   until whole or until the recogniser pauses, the user's names put
   right.

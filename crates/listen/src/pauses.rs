@@ -15,6 +15,7 @@
 
 use crate::audio::speech::{FRAME, Floor};
 use crate::engine::{Recognizer, SAMPLE_RATE};
+use crate::vocabulary::Vocabulary;
 use anyhow::Result;
 use std::collections::VecDeque;
 
@@ -104,6 +105,10 @@ impl Recognizer for Pauses {
         self.inner.reset();
     }
 
+    fn bias(&mut self, vocabulary: &Vocabulary) {
+        self.inner.bias(vocabulary);
+    }
+
     fn push(&mut self, samples: &[f32]) -> Result<String> {
         let kept = self.cut(samples);
         self.inner.push(&kept)
@@ -129,9 +134,10 @@ mod tests {
     use crate::audio::speech::tests::noise;
     use std::sync::{Arc, Mutex};
 
-    /// Hears nothing, and keeps all it was given.
+    /// Hears nothing, keeps all it was given, and counts the vocabularies
+    /// it was given.
     #[derive(Clone, Default)]
-    struct Ear(Arc<Mutex<Vec<f32>>>);
+    struct Ear(Arc<Mutex<Vec<f32>>>, Arc<Mutex<usize>>);
 
     impl Recognizer for Ear {
         fn name(&self) -> &'static str {
@@ -147,6 +153,17 @@ mod tests {
         fn finish(&mut self) -> Result<String> {
             Ok(String::new())
         }
+        fn bias(&mut self, _: &Vocabulary) {
+            *self.1.lock().unwrap() += 1;
+        }
+    }
+
+    #[test]
+    fn the_vocabulary_reaches_the_recogniser() {
+        let ear = Ear::default();
+        let mut pauses = Pauses::new(Box::new(ear.clone()));
+        pauses.bias(&Vocabulary::default());
+        assert_eq!(*ear.1.lock().unwrap(), 1);
     }
 
     /// What the recogniser is given of `audio`, pushed `piece` at a time.

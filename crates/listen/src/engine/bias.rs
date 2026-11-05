@@ -566,9 +566,18 @@ impl<S: Clone> Pending<S> {
                     break;
                 }
                 scored += 1;
-                if let Some(text) = self.rescore(joint, a, len, term, end, &mut heard)? {
-                    replaced = Some((len, text));
-                    break;
+                match self.rescore(joint, a, len, term, end, &mut heard) {
+                    Ok(Some(text)) => {
+                        replaced = Some((len, text));
+                        break;
+                    }
+                    Ok(None) => {}
+                    // The words stand as heard: a term missed, never the
+                    // dictation.
+                    Err(e) => {
+                        tracing::warn!("rescoring the vocabulary failed: {e:#}");
+                        break;
+                    }
                 }
             }
             match replaced {
@@ -981,6 +990,39 @@ mod tests {
             table,
             floor: 1e-6f32.ln(),
         }
+    }
+
+    /// A joint that fails at every frame, as one whose frames are gone.
+    struct Broken;
+
+    impl Joint for Broken {
+        type State = Vec<i32>;
+        type Probs = FakeProbs;
+
+        fn blank(&self) -> i32 {
+            -1
+        }
+
+        fn advance(&mut self, state: &Vec<i32>, token: i32) -> Result<Vec<i32>> {
+            let mut next = state.clone();
+            next.push(token);
+            Ok(next)
+        }
+
+        fn probs(&mut self, _: usize, _: &Vec<i32>) -> Result<FakeProbs> {
+            anyhow::bail!("no frames")
+        }
+    }
+
+    #[test]
+    fn a_rescoring_that_fails_gives_out_the_words_heard() {
+        let mut pending = Pending::new(terms("Herdr\n"), BOOST);
+        for (piece, frame) in [(" her", 5), ("d", 6), ("er", 7)] {
+            pending.push(token(piece, frame));
+        }
+        pending.push(token(" the", 10));
+        let out = pending.resolve(&mut Broken, 14, Flow::Streaming).unwrap();
+        assert_eq!(out, " herder the");
     }
 
     #[test]
