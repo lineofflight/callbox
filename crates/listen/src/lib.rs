@@ -14,6 +14,7 @@ pub mod keys;
 pub mod models;
 pub mod output;
 pub mod part;
+pub mod pauses;
 pub mod session;
 pub mod tail;
 pub mod text;

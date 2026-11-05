@@ -20,6 +20,7 @@ use crate::engine::{self, Recognizer};
 use crate::history;
 use crate::keys::KeyEvent;
 use crate::output::Output;
+use crate::pauses::Pauses;
 use crate::tail::{self, Tail};
 use crate::text::TextFilter;
 use crate::trigger::{Action, Input, Trigger};
@@ -181,7 +182,8 @@ impl Session {
         Session {
             config,
             files,
-            engine,
+            // Long pauses cut short: past one, the first word was lost.
+            engine: Box::new(Pauses::new(engine)),
             capturer,
             output,
             trigger: Trigger::new(),
@@ -1939,6 +1941,89 @@ pub(crate) mod tests {
         }
         s.tick();
         assert!(talker.stopped.lock().unwrap().is_some(), "past the longest");
+    }
+
+    /// Hears nothing, and counts the samples it was given.
+    #[derive(Clone, Default)]
+    struct Counted(Arc<AtomicUsize>);
+
+    impl Recognizer for Counted {
+        fn name(&self) -> &'static str {
+            "counted"
+        }
+        fn reset(&mut self) {}
+        fn push(&mut self, samples: &[f32]) -> Result<String> {
+            self.0.fetch_add(samples.len(), Ordering::SeqCst);
+            Ok(String::new())
+        }
+        fn finish(&mut self) -> Result<String> {
+            Ok(String::new())
+        }
+    }
+
+    /// Gives these takes, then nothing.
+    struct Takes(Mutex<Vec<Vec<f32>>>);
+
+    impl Capturer for Takes {
+        fn start(&self) -> Result<Box<dyn Recorded>> {
+            let takes = std::mem::take(&mut *self.0.lock().unwrap());
+            Ok(Box::new(Takes(Mutex::new(takes))))
+        }
+    }
+
+    impl Recorded for Takes {
+        fn take_new(&mut self) -> Result<Vec<f32>> {
+            let takes = self.0.get_mut().unwrap();
+            Ok(if takes.is_empty() {
+                Vec::new()
+            } else {
+                takes.remove(0)
+            })
+        }
+        fn stop(self: Box<Self>) -> Result<Vec<f32>> {
+            Ok(Vec::new())
+        }
+        fn cancel(self: Box<Self>) {}
+    }
+
+    /// A pause of 6 s reaches the recogniser as its first 2.5 s and last
+    /// 0.3 s.
+    #[test]
+    fn the_recogniser_hears_a_long_pause_cut_short() {
+        use crate::audio::speech::tests::noise;
+        let mut seed = 1;
+        let mut first = noise(500, -60.0, &mut seed);
+        first.extend(noise(1000, -20.0, &mut seed));
+        first.extend(noise(6000, -60.0, &mut seed));
+        let mut second = noise(1000, -20.0, &mut seed);
+        second.extend(noise(500, -60.0, &mut seed));
+        let capturer = Takes(Mutex::new(vec![first, second]));
+        let heard = Counted::default();
+        let config = Config {
+            sounds: false,
+            history: false,
+            ..Config::default()
+        };
+        let mut s = Session::new(
+            config,
+            Files {
+                vocabulary: PathBuf::from("/nonexistent/vocabulary.txt"),
+                history: PathBuf::from("/nonexistent/history.txt"),
+            },
+            Box::new(heard.clone()),
+            Box::new(capturer),
+            Box::new(Typed::default()),
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(Mutex::new(Status::default())),
+        );
+        s.key(KeyEvent::Down, Instant::now() - Duration::from_secs(9));
+        s.tick();
+        s.tick();
+        s.key(KeyEvent::Up, Instant::now());
+        past_the_tail(&mut s);
+        assert!(s.current.is_none(), "still in its tail");
+        let seconds = heard.0.load(Ordering::SeqCst) as f32 / 16_000.0;
+        assert!((seconds - 5.8).abs() < 0.01, "{seconds} s heard");
     }
 
     /// Records in silence for so many takes, then fails.

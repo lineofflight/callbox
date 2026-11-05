@@ -48,9 +48,11 @@ to change it.
   `tests/unified.rs` there. listen's lib has one more, in `audio::cue`,
   which hears the stop sound over a dictation's tail through both
   Parakeets (`cargo test --release -p listen --lib audio::cue --
-  --ignored`), and `tests/tail.rs` hears a word the base tail cuts
-  whole in a grown one, through both (`cargo test --release -p listen
-  --test tail -- --ignored`). `voice models say --fetch` gets English's
+  --ignored`), `tests/tail.rs` hears a word the base tail cuts whole
+  in a grown one, through both (`cargo test --release -p listen --test
+  tail -- --ignored`), and `tests/pauses.rs` hears the words after
+  long pauses, cut short and whole, through both (`cargo test
+  --release -p listen --test pauses -- --ignored`). `voice models say --fetch` gets English's
   pack and the default voice, `voice models listen --fetch` the Parakeet
   of the language set, and `scripts/fetch-models.sh` both Parakeets,
   which the tests need; another language's pack lands in the cache
@@ -263,6 +265,10 @@ dictation's key, in `crates/listen/`.
 - `src/tail.rs`: that tail, 0.3 s, and while speech runs into its end,
   on until 160 ms without speech, up to 0.8 s; speech by level, and
   never the stop sound, told by its pitch.
+- `src/pauses.rs`: long pauses cut to their first 2.5 s and last 0.3 s
+  before the recogniser hears them, the session's and `voice
+  transcribe`'s: past about 5 s of the room, Unified drops the first
+  word after one, and v3 now and then past 14.
 - `src/trigger.rs`: the key's tap-or-hold state machine.
 - `src/engine/`: the recognisers, one for each `language`, which `load`
   and `model` choose between. Parakeet TDT v3, for any language,

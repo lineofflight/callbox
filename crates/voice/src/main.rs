@@ -599,7 +599,9 @@ fn transcribe(wav: &Path, timings: bool, chunk_ms: u32) -> anyhow::Result<()> {
     let seconds = samples.len() as f32 / SAMPLE_RATE as f32;
 
     let loading = Instant::now();
-    let mut engine = engine::load(config.language, &common::paths::cache_dir())?;
+    let engine = engine::load(config.language, &common::paths::cache_dir())?;
+    // Long pauses cut short, as a dictation hears them.
+    let mut engine: Box<dyn engine::Recognizer> = Box::new(listen::pauses::Pauses::new(engine));
     let loaded = loading.elapsed();
     // Warm up, as the daemon does.
     let warming = Instant::now();

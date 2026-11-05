@@ -826,7 +826,9 @@ Either way the words are typed as you go: in English about 1.1 seconds
 behind you, in any language about 2, as voice hears each word again
 with what follows it before it types it. The word before a pause
 follows once voice has heard nothing new for a moment, 0.8 seconds in
-English and 1.2 in any language.
+English and 1.2 in any language. A long pause doesn't lose the word
+after it: voice hears its first 2.5 seconds and its last 0.3, and skips
+the rest.
 
 voice hears 0.3 seconds past the stop, and while you're still talking,
 on until you stop, up to 0.8 seconds, so a word you're still finishing
@@ -1163,6 +1165,7 @@ itself is MIT-licensed ([LICENSE](LICENSE)).
     cargo test --release -p listen --lib audio::cue -- --ignored
                                                                 # the stop sound, heard past the stop, types nothing
     cargo test --release -p listen --test tail -- --ignored     # a word said as the key comes up early is heard whole
+    cargo test --release -p listen --test pauses -- --ignored   # the word after a long pause is heard
     cargo test --release -p voice --test daemon -- --ignored    # voice end to end, with say's models
     cargo test --release -p voice --test listen -- --ignored    # listen end to end, through voice's socket
     cargo run --release -p say --example pocket_bench -- --only en,de
