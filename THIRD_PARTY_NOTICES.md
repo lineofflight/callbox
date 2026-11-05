@@ -52,6 +52,7 @@ you make with `voice clone` is your own.
  - [pocket-tts-onnx](https://huggingface.co/KevinAHM/pocket-tts-onnx) by KevinAHM ([Apache-2.0])
  - [onnx-asr](https://github.com/istupakov/onnx-asr) by Ilya Stupakov ([MIT])
  - [OpenWhisperer](https://github.com/PerIPan/OpenWhisperer) by PerIPan ([MIT])
+ - [Hex](https://github.com/anomalyco/hex) by Christopher Langton ([MIT]), whose speech detector listen's follows
  - [mobius](https://github.com/FluidInference/mobius) by FluidInference ([Apache-2.0]), for the Core ML conversion
  - [pocket-tts-onnx-export](https://github.com/lomotron/pocket-tts-onnx-export) by lomotron ([MIT]), for the ONNX export
  - [SQLite](https://sqlite.org) ([public domain](https://sqlite.org/copyright.html))

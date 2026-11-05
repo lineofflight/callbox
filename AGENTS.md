@@ -277,9 +277,11 @@ dictation's key, in `crates/listen/`.
 - `src/keys/` and `src/output/`: watching the key and typing, per
   system. `src/history.rs`: the last 10 dictations.
 - `src/audio/`: the microphone; in `speakers.rs` the Mac's volume,
-  turned down while you dictate; and in `cue.rs` the start and stop
+  turned down while you dictate; in `cue.rs` the start and stop
   sounds, made of plain tones, written into the cache and played by
-  each system's own player.
+  each system's own player; and in `speech.rs` speech told from quiet
+  by level, against the dictation's own noise floor, and a note told
+  from speech by its pitch.
 - `src/config.rs`: the `[listen]` table, `language` among it.
   `src/models.rs`: each language's Parakeet, fetched with `curl` and
   pinned file by file, only the one the language set needs.

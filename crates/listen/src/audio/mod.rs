@@ -6,6 +6,7 @@
 pub mod capture;
 pub mod cue;
 pub mod speakers;
+pub mod speech;
 
 pub use capture::{Capturer, Mic, Recorded};
 pub use common::resample::resample;
