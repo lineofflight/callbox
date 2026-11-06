@@ -2,7 +2,7 @@
 //! each repository below, at its revision, as `(path, sha256, size)`.
 //! Run the script again rather than edit this.
 
-/// `lineofflight/pocket-tts-coreml`, at revision `689a7e321f65109ccbc51869bb6a73f16268ca95`.
+/// `lineofflight/pocket-tts-coreml`, at revision `f056529a59b35950bfb67750b7e6a021e9db8376`.
 pub const COREML: &[(&str, &str, u64)] = &[
     (
         "constants_bin/mimi_init_state/attn0_cache.bin",
@@ -1531,7 +1531,7 @@ pub const COREML: &[(&str, &str, u64)] = &[
     ),
 ];
 
-/// `lineofflight/pocket-tts-onnx`, at revision `828270feafd9e608eefdb0213c35c27b138a058d`.
+/// `lineofflight/pocket-tts-onnx`, at revision `ce39866d523c9267070bfbd6a76f6a9d2ae66be5`.
 pub const ONNX: &[(&str, &str, u64)] = &[
     (
         "onnx/dutch/bundle.json",

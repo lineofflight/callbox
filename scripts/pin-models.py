@@ -47,9 +47,9 @@ share; an ONNX bundle's graphs, tokenizer and manifest), Kyutai's states
 of the voices for the models Task 4b-iii converted, and from
 `lineofflight/pocket-tts-kokoro-voices`, a folder a pack of every Kokoro
 voice's state under Kokoro's own name, the states of the 8 voice offers.
-The pack repositories still hold those 8 too, as `constants_bin/<id>`
-and `voices/<pack>/<id>`, for older versions of voice; they are not
-pinned from there.
+The pack repositories held those 8 too until November 2026, when they
+were removed and each repository's history squashed to one commit,
+tagged `2026-11`; voice pins that commit.
 
     kokoro=(bf_emma af_heart af_bella af_nicole ff_siwis em_alex pf_dora if_sara)
     packs=(dutch french english_2026-10 spanish portuguese german italian)
@@ -84,9 +84,9 @@ pinned from there.
     done
     python3 -I scripts/pin-models.py \\
       --table COREML lineofflight/pocket-tts-coreml \\
-        689a7e321f65109ccbc51869bb6a73f16268ca95 "${coreml[@]}" \\
+        f056529a59b35950bfb67750b7e6a021e9db8376 "${coreml[@]}" \\
       --table ONNX lineofflight/pocket-tts-onnx \\
-        828270feafd9e608eefdb0213c35c27b138a058d "${onnx[@]}" \\
+        ce39866d523c9267070bfbd6a76f6a9d2ae66be5 "${onnx[@]}" \\
       --table VOICES kyutai/pocket-tts-without-voice-cloning \\
         a7056f505a4a8ca72d8b5fb1440071d6f1a35739 "${states[@]}" \\
       --table KOKORO lineofflight/pocket-tts-kokoro-voices \\

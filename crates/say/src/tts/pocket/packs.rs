@@ -50,14 +50,14 @@ impl Source {
     }
 }
 
-/// The commit the fourth upload of `target/pocket-packs/coreml` made to
-/// lineofflight's Core ML repository. It holds the voices cloned from
-/// Kokoro's too, which say now takes from `KOKORO_REVISION`.
-pub const LINEOFFLIGHT_REVISION: &str = "689a7e321f65109ccbc51869bb6a73f16268ca95";
+/// lineofflight's Core ML repository as squashed to one commit, tagged
+/// `2026-11`: the packs as uploaded, without the voices cloned from
+/// Kokoro's, which say takes from `KOKORO_REVISION`.
+pub const LINEOFFLIGHT_REVISION: &str = "f056529a59b35950bfb67750b7e6a021e9db8376";
 /// lineofflight's Core ML packs' directory in the cache.
 pub const LINEOFFLIGHT_DIR: &str = "pocket-tts-coreml-lineofflight";
-/// As `LINEOFFLIGHT_REVISION`, for `target/pocket-packs/onnx`.
-pub const LINEOFFLIGHT_ONNX_REVISION: &str = "828270feafd9e608eefdb0213c35c27b138a058d";
+/// As `LINEOFFLIGHT_REVISION`, for lineofflight's ONNX repository.
+pub const LINEOFFLIGHT_ONNX_REVISION: &str = "ce39866d523c9267070bfbd6a76f6a9d2ae66be5";
 /// lineofflight's ONNX bundles' directory in the cache.
 pub const LINEOFFLIGHT_ONNX_DIR: &str = "pocket-tts-onnx-lineofflight";
 /// The commit that uploaded lineofflight's repository of Kokoro's voices.
@@ -706,17 +706,17 @@ mod tests {
         assert_eq!(KOKORO_DIR, "pocket-tts-kokoro-voices-lineofflight");
     }
 
-    /// The commits the fourth upload of `target/pocket-packs/` made, the
-    /// one with every voice cloned from Kokoro's.
+    /// The single commits lineofflight's repositories were squashed to,
+    /// tagged `2026-11`.
     #[test]
-    fn lineofflight_s_revisions_are_their_fourth_upload() {
+    fn lineofflight_s_revisions_are_their_squashed_commits() {
         assert_eq!(
             LINEOFFLIGHT_REVISION,
-            "689a7e321f65109ccbc51869bb6a73f16268ca95"
+            "f056529a59b35950bfb67750b7e6a021e9db8376"
         );
         assert_eq!(
             LINEOFFLIGHT_ONNX_REVISION,
-            "828270feafd9e608eefdb0213c35c27b138a058d"
+            "ce39866d523c9267070bfbd6a76f6a9d2ae66be5"
         );
         assert_eq!(
             (LINEOFFLIGHT_DIR, LINEOFFLIGHT_ONNX_DIR),
