@@ -201,9 +201,11 @@ PSST's speech, in `crates/say/`.
   some places, each with the part of speech, or the word before it, that
   means that sense, live as in "go live" among them; the user's
   vocabulary overrides both.
-  `packs.rs` is the one table of which pack each language speaks from;
-  `lineofflight_files.rs` and `onnx_files.rs` pin their files, made by
-  `scripts/pin-models.py`.
+  `packs.rs` is the one table of which pack each language speaks from,
+  and fetches the 8 Kokoro voices' states from
+  `lineofflight/pocket-tts-kokoro-voices`, which holds every Kokoro
+  voice's; `lineofflight_files.rs` and `onnx_files.rs` pin their files,
+  made by `scripts/pin-models.py`.
 - `src/tts/pocket/mimi/`: Mimi's encoder, ported from Kyutai's
   `MimiModel.encode_to_latent` to run once a clone, in f32 on the CPU.
   Beside it, `prompt.rs` makes a recording a prompt (mono, 24 kHz, 5 to

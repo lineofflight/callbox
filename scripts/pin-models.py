@@ -36,21 +36,24 @@ bundles are pinned with lineofflight's other files, below.
 
 `--local` hashes a copy of a repository on disk in place of the
 repository: a tree made here and uploaded from, or files fetched from it
-and checked. The pins of lineofflight's repositories,
-`crates/say/src/tts/pocket/lineofflight_files.rs`, are the trees
-`target/pocket-packs/coreml` and `onnx` (see their READMEs), the files of
-each pack say fetches (a Core ML pack's four models, its tokenizer,
-embeddings, BOS latent and voices, and Mimi's initial state, which the
-packs share; an ONNX bundle's graphs, tokenizer and manifest, and under
-`voices/<pack>/` the states of lineofflight's own voices, those cloned
-from Kokoro's, which Kyutai has none of), and Kyutai's states of the voices for the models
-Task 4b-iii converted, which it fetched into `target/pocket-packs/sources`
-and checked against Kyutai's tree:
+and checked.
 
-    ours=(emma heart bella nicole siwis alex dora sara)
+The pins of lineofflight's repositories,
+`crates/say/src/tts/pocket/lineofflight_files.rs`, are made from the
+repositories at the revisions voice pins: the files of each pack say
+fetches (a Core ML pack's four models, its tokenizer, embeddings, BOS
+latent and Kyutai's voices, and Mimi's initial state, which the packs
+share; an ONNX bundle's graphs, tokenizer and manifest), Kyutai's states
+of the voices for the models Task 4b-iii converted, and from
+`lineofflight/pocket-tts-kokoro-voices`, a folder a pack of every Kokoro
+voice's state under Kokoro's own name, the states of the 8 voice offers.
+The pack repositories still hold those 8 too, as `constants_bin/<id>`
+and `voices/<pack>/<id>`, for older versions of voice; they are not
+pinned from there.
+
+    kokoro=(bf_emma af_heart af_bella af_nicole ff_siwis em_alex pf_dora if_sara)
     packs=(dutch french english_2026-10 spanish portuguese german italian)
-    kyutai=target/pocket-packs/sources/kyutai/pocket-tts-without-voice-cloning
-    coreml=(constants_bin/mimi_init_state) onnx=() states=()
+    coreml=(constants_bin/mimi_init_state) onnx=() states=() ours=()
     for pack in "${packs[@]}"; do
       for model in cond_prefill_ane flowlm_step_ane flow_decoder_fused mimi_decoder; do
         coreml+=("v2.1/$pack/$model.mlmodelc")
@@ -58,16 +61,20 @@ and checked against Kyutai's tree:
       for file in tokenizer.model text_embed_table.bin bos_emb.bin; do
         coreml+=("v2.1/$pack/constants_bin/$file")
       done
-      for voice in "${voices[@]}" daan "${ours[@]}"; do
-        [ -e "target/pocket-packs/coreml/v2.1/$pack/constants_bin/$voice.safetensors" ] &&
-          coreml+=("v2.1/$pack/constants_bin/$voice.safetensors")
+      # Every Core ML pack has Kyutai's voices but rafael, and daan but
+      # English's.
+      for voice in "${voices[@]}" daan; do
+        case "$voice/$pack" in
+          rafael/* | daan/english_2026-10) ;;
+          *) coreml+=("v2.1/$pack/constants_bin/$voice.safetensors") ;;
+        esac
       done
       for file in bundle.json tokenizer.model flow_lm_main_int8.onnx \\
           flow_lm_flow.onnx mimi_decoder.onnx text_conditioner.onnx; do
         onnx+=("onnx/$pack/$file")
       done
-      for voice in "${ours[@]}"; do
-        onnx+=("voices/$pack/$voice.safetensors")
+      for voice in "${kokoro[@]}"; do
+        ours+=("$pack/$voice.safetensors")
       done
     done
     for model in spanish portuguese german italian; do
@@ -76,14 +83,19 @@ and checked against Kyutai's tree:
       done
     done
     python3 -I scripts/pin-models.py \\
-      --local COREML lineofflight/pocket-tts-coreml target/pocket-packs/coreml "${coreml[@]}" \\
-      --local ONNX lineofflight/pocket-tts-onnx target/pocket-packs/onnx "${onnx[@]}" \\
-      --local VOICES kyutai/pocket-tts-without-voice-cloning "$kyutai" "${states[@]}" \\
+      --table COREML lineofflight/pocket-tts-coreml \\
+        689a7e321f65109ccbc51869bb6a73f16268ca95 "${coreml[@]}" \\
+      --table ONNX lineofflight/pocket-tts-onnx \\
+        828270feafd9e608eefdb0213c35c27b138a058d "${onnx[@]}" \\
+      --table VOICES kyutai/pocket-tts-without-voice-cloning \\
+        a7056f505a4a8ca72d8b5fb1440071d6f1a35739 "${states[@]}" \\
+      --table KOKORO lineofflight/pocket-tts-kokoro-voices \\
+        5992e828561afeff628010413d01623615ff5636 "${ours[@]}" \\
       > crates/say/src/tts/pocket/lineofflight_files.rs
 
-Its pins can be checked against the repositories' with `--table`, at
-the upload's revision for lineofflight's and at Kyutai's for its voices,
-which should print the same rows.
+The first three tables were hashed from the trees they were uploaded
+from, `--local`, until those trees were cleared; from the repositories
+they give the same rows.
 """
 
 import hashlib

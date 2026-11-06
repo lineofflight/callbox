@@ -7,15 +7,16 @@
 //! state at the root, which every pack shares. Elsewhere, ONNX:
 //! lineofflight's (`lineofflight/pocket-tts-onnx`), by lomotron's exporter
 //! in KevinAHM's layout, under `onnx/<bundle>/` four graphs, the tokenizer
-//! and `bundle.json`, and under `voices/<bundle>/` the states of
-//! lineofflight's own voices, those cloned from Kokoro's.
+//! and `bundle.json`.
 //!
-//! A voice is a state of the model its pack is: the pack's own file where
-//! its repository has one, else Kyutai's
+//! A voice is a state of the model its pack is, one file for both formats.
+//! One cloned from Kokoro's is lineofflight's, from its repository of
+//! every Kokoro voice (`lineofflight/pocket-tts-kokoro-voices`), as
+//! `<pack>/<Kokoro's name>.safetensors`. Kyutai's are a Core ML pack's own
+//! file where it has one, else Kyutai's
 //! (`kyutai/pocket-tts-without-voice-cloning`), the same files, kept as
-//! `voices/<pack>/<voice>.safetensors` beside the packs, where the ONNX
-//! repository's own land too. The cache mirrors each repository's paths
-//! under its directory.
+//! `voices/<pack>/<voice>.safetensors` beside the packs. The cache mirrors
+//! each repository's paths under its directory.
 
 use super::{lineofflight_files, onnx_files};
 use crate::language::Language;
@@ -50,8 +51,8 @@ impl Source {
 }
 
 /// The commit the fourth upload of `target/pocket-packs/coreml` made to
-/// lineofflight's Core ML repository, the one with every voice cloned from
-/// Kokoro's.
+/// lineofflight's Core ML repository. It holds the voices cloned from
+/// Kokoro's too, which say now takes from `KOKORO_REVISION`.
 pub const LINEOFFLIGHT_REVISION: &str = "689a7e321f65109ccbc51869bb6a73f16268ca95";
 /// lineofflight's Core ML packs' directory in the cache.
 pub const LINEOFFLIGHT_DIR: &str = "pocket-tts-coreml-lineofflight";
@@ -59,6 +60,23 @@ pub const LINEOFFLIGHT_DIR: &str = "pocket-tts-coreml-lineofflight";
 pub const LINEOFFLIGHT_ONNX_REVISION: &str = "828270feafd9e608eefdb0213c35c27b138a058d";
 /// lineofflight's ONNX bundles' directory in the cache.
 pub const LINEOFFLIGHT_ONNX_DIR: &str = "pocket-tts-onnx-lineofflight";
+/// The commit that uploaded lineofflight's repository of Kokoro's voices.
+pub const KOKORO_REVISION: &str = "5992e828561afeff628010413d01623615ff5636";
+/// Its directory in the cache.
+pub const KOKORO_DIR: &str = "pocket-tts-kokoro-voices-lineofflight";
+
+/// The voices say offers of those cloned from Kokoro's: each id, and
+/// Kokoro's name for it, its file's in `KOKORO`.
+const KOKORO_VOICES: [(&str, &str); 8] = [
+    ("emma", "bf_emma"),
+    ("heart", "af_heart"),
+    ("bella", "af_bella"),
+    ("nicole", "af_nicole"),
+    ("siwis", "ff_siwis"),
+    ("alex", "em_alex"),
+    ("dora", "pf_dora"),
+    ("sara", "if_sara"),
+];
 
 /// lineofflight's Core ML packs.
 static COREML: Source = Source {
@@ -73,6 +91,14 @@ static ONNX: Source = Source {
     revision: LINEOFFLIGHT_ONNX_REVISION,
     dir: LINEOFFLIGHT_ONNX_DIR,
     tables: &[lineofflight_files::ONNX],
+};
+/// lineofflight's states of every Kokoro voice, a folder a pack, which
+/// both formats read.
+static KOKORO: Source = Source {
+    repo: "lineofflight/pocket-tts-kokoro-voices",
+    revision: KOKORO_REVISION,
+    dir: KOKORO_DIR,
+    tables: &[lineofflight_files::KOKORO],
 };
 /// Kyutai's states of the voices, a set for each model: pinned from its
 /// repository, and for the models Task 4b-iii converted from the copy it
@@ -247,15 +273,18 @@ impl Format {
             .collect()
     }
 
-    /// `voice`'s state for `language`'s pack, if one is pinned: the pack's
-    /// own, in a Core ML pack's constants or the ONNX bundles' `voices/`,
-    /// else Kyutai's for its model.
+    /// `voice`'s state for `language`'s pack, if one is pinned: for a
+    /// voice cloned from Kokoro's, lineofflight's; else a Core ML pack's
+    /// own, in its constants, or Kyutai's for its model.
     pub fn voice_file(self, language: Language, voice: &str) -> Result<ModelFile> {
         let found = self.pack_of(language).and_then(|pack| {
-            let own = match self {
-                Format::CoreMl => format!("v2.1/{}/constants_bin/{voice}.safetensors", pack.dir),
-                Format::Onnx => format!("voices/{}/{voice}.safetensors", pack.dir),
-            };
+            if let Some((_, name)) = KOKORO_VOICES.iter().find(|(id, _)| *id == voice) {
+                let path = format!("{}/{name}.safetensors", pack.dir);
+                let row = KOKORO.pin(&path)?;
+                let cached = format!("{}/{path}", KOKORO.dir);
+                return Some(file(&KOKORO, "voice", row, &cached));
+            }
+            let own = format!("v2.1/{}/constants_bin/{voice}.safetensors", pack.dir);
             if let Some(row) = pack.source.pin(&own) {
                 let cached = format!("{}/{own}", pack.source.dir);
                 return Some(file(pack.source, "voice", row, &cached));
@@ -569,47 +598,39 @@ mod tests {
         }
     }
 
-    /// The states of the voices cloned from Kokoro's are lineofflight's
-    /// own, in both repositories: the Core ML pack's, and on ONNX the
-    /// bundles' `voices/`, where Kyutai's land.
+    /// The states of the voices cloned from Kokoro's come from lineofflight's
+    /// repository of every Kokoro voice, under Kokoro's own names, one
+    /// file for both formats, cached under its own directory.
     #[test]
-    fn kokoro_s_voices_come_from_lineofflight_s_repositories_in_both_formats() {
+    fn kokoro_s_voices_come_from_lineofflight_s_kokoro_repository_in_both_formats() {
         let kokoro = [
-            "emma", "heart", "bella", "nicole", "siwis", "alex", "dora", "sara",
+            ("emma", "bf_emma"),
+            ("heart", "af_heart"),
+            ("bella", "af_bella"),
+            ("nicole", "af_nicole"),
+            ("siwis", "ff_siwis"),
+            ("alex", "em_alex"),
+            ("dora", "pf_dora"),
+            ("sara", "if_sara"),
         ];
-        for voice in kokoro {
+        for (voice, name) in kokoro {
             for language in Language::offered() {
                 let pack = Format::CoreMl.pack_name(language).unwrap();
                 let coreml = Format::CoreMl.voice_file(language, voice).unwrap();
                 assert_eq!(
                     coreml.file,
-                    format!(
-                        "pocket-tts-coreml-lineofflight/v2.1/{pack}/constants_bin/{voice}.safetensors"
-                    )
+                    format!("pocket-tts-kokoro-voices-lineofflight/{pack}/{name}.safetensors")
                 );
                 assert_eq!(
                     coreml.url,
                     format!(
-                        "https://huggingface.co/lineofflight/pocket-tts-coreml/resolve/{LINEOFFLIGHT_REVISION}/v2.1/{pack}/constants_bin/{voice}.safetensors"
+                        "https://huggingface.co/lineofflight/pocket-tts-kokoro-voices/resolve/{KOKORO_REVISION}/{pack}/{name}.safetensors"
                     )
                 );
+                assert_eq!(coreml.name, "voice");
                 let onnx = Format::Onnx.voice_file(language, voice).unwrap();
-                assert_eq!(
-                    onnx.file,
-                    format!("pocket-tts-onnx-lineofflight/voices/{pack}/{voice}.safetensors")
-                );
-                assert_eq!(
-                    onnx.url,
-                    format!(
-                        "https://huggingface.co/lineofflight/pocket-tts-onnx/resolve/{LINEOFFLIGHT_ONNX_REVISION}/voices/{pack}/{voice}.safetensors"
-                    )
-                );
-                let same = (onnx.sha256, onnx.min_bytes, onnx.name);
-                assert_eq!(
-                    same,
-                    (coreml.sha256, coreml.min_bytes, "voice"),
-                    "{voice} in {language:?}"
-                );
+                let same = |f: &ModelFile| (f.file.clone(), f.url.clone(), f.sha256, f.min_bytes);
+                assert_eq!(same(&onnx), same(&coreml), "{voice} in {language:?}");
             }
         }
         let state = |language, voice| {
@@ -639,6 +660,50 @@ mod tests {
                 5_211_960
             )
         );
+    }
+
+    /// Each voice credited to Kokoro is fetched by the name it is credited
+    /// with.
+    #[test]
+    fn every_voice_cloned_from_kokoro_s_is_fetched_by_kokoro_s_name() {
+        let credited: Vec<_> = voices::in_order()
+            .filter_map(|v| {
+                let name = v
+                    .origin
+                    .strip_prefix("Kokoro ")?
+                    .strip_suffix(" (hexgrad)")?;
+                Some((v.id, name))
+            })
+            .collect();
+        assert_eq!(credited.len(), KOKORO_VOICES.len());
+        for (id, name) in credited {
+            assert!(KOKORO_VOICES.contains(&(id, name)), "{id}: {name}");
+        }
+    }
+
+    /// Kokoro's voices only by their own names, and only the 8 voice
+    /// offers: the repository holds every Kokoro voice, but no other is
+    /// one of voice's.
+    #[test]
+    fn only_the_kokoro_voices_voice_offers_are_fetched_from_its_repository() {
+        for format in [Format::CoreMl, Format::Onnx] {
+            for voice in ["bf_emma", "af_sky", "sky", "pm_alex"] {
+                assert!(
+                    format.voice_file(Language::English, voice).is_err(),
+                    "{voice}"
+                );
+            }
+            let charles = format.voice_file(Language::English, "charles").unwrap();
+            assert!(!charles.url.contains("kokoro"), "{}", charles.url);
+        }
+    }
+
+    /// The commit that uploaded lineofflight's repository of Kokoro's
+    /// voices.
+    #[test]
+    fn kokoro_s_voices_are_pinned_at_their_repository_s_first_upload() {
+        assert_eq!(KOKORO_REVISION, "5992e828561afeff628010413d01623615ff5636");
+        assert_eq!(KOKORO_DIR, "pocket-tts-kokoro-voices-lineofflight");
     }
 
     /// The commits the fourth upload of `target/pocket-packs/` made, the

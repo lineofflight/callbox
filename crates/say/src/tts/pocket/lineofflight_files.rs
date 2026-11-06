@@ -2,7 +2,7 @@
 //! each repository below, at its revision, as `(path, sha256, size)`.
 //! Run the script again rather than edit this.
 
-/// `lineofflight/pocket-tts-coreml`, hashed from its copy in `target/pocket-packs/coreml`.
+/// `lineofflight/pocket-tts-coreml`, at revision `689a7e321f65109ccbc51869bb6a73f16268ca95`.
 pub const COREML: &[(&str, &str, u64)] = &[
     (
         "constants_bin/mimi_init_state/attn0_cache.bin",
@@ -335,46 +335,6 @@ pub const COREML: &[(&str, &str, u64)] = &[
         3884848,
     ),
     (
-        "v2.1/dutch/constants_bin/emma.safetensors",
-        "b74a9c5096da77685f2e82b6ac7f8aeb0b2950bab32e97e5be500445cade5c08",
-        12240696,
-    ),
-    (
-        "v2.1/dutch/constants_bin/heart.safetensors",
-        "fe0b328a14f18a8f0422250de3c122030bf64cc0c2589b166b8e9103ad1ff84a",
-        5211960,
-    ),
-    (
-        "v2.1/dutch/constants_bin/bella.safetensors",
-        "29efff03eac210f249041d4e2f5d4834b0e6f3cc277fcd92069c8231dd6fd0c0",
-        5359416,
-    ),
-    (
-        "v2.1/dutch/constants_bin/nicole.safetensors",
-        "23300f498e076a35d79d7333844d810ebb46743a425c5a7d0eb914233bba80e4",
-        5359416,
-    ),
-    (
-        "v2.1/dutch/constants_bin/siwis.safetensors",
-        "100963ab6f76e67a6eafdb1e1b4abc59ad53d52b1cd3b9750ec8558b7eab7a56",
-        5064504,
-    ),
-    (
-        "v2.1/dutch/constants_bin/alex.safetensors",
-        "1d9fd3d2ceed536d2c8dde98443b92fdd3ce3070c29354075c197d25a638d6ed",
-        5605176,
-    ),
-    (
-        "v2.1/dutch/constants_bin/dora.safetensors",
-        "69effdb2c78304676d927f5c162436d6757f250315d9a3822470d8fb4431d378",
-        5654328,
-    ),
-    (
-        "v2.1/dutch/constants_bin/sara.safetensors",
-        "d6b70a4d25af8dd7e2e7efdd20e260d113b383d10f841cbc648e02302c8f18e6",
-        6047544,
-    ),
-    (
         "v2.1/french/cond_prefill_ane.mlmodelc/analytics/coremldata.bin",
         "0988194a38f3cf19777207a6a453b9425d974a9ad3a86a43d1a3f9fcb9dfa33f",
         243,
@@ -575,46 +535,6 @@ pub const COREML: &[(&str, &str, u64)] = &[
         3884848,
     ),
     (
-        "v2.1/french/constants_bin/emma.safetensors",
-        "452aa9b83574daeafab44a01f8406326974e31383afe1edd00ef2580aed1f3da",
-        12240696,
-    ),
-    (
-        "v2.1/french/constants_bin/heart.safetensors",
-        "acfe84ed1fc242edb1623c420b960a137f17a95437c33953d9a74a9ce39f3f8a",
-        5211960,
-    ),
-    (
-        "v2.1/french/constants_bin/bella.safetensors",
-        "be8e4bf8171ae67d84d6427e5bd3c6f9b8d26066d7aa69b01113df2d7620776a",
-        5359416,
-    ),
-    (
-        "v2.1/french/constants_bin/nicole.safetensors",
-        "a51e7139c1e328811c36843607cf06c2edba14517cd81081e2511c5acfd804a8",
-        5359416,
-    ),
-    (
-        "v2.1/french/constants_bin/siwis.safetensors",
-        "1350d6dd660d96c5260859306df83e391dd382725a3683598f158a3c00805c82",
-        5064504,
-    ),
-    (
-        "v2.1/french/constants_bin/alex.safetensors",
-        "715b3f2b791494476559ba46489786c128fe6bf12a71395f72ca5581900564ed",
-        5605176,
-    ),
-    (
-        "v2.1/french/constants_bin/dora.safetensors",
-        "b2ecbc38410e40462212ad7770d0a1f3c726984d357f035e72bf5b331cbd3c64",
-        5654328,
-    ),
-    (
-        "v2.1/french/constants_bin/sara.safetensors",
-        "1753c8a358629465eff8cf0e65ca503eb8587035da4f375964888507eb0653da",
-        6047544,
-    ),
-    (
         "v2.1/english_2026-10/cond_prefill_ane.mlmodelc/analytics/coremldata.bin",
         "153ae62b83fbfbb747a59690bf81067907e8f719d00e30f3c557b0f3ea042249",
         243,
@@ -808,46 +728,6 @@ pub const COREML: &[(&str, &str, u64)] = &[
         "v2.1/english_2026-10/constants_bin/juergen.safetensors",
         "9ef4461c8ba702d1928ae5e75272035a7117efccf6c9fa2378b1da92b252f78f",
         6096696,
-    ),
-    (
-        "v2.1/english_2026-10/constants_bin/emma.safetensors",
-        "43526b1969f4c3f53052b7b30c77bb644fc2e6908ba8fda016905587e27dc4ec",
-        12240696,
-    ),
-    (
-        "v2.1/english_2026-10/constants_bin/heart.safetensors",
-        "9b7d5e371ff836a117aae9f2cf9e9291b1dcbdd6c778201fab04fe2d5889a7fd",
-        5211960,
-    ),
-    (
-        "v2.1/english_2026-10/constants_bin/bella.safetensors",
-        "1fa637461f36d1a5f0b8df28f6e61aed4f61f540faa910c60e4359984154c2a1",
-        5359416,
-    ),
-    (
-        "v2.1/english_2026-10/constants_bin/nicole.safetensors",
-        "6351a2b387e352e48254b9fe5fdb94d5254322f3221c168857abbfb6cff7a132",
-        5359416,
-    ),
-    (
-        "v2.1/english_2026-10/constants_bin/siwis.safetensors",
-        "cb9015cadabe3e5f1a54910094317c245a3f20f50463192acd58ba85e6e18d78",
-        5064504,
-    ),
-    (
-        "v2.1/english_2026-10/constants_bin/alex.safetensors",
-        "2eb140050d7a816bef5a4d5349ef7b3635685e761dc765fc7ff16089764cc322",
-        5605176,
-    ),
-    (
-        "v2.1/english_2026-10/constants_bin/dora.safetensors",
-        "0e36a5ffae0b5276a52caf8b15808fe773539ad40221cce935fb62eafcd07778",
-        5654328,
-    ),
-    (
-        "v2.1/english_2026-10/constants_bin/sara.safetensors",
-        "f403a83a34c19f203867b1b96254ea7cd25e82cf31c2ecbed1a7ff96c92a2460",
-        6047544,
     ),
     (
         "v2.1/spanish/cond_prefill_ane.mlmodelc/analytics/coremldata.bin",
@@ -1050,46 +930,6 @@ pub const COREML: &[(&str, &str, u64)] = &[
         3884848,
     ),
     (
-        "v2.1/spanish/constants_bin/emma.safetensors",
-        "28509cf3bbde532de32b6b4099246ca70f2129883a174f34cff9215c1f2d64dd",
-        6195000,
-    ),
-    (
-        "v2.1/spanish/constants_bin/heart.safetensors",
-        "3ad599dc951bf8a3e356fbc056b1e1ab7712a035927cd3792b00545b38523c68",
-        5211960,
-    ),
-    (
-        "v2.1/spanish/constants_bin/bella.safetensors",
-        "2e8d05708ea3bf8bcf01444f0c38cf24ac3b8c49bb408a0bb9f920be63160cdc",
-        5359416,
-    ),
-    (
-        "v2.1/spanish/constants_bin/nicole.safetensors",
-        "6e33fc33b76224d04dd7be55636dda5a9796511f0f5f4b9f6d07843f4485bc62",
-        5359416,
-    ),
-    (
-        "v2.1/spanish/constants_bin/siwis.safetensors",
-        "1367ede84f771f2a8ed9830e64672eae865b67d74dde1081038c857c4067effc",
-        5064504,
-    ),
-    (
-        "v2.1/spanish/constants_bin/alex.safetensors",
-        "26a62760d3767b59687cee5d5560c25797b27a538b5a24d331bedc49268ee9af",
-        5605176,
-    ),
-    (
-        "v2.1/spanish/constants_bin/dora.safetensors",
-        "d5738655334c831b810579a727ca1c4e7b9f5ee74bdad3588da16029801c3fb8",
-        5654328,
-    ),
-    (
-        "v2.1/spanish/constants_bin/sara.safetensors",
-        "00f7ec6962eb69c6a67dbb3f8d9b5a17b9ddb75350a82489912afceba8d855f0",
-        6047544,
-    ),
-    (
         "v2.1/portuguese/cond_prefill_ane.mlmodelc/analytics/coremldata.bin",
         "7205a9cfe719857b04facb808d806cda76cb10cc9ffc7e2f360b974475af19a8",
         243,
@@ -1288,46 +1128,6 @@ pub const COREML: &[(&str, &str, u64)] = &[
         "v2.1/portuguese/constants_bin/daan.safetensors",
         "4d23f588aa628e969db64478d82a0b0186e4805466fd97a78b3a772d00cf9f69",
         3884848,
-    ),
-    (
-        "v2.1/portuguese/constants_bin/emma.safetensors",
-        "1af9999c7e6d2a47e740cc51085019bb57cdcfac9a59a57494789d00cf764c64",
-        6195000,
-    ),
-    (
-        "v2.1/portuguese/constants_bin/heart.safetensors",
-        "b12885f28f1a62f7cf4d4d1b96ecf9193ec5768230a3f764fefc86ac1a586c4f",
-        5211960,
-    ),
-    (
-        "v2.1/portuguese/constants_bin/bella.safetensors",
-        "ece1579557fcd1e9e314d158b1b3e3be0e7961a784bef4b87e2fdcf9423e959b",
-        5359416,
-    ),
-    (
-        "v2.1/portuguese/constants_bin/nicole.safetensors",
-        "47416b2ada25f3a5fce3afc27570b58a97b9e98d3e156f60cbe605078b1dac9d",
-        5359416,
-    ),
-    (
-        "v2.1/portuguese/constants_bin/siwis.safetensors",
-        "0a43f46c7e18f6ac5cd608af704ea26799b9844ed4553bc5042b8ddd1820bfda",
-        5064504,
-    ),
-    (
-        "v2.1/portuguese/constants_bin/alex.safetensors",
-        "294f1078cefad7d9f4671e614f29df0aa109d40805d2c77402647ec1bdc487f2",
-        5605176,
-    ),
-    (
-        "v2.1/portuguese/constants_bin/dora.safetensors",
-        "c9365dff0b45e61d958a622871d3840419893af98ee79a707d454578f77c7a8b",
-        5654328,
-    ),
-    (
-        "v2.1/portuguese/constants_bin/sara.safetensors",
-        "70e693904343f8107fd0cd059e7f8b3c91f64f7f65904179d9ae51d94b71f95a",
-        6047544,
     ),
     (
         "v2.1/german/cond_prefill_ane.mlmodelc/analytics/coremldata.bin",
@@ -1530,46 +1330,6 @@ pub const COREML: &[(&str, &str, u64)] = &[
         3884848,
     ),
     (
-        "v2.1/german/constants_bin/emma.safetensors",
-        "879bdac3e7991883537cc810b2e50a623c120a7dff2aacb7e72130749534236a",
-        12240696,
-    ),
-    (
-        "v2.1/german/constants_bin/heart.safetensors",
-        "e7f07c5d1fff6cacf5dc32362292b48378c0fcf28e1f3887198dd7806ca33ff1",
-        5211960,
-    ),
-    (
-        "v2.1/german/constants_bin/bella.safetensors",
-        "378eb6f05e7b6db58b9dfc21c938c9f43edd5caed780a7070f77fa04491d4b1c",
-        5359416,
-    ),
-    (
-        "v2.1/german/constants_bin/nicole.safetensors",
-        "2fc3e2a43d12880c4e00c9e37e794cbf4c68ae1e5083d1a8361d2e699bb4df2c",
-        5359416,
-    ),
-    (
-        "v2.1/german/constants_bin/siwis.safetensors",
-        "5c566853f7bdfe1541c933ecf492a31f130473b5a2aaa061216b8a68e438cec8",
-        5064504,
-    ),
-    (
-        "v2.1/german/constants_bin/alex.safetensors",
-        "9946a3246029dc8f5309e1a06fa55d1c86a84009b918478f38c8553e2f54ff30",
-        5605176,
-    ),
-    (
-        "v2.1/german/constants_bin/dora.safetensors",
-        "9766ed92dea43fec80a1f0432b1e28f9a59c04a07074b500a0e1b9840f25d658",
-        5654328,
-    ),
-    (
-        "v2.1/german/constants_bin/sara.safetensors",
-        "109b9e0637f3549be61904bd4448ef9093c1473a1273f054e4dea95c87aad369",
-        6047544,
-    ),
-    (
         "v2.1/italian/cond_prefill_ane.mlmodelc/analytics/coremldata.bin",
         "cb160cc3a09c7b65fe83ea5387912c8fa841ee3c4069d2bb578b50e1d97d7d14",
         243,
@@ -1769,49 +1529,9 @@ pub const COREML: &[(&str, &str, u64)] = &[
         "dd2b8bf5f6540652fb51c81bb32c8b48a2c7c3a440fc182383445fcea281ec99",
         3884848,
     ),
-    (
-        "v2.1/italian/constants_bin/emma.safetensors",
-        "0bab317184e1a36bf1c258d5e22c9d30a7a15043f0fa3c3697b67944ba5f5959",
-        12240696,
-    ),
-    (
-        "v2.1/italian/constants_bin/heart.safetensors",
-        "cd87d258e0380b270ce08823fdbab0aa18499d9803654766a1e952df7f0e4e5c",
-        5211960,
-    ),
-    (
-        "v2.1/italian/constants_bin/bella.safetensors",
-        "a4553ab1988715c989e673512d32c9d934acca870b963496ea7643c1debc7f9e",
-        5359416,
-    ),
-    (
-        "v2.1/italian/constants_bin/nicole.safetensors",
-        "d342ffc5a8a594d57a74f5bd67606b29392e6234785d30e30069cfcc602b190c",
-        5359416,
-    ),
-    (
-        "v2.1/italian/constants_bin/siwis.safetensors",
-        "8e80cdbc83f6a8d7723c0049c7e4d8215487fd0779202e96f8c707830b68637e",
-        5064504,
-    ),
-    (
-        "v2.1/italian/constants_bin/alex.safetensors",
-        "b1df7fe881851dd46f8ac1b2b20d2b22118fd0a4ea226d40201ab8cc6173ade0",
-        5605176,
-    ),
-    (
-        "v2.1/italian/constants_bin/dora.safetensors",
-        "3df45cc521d2c9a62cf4e43fd72b52ac15cea6cbd22e13cbac903bb52ade7668",
-        5654328,
-    ),
-    (
-        "v2.1/italian/constants_bin/sara.safetensors",
-        "cf5528531334be740caaf4fd77b6a9333264c59aa78edabb89b4c2f043485732",
-        6047544,
-    ),
 ];
 
-/// `lineofflight/pocket-tts-onnx`, hashed from its copy in `target/pocket-packs/onnx`.
+/// `lineofflight/pocket-tts-onnx`, at revision `828270feafd9e608eefdb0213c35c27b138a058d`.
 pub const ONNX: &[(&str, &str, u64)] = &[
     (
         "onnx/dutch/bundle.json",
@@ -1844,46 +1564,6 @@ pub const ONNX: &[(&str, &str, u64)] = &[
         16388343,
     ),
     (
-        "voices/dutch/emma.safetensors",
-        "b74a9c5096da77685f2e82b6ac7f8aeb0b2950bab32e97e5be500445cade5c08",
-        12240696,
-    ),
-    (
-        "voices/dutch/heart.safetensors",
-        "fe0b328a14f18a8f0422250de3c122030bf64cc0c2589b166b8e9103ad1ff84a",
-        5211960,
-    ),
-    (
-        "voices/dutch/bella.safetensors",
-        "29efff03eac210f249041d4e2f5d4834b0e6f3cc277fcd92069c8231dd6fd0c0",
-        5359416,
-    ),
-    (
-        "voices/dutch/nicole.safetensors",
-        "23300f498e076a35d79d7333844d810ebb46743a425c5a7d0eb914233bba80e4",
-        5359416,
-    ),
-    (
-        "voices/dutch/siwis.safetensors",
-        "100963ab6f76e67a6eafdb1e1b4abc59ad53d52b1cd3b9750ec8558b7eab7a56",
-        5064504,
-    ),
-    (
-        "voices/dutch/alex.safetensors",
-        "1d9fd3d2ceed536d2c8dde98443b92fdd3ce3070c29354075c197d25a638d6ed",
-        5605176,
-    ),
-    (
-        "voices/dutch/dora.safetensors",
-        "69effdb2c78304676d927f5c162436d6757f250315d9a3822470d8fb4431d378",
-        5654328,
-    ),
-    (
-        "voices/dutch/sara.safetensors",
-        "d6b70a4d25af8dd7e2e7efdd20e260d113b383d10f841cbc648e02302c8f18e6",
-        6047544,
-    ),
-    (
         "onnx/french/bundle.json",
         "0ad7023944e0f95e60426f195b926fd04b80f1414947f246930c32d4dcc1b1d4",
         24362,
@@ -1912,46 +1592,6 @@ pub const ONNX: &[(&str, &str, u64)] = &[
         "onnx/french/text_conditioner.onnx",
         "3b5805484111b3e1eda9429de0a69e694add479a28b96e094cc962894ad269b7",
         16388343,
-    ),
-    (
-        "voices/french/emma.safetensors",
-        "452aa9b83574daeafab44a01f8406326974e31383afe1edd00ef2580aed1f3da",
-        12240696,
-    ),
-    (
-        "voices/french/heart.safetensors",
-        "acfe84ed1fc242edb1623c420b960a137f17a95437c33953d9a74a9ce39f3f8a",
-        5211960,
-    ),
-    (
-        "voices/french/bella.safetensors",
-        "be8e4bf8171ae67d84d6427e5bd3c6f9b8d26066d7aa69b01113df2d7620776a",
-        5359416,
-    ),
-    (
-        "voices/french/nicole.safetensors",
-        "a51e7139c1e328811c36843607cf06c2edba14517cd81081e2511c5acfd804a8",
-        5359416,
-    ),
-    (
-        "voices/french/siwis.safetensors",
-        "1350d6dd660d96c5260859306df83e391dd382725a3683598f158a3c00805c82",
-        5064504,
-    ),
-    (
-        "voices/french/alex.safetensors",
-        "715b3f2b791494476559ba46489786c128fe6bf12a71395f72ca5581900564ed",
-        5605176,
-    ),
-    (
-        "voices/french/dora.safetensors",
-        "b2ecbc38410e40462212ad7770d0a1f3c726984d357f035e72bf5b331cbd3c64",
-        5654328,
-    ),
-    (
-        "voices/french/sara.safetensors",
-        "1753c8a358629465eff8cf0e65ca503eb8587035da4f375964888507eb0653da",
-        6047544,
     ),
     (
         "onnx/english_2026-10/bundle.json",
@@ -1984,46 +1624,6 @@ pub const ONNX: &[(&str, &str, u64)] = &[
         16388343,
     ),
     (
-        "voices/english_2026-10/emma.safetensors",
-        "43526b1969f4c3f53052b7b30c77bb644fc2e6908ba8fda016905587e27dc4ec",
-        12240696,
-    ),
-    (
-        "voices/english_2026-10/heart.safetensors",
-        "9b7d5e371ff836a117aae9f2cf9e9291b1dcbdd6c778201fab04fe2d5889a7fd",
-        5211960,
-    ),
-    (
-        "voices/english_2026-10/bella.safetensors",
-        "1fa637461f36d1a5f0b8df28f6e61aed4f61f540faa910c60e4359984154c2a1",
-        5359416,
-    ),
-    (
-        "voices/english_2026-10/nicole.safetensors",
-        "6351a2b387e352e48254b9fe5fdb94d5254322f3221c168857abbfb6cff7a132",
-        5359416,
-    ),
-    (
-        "voices/english_2026-10/siwis.safetensors",
-        "cb9015cadabe3e5f1a54910094317c245a3f20f50463192acd58ba85e6e18d78",
-        5064504,
-    ),
-    (
-        "voices/english_2026-10/alex.safetensors",
-        "2eb140050d7a816bef5a4d5349ef7b3635685e761dc765fc7ff16089764cc322",
-        5605176,
-    ),
-    (
-        "voices/english_2026-10/dora.safetensors",
-        "0e36a5ffae0b5276a52caf8b15808fe773539ad40221cce935fb62eafcd07778",
-        5654328,
-    ),
-    (
-        "voices/english_2026-10/sara.safetensors",
-        "f403a83a34c19f203867b1b96254ea7cd25e82cf31c2ecbed1a7ff96c92a2460",
-        6047544,
-    ),
-    (
         "onnx/spanish/bundle.json",
         "c9f18b5fc326c2a99f645588b79ef27ef3c9c6c3066f8df73bccb7f7c1f855b3",
         24365,
@@ -2052,46 +1652,6 @@ pub const ONNX: &[(&str, &str, u64)] = &[
         "onnx/spanish/text_conditioner.onnx",
         "536bf4edd3990a643abb9d7a9ec6e072ff53dde8bc2e4d157e7e9d8b4b82cb8f",
         16388343,
-    ),
-    (
-        "voices/spanish/emma.safetensors",
-        "28509cf3bbde532de32b6b4099246ca70f2129883a174f34cff9215c1f2d64dd",
-        6195000,
-    ),
-    (
-        "voices/spanish/heart.safetensors",
-        "3ad599dc951bf8a3e356fbc056b1e1ab7712a035927cd3792b00545b38523c68",
-        5211960,
-    ),
-    (
-        "voices/spanish/bella.safetensors",
-        "2e8d05708ea3bf8bcf01444f0c38cf24ac3b8c49bb408a0bb9f920be63160cdc",
-        5359416,
-    ),
-    (
-        "voices/spanish/nicole.safetensors",
-        "6e33fc33b76224d04dd7be55636dda5a9796511f0f5f4b9f6d07843f4485bc62",
-        5359416,
-    ),
-    (
-        "voices/spanish/siwis.safetensors",
-        "1367ede84f771f2a8ed9830e64672eae865b67d74dde1081038c857c4067effc",
-        5064504,
-    ),
-    (
-        "voices/spanish/alex.safetensors",
-        "26a62760d3767b59687cee5d5560c25797b27a538b5a24d331bedc49268ee9af",
-        5605176,
-    ),
-    (
-        "voices/spanish/dora.safetensors",
-        "d5738655334c831b810579a727ca1c4e7b9f5ee74bdad3588da16029801c3fb8",
-        5654328,
-    ),
-    (
-        "voices/spanish/sara.safetensors",
-        "00f7ec6962eb69c6a67dbb3f8d9b5a17b9ddb75350a82489912afceba8d855f0",
-        6047544,
     ),
     (
         "onnx/portuguese/bundle.json",
@@ -2124,46 +1684,6 @@ pub const ONNX: &[(&str, &str, u64)] = &[
         16388343,
     ),
     (
-        "voices/portuguese/emma.safetensors",
-        "1af9999c7e6d2a47e740cc51085019bb57cdcfac9a59a57494789d00cf764c64",
-        6195000,
-    ),
-    (
-        "voices/portuguese/heart.safetensors",
-        "b12885f28f1a62f7cf4d4d1b96ecf9193ec5768230a3f764fefc86ac1a586c4f",
-        5211960,
-    ),
-    (
-        "voices/portuguese/bella.safetensors",
-        "ece1579557fcd1e9e314d158b1b3e3be0e7961a784bef4b87e2fdcf9423e959b",
-        5359416,
-    ),
-    (
-        "voices/portuguese/nicole.safetensors",
-        "47416b2ada25f3a5fce3afc27570b58a97b9e98d3e156f60cbe605078b1dac9d",
-        5359416,
-    ),
-    (
-        "voices/portuguese/siwis.safetensors",
-        "0a43f46c7e18f6ac5cd608af704ea26799b9844ed4553bc5042b8ddd1820bfda",
-        5064504,
-    ),
-    (
-        "voices/portuguese/alex.safetensors",
-        "294f1078cefad7d9f4671e614f29df0aa109d40805d2c77402647ec1bdc487f2",
-        5605176,
-    ),
-    (
-        "voices/portuguese/dora.safetensors",
-        "c9365dff0b45e61d958a622871d3840419893af98ee79a707d454578f77c7a8b",
-        5654328,
-    ),
-    (
-        "voices/portuguese/sara.safetensors",
-        "70e693904343f8107fd0cd059e7f8b3c91f64f7f65904179d9ae51d94b71f95a",
-        6047544,
-    ),
-    (
         "onnx/german/bundle.json",
         "7f032e4df0db3a02e24871dfa496e2b7ffa095dd98640bfcf12c04b8671ac60e",
         24362,
@@ -2192,46 +1712,6 @@ pub const ONNX: &[(&str, &str, u64)] = &[
         "onnx/german/text_conditioner.onnx",
         "c08be1fe8afc6111282d9b5f5dc2d28f9ff7499036e43257139c1e17b26870bd",
         16388343,
-    ),
-    (
-        "voices/german/emma.safetensors",
-        "879bdac3e7991883537cc810b2e50a623c120a7dff2aacb7e72130749534236a",
-        12240696,
-    ),
-    (
-        "voices/german/heart.safetensors",
-        "e7f07c5d1fff6cacf5dc32362292b48378c0fcf28e1f3887198dd7806ca33ff1",
-        5211960,
-    ),
-    (
-        "voices/german/bella.safetensors",
-        "378eb6f05e7b6db58b9dfc21c938c9f43edd5caed780a7070f77fa04491d4b1c",
-        5359416,
-    ),
-    (
-        "voices/german/nicole.safetensors",
-        "2fc3e2a43d12880c4e00c9e37e794cbf4c68ae1e5083d1a8361d2e699bb4df2c",
-        5359416,
-    ),
-    (
-        "voices/german/siwis.safetensors",
-        "5c566853f7bdfe1541c933ecf492a31f130473b5a2aaa061216b8a68e438cec8",
-        5064504,
-    ),
-    (
-        "voices/german/alex.safetensors",
-        "9946a3246029dc8f5309e1a06fa55d1c86a84009b918478f38c8553e2f54ff30",
-        5605176,
-    ),
-    (
-        "voices/german/dora.safetensors",
-        "9766ed92dea43fec80a1f0432b1e28f9a59c04a07074b500a0e1b9840f25d658",
-        5654328,
-    ),
-    (
-        "voices/german/sara.safetensors",
-        "109b9e0637f3549be61904bd4448ef9093c1473a1273f054e4dea95c87aad369",
-        6047544,
     ),
     (
         "onnx/italian/bundle.json",
@@ -2263,49 +1743,9 @@ pub const ONNX: &[(&str, &str, u64)] = &[
         "6e8d970dbfc7a1e63e3ead7db3471ba190654ba299298ab7210bd290dc97d106",
         16388343,
     ),
-    (
-        "voices/italian/emma.safetensors",
-        "0bab317184e1a36bf1c258d5e22c9d30a7a15043f0fa3c3697b67944ba5f5959",
-        12240696,
-    ),
-    (
-        "voices/italian/heart.safetensors",
-        "cd87d258e0380b270ce08823fdbab0aa18499d9803654766a1e952df7f0e4e5c",
-        5211960,
-    ),
-    (
-        "voices/italian/bella.safetensors",
-        "a4553ab1988715c989e673512d32c9d934acca870b963496ea7643c1debc7f9e",
-        5359416,
-    ),
-    (
-        "voices/italian/nicole.safetensors",
-        "d342ffc5a8a594d57a74f5bd67606b29392e6234785d30e30069cfcc602b190c",
-        5359416,
-    ),
-    (
-        "voices/italian/siwis.safetensors",
-        "8e80cdbc83f6a8d7723c0049c7e4d8215487fd0779202e96f8c707830b68637e",
-        5064504,
-    ),
-    (
-        "voices/italian/alex.safetensors",
-        "b1df7fe881851dd46f8ac1b2b20d2b22118fd0a4ea226d40201ab8cc6173ade0",
-        5605176,
-    ),
-    (
-        "voices/italian/dora.safetensors",
-        "3df45cc521d2c9a62cf4e43fd72b52ac15cea6cbd22e13cbac903bb52ade7668",
-        5654328,
-    ),
-    (
-        "voices/italian/sara.safetensors",
-        "cf5528531334be740caaf4fd77b6a9333264c59aa78edabb89b4c2f043485732",
-        6047544,
-    ),
 ];
 
-/// `kyutai/pocket-tts-without-voice-cloning`, hashed from its copy in `target/pocket-packs/sources/kyutai/pocket-tts-without-voice-cloning`.
+/// `kyutai/pocket-tts-without-voice-cloning`, at revision `a7056f505a4a8ca72d8b5fb1440071d6f1a35739`.
 pub const VOICES: &[(&str, &str, u64)] = &[
     (
         "languages/spanish/embeddings/alba.safetensors",
@@ -2726,5 +2166,289 @@ pub const VOICES: &[(&str, &str, u64)] = &[
         "languages/italian/embeddings/daan.safetensors",
         "dd2b8bf5f6540652fb51c81bb32c8b48a2c7c3a440fc182383445fcea281ec99",
         3884848,
+    ),
+];
+
+/// `lineofflight/pocket-tts-kokoro-voices`, at revision `5992e828561afeff628010413d01623615ff5636`.
+pub const KOKORO: &[(&str, &str, u64)] = &[
+    (
+        "dutch/bf_emma.safetensors",
+        "b74a9c5096da77685f2e82b6ac7f8aeb0b2950bab32e97e5be500445cade5c08",
+        12240696,
+    ),
+    (
+        "dutch/af_heart.safetensors",
+        "fe0b328a14f18a8f0422250de3c122030bf64cc0c2589b166b8e9103ad1ff84a",
+        5211960,
+    ),
+    (
+        "dutch/af_bella.safetensors",
+        "29efff03eac210f249041d4e2f5d4834b0e6f3cc277fcd92069c8231dd6fd0c0",
+        5359416,
+    ),
+    (
+        "dutch/af_nicole.safetensors",
+        "23300f498e076a35d79d7333844d810ebb46743a425c5a7d0eb914233bba80e4",
+        5359416,
+    ),
+    (
+        "dutch/ff_siwis.safetensors",
+        "100963ab6f76e67a6eafdb1e1b4abc59ad53d52b1cd3b9750ec8558b7eab7a56",
+        5064504,
+    ),
+    (
+        "dutch/em_alex.safetensors",
+        "1d9fd3d2ceed536d2c8dde98443b92fdd3ce3070c29354075c197d25a638d6ed",
+        5605176,
+    ),
+    (
+        "dutch/pf_dora.safetensors",
+        "69effdb2c78304676d927f5c162436d6757f250315d9a3822470d8fb4431d378",
+        5654328,
+    ),
+    (
+        "dutch/if_sara.safetensors",
+        "d6b70a4d25af8dd7e2e7efdd20e260d113b383d10f841cbc648e02302c8f18e6",
+        6047544,
+    ),
+    (
+        "french/bf_emma.safetensors",
+        "452aa9b83574daeafab44a01f8406326974e31383afe1edd00ef2580aed1f3da",
+        12240696,
+    ),
+    (
+        "french/af_heart.safetensors",
+        "acfe84ed1fc242edb1623c420b960a137f17a95437c33953d9a74a9ce39f3f8a",
+        5211960,
+    ),
+    (
+        "french/af_bella.safetensors",
+        "be8e4bf8171ae67d84d6427e5bd3c6f9b8d26066d7aa69b01113df2d7620776a",
+        5359416,
+    ),
+    (
+        "french/af_nicole.safetensors",
+        "a51e7139c1e328811c36843607cf06c2edba14517cd81081e2511c5acfd804a8",
+        5359416,
+    ),
+    (
+        "french/ff_siwis.safetensors",
+        "1350d6dd660d96c5260859306df83e391dd382725a3683598f158a3c00805c82",
+        5064504,
+    ),
+    (
+        "french/em_alex.safetensors",
+        "715b3f2b791494476559ba46489786c128fe6bf12a71395f72ca5581900564ed",
+        5605176,
+    ),
+    (
+        "french/pf_dora.safetensors",
+        "b2ecbc38410e40462212ad7770d0a1f3c726984d357f035e72bf5b331cbd3c64",
+        5654328,
+    ),
+    (
+        "french/if_sara.safetensors",
+        "1753c8a358629465eff8cf0e65ca503eb8587035da4f375964888507eb0653da",
+        6047544,
+    ),
+    (
+        "english_2026-10/bf_emma.safetensors",
+        "43526b1969f4c3f53052b7b30c77bb644fc2e6908ba8fda016905587e27dc4ec",
+        12240696,
+    ),
+    (
+        "english_2026-10/af_heart.safetensors",
+        "9b7d5e371ff836a117aae9f2cf9e9291b1dcbdd6c778201fab04fe2d5889a7fd",
+        5211960,
+    ),
+    (
+        "english_2026-10/af_bella.safetensors",
+        "1fa637461f36d1a5f0b8df28f6e61aed4f61f540faa910c60e4359984154c2a1",
+        5359416,
+    ),
+    (
+        "english_2026-10/af_nicole.safetensors",
+        "6351a2b387e352e48254b9fe5fdb94d5254322f3221c168857abbfb6cff7a132",
+        5359416,
+    ),
+    (
+        "english_2026-10/ff_siwis.safetensors",
+        "cb9015cadabe3e5f1a54910094317c245a3f20f50463192acd58ba85e6e18d78",
+        5064504,
+    ),
+    (
+        "english_2026-10/em_alex.safetensors",
+        "2eb140050d7a816bef5a4d5349ef7b3635685e761dc765fc7ff16089764cc322",
+        5605176,
+    ),
+    (
+        "english_2026-10/pf_dora.safetensors",
+        "0e36a5ffae0b5276a52caf8b15808fe773539ad40221cce935fb62eafcd07778",
+        5654328,
+    ),
+    (
+        "english_2026-10/if_sara.safetensors",
+        "f403a83a34c19f203867b1b96254ea7cd25e82cf31c2ecbed1a7ff96c92a2460",
+        6047544,
+    ),
+    (
+        "spanish/bf_emma.safetensors",
+        "28509cf3bbde532de32b6b4099246ca70f2129883a174f34cff9215c1f2d64dd",
+        6195000,
+    ),
+    (
+        "spanish/af_heart.safetensors",
+        "3ad599dc951bf8a3e356fbc056b1e1ab7712a035927cd3792b00545b38523c68",
+        5211960,
+    ),
+    (
+        "spanish/af_bella.safetensors",
+        "2e8d05708ea3bf8bcf01444f0c38cf24ac3b8c49bb408a0bb9f920be63160cdc",
+        5359416,
+    ),
+    (
+        "spanish/af_nicole.safetensors",
+        "6e33fc33b76224d04dd7be55636dda5a9796511f0f5f4b9f6d07843f4485bc62",
+        5359416,
+    ),
+    (
+        "spanish/ff_siwis.safetensors",
+        "1367ede84f771f2a8ed9830e64672eae865b67d74dde1081038c857c4067effc",
+        5064504,
+    ),
+    (
+        "spanish/em_alex.safetensors",
+        "26a62760d3767b59687cee5d5560c25797b27a538b5a24d331bedc49268ee9af",
+        5605176,
+    ),
+    (
+        "spanish/pf_dora.safetensors",
+        "d5738655334c831b810579a727ca1c4e7b9f5ee74bdad3588da16029801c3fb8",
+        5654328,
+    ),
+    (
+        "spanish/if_sara.safetensors",
+        "00f7ec6962eb69c6a67dbb3f8d9b5a17b9ddb75350a82489912afceba8d855f0",
+        6047544,
+    ),
+    (
+        "portuguese/bf_emma.safetensors",
+        "1af9999c7e6d2a47e740cc51085019bb57cdcfac9a59a57494789d00cf764c64",
+        6195000,
+    ),
+    (
+        "portuguese/af_heart.safetensors",
+        "b12885f28f1a62f7cf4d4d1b96ecf9193ec5768230a3f764fefc86ac1a586c4f",
+        5211960,
+    ),
+    (
+        "portuguese/af_bella.safetensors",
+        "ece1579557fcd1e9e314d158b1b3e3be0e7961a784bef4b87e2fdcf9423e959b",
+        5359416,
+    ),
+    (
+        "portuguese/af_nicole.safetensors",
+        "47416b2ada25f3a5fce3afc27570b58a97b9e98d3e156f60cbe605078b1dac9d",
+        5359416,
+    ),
+    (
+        "portuguese/ff_siwis.safetensors",
+        "0a43f46c7e18f6ac5cd608af704ea26799b9844ed4553bc5042b8ddd1820bfda",
+        5064504,
+    ),
+    (
+        "portuguese/em_alex.safetensors",
+        "294f1078cefad7d9f4671e614f29df0aa109d40805d2c77402647ec1bdc487f2",
+        5605176,
+    ),
+    (
+        "portuguese/pf_dora.safetensors",
+        "c9365dff0b45e61d958a622871d3840419893af98ee79a707d454578f77c7a8b",
+        5654328,
+    ),
+    (
+        "portuguese/if_sara.safetensors",
+        "70e693904343f8107fd0cd059e7f8b3c91f64f7f65904179d9ae51d94b71f95a",
+        6047544,
+    ),
+    (
+        "german/bf_emma.safetensors",
+        "879bdac3e7991883537cc810b2e50a623c120a7dff2aacb7e72130749534236a",
+        12240696,
+    ),
+    (
+        "german/af_heart.safetensors",
+        "e7f07c5d1fff6cacf5dc32362292b48378c0fcf28e1f3887198dd7806ca33ff1",
+        5211960,
+    ),
+    (
+        "german/af_bella.safetensors",
+        "378eb6f05e7b6db58b9dfc21c938c9f43edd5caed780a7070f77fa04491d4b1c",
+        5359416,
+    ),
+    (
+        "german/af_nicole.safetensors",
+        "2fc3e2a43d12880c4e00c9e37e794cbf4c68ae1e5083d1a8361d2e699bb4df2c",
+        5359416,
+    ),
+    (
+        "german/ff_siwis.safetensors",
+        "5c566853f7bdfe1541c933ecf492a31f130473b5a2aaa061216b8a68e438cec8",
+        5064504,
+    ),
+    (
+        "german/em_alex.safetensors",
+        "9946a3246029dc8f5309e1a06fa55d1c86a84009b918478f38c8553e2f54ff30",
+        5605176,
+    ),
+    (
+        "german/pf_dora.safetensors",
+        "9766ed92dea43fec80a1f0432b1e28f9a59c04a07074b500a0e1b9840f25d658",
+        5654328,
+    ),
+    (
+        "german/if_sara.safetensors",
+        "109b9e0637f3549be61904bd4448ef9093c1473a1273f054e4dea95c87aad369",
+        6047544,
+    ),
+    (
+        "italian/bf_emma.safetensors",
+        "0bab317184e1a36bf1c258d5e22c9d30a7a15043f0fa3c3697b67944ba5f5959",
+        12240696,
+    ),
+    (
+        "italian/af_heart.safetensors",
+        "cd87d258e0380b270ce08823fdbab0aa18499d9803654766a1e952df7f0e4e5c",
+        5211960,
+    ),
+    (
+        "italian/af_bella.safetensors",
+        "a4553ab1988715c989e673512d32c9d934acca870b963496ea7643c1debc7f9e",
+        5359416,
+    ),
+    (
+        "italian/af_nicole.safetensors",
+        "d342ffc5a8a594d57a74f5bd67606b29392e6234785d30e30069cfcc602b190c",
+        5359416,
+    ),
+    (
+        "italian/ff_siwis.safetensors",
+        "8e80cdbc83f6a8d7723c0049c7e4d8215487fd0779202e96f8c707830b68637e",
+        5064504,
+    ),
+    (
+        "italian/em_alex.safetensors",
+        "b1df7fe881851dd46f8ac1b2b20d2b22118fd0a4ea226d40201ab8cc6173ade0",
+        5605176,
+    ),
+    (
+        "italian/pf_dora.safetensors",
+        "3df45cc521d2c9a62cf4e43fd72b52ac15cea6cbd22e13cbac903bb52ade7668",
+        5654328,
+    ),
+    (
+        "italian/if_sara.safetensors",
+        "cf5528531334be740caaf4fd77b6a9333264c59aa78edabb89b4c2f043485732",
+        6047544,
     ),
 ];

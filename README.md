@@ -1126,7 +1126,9 @@ output: `emma` of `bf_emma`, `heart` of `af_heart`, `bella` of
 `em_alex`, `dora` of `pf_dora` and `sara` of `if_sara`. Kokoro trained
 `ff_siwis` on the
 [SIWIS French Speech Synthesis Database](https://datashare.ed.ac.uk/handle/10283/2353)
-(CC BY 4.0).
+(CC BY 4.0). Their states are in lineofflight's
+[pocket-tts-kokoro-voices](https://huggingface.co/lineofflight/pocket-tts-kokoro-voices),
+with those of the rest of Kokoro's voices, made the same way.
 
 `voice clone` hears a recording through Mimi's encoder, from Kyutai's
 gated [pocket-tts](https://huggingface.co/kyutai/pocket-tts), which it
