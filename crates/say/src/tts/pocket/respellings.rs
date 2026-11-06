@@ -78,7 +78,9 @@ const SENSES: &[(&str, &str, When)] = &[
     ("record", "re-cord", Tagged(VERB)),
     ("separate", "separ-ate", Tagged(VERB)),
     ("tear", "tare", Tagged(VERB)),
-    ("wind", "wined", Tagged(VERB)),
+    // Whined, which the pack's tokenizer splits alike in either case:
+    // wined, inside a sentence, splits as win-ed and reads as the noun.
+    ("wind", "whined", Tagged(VERB)),
 ];
 
 /// When a word of `SENSES` is meant in that sense.
@@ -182,6 +184,7 @@ fn word_before(before: &str) -> (&str, &str) {
 mod tests {
     use super::*;
     use crate::tts::pocket::text::prepare;
+    use crate::tts::sentences::pieces;
     use Language::{English, French};
 
     fn pair(term: &str, said: &str) -> (String, String) {
@@ -325,7 +328,7 @@ mod tests {
         for (text, said) in [
             (
                 "Wind down the old workers first.",
-                "Wined down the old workers first.",
+                "Whined down the old workers first.",
             ),
             (
                 "Tear it out and start again.",
@@ -344,20 +347,38 @@ mod tests {
                 "We should separ-ate the two.",
             ),
             ("I'll record the timings.", "I'll re-cord the timings."),
-            ("Let the jobs wind down.", "Let the jobs wined down."),
-            ("Time to wind down.", "Time to wined down."),
+            ("Let the jobs wind down.", "Let the jobs whined down."),
+            ("Time to wind down.", "Time to whined down."),
             (
                 "It's past ten, time to wind down.",
-                "It's past ten, time to wined down.",
+                "It's past ten, time to whined down.",
             ),
             (
                 "Wind down the workers first.",
-                "Wined down the workers first.",
+                "Whined down the workers first.",
             ),
-            ("We'll wind it up tomorrow.", "We'll wined it up tomorrow."),
+            ("We'll wind it up tomorrow.", "We'll whined it up tomorrow."),
         ] {
             assert_eq!(prepare(text, English, &respellings), said);
         }
+    }
+
+    /// As an agent said it, cut into the pieces it is spoken in.
+    #[test]
+    fn wind_inside_a_sentence_is_said_as_the_verb() {
+        let respellings = with_built_in(Vec::new(), English);
+        let reply = "Thanks. My guess is you heard it before yesterday's fix landed, \
+            since the old rule only caught it at the start of a sentence. Here's the test: \
+            it's late enough, so time to wind down. Did that sound right?";
+        let said: Vec<String> = pieces(reply)
+            .iter()
+            .map(|piece| prepare(piece.text, English, &respellings))
+            .collect();
+        assert_eq!(
+            said[2],
+            "Here's the test: it's late enough, so time to whined down."
+        );
+        assert!(said.iter().all(|piece| !piece.contains("wined")));
     }
 
     #[test]
