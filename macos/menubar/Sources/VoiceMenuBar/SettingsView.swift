@@ -83,10 +83,9 @@ struct AgentsTab: View {
                         }
                         .labelsHidden()
                         .fixedSize()
-                        Button { model.preview() } label: {
-                            Image(systemName: "play.fill")
-                        }
-                        .help("Hear \(model.voiceName)")
+                        // Worded as System Settings' Spoken Content words it.
+                        Button("Play Sample") { model.preview() }
+                            .help("Hear \(model.voiceName)")
                     }
                 }
                 Row("Volume:") {
@@ -94,7 +93,7 @@ struct AgentsTab: View {
                         Slider(value: $model.volume, in: config.say.volume.min...config.say.volume.max)
                             .frame(width: 180)
                             .onChange(of: model.volume) { _, _ in model.volumeChanged() }
-                        Text(String(format: "%.2f", model.steppedVolume))
+                        Text("\(Int((model.steppedVolume * 100).rounded()))%")
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
                     }
