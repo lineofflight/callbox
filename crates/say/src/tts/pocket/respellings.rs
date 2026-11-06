@@ -345,6 +345,16 @@ mod tests {
             ),
             ("I'll record the timings.", "I'll re-cord the timings."),
             ("Let the jobs wind down.", "Let the jobs wined down."),
+            ("Time to wind down.", "Time to wined down."),
+            (
+                "It's past ten, time to wind down.",
+                "It's past ten, time to wined down.",
+            ),
+            (
+                "Wind down the workers first.",
+                "Wined down the workers first.",
+            ),
+            ("We'll wind it up tomorrow.", "We'll wined it up tomorrow."),
         ] {
             assert_eq!(prepare(text, English, &respellings), said);
         }
@@ -389,6 +399,8 @@ mod tests {
             "My estimate is an hour.",
             "Send a delegate.",
             "The wind is strong.",
+            "The wind picked up.",
+            "Exposed to wind and rain.",
             "I'd attribute it to the cache.",
             "Give it a minute.",
             "It is a minute past.",
