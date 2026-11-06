@@ -91,6 +91,9 @@ pub enum Mode {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct App {
+    /// Whether voice watches the key itself; where the compositor binds
+    /// it, the Key row only says so.
+    pub own_key: bool,
     pub key: Hotkey,
     pub language: Language,
     pub sounds: bool,
@@ -114,7 +117,13 @@ fn cycle<T: Copy + PartialEq>(all: &[T], current: T, forward: bool) -> T {
 
 impl App {
     pub fn new(config: &Config) -> App {
+        App::keyed(config, crate::keys::OWN)
+    }
+
+    /// As `new`, with whether the key is voice's own given.
+    pub fn keyed(config: &Config, own_key: bool) -> App {
         App {
+            own_key,
             key: config.key,
             language: config.language,
             sounds: config.sounds,
@@ -152,10 +161,11 @@ impl App {
             Key::Down => self.cursor = (self.cursor + 1).min(ROWS.len() - 1),
             Key::Esc | Key::Char('q') => return vec![Effect::Quit],
             Key::Enter => match self.row() {
-                Row::Key => {
+                Row::Key if self.own_key => {
                     let at = Hotkey::ALL.iter().position(|k| *k == self.key).unwrap_or(0);
                     self.mode = Mode::Picker(at);
                 }
+                Row::Key => {}
                 Row::Language | Row::Sounds | Row::Volume | Row::History => {
                     return self.cycle(true);
                 }
@@ -170,6 +180,7 @@ impl App {
     /// Step the current row's choice in place.
     fn cycle(&mut self, forward: bool) -> Vec<Effect> {
         match self.row() {
+            Row::Key if !self.own_key => vec![],
             Row::Key => {
                 self.key = cycle(&Hotkey::ALL, self.key, forward);
                 self.save(Setting::Key(self.key))
@@ -213,8 +224,10 @@ impl App {
 mod tests {
     use super::*;
 
+    /// With a key of voice's own, as on a Mac, whatever system runs the
+    /// tests.
     fn app() -> App {
-        App::new(&Config::default())
+        App::keyed(&Config::default(), true)
     }
 
     #[test]
@@ -333,6 +346,16 @@ mod tests {
     fn q_and_esc_quit_from_the_list() {
         assert_eq!(app().update(Key::Char('q')), vec![Effect::Quit]);
         assert_eq!(app().update(Key::Esc), vec![Effect::Quit]);
+    }
+
+    #[test]
+    fn where_the_compositor_binds_the_key_the_key_row_cannot_change() {
+        let mut a = App::keyed(&Config::default(), false);
+        assert!(a.update(Key::Enter).is_empty());
+        assert_eq!(a.mode, Mode::List);
+        assert!(a.update(Key::Right).is_empty());
+        assert!(a.update(Key::Left).is_empty());
+        assert!(!a.changed);
     }
 
     #[test]

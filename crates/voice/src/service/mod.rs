@@ -524,7 +524,7 @@ async fn wait_for_listen(socket: &Path) -> anyhow::Result<()> {
         match protocol::status(socket).map(|daemon| daemon.listen) {
             Some(part) if part.state == PartState::On => {
                 let (config, _) = listen::config::Config::load(&common::paths::config_file());
-                out!("listen ready: hold {} to dictate", config.key.label());
+                out!("{}", listen::keys::ready(config.key, listen::keys::OWN));
                 return Ok(());
             }
             Some(part) if part.state == PartState::Failed => {

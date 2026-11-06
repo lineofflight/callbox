@@ -566,12 +566,18 @@ fn stats_hints(app: &App) -> Line<'static> {
 }
 
 /// The You tab's hints, from listen's mode: on its list Enter changes
-/// the row and ←/→ cycle it, `↑ tabs` from its top row; the key picker
-/// browses and chooses.
+/// the row and ←/→ cycle it, but for the Key row where the compositor
+/// binds the key, `↑ tabs` from its top row; the key picker browses and
+/// chooses.
 fn listen_hints(app: &App) -> Line<'static> {
     match &app.listen.mode {
         listen_app::Mode::List => {
-            let mut hints = vec![("Enter", "change"), ("←/→", "cycle")];
+            let fixed = app.listen.row() == listen_app::Row::Key && !app.listen.own_key;
+            let mut hints = if fixed {
+                vec![]
+            } else {
+                vec![("Enter", "change"), ("←/→", "cycle")]
+            };
             if app.listen.cursor == 0 {
                 hints.push(("↑", "tabs"));
             }
@@ -1272,8 +1278,12 @@ mod tests {
             .unwrap_or_else(|| panic!("{text:?} is not on screen:\n{}", rows.join("\n")))
     }
 
+    /// With a key of voice's own on the You tab, as on a Mac, whatever
+    /// system runs the tests.
     fn app() -> App {
-        App::new(Settings::default(), None, None)
+        let mut app = App::new(Settings::default(), None, None);
+        app.listen = listen::tui::app::App::keyed(&listen::config::Config::default(), true);
+        app
     }
 
     #[test]
@@ -2065,6 +2075,15 @@ mod tests {
             "Enter to change · ←/→ to cycle · ↑ to tabs · Esc to close"
         );
         assert!(rows.iter().any(|r| r.contains("Esc to close")), "{rows:#?}");
+    }
+
+    #[test]
+    fn where_the_compositor_binds_the_key_the_key_row_offers_no_change() {
+        let mut app = listen_tab();
+        app.listen = listen::tui::app::App::keyed(&listen::config::Config::default(), false);
+        assert_eq!(hints(&app), "↑ to tabs · Esc to close");
+        let app = pressed(app, &[Key::Down]);
+        assert_eq!(hints(&app), "Enter to change · ←/→ to cycle · Esc to close");
     }
 
     #[test]

@@ -19,6 +19,31 @@ mod macos;
 #[cfg(windows)]
 mod windows;
 
+/// Whether voice watches the key itself, as on a Mac and on Windows. On
+/// Linux the compositor binds it to `voice key`, so the key set is not
+/// read there, and the screen, `voice config` and the status say so.
+pub const OWN: bool = !cfg!(target_os = "linux");
+
+/// The key as the status names it: the one set, or, where the key is
+/// not voice's `own`, the compositor's bind.
+pub fn named(key: Key, own: bool) -> String {
+    if own {
+        key.name().to_string()
+    } else {
+        "your compositor's bind".to_string()
+    }
+}
+
+/// What `voice listen on` says once listen is on: which key to hold, or
+/// where the key is not voice's `own`, that the compositor binds it.
+pub fn ready(key: Key, own: bool) -> String {
+    if own {
+        format!("listen ready: hold {} to dictate", key.label())
+    } else {
+        "listen ready: hold the key your compositor binds to voice key".to_string()
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyEvent {
     Down,
@@ -58,5 +83,25 @@ pub fn listen(
     {
         let _ = (key, recording, tx);
         anyhow::bail!("no key listener on this system")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_key_is_named_as_set_or_as_the_compositor_s() {
+        assert_eq!(named(Key::F19, true), "f19");
+        assert_eq!(named(Key::F19, false), "your compositor's bind");
+    }
+
+    #[test]
+    fn listen_on_says_which_key_to_hold_or_that_the_compositor_binds_it() {
+        assert_eq!(ready(Key::F19, true), "listen ready: hold F19 to dictate");
+        assert_eq!(
+            ready(Key::F19, false),
+            "listen ready: hold the key your compositor binds to voice key"
+        );
     }
 }

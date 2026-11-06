@@ -594,9 +594,10 @@ fn the_listen_tab_changes_listen_s_settings() {
 
     screen.send(TAB); // Agents -> Per agent
     screen.send(TAB); // Per agent -> You
-    let text = screen.wait_for_text("Right Command");
+    // The Key row's value is the system's: a Mac's key, or on Linux the
+    // compositor's bind.
+    let text = screen.wait_for_text("Sounds    on");
     assert!(text.contains("Key"), "{text:?}");
-    assert!(text.contains("Sounds    on"), "{text:?}");
 
     screen.send(DOWN); // to Language
     screen.send(RIGHT); // English -> Any language, saved at once
