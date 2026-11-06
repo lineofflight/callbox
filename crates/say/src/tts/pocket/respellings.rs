@@ -69,6 +69,9 @@ const SENSES: &[(&str, &str, When)] = &[
     // As in tiny, not "a minute", which the tagger takes it for.
     ("minute", "my-newt", After(BE)),
     ("attribute", "at-tribute", Tagged(&["NN", "NNP"])),
+    // As in "have a read", which the pack reads in the past.
+    ("read", "reed", Tagged(&["NN"])),
+    ("read", "reed", After(&["a"])),
     ("estimate", "esti-mate", Tagged(VERB)),
     ("delegate", "dele-gate", Tagged(VERB)),
     ("present", "prih-zent", Tagged(VERB)),
@@ -204,6 +207,36 @@ mod tests {
             prepare("The volume is mounted read-only.", English, &respellings),
             "The volume is mounted reed-only."
         );
+    }
+
+    #[test]
+    fn read_as_in_have_a_read_is_said_so() {
+        let respellings = with_built_in(Vec::new(), English);
+        for (text, said) in [
+            (
+                "Have a read and tell me what you think.",
+                "Have a reed and tell me what you think.",
+            ),
+            ("It's worth a read.", "It's worth a reed."),
+            ("Give it a quick read.", "Give it a quick reed."),
+            ("That was a good read.", "That was a good reed."),
+        ] {
+            assert_eq!(prepare(text, English, &respellings), said);
+        }
+    }
+
+    #[test]
+    fn read_as_a_verb_is_left_alone() {
+        let respellings = with_built_in(Vec::new(), English);
+        for text in [
+            "I read the logs yesterday.",
+            "Read the docs first.",
+            "The file was read twice.",
+            "Have you read it?",
+            "I'll read it now.",
+        ] {
+            assert_eq!(prepare(text, English, &respellings), text);
+        }
     }
 
     #[test]

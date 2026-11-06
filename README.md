@@ -990,7 +990,8 @@ own, such as tmux, OAuth and stdin, which it says as "tee mux",
 "oh-auth" and "standard in". It also respells a few words said 2 ways
 where Pocket picks the wrong one, telling the sense by each word's part
 of speech: live as in "go live", verbs such as record, separate and
-estimate, as in "Record a clip", and minute as in tiny after is or are.
+estimate, as in "Record a clip", read as in "have a read", and minute
+as in tiny after is or are.
 A line of yours for one of them wins.
 
 A pronunciation is for a single word in letters. On a term with digits
