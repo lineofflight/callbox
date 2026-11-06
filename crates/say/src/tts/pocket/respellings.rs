@@ -5,6 +5,8 @@
 //! places, found by ear. The user's vocabulary wins over any of them.
 
 use crate::language::Language;
+use crate::tts::tagger;
+use When::{After, Tagged};
 
 /// Each word, then what Pocket reads in its place.
 pub const ENGLISH: &[(&str, &str)] = &[
@@ -57,47 +59,42 @@ pub fn with_built_in(mut user: Vec<(String, String)>, language: Language) -> Vec
 
 /// Words said two ways that English's pack, heard by ear, reads in the
 /// wrong sense in some places, tried in order: each word; what it reads
-/// in that sense; the words right before it that mean that sense, where
-/// `""` is a sentence's start and a word starting with an apostrophe ends
-/// one, as `'s` ends "it's"; and the words, one of which must follow it,
-/// none if any may.
-const SENSES: &[(&str, &str, &[&str], &[&str])] = &[
-    ("live", "lyive", BEFORE_LIVE, &[]),
-    // As in tiny, not "a minute".
-    ("minute", "my-newt", BE, &[]),
-    // The noun, read as the verb after these.
-    ("attribute", "at-tribute", &["that", "this"], &[]),
-    // The verbs, read as nouns after these, and starting a sentence before
-    // what they act on, as in "Record a clip".
-    ("estimate", "esti-mate", &["i'd", "we'd"], &[]),
-    ("estimate", "esti-mate", &[""], OBJECT),
-    ("delegate", "dele-gate", &[""], OBJECT),
-    ("present", "prih-zent", &[""], OBJECT),
-    ("record", "re-cord", &[""], OBJECT),
-    ("separate", "separ-ate", &[""], OBJECT),
-    ("tear", "tare", &[""], OBJECT),
-    ("wind", "wined", &[""], OBJECT),
+/// in that sense; and when it is meant so.
+const SENSES: &[(&str, &str, When)] = &[
+    // As in "go live".
+    ("live", "lyive", Tagged(&["JJ", "RB", "NN"])),
+    // As in "done and live", which the tagger takes for the verb, and the
+    // verb seldom follows "and" in what agents say.
+    ("live", "lyive", After(&["and"])),
+    // As in tiny, not "a minute", which the tagger takes it for.
+    ("minute", "my-newt", After(BE)),
+    ("attribute", "at-tribute", Tagged(&["NN", "NNP"])),
+    ("estimate", "esti-mate", Tagged(VERB)),
+    ("delegate", "dele-gate", Tagged(VERB)),
+    ("present", "prih-zent", Tagged(VERB)),
+    ("record", "re-cord", Tagged(VERB)),
+    ("separate", "separ-ate", Tagged(VERB)),
+    ("tear", "tare", Tagged(VERB)),
+    ("wind", "wined", Tagged(VERB)),
 ];
+
+/// When a word of `SENSES` is meant in that sense.
+enum When {
+    /// Tagged one of these where it stands, as spaCy's tagger tags it.
+    Tagged(&'static [&'static str]),
+    /// Right after one of these words, where a word starting with an
+    /// apostrophe ends one, as `'s` ends "it's".
+    After(&'static [&'static str]),
+}
+
+/// The tags of a verb as these words are written: the base form, as in
+/// "I'll record it", and the present, as in "we record it".
+const VERB: &[&str] = &["VB", "VBP"];
 
 /// The forms of be.
 const BE: &[&str] = &[
     "is", "isn't", "are", "aren't", "was", "wasn't", "were", "weren't", "be", "been", "being",
     "'s", "'re",
-];
-
-/// Where live is said as in "go live": starting a sentence, after a form
-/// of be or go, and after "and", as in "done and live", where the verb
-/// seldom follows in what agents say.
-const BEFORE_LIVE: &[&str] = &[
-    "", "is", "isn't", "are", "aren't", "was", "wasn't", "were", "weren't", "be", "been", "being",
-    "'s", "'re", "go", "goes", "going", "gone", "went", "and",
-];
-
-/// What follows a verb that starts a sentence, as "a" in "Record a clip",
-/// and not the noun, as "count" in "Record count".
-const OBJECT: &[&str] = &[
-    "the", "a", "an", "it", "them", "this", "that", "these", "those", "each", "every", "both",
-    "all", "your", "my", "our", "their", "its", "down", "up", "out",
 ];
 
 /// A word that may stand between a word of `SENSES` and the one before it
@@ -114,40 +111,42 @@ const BETWEEN: &[&str] = &[
 
 /// `text`, in English, with each word of `SENSES` respelled where it is
 /// meant in a sense the pack reads wrong there. A word is left as it is
-/// if `respellings`, the user's among them, respell it themselves.
+/// if `respellings`, the user's among them, respell it themselves. Text
+/// with none of them in it is not tagged.
 pub fn senses(text: &str, language: Language, respellings: &[(String, String)]) -> String {
     if language != Language::English {
         return text.to_string();
     }
+    let ours = |word: &str| {
+        let word = word.to_string();
+        SENSES.iter().filter(move |(term, ..)| {
+            term.eq_ignore_ascii_case(&word)
+                && !respellings
+                    .iter()
+                    .any(|(mine, _)| mine.eq_ignore_ascii_case(term))
+        })
+    };
+    let words = tagger::split(text);
+    if !words.iter().any(|(_, word)| ours(word).next().is_some()) {
+        return text.to_string();
+    }
+    let tags = tagger::shared().tag(&words.iter().map(|(_, word)| *word).collect::<Vec<_>>());
     let mut out = String::with_capacity(text.len());
     let mut last = 0;
-    let mut start = None;
-    for (i, c) in text.char_indices().chain([(text.len(), ' ')]) {
-        match (start, c.is_alphanumeric()) {
-            (None, true) => start = Some(i),
-            (Some(s), false) => {
-                start = None;
-                let word = &text[s..i];
-                let Some((_, said, ..)) = SENSES.iter().find(|(term, _, before, after)| {
-                    term.eq_ignore_ascii_case(word)
-                        && !respellings
-                            .iter()
-                            .any(|(mine, _)| mine.eq_ignore_ascii_case(term))
-                        && follows(&text[..s], before)
-                        && precedes(&text[i..], after)
-                }) else {
-                    continue;
-                };
-                out.push_str(&text[last..s]);
-                let mut said = said.chars();
-                if word.starts_with(char::is_uppercase) {
-                    out.extend(said.next().map(|c| c.to_ascii_uppercase()));
-                }
-                out.extend(said);
-                last = i;
-            }
-            _ => {}
+    for (&(at, word), tag) in words.iter().zip(tags) {
+        let Some((_, said, _)) = ours(word).find(|(.., when)| match when {
+            Tagged(tags) => tags.contains(&tag),
+            After(words) => follows(&text[..at], words),
+        }) else {
+            continue;
+        };
+        out.push_str(&text[last..at]);
+        let mut said = said.chars();
+        if word.starts_with(char::is_uppercase) {
+            out.extend(said.next().map(|c| c.to_ascii_uppercase()));
         }
+        out.extend(said);
+        last = at + word.len();
     }
     out.push_str(&text[last..]);
     out
@@ -160,22 +159,9 @@ fn follows(before: &str, words: &[&str]) -> bool {
     if BETWEEN.contains(&last.as_str()) {
         last = word_before(rest).0.to_ascii_lowercase();
     }
-    words.iter().any(|word| {
-        *word == last
-            // "Let's live with it" is the verb.
-            || word.starts_with('\'') && last.ends_with(word) && last != "let's"
-    })
-}
-
-/// Whether `after`, the text after a word, starts with one of `words`, or
-/// `words` is empty.
-fn precedes(after: &str, words: &[&str]) -> bool {
-    words.is_empty()
-        || after
-            .strip_prefix(' ')
-            .and_then(|after| after.split(' ').next())
-            .map(|next| next.trim_end_matches(|c: char| !c.is_alphanumeric()))
-            .is_some_and(|next| words.iter().any(|word| word.eq_ignore_ascii_case(next)))
+    words
+        .iter()
+        .any(|word| *word == last || word.starts_with('\'') && last.ends_with(word))
 }
 
 /// The last word of `before`, `""` if a sentence starts after it, and
@@ -221,7 +207,7 @@ mod tests {
     }
 
     #[test]
-    fn live_after_be_go_or_and_or_starting_a_sentence_is_said_as_in_go_live() {
+    fn live_as_in_go_live_is_said_so() {
         let respellings = with_built_in(Vec::new(), English);
         for (text, said) in [
             (
@@ -245,6 +231,17 @@ mod tests {
             ("Everything's live now.", "Everything's lyive now."),
             ("The site\u{2019}s live.", "The site's lyive."),
             ("We're live.", "We're lyive."),
+            (
+                "Yeah. Yes, once live chasing is in place.",
+                "Yeah. Yes, once lyive chasing is in place.",
+            ),
+            ("Turn on live typing.", "Turn on lyive typing."),
+            ("Watch the live demo first.", "Watch the lyive demo first."),
+            (
+                "Once live, the flag can go.",
+                "Once lyive, the flag can go.",
+            ),
+            ("It is, live or not.", "It is, lyive or not."),
         ] {
             assert_eq!(prepare(text, English, &respellings), said);
         }
@@ -257,9 +254,10 @@ mod tests {
             "Where do the config files live now?",
             "I can live with that.",
             "Let's live with it.",
-            "It is, live or not.",
-            "Watch the live demo first.",
             "It's alive, and it lives on.",
+            "The tokens live in memory.",
+            "Where they live is up to you.",
+            "Both files live side by side.",
         ] {
             assert_eq!(prepare(text, English, &respellings), text);
         }
@@ -289,7 +287,7 @@ mod tests {
     }
 
     #[test]
-    fn a_verb_starting_a_sentence_before_its_object_is_said_as_the_verb() {
+    fn a_verb_is_said_as_the_verb_wherever_it_stands() {
         let respellings = with_built_in(Vec::new(), English);
         for (text, said) in [
             (
@@ -308,13 +306,19 @@ mod tests {
             ("Delegate the tests.", "Dele-gate the tests."),
             ("Done. Record a short clip.", "Done. Re-cord a short clip."),
             ("Present both choices.", "Prih-zent both choices."),
+            (
+                "We should separate the two.",
+                "We should separ-ate the two.",
+            ),
+            ("I'll record the timings.", "I'll re-cord the timings."),
+            ("Let the jobs wind down.", "Let the jobs wined down."),
         ] {
             assert_eq!(prepare(text, English, &respellings), said);
         }
     }
 
     #[test]
-    fn a_word_in_a_sense_pocket_reads_wrong_after_some_words_is_respelled_there() {
+    fn a_word_in_a_sense_pocket_reads_wrong_is_respelled() {
         let respellings = with_built_in(Vec::new(), English);
         for (text, said) in [
             ("I'd estimate an hour.", "I'd esti-mate an hour."),
@@ -323,6 +327,10 @@ mod tests {
                 "That at-tribute is deprecated.",
             ),
             ("This attribute is new.", "This at-tribute is new."),
+            (
+                "The class attribute is missing.",
+                "The class at-tribute is missing.",
+            ),
             ("The difference is minute.", "The difference is my-newt."),
             (
                 "There are minute differences.",
@@ -342,14 +350,15 @@ mod tests {
             "Separate, then merge.",
             "Record count is wrong.",
             "Present in every build.",
-            "We should separate the two.",
-            "I'll record the timings.",
+            "All three are present.",
+            "Keep them in separate files.",
+            "Keep a record of it.",
             "My estimate is an hour.",
-            "The class attribute is missing.",
+            "Send a delegate.",
+            "The wind is strong.",
             "I'd attribute it to the cache.",
             "Give it a minute.",
             "It is a minute past.",
-            "Let the jobs wind down.",
         ] {
             assert_eq!(prepare(text, English, &respellings), text);
         }

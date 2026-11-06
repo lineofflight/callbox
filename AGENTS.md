@@ -198,8 +198,9 @@ PSST's speech, in `crates/say/`.
   `coreml.rs` is the backend on a Mac and `onnx.rs` elsewhere.
   `respellings.rs` holds the words English's pack says wrong, respelled,
   and `SENSES`, the words said two ways it reads in the wrong sense in
-  some places, each with the words around it that mean that sense, live
-  as in "go live" among them; the user's vocabulary overrides both.
+  some places, each with the part of speech, or the word before it, that
+  means that sense, live as in "go live" among them; the user's
+  vocabulary overrides both.
   `packs.rs` is the one table of which pack each language speaks from;
   `lineofflight_files.rs` and `onnx_files.rs` pin their files, made by
   `scripts/pin-models.py`.
@@ -215,6 +216,10 @@ PSST's speech, in `crates/say/`.
   kept in the voice's folder, and a state made for each pack in the
   cache. Another pack's is made the first time the voice speaks its
   language, in `tts/pocket/mod.rs`.
+- `src/tts/tagger.rs`: spaCy's small English part-of-speech tagger,
+  ported from its thinc network and embedded from `assets/tagger/`,
+  which `SENSES` tells a word's sense by. Only text with one of its
+  words in it is tagged.
 - `src/tts/numbers/`: digits read as words, a reader a language, for the
   languages whose packs read digits astray: all but English.
 - `src/tts/sentences.rs`: where an utterance breaks into the pieces
