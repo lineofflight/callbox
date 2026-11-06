@@ -1,9 +1,10 @@
 import Foundation
 
 /// The settings as `voice config get --json` prints them: say's two and
-/// listen's five, each with its value, its help line and its choices,
-/// so the Settings window offers what `voice config` does. The character
-/// agents speak in, which only `voice config set` changes, is left out.
+/// listen's five, each with its value, its help line and its choices or
+/// range, so the Settings window offers what `voice config` does. The
+/// character agents speak in, which only `voice config set` changes, is
+/// left out.
 public struct Config: Decodable, Equatable {
     public let file: String
     public let say: Say
@@ -75,11 +76,25 @@ public struct BoolSetting: Decodable, Equatable {
     public let help: String
 }
 
-/// listen's volume: a percentage, from the levels offered.
+/// listen's volume: a whole percentage from `min` to `max`, which the
+/// slider moves by `step`.
 public struct LevelSetting: Decodable, Equatable {
     public let value: Int
     public let help: String
-    public let choices: [Int]
+    public let min: Int
+    public let max: Int
+    public let step: Int
+
+    /// What the slider spans.
+    public var range: ClosedRange<Double> {
+        Double(min)...Double(max)
+    }
+
+    /// The percentage the slider at `slid` stands for, at its nearest
+    /// step, as it is saved and shown.
+    public func stepped(_ slid: Double) -> Int {
+        Int(snapped(slid, step: Double(step), in: range).rounded())
+    }
 }
 
 /// The voice picker's sections: each language's voices in the order

@@ -17,7 +17,7 @@ let sampleConfig = """
     "key": {"value": "right-command", "help": "tap or hold to dictate", "choices": [{"id": "right-command", "label": "Right Command"}, {"id": "right-option", "label": "Right Option"}]},
     "language": {"value": "english", "help": "which model hears you", "choices": [{"id": "english", "label": "English"}, {"id": "any", "label": "Any language"}]},
     "sounds": {"value": true, "help": "a sound as dictation starts and stops"},
-    "volume": {"value": 30, "help": "the Mac's volume while you dictate, as a percentage of yours", "choices": [0, 10, 20, 30, 50, 100]},
+    "volume": {"value": 30, "help": "the Mac's volume while you dictate, as a percentage of yours", "min": 0, "max": 100, "step": 5},
     "history": {"value": true, "help": "keeps the last 10 for voice history; off forgets them"}
   }
 }
@@ -36,8 +36,20 @@ let sampleConfig = """
         #expect(config.listen.key.choices.map(\.label) == ["Right Command", "Right Option"])
         #expect(config.listen.language.choices.map(\.id) == ["english", "any"])
         #expect(config.listen.sounds.value == true)
-        #expect(config.listen.volume.choices == [0, 10, 20, 30, 50, 100])
+        #expect(config.listen.volume.value == 30)
+        #expect(config.listen.volume.range == 0...100)
+        #expect(config.listen.volume.step == 5)
         #expect(config.listen.history.help.hasPrefix("keeps"))
+    }
+
+    /// listen's volume slides with no tick marks, as say's does, and is
+    /// saved and shown as a whole percentage at its nearest step.
+    @Test func theDictationVolumeIsSavedAtItsNearestStep() throws {
+        let volume = try Config.decode(sampleConfig).listen.volume
+        #expect(volume.stepped(32.4) == 30)
+        #expect(volume.stepped(32.6) == 35)
+        #expect(volume.stepped(-3) == 0)
+        #expect(volume.stepped(104) == 100)
     }
 
     @Test func voicesAreSectionedByLanguageInOrderTheOwnOnesLast() throws {

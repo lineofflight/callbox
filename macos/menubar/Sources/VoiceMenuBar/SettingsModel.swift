@@ -21,7 +21,8 @@ final class SettingsModel: ObservableObject {
     @Published var key = ""
     @Published var language = ""
     @Published var sounds = true
-    @Published var level = 30
+    /// The Mac's volume while you dictate, where its slider stands.
+    @Published var level = 50.0
     @Published var history = true
     /// voice's state as last read, for the Dictation switch.
     @Published private(set) var status: Status?
@@ -36,6 +37,8 @@ final class SettingsModel: ObservableObject {
     private let queue = DispatchQueue(label: "ht.lineofflig.voice.menubar.settings")
     /// The volume as last written, so the same again writes nothing.
     private var savedVolume = 0.8
+    /// The same for the volume while you dictate.
+    private var savedLevel = 50
     /// Writes waiting for the typing or sliding to stop, by setting.
     private var waiting: [String: DispatchWorkItem] = [:]
 
@@ -80,7 +83,8 @@ final class SettingsModel: ObservableObject {
         key = config.listen.key.value
         language = config.listen.language.value
         sounds = config.listen.sounds.value
-        level = config.listen.volume.value
+        level = Double(config.listen.volume.value)
+        savedLevel = config.listen.volume.value
         history = config.listen.history.value
         error = nil
     }
@@ -130,6 +134,23 @@ final class SettingsModel: ObservableObject {
         let level = steppedVolume
         guard level != savedVolume else { return }
         change(.volume(level)) { self.savedVolume = level }
+    }
+
+    /// The volume while you dictate, as slid or stepped by a key;
+    /// written 0.6 s after it stops moving.
+    func levelChanged() {
+        later("level") { [weak self] in self?.saveLevel() }
+    }
+
+    /// That volume at its nearest step, as it is saved and shown.
+    var steppedLevel: Int {
+        config?.listen.volume.stepped(level) ?? Int(level)
+    }
+
+    private func saveLevel() {
+        let level = steppedLevel
+        guard level != savedLevel else { return }
+        change(.listenVolume(level)) { self.savedLevel = level }
     }
 
     /// Runs `work` 0.6 s from now, in place of any `key` still waiting.

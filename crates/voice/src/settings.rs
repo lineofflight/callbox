@@ -7,8 +7,8 @@
 //! never clamped.
 
 use anyhow::{Context, Result, anyhow, bail};
-use listen::config::{Key as Hotkey, Language};
-use listen::tui::app::{ROWS, Row, Setting as Listened, VOLUMES};
+use listen::config::{Key as Hotkey, Language, MAX_VOLUME, VOLUME_STEP};
+use listen::tui::app::{ROWS, Row, Setting as Listened};
 use say::config::{self, CHARACTER, MAX_CHARACTER};
 use say::mcp::PERSONA;
 use say::settings::{self as said, Kind, Os, SETTINGS, Setting, Value};
@@ -168,7 +168,9 @@ impl Current {
                         let all = voices::in_order().map(Choice::of).collect();
                         (Some(Choices::Voices(all)), None)
                     }
-                    Kind::Number { min, max, step } => (None, Some(Range { min, max, step })),
+                    Kind::Number { min, max, step } => {
+                        (None, Some(Range::Fraction { min, max, step }))
+                    }
                 };
                 Shown {
                     value,
@@ -206,14 +208,18 @@ impl Current {
                             })
                             .into(),
                     )),
-                    Row::Volume => Some(Choices::Numbers(&VOLUMES)),
-                    Row::Sounds | Row::History => None,
+                    Row::Sounds | Row::Volume | Row::History => None,
                 };
+                let range = (row == Row::Volume).then_some(Range::Percent {
+                    min: 0,
+                    max: MAX_VOLUME,
+                    step: VOLUME_STEP,
+                });
                 Shown {
                     value,
                     help: row.help(),
                     choices,
-                    range: None,
+                    range,
                     text: None,
                 }
             }
@@ -241,7 +247,6 @@ struct Shown {
 enum Choices {
     Voices(Vec<Choice>),
     Named(Vec<Named>),
-    Numbers(&'static [u32]),
 }
 
 /// A voice, as the screen lists it: the user's own have no language or
@@ -272,12 +277,13 @@ struct Named {
     label: &'static str,
 }
 
-/// A number's bounds, and the step the screen moves it by.
+/// A number's bounds, and the step the screen or the menu bar's slider
+/// moves it by: say's volume a fraction, listen's a whole percentage.
 #[derive(Serialize)]
-struct Range {
-    min: f64,
-    max: f64,
-    step: f64,
+#[serde(untagged)]
+enum Range {
+    Fraction { min: f64, max: f64, step: f64 },
+    Percent { min: u32, max: u32, step: u32 },
 }
 
 /// What text can be: what stands when there is none, and the most
@@ -416,8 +422,10 @@ fn listened(row: Row, value: &str) -> Result<Listened> {
                 .trim()
                 .parse()
                 .ok()
-                .filter(|percent| *percent <= 100)
-                .ok_or_else(|| anyhow!("{name}: {value:?} is not a whole number from 0 to 100"))?,
+                .filter(|percent| *percent <= MAX_VOLUME)
+                .ok_or_else(|| {
+                    anyhow!("{name}: {value:?} is not a whole number from 0 to {MAX_VOLUME}")
+                })?,
         ),
         Row::History => Listened::History(truth()?),
     })
@@ -628,7 +636,9 @@ mod tests {
             json!({
                 "value": 50,
                 "help": "the Mac's volume while you dictate, as a percentage of yours",
-                "choices": [0, 10, 20, 30, 50, 100],
+                "min": 0,
+                "max": 100,
+                "step": 5,
             })
         );
         assert_eq!(

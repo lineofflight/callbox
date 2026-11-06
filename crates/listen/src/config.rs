@@ -145,6 +145,13 @@ impl Default for Config {
 /// The table in `config.toml` that holds listen's settings.
 pub const TABLE: &str = "listen";
 
+/// The most `volume` takes, as a whole percentage from 0: yours, left
+/// alone.
+pub const MAX_VOLUME: u32 = 100;
+
+/// The step the menu bar's slider moves `volume` by.
+pub const VOLUME_STEP: u32 = 5;
+
 impl Config {
     /// Parse `text`, keeping each valid setting and naming each bad one.
     pub fn parse(text: &str) -> (Config, Vec<String>) {
@@ -197,8 +204,11 @@ impl Config {
                 Err(e) => warnings.push(format!("ignoring `{TABLE}.{name}`: {}", e.message())),
             }
         }
-        if config.volume > 100 {
-            warnings.push(format!("volume {} is over 100; using 50", config.volume));
+        if config.volume > MAX_VOLUME {
+            warnings.push(format!(
+                "volume {} is over {MAX_VOLUME}; using 50",
+                config.volume
+            ));
             config.volume = 50;
         }
         (config, warnings)

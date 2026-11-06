@@ -338,10 +338,10 @@ fn config_get_json_shows_every_setting_and_what_it_can_be() {
             {"id": "any", "label": "Any language"},
         ])
     );
-    assert_eq!(
-        listen["volume"]["choices"],
-        serde_json::json!([0, 10, 20, 30, 50, 100])
-    );
+    assert_eq!(listen["volume"]["min"], 0);
+    assert_eq!(listen["volume"]["max"], 100);
+    assert_eq!(listen["volume"]["step"], 5);
+    assert!(listen["volume"].get("choices").is_none());
 }
 
 #[test]

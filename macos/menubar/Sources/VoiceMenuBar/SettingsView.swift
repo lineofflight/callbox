@@ -147,14 +147,14 @@ struct YouTab: View {
                         .fixedSize()
                     }
                     Row("Volume:", help: config.listen.volume.help) {
-                        Picker("Volume", selection: Binding(
-                            get: { model.level },
-                            set: { model.level = $0; model.change(.listenVolume($0)) }
-                        )) {
-                            ForEach(config.listen.volume.choices, id: \.self) { Text("\($0)%").tag($0) }
+                        HStack {
+                            Slider(value: $model.level, in: config.listen.volume.range)
+                                .frame(width: 180)
+                                .onChange(of: model.level) { _, _ in model.levelChanged() }
+                            Text("\(model.steppedLevel)%")
+                                .monospacedDigit()
+                                .foregroundStyle(.secondary)
                         }
-                        .labelsHidden()
-                        .fixedSize()
                     }
                     Row("Sound:") {
                         Toggle("Play a sound as dictation starts and stops", isOn: Binding(

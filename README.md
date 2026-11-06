@@ -532,8 +532,8 @@ same file without the screen, one setting at a time. The keys are
     listen.history = true
 
 `voice config get volume` prints `0.8` alone. `--json` prints JSON
-instead, with each setting's help and choices, every voice among them,
-for scripts and the menu bar app.
+instead, with each setting's help and its choices or range, every voice
+among them, for scripts and the menu bar app.
 
 `voice config set` refuses a value a setting can't take and leaves the
 file alone:
