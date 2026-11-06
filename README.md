@@ -954,19 +954,20 @@ Hyprland matches its binds against the modifiers held on any keyboard,
 so a Super still down after Super+D would turn the letters voice types
 into shortcuts: Super+W closes the window. Before each burst, voice has
 Hyprland match no bind against its keyboard, `hl-virtual-keyboard-voice`,
-over Hyprland's socket, so Super+D goes on working while it types. Bind
-the release on the letter alone, ignoring modifiers, so it fires
-whichever key comes up first; voice ignores a release with no dictation
-on. In `hyprland.conf`:
+over Hyprland's socket, so Super+D goes on working while it types. The
+release needs 3 flags: it ignores modifiers, so it fires whichever key
+comes up first; it is transparent, or Hyprland would drop it once Super
+came up before D; and it is non-consuming, so a plain d still reaches
+apps. voice ignores a release with no dictation on. In `hyprland.conf`:
 
     exec-once = voice run
     bind = SUPER, D, exec, voice key press
-    bindrin = , D, exec, voice key release
+    bindrtin = SUPER, D, exec, voice key release
 
-Or in a Lua config, as Omarchy's `~/.config/hypr/bindings.lua`:
+Or in Omarchy's `~/.config/hypr/bindings.lua`, whose `o.bind_hold` sets
+those flags and runs the release only after its own press:
 
-    o.bind("SUPER + D", "Dictation", "voice key press")
-    o.bind("D", nil, "voice key release", { release = true, ignore_mods = true, non_consuming = true })
+    o.bind_hold("SUPER + D", "Start dictation", "voice key press", "Stop dictation", "voice key release")
 
 Hold Super+D and speak, or tap it to start and tap again to stop. Should
 voice's log say Hyprland did not exempt its keyboard, declare the rule
