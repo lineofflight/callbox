@@ -1,14 +1,15 @@
 //! `voice config get` and `voice config set`: the settings the screen
 //! edits, and the character agents speak in, read and written one at a
 //! time, for scripts and the menu bar app. say's three user-wide settings
-//! go by their keys in the file, listen's five as `listen.<key>`; a
+//! go by their keys in the file, listen's as `listen.<key>`, six on a Mac
+//! and five where dictations are not fixed; a
 //! project's or an agent's entry is the screen's alone. A value is written as the screen writes it, keeping
 //! the file's comments, and a value the setting cannot take is refused,
 //! never clamped.
 
 use anyhow::{Context, Result, anyhow, bail};
 use listen::config::{Key as Hotkey, Language, MAX_VOLUME, VOLUME_STEP};
-use listen::tui::app::{ROWS, Row, Setting as Listened};
+use listen::tui::app::{Row, Setting as Listened, rows};
 use say::config::{self, CHARACTER, MAX_CHARACTER};
 use say::mcp::PERSONA;
 use say::settings::{self as said, Kind, Os, SETTINGS, Setting, Value};
@@ -62,7 +63,7 @@ impl Key {
             .into_iter()
             .map(Key::Say)
             .chain([Key::Character])
-            .chain(ROWS.into_iter().map(Key::Listen))
+            .chain(rows().into_iter().map(Key::Listen))
     }
 
     /// Its key in its part's table of the file.
@@ -75,6 +76,7 @@ impl Key {
                 Row::Language => "language",
                 Row::Sounds => "sounds",
                 Row::Volume => "volume",
+                Row::Fix => "fix",
                 Row::History => "history",
             },
         }
@@ -153,6 +155,7 @@ impl Current {
                 Row::Language => listen.language.name().into(),
                 Row::Sounds => listen.sounds.into(),
                 Row::Volume => listen.volume.into(),
+                Row::Fix => listen.fix.into(),
                 Row::History => listen.history.into(),
             },
         }
@@ -208,7 +211,7 @@ impl Current {
                             })
                             .into(),
                     )),
-                    Row::Sounds | Row::Volume | Row::History => None,
+                    Row::Sounds | Row::Volume | Row::Fix | Row::History => None,
                 };
                 let range = (row == Row::Volume).then_some(Range::Percent {
                     min: 0,
@@ -427,6 +430,7 @@ fn listened(row: Row, value: &str) -> Result<Listened> {
                     anyhow!("{name}: {value:?} is not a whole number from 0 to {MAX_VOLUME}")
                 })?,
         ),
+        Row::Fix => Listened::Fix(truth()?),
         Row::History => Listened::History(truth()?),
     })
 }
@@ -473,27 +477,41 @@ mod tests {
         })
     }
 
+    /// Whether this system fixes dictations, and so has `listen.fix`.
+    fn fixes() -> bool {
+        listen::fix::offered(common::Os::HERE)
+    }
+
+    /// listen's settings this system has, as `get` names them, in order.
+    fn listen_names() -> Vec<&'static str> {
+        let mut names = vec![
+            "listen.key",
+            "listen.language",
+            "listen.sounds",
+            "listen.volume",
+        ];
+        if fixes() {
+            names.push("listen.fix");
+        }
+        names.push("listen.history");
+        names
+    }
+
     #[test]
-    fn the_settings_are_say_s_three_then_listen_s_five() {
-        assert_eq!(
-            names(),
-            [
-                "voice",
-                "volume",
-                "character",
-                "listen.key",
-                "listen.language",
-                "listen.sounds",
-                "listen.volume",
-                "listen.history",
-            ]
-        );
+    fn the_settings_are_say_s_three_then_listen_s() {
+        let mut want = vec!["voice", "volume", "character"];
+        want.extend(listen_names());
+        assert_eq!(names(), want);
+        assert_eq!(names().len(), if fixes() { 9 } else { 8 });
     }
 
     #[test]
     fn an_unknown_setting_names_the_settings() {
         let (_dir, path) = file("");
-        let why = "no setting \"colour\"; the settings are voice, volume, character, listen.key, listen.language, listen.sounds, listen.volume, listen.history";
+        let why = format!(
+            "no setting \"colour\"; the settings are voice, volume, character, {}",
+            listen_names().join(", ")
+        );
         for json in [false, true] {
             let e = read(&path, None, Some("colour"), json).unwrap_err();
             assert_eq!(e.to_string(), why);
@@ -520,16 +538,20 @@ mod tests {
         ] {
             assert_eq!(get(&path, Some(key), false), want, "{key}");
         }
+        if fixes() {
+            assert_eq!(get(&path, Some("listen.fix"), false), "true\n");
+        }
     }
 
     #[test]
     fn with_no_file_get_lists_the_defaults_as_toml() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
+        let fix = if fixes() { "listen.fix = true\n" } else { "" };
         assert_eq!(
             get(&path, None, false),
             format!(
-                "voice = \"charles\"\nvolume = 0.8\ncharacter = \"{PERSONA}\"\nlisten.key = \"right-command\"\nlisten.language = \"english\"\nlisten.sounds = true\nlisten.volume = 50\nlisten.history = true\n"
+                "voice = \"charles\"\nvolume = 0.8\ncharacter = \"{PERSONA}\"\nlisten.key = \"right-command\"\nlisten.language = \"english\"\nlisten.sounds = true\nlisten.volume = 50\n{fix}listen.history = true\n"
             )
         );
         assert!(!path.exists(), "reading writes nothing");
@@ -564,7 +586,11 @@ mod tests {
         assert_eq!(say, ["character", "voice", "volume"]);
         let mut listen = keys("listen");
         listen.sort();
-        assert_eq!(listen, ["history", "key", "language", "sounds", "volume"]);
+        let mut want = vec!["history", "key", "language", "sounds", "volume"];
+        if fixes() {
+            want.insert(0, "fix");
+        }
+        assert_eq!(listen, want);
         assert!(
             in_order(
                 &printed,
@@ -645,6 +671,12 @@ mod tests {
             listen["history"],
             json!({"value": true, "help": "keeps the last 10 for voice history; off forgets them"})
         );
+        if fixes() {
+            assert_eq!(
+                listen["fix"],
+                json!({"value": true, "help": "English only: as a dictation ends, it is heard again whole and the words it misheard retyped"})
+            );
+        }
     }
 
     #[test]
@@ -670,7 +702,7 @@ mod tests {
     #[test]
     fn set_writes_each_setting_where_the_screen_does_keeping_comments() {
         let (_dir, path) = file("# mine\nvoice = \"charles\"  # the voice\n");
-        for (key, value) in [
+        let mut settings = vec![
             ("voice", "emma"),
             ("volume", "0.5"),
             ("character", "Calm, and brief."),
@@ -679,13 +711,20 @@ mod tests {
             ("listen.sounds", "false"),
             ("listen.volume", "20"),
             ("listen.history", "false"),
-        ] {
+        ];
+        if fixes() {
+            settings.push(("listen.fix", "false"));
+        }
+        for (key, value) in settings {
             write(&path, key, value).unwrap();
             assert_eq!(get(&path, Some(key), false), format!("{value}\n"), "{key}");
         }
+        let fix = if fixes() { "fix = false\n" } else { "" };
         assert_eq!(
             text(&path),
-            "# mine\nvoice = \"emma\"  # the voice\nvolume = 0.5\ncharacter = \"Calm, and brief.\"\n\n[listen]\nkey = \"right-option\"\nlanguage = \"any\"\nsounds = false\nvolume = 20\nhistory = false\n"
+            format!(
+                "# mine\nvoice = \"emma\"  # the voice\nvolume = 0.5\ncharacter = \"Calm, and brief.\"\n\n[listen]\nkey = \"right-option\"\nlanguage = \"any\"\nsounds = false\nvolume = 20\nhistory = false\n{fix}"
+            )
         );
     }
 

@@ -18,6 +18,7 @@ let sampleConfig = """
     "language": {"value": "english", "help": "which model hears you", "choices": [{"id": "english", "label": "English"}, {"id": "any", "label": "Any language"}]},
     "sounds": {"value": true, "help": "a sound as dictation starts and stops"},
     "volume": {"value": 30, "help": "the Mac's volume while you dictate, as a percentage of yours", "min": 0, "max": 100, "step": 5},
+    "fix": {"value": false, "help": "English only: as a dictation ends, it is heard again whole and the words it misheard retyped"},
     "history": {"value": true, "help": "keeps the last 10 for voice history; off forgets them"}
   }
 }
@@ -40,6 +41,8 @@ let sampleConfig = """
         #expect(config.listen.volume.range == 0...100)
         #expect(config.listen.volume.step == 5)
         #expect(config.listen.history.help.hasPrefix("keeps"))
+        #expect(config.listen.fix.value == false)
+        #expect(config.listen.fix.help.hasPrefix("English only"))
     }
 
     /// listen's volume slides with no tick marks, as say's does, and is
@@ -70,5 +73,6 @@ let sampleConfig = """
         #expect(Change.listenSounds(false).arguments == ["config", "set", "listen.sounds", "false"])
         #expect(Change.listenVolume(0).arguments == ["config", "set", "listen.volume", "0"])
         #expect(Change.listenHistory(true).arguments == ["config", "set", "listen.history", "true"])
+        #expect(Change.listenFix(false).arguments == ["config", "set", "listen.fix", "false"])
     }
 }

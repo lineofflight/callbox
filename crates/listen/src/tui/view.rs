@@ -1,7 +1,7 @@
 //! Drawing listen's settings and status into a part of `voice config`'s
 //! screen.
 
-use super::app::{App, Mode, ROWS, Row};
+use super::app::{App, Mode, Row, rows};
 use super::status::Status;
 use crate::config::{Key, Language};
 use ratatui::Frame;
@@ -16,6 +16,7 @@ fn value(app: &App, row: Row) -> String {
         Row::Language => app.language.label().to_string(),
         Row::Sounds => (if app.sounds { "on" } else { "off" }).to_string(),
         Row::Volume => format!("{}%", app.volume),
+        Row::Fix => (if app.fix { "on" } else { "off" }).to_string(),
         Row::History => (if app.history { "on" } else { "off" }).to_string(),
     }
 }
@@ -32,21 +33,26 @@ fn hint(app: &App, row: Row) -> &'static str {
             100 => "the Mac's volume is left alone",
             _ => "of your volume, while you dictate",
         },
+        Row::Fix => match app.language {
+            Language::English => "mistakes when you let go, hearing it all again",
+            Language::Any => "English only",
+        },
         Row::Key | Row::Sounds | Row::History => row.help(),
     }
 }
 
 /// Draw the settings, then the status below them, inside `area`.
 pub fn draw_in(frame: &mut Frame, area: Rect, app: &App, status: &Status) {
+    let rows = rows();
     let [settings, _, status_area] = Layout::vertical([
-        Constraint::Length(ROWS.len() as u16),
+        Constraint::Length(rows.len() as u16),
         Constraint::Length(1),
         Constraint::Min(0),
     ])
     .areas(area);
 
     let dim = Style::new().add_modifier(Modifier::DIM);
-    let items: Vec<ListItem> = ROWS
+    let items: Vec<ListItem> = rows
         .iter()
         .map(|&row| {
             ListItem::new(Line::from(vec![

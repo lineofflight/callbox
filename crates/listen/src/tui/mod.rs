@@ -34,6 +34,7 @@ pub fn save(path: &Path, setting: &Setting) -> Result<()> {
         Setting::Language(l) => set(table, "language", value(l.name())),
         Setting::Sounds(on) => set(table, "sounds", value(*on)),
         Setting::Volume(percent) => set(table, "volume", value(i64::from(*percent))),
+        Setting::Fix(on) => set(table, "fix", value(*on)),
         Setting::History(on) => set(table, "history", value(*on)),
     }
     if let Some(dir) = path.parent() {
@@ -105,10 +106,12 @@ mod tests {
         .unwrap();
         save(&path, &Setting::Key(Hotkey::F13)).unwrap();
         save(&path, &Setting::History(false)).unwrap();
+        save(&path, &Setting::Fix(false)).unwrap();
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
-            "[listen]\n# my keys\nkey = \"f13\" # hold it\nengine = \"onnx\"\nsounds = true\nhistory = false\n"
+            "[listen]\n# my keys\nkey = \"f13\" # hold it\nengine = \"onnx\"\nsounds = true\nhistory = false\nfix = false\n"
         );
+        assert!(!Config::load(&path).0.fix);
     }
 
     #[test]

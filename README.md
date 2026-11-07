@@ -519,8 +519,8 @@ when it starts.
 `voice config get` and `voice config set KEY VALUE` read and write the
 same file without the screen, one setting at a time. The keys are
 `voice`, `volume` and `character`, then listen's: `listen.key`,
-`listen.language`, `listen.sounds`, `listen.volume` and
-`listen.history`. `voice config get` alone lists them as TOML:
+`listen.language`, `listen.sounds`, `listen.volume`, `listen.fix` (on a
+Mac) and `listen.history`. `voice config get` alone lists them as TOML:
 
     voice = "charles"
     volume = 0.8
@@ -529,6 +529,7 @@ same file without the screen, one setting at a time. The keys are
     listen.language = "english"
     listen.sounds = true
     listen.volume = 50
+    listen.fix = true
     listen.history = true
 
 `voice config get volume` prints `0.8` alone. `--json` prints JSON
@@ -835,6 +836,17 @@ on until you stop, up to 0.8 seconds, so a word you're still finishing
 as you let go isn't cut off. The stop sound still plays at once, and
 voice doesn't take it for you talking.
 
+In English on a Mac, once a dictation of up to 15 seconds ends, voice
+hears it again whole, each word with everything after it in view, which
+mishears about a fifth fewer words. Where a word comes out different,
+voice deletes what it typed from that word on and types the rest again,
+about 0.1 seconds after the stop.
+
+It fixes nothing if you pressed another key or clicked since the
+dictation began, if another window is in front, or if it would delete
+more than 200 characters. Punctuation or capitals alone are left as
+typed. `fix = false` turns it off.
+
 - Esc cancels: nothing more is typed, and Esc doesn't reach the agent.
 - Pressed with another key, as in ⌘C, the key is a shortcut: you hear
   the start sound, as the key goes down, but nothing is typed.
@@ -862,6 +874,7 @@ and on the You tab of `voice config`. These are the defaults:
     language = "english"    # or "any", any of 25 languages
     sounds = true           # a soft note as a dictation starts, a lower one as it stops
     volume = 50             # the Mac's volume while you dictate, as a percentage of yours
+    fix = true              # on a Mac, in English: hear a dictation again as it ends, and fix it
     history = true          # keep the last 10 dictations
 
 As you press the key, the Mac's sound fades down to `volume` percent of
@@ -877,6 +890,10 @@ leave it alone for now.
 `"any"`, about 480 MB and 670 MB. Changing it starts dictation again
 with the other model, fetching it first if it isn't there yet.
 
+With `fix` on, English on a Mac fetches Unified's offline encoder too,
+about 600 MB more, and holds about 0.7 GB more memory while dictation is
+on. Turned off, it is let go of at once.
+
 A change applies in place: voice reads the file again within 2 seconds
 and starts dictation again with the new settings, once any dictation
 in progress has ended, while your agents carry on. `voice config`
@@ -888,7 +905,8 @@ one pace` and ignored.
 ### History
 
 voice keeps your last 10 dictations, every word heard, even those it
-stopped typing because another window came to the front.
+stopped typing because another window came to the front. A dictation
+fixed as it ended is kept as fixed.
 
     voice history [--json]   the last 10 dictations, newest first and numbered
     voice history copy [N]   copy the last dictation to the clipboard, or the Nth

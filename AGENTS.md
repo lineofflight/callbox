@@ -37,7 +37,7 @@ to change it.
   target at a time, never as a bare `cargo test -- --ignored`: for
   example `cargo test --release -p say --test <language> -- --ignored`,
   `cargo test --release -p listen --test unified -- --ignored` (Unified,
-  on either backend), `cargo test --release -p listen --test coreml --
+  on either backend, and on a Mac its offline encoder), `cargo test --release -p listen --test coreml --
   --ignored` (v3 on a Mac), `cargo test --release -p voice --test daemon
   -- --ignored` and `cargo test --release -p voice --test listen --
   --ignored`. say also has ignored
@@ -266,9 +266,16 @@ dictation's key, in `crates/listen/`.
   holds say as the key goes down and hushes it once the press is a
   dictation, which waits until it ends, types (live, or after the
   release where a held modifier would reach the keys), stops, recording
-  a tail past the key so the last word is heard whole, and what it
-  keeps in history; or, for a client, its words sent back instead of
-  typed.
+  a tail past the key so the last word is heard whole, fixes what it
+  typed, and what it keeps in history; or, for a client, its words sent
+  back instead of typed.
+- `src/fix.rs`: that fix: an English dictation of up to 15 s heard
+  again whole by Unified's offline encoder as it ends, and what it
+  typed deleted back to the first word whose letters differ and typed
+  again, through the same text filter. Never once the Mac's key tap
+  has counted another key or a click since it began, in another
+  window, for a client, or more than 200 characters back. `offered` is
+  the one place that says which systems fix: a Mac alone.
 - `src/tail.rs`: that tail, 0.3 s, and while speech runs into its end,
   on until 160 ms without speech, up to 0.8 s; speech by level, and
   never the stop sound, told by its pitch.
@@ -287,8 +294,9 @@ dictation's key, in `crates/listen/`.
   `unified/`: Parakeet Unified, for English, trained to stream, at one
   window, `LAYOUT` (70/7/7 frames, 1.12 s); `unified/coreml/` is the
   backend on a Mac, ported from FluidAudio's `StreamingUnifiedAsrManager`
-  with its mel front end and RNN-T decoder, and `unified/onnx.rs`
-  elsewhere, through parakeet-rs. `bias.rs`: the vocabulary's terms
+  with its mel front end and RNN-T decoder, and beside it, with `fix`,
+  the offline encoder that hears a dictation again (`reread`); and
+  `unified/onnx.rs` elsewhere, through parakeet-rs. `bias.rs`: the vocabulary's terms
   heard, after Hex's rescoring: a span that looks or sounds like a term
   is scored again as the term on its own frames, and a word that may
   begin one waits until that is settled; only Unified on Core ML feeds
@@ -297,16 +305,18 @@ dictation's key, in `crates/listen/`.
   until whole or until the recogniser pauses, the user's names put
   right.
 - `src/keys/` and `src/output/`: watching the key and typing, per
-  system. `src/history.rs`: the last 10 dictations.
+  system; on a Mac the tap also counts the keys and clicks that could
+  move the text, and the keyboard deletes, for a fix. `src/history.rs`: the last 10 dictations.
 - `src/audio/`: the microphone; in `speakers.rs` the Mac's volume,
   turned down while you dictate; in `cue.rs` the start and stop
   sounds, made of plain tones, written into the cache and played by
   each system's own player; and in `speech.rs` speech told from quiet
   by level, against the dictation's own noise floor, and a note told
   from speech by its pitch.
-- `src/config.rs`: the `[listen]` table, `language` among it.
-  `src/models.rs`: each language's Parakeet, fetched with `curl` and
-  pinned file by file, only the one the language set needs.
+- `src/config.rs`: the `[listen]` table, `language` and `fix` among
+  it. `src/models.rs`: each language's Parakeet, fetched with `curl`
+  and pinned file by file, only the one the language set needs, and
+  Unified's offline encoder while dictations are fixed.
 - `src/tui/`: listen's tab in `voice config`, You.
 
 ### voice
@@ -341,8 +351,9 @@ The one binary, in `crates/voice/`.
 - `src/tui/`: `voice config`, a pure state machine (`app.rs`) drawn by
   `view.rs` and driven by `mod.rs`.
 - `src/settings.rs`: `voice config get` and `set`, say's two user-wide
-  settings, the character agents speak in, and listen's five without
-  the screen, and the JSON the menu bar app reads.
+  settings, the character agents speak in, and listen's six without
+  the screen (five where dictations are not fixed), and the JSON the
+  menu bar app reads.
 - `tests/config_tui.rs` drives `voice config` in a real pseudo-terminal;
   `tests/daemon.rs` runs the daemon end to end, and `tests/listen.rs`
   listen; `tests/cli.rs` the commands.

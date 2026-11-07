@@ -23,6 +23,8 @@ final class SettingsModel: ObservableObject {
     @Published var sounds = true
     /// The Mac's volume while you dictate, where its slider stands.
     @Published var level = 50.0
+    /// Whether a dictation is heard again as it ends and fixed.
+    @Published var fix = true
     @Published var history = true
     /// voice's state as last read, for the Dictation switch.
     @Published private(set) var status: Status?
@@ -85,6 +87,7 @@ final class SettingsModel: ObservableObject {
         sounds = config.listen.sounds.value
         level = Double(config.listen.volume.value)
         savedLevel = config.listen.volume.value
+        fix = config.listen.fix.value
         history = config.listen.history.value
         error = nil
     }

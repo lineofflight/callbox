@@ -2,6 +2,8 @@
 //! no I/O: `update` returns effects for `voice config` to carry out.
 
 use crate::config::{Config, Key as Hotkey, Language};
+use crate::fix;
+use common::Os;
 
 /// The volumes offered, as a percentage of yours.
 pub const VOLUMES: [u32; 6] = [0, 10, 20, 30, 50, 100];
@@ -27,16 +29,31 @@ pub enum Row {
     Language,
     Sounds,
     Volume,
+    Fix,
     History,
 }
 
-pub const ROWS: [Row; 5] = [
+/// Every row there is; `rows` gives those this system offers.
+pub const ALL: [Row; 6] = [
     Row::Key,
     Row::Language,
     Row::Sounds,
     Row::Volume,
+    Row::Fix,
     Row::History,
 ];
+
+/// The rows this system offers, top to bottom.
+pub fn rows() -> Vec<Row> {
+    rows_on(Os::HERE)
+}
+
+/// The rows offered on `os`: Fix only where dictations are fixed.
+pub fn rows_on(os: Os) -> Vec<Row> {
+    ALL.into_iter()
+        .filter(|&row| row != Row::Fix || fix::offered(os))
+        .collect()
+}
 
 impl Row {
     pub fn label(self) -> &'static str {
@@ -45,6 +62,7 @@ impl Row {
             Row::Language => "Language",
             Row::Sounds => "Sounds",
             Row::Volume => "Volume",
+            Row::Fix => "Fix",
             Row::History => "History",
         }
     }
@@ -59,6 +77,9 @@ impl Row {
             }
             Row::Sounds => "a sound as dictation starts and stops",
             Row::Volume => "the Mac's volume while you dictate, as a percentage of yours",
+            Row::Fix => {
+                "English only: as a dictation ends, it is heard again whole and the words it misheard retyped"
+            }
             Row::History => "keeps the last 10 for voice history; off forgets them",
         }
     }
@@ -71,6 +92,7 @@ pub enum Setting {
     Language(Language),
     Sounds(bool),
     Volume(u32),
+    Fix(bool),
     History(bool),
 }
 
@@ -95,6 +117,7 @@ pub struct App {
     pub language: Language,
     pub sounds: bool,
     pub volume: u32,
+    pub fix: bool,
     pub history: bool,
     pub cursor: usize,
     pub mode: Mode,
@@ -119,6 +142,7 @@ impl App {
             language: config.language,
             sounds: config.sounds,
             volume: config.volume,
+            fix: config.fix,
             history: config.history,
             cursor: 0,
             mode: Mode::List,
@@ -127,7 +151,7 @@ impl App {
     }
 
     pub fn row(&self) -> Row {
-        ROWS[self.cursor]
+        rows()[self.cursor]
     }
 
     pub fn update(&mut self, key: Key) -> Vec<Effect> {
@@ -149,14 +173,14 @@ impl App {
         match key {
             Key::Up if self.cursor == 0 => return vec![Effect::Leave],
             Key::Up => self.cursor -= 1,
-            Key::Down => self.cursor = (self.cursor + 1).min(ROWS.len() - 1),
+            Key::Down => self.cursor = (self.cursor + 1).min(rows().len() - 1),
             Key::Esc | Key::Char('q') => return vec![Effect::Quit],
             Key::Enter => match self.row() {
                 Row::Key => {
                     let at = Hotkey::ALL.iter().position(|k| *k == self.key).unwrap_or(0);
                     self.mode = Mode::Picker(at);
                 }
-                Row::Language | Row::Sounds | Row::Volume | Row::History => {
+                Row::Language | Row::Sounds | Row::Volume | Row::Fix | Row::History => {
                     return self.cycle(true);
                 }
             },
@@ -185,6 +209,10 @@ impl App {
             Row::Volume => {
                 self.volume = cycle(&VOLUMES, self.volume, forward);
                 self.save(Setting::Volume(self.volume))
+            }
+            Row::Fix => {
+                self.fix = !self.fix;
+                self.save(Setting::Fix(self.fix))
             }
             Row::History => {
                 self.history = !self.history;
@@ -275,7 +303,7 @@ mod tests {
     /// whatever its value.
     #[test]
     fn each_row_has_help_of_its_own() {
-        let help: Vec<_> = ROWS.iter().map(|row| row.help()).collect();
+        let help: Vec<_> = ALL.iter().map(|row| row.help()).collect();
         assert_eq!(
             help,
             [
@@ -283,9 +311,46 @@ mod tests {
                 "English, typed as you speak, or any of 25 languages, typed about 2 s behind you",
                 "a sound as dictation starts and stops",
                 "the Mac's volume while you dictate, as a percentage of yours",
+                "English only: as a dictation ends, it is heard again whole and the words it misheard retyped",
                 "keeps the last 10 for voice history; off forgets them",
             ]
         );
+    }
+
+    /// Fix is offered where dictations are fixed, before History.
+    #[test]
+    fn fix_is_a_row_on_a_mac_alone() {
+        assert_eq!(
+            rows_on(Os::Mac),
+            [
+                Row::Key,
+                Row::Language,
+                Row::Sounds,
+                Row::Volume,
+                Row::Fix,
+                Row::History
+            ]
+        );
+        for os in [Os::Linux, Os::Windows] {
+            assert!(!rows_on(os).contains(&Row::Fix), "{os:?}");
+            assert_eq!(rows_on(os).len(), 5);
+        }
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn enter_turns_fixes_off_and_on() {
+        let mut a = app();
+        assert!(a.fix);
+        for _ in 0..4 {
+            a.update(Key::Down);
+        }
+        assert_eq!(a.row(), Row::Fix);
+        assert_eq!(
+            a.update(Key::Enter),
+            vec![Effect::Save(Setting::Fix(false))]
+        );
+        assert_eq!(a.update(Key::Right), vec![Effect::Save(Setting::Fix(true))]);
     }
 
     #[test]

@@ -185,7 +185,7 @@ fn listen_wanted(app: &App) -> u16 {
     let status = &app.listen_status;
     let daemon = 1 + status.daemon.as_ref().map_or(0, Vec::len);
     let status_lines = 1 + daemon + 2 + status.models.len();
-    let rows = listen_app::ROWS.len() + 1 + status_lines;
+    let rows = listen_app::rows().len() + 1 + status_lines;
     let picker = match app.listen.mode {
         listen_app::Mode::Picker(_) => 1 + listen::config::Key::ALL.len() + 2,
         _ => 0,
@@ -2038,16 +2038,21 @@ mod tests {
             "{:?}",
             rows[1]
         );
-        assert_eq!(
-            rows[3..8],
-            [
-                "  > Key       Right Command         tap or hold to dictate",
-                "    Language  English               English only, typed about 1.1 s behind you",
-                "    Sounds    on                    a sound as dictation starts and stops",
-                "    Volume    50%                   of your volume, while you dictate",
-                "    History   on                    keeps the last 10 for voice history; off forgets them",
-            ]
-        );
+        let mut listen = vec![
+            "  > Key       Right Command         tap or hold to dictate",
+            "    Language  English               English only, typed about 1.1 s behind you",
+            "    Sounds    on                    a sound as dictation starts and stops",
+            "    Volume    50%                   of your volume, while you dictate",
+            "    History   on                    keeps the last 10 for voice history; off forgets them",
+        ];
+        // Where dictations are fixed, a row for it before History.
+        if listen::fix::offered(common::Os::HERE) {
+            listen.insert(
+                4,
+                "    Fix       on                    mistakes when you let go, hearing it all again",
+            );
+        }
+        assert_eq!(rows[3..3 + listen.len()], listen);
         // The heading, not the tab of the same name.
         let status = rows.iter().position(|r| r == "  Status").unwrap();
         assert_eq!(rows[status + 1], "  Daemon      not running");

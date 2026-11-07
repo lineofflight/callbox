@@ -236,6 +236,16 @@ fn clone_refuses_a_bad_name_and_touches_nothing() {
     );
 }
 
+/// listen's settings line for `listen.fix`, which a system that fixes
+/// dictations has, before `listen.history`.
+fn fix_line() -> &'static str {
+    if listen::fix::offered(Os::HERE) {
+        "listen.fix = true\n"
+    } else {
+        ""
+    }
+}
+
 #[test]
 fn config_set_writes_a_setting_that_get_reads_back() {
     let home = tempfile::tempdir().unwrap();
@@ -262,8 +272,9 @@ fn config_set_writes_a_setting_that_get_reads_back() {
     assert_eq!(
         run(home.path(), &["config", "get"]).0,
         format!(
-            "voice = \"charles\"\nvolume = 0.5\ncharacter = \"{}\"\nlisten.key = \"right-option\"\nlisten.language = \"english\"\nlisten.sounds = true\nlisten.volume = 50\nlisten.history = true\n",
-            say::mcp::PERSONA
+            "voice = \"charles\"\nvolume = 0.5\ncharacter = \"{}\"\nlisten.key = \"right-option\"\nlisten.language = \"english\"\nlisten.sounds = true\nlisten.volume = 50\n{}listen.history = true\n",
+            say::mcp::PERSONA,
+            fix_line()
         )
     );
 }
@@ -285,9 +296,16 @@ fn config_set_refuses_what_a_setting_cannot_take_and_leaves_the_file() {
 
     let (stdout, stderr, code) = run(home.path(), &["config", "get", "colour"]);
     assert_eq!((stdout.as_str(), code), ("", Some(1)));
+    let fix = if fix_line().is_empty() {
+        ""
+    } else {
+        "listen.fix, "
+    };
     assert_eq!(
         stderr,
-        "voice: no setting \"colour\"; the settings are voice, volume, character, listen.key, listen.language, listen.sounds, listen.volume, listen.history\n"
+        format!(
+            "voice: no setting \"colour\"; the settings are voice, volume, character, listen.key, listen.language, listen.sounds, listen.volume, {fix}listen.history\n"
+        )
     );
 }
 
@@ -311,10 +329,11 @@ fn config_get_json_shows_every_setting_and_what_it_can_be() {
         keys
     };
     assert_eq!(keys("say"), ["character", "voice", "volume"]);
-    assert_eq!(
-        keys("listen"),
-        ["history", "key", "language", "sounds", "volume"]
-    );
+    let mut listen = vec!["history", "key", "language", "sounds", "volume"];
+    if !fix_line().is_empty() {
+        listen.insert(0, "fix");
+    }
+    assert_eq!(keys("listen"), listen);
 
     let voices = json["say"]["voice"]["choices"].as_array().unwrap();
     assert!(voices.len() >= 29, "{}", voices.len());
