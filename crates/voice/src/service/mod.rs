@@ -139,7 +139,7 @@ pub async fn start() -> anyhow::Result<()> {
 /// on.
 pub async fn listen_on() -> anyhow::Result<()> {
     let (config, _) = listen::config::Config::load(&common::paths::config_file());
-    listen::models::ensure(&common::paths::cache_dir(), config.language)?;
+    listen::models::ensure(&common::paths::cache_dir(), &config)?;
     ensure_daemon().await?;
     let socket = common::paths::socket();
     protocol::outcome(&protocol::ask(&socket, &Request::On)?)?;

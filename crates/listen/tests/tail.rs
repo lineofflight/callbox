@@ -95,7 +95,7 @@ fn errors(said: &str, heard: &str) -> usize {
 fn a_word_the_base_tail_cuts_is_heard_whole_in_a_grown_one() {
     let stop = Cue::Stop.heard();
     for language in [Language::English, Language::Any] {
-        let mut engine = engine::load(language, &paths::cache_dir()).unwrap();
+        let mut engine = engine::load(language, &paths::cache_dir(), false).unwrap();
         let (mut cut, mut whole) = (0, 0);
         for (n, name) in FIXTURES.iter().enumerate() {
             let clean = engine::read_wav(&fixture(&format!("{name}.wav"))).unwrap();

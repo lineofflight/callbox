@@ -36,6 +36,10 @@ unsafe extern "C" {
 /// system takes reliably.
 const CHUNK: usize = 20;
 
+/// The Delete key, which takes back the character before the cursor
+/// (`kVK_Delete`).
+const DELETE: u16 = 51;
+
 pub struct Keyboard;
 
 impl Keyboard {
@@ -116,20 +120,11 @@ impl super::Output for Keyboard {
     }
 
     fn type_text(&mut self, text: &str) -> Result<()> {
-        let source = CGEventSource::new(CGEventSourceStateID::HIDSystemState)
-            .map_err(|()| anyhow!("cannot make a keyboard event source"))?;
+        let source = source()?;
         for chunk in chunks(text) {
-            for down in [true, false] {
-                let event = CGEvent::new_keyboard_event(source.clone(), 0, down)
-                    .map_err(|()| anyhow!("cannot make a keyboard event"))?;
-                event.set_string_from_utf16_unchecked(&chunk);
-                // A modifier still held must not turn the words into shortcuts.
-                event.set_flags(CGEventFlags::CGEventFlagNull);
-                // So the key tap knows these keystrokes are ours.
-                event
-                    .set_integer_value_field(EventField::EVENT_SOURCE_USER_DATA, super::TYPED_MARK);
-                event.post(CGEventTapLocation::HID);
-            }
+            press(&source, 0, |event| {
+                event.set_string_from_utf16_unchecked(&chunk)
+            })?;
             std::thread::sleep(Duration::from_millis(2));
         }
         Ok(())
@@ -138,6 +133,44 @@ impl super::Output for Keyboard {
     fn ignores_held_keys(&self) -> bool {
         true
     }
+
+    fn erases(&self) -> bool {
+        true
+    }
+
+    /// Delete pressed `chars` times, at the pace text is typed: a pause
+    /// each `CHUNK` presses.
+    fn erase(&mut self, chars: usize) -> Result<()> {
+        let source = source()?;
+        for done in 1..=chars {
+            press(&source, DELETE, |_| {})?;
+            if done % CHUNK == 0 {
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        }
+        Ok(())
+    }
+}
+
+fn source() -> Result<CGEventSource> {
+    CGEventSource::new(CGEventSourceStateID::HIDSystemState)
+        .map_err(|()| anyhow!("cannot make a keyboard event source"))
+}
+
+/// Key `code` down and up, each event made by `make` first, with no
+/// modifier and marked as ours.
+fn press(source: &CGEventSource, code: u16, make: impl Fn(&CGEvent)) -> Result<()> {
+    for down in [true, false] {
+        let event = CGEvent::new_keyboard_event(source.clone(), code, down)
+            .map_err(|()| anyhow!("cannot make a keyboard event"))?;
+        make(&event);
+        // A modifier still held must not turn the words into shortcuts.
+        event.set_flags(CGEventFlags::CGEventFlagNull);
+        // So the key tap knows these keystrokes are ours.
+        event.set_integer_value_field(EventField::EVENT_SOURCE_USER_DATA, super::TYPED_MARK);
+        event.post(CGEventTapLocation::HID);
+    }
+    Ok(())
 }
 
 #[cfg(test)]

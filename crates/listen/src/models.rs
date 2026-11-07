@@ -4,7 +4,7 @@
 //! `.part` name first, so an interrupted one is never taken for whole, and
 //! takes its own name only once it matches its pin.
 
-use crate::config::Language;
+use crate::config::{Config, Language};
 use crate::engine;
 use anyhow::{Context, Result};
 use std::io::IsTerminal;
@@ -46,6 +46,24 @@ const UNIFIED: Pin = Pin {
         ("parakeet_unified_encoder_streaming_70_7_7_int8.mlmodelc/coremldata.bin", "5f174a7cf6b1a9dd77fb479194f8a286e99d4375b67a86ffc66a42fb36e4d0dc", 513),
         ("parakeet_unified_encoder_streaming_70_7_7_int8.mlmodelc/model.mil", "ce508730f3ea72cc8459ac491a8afd3477cee7f88b13d2eb5628ea60eef94f22", 935_329),
         ("parakeet_unified_encoder_streaming_70_7_7_int8.mlmodelc/weights/weight.bin", "f145c8da6226eb2ad1c312d1a44c7757c97b0b941c73725b36b28ff17d12285b", 589_979_840),
+    ],
+};
+
+/// Parakeet Unified's offline encoder, int8, from the same export: it
+/// hears a whole dictation of up to 15 s at once, to fix what the stream
+/// misheard (`crate::fix`). Fetched only while dictations are fixed; its
+/// weights come last.
+#[cfg(target_os = "macos")]
+#[rustfmt::skip]
+const OFFLINE: Pin = Pin {
+    repo: UNIFIED.repo,
+    revision: UNIFIED.revision,
+    dir: UNIFIED.dir,
+    files: &[
+        ("parakeet_unified_encoder_int8.mlmodelc/analytics/coremldata.bin", "57e116a9d5765e39c0cdf754137ab744ddae34d9c6d68a5fdcad6600ae3a7b6b", 243),
+        ("parakeet_unified_encoder_int8.mlmodelc/coremldata.bin", "54f533d30343d5e62b324a0691e4c262a6768b07b6e88e7aa14c617a2baba8a3", 492),
+        ("parakeet_unified_encoder_int8.mlmodelc/model.mil", "c1c5d71c6cbf4d35bba08458746bde3640da7b1b444e1229a269393a58222c10", 1_110_902),
+        ("parakeet_unified_encoder_int8.mlmodelc/weights/weight.bin", "f984b81590a4deae041ae20fbab8981c2d2a5b528b2ac81fae81c432633535c6", 595_051_904),
     ],
 };
 
@@ -129,24 +147,56 @@ pub fn pin(language: Language) -> &'static Pin {
     }
 }
 
-/// Whether the model that hears `language` is whole in `models`.
-pub fn present(models: &Path, language: Language) -> bool {
-    let (dir, marker) = engine::model(language);
-    models.join(dir).join(marker).exists()
+/// What listen hears with, as `config` has it: the model that hears its
+/// language, and Unified's offline encoder where dictations are fixed.
+pub fn pins(config: &Config) -> Vec<&'static Pin> {
+    std::iter::once(pin(config.language))
+        .chain(offline(config))
+        .collect()
 }
 
-/// Fetch the model that hears `language` unless it is already whole:
-/// listen can't run without it.
-pub fn ensure(models: &Path, language: Language) -> Result<()> {
-    if present(models, language) {
+/// Unified's offline encoder, where `config` fixes dictations: on a Mac
+/// alone.
+fn offline(config: &Config) -> Option<&'static Pin> {
+    #[cfg(target_os = "macos")]
+    return config.fixes().then_some(&OFFLINE);
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = config;
+        None
+    }
+}
+
+/// Whether `pin` is whole in `models`: its last file is there.
+fn whole(models: &Path, pin: &Pin) -> bool {
+    pin.files
+        .last()
+        .is_some_and(|last| models.join(pin.dir).join(last.0).exists())
+}
+
+/// Whether all `config` hears with is whole in `models`.
+pub fn present(models: &Path, config: &Config) -> bool {
+    pins(config).into_iter().all(|pin| whole(models, pin))
+}
+
+/// Fetch what `config` hears with unless it is already whole: listen
+/// can't run without it.
+pub fn ensure(models: &Path, config: &Config) -> Result<()> {
+    let missing: Vec<&Pin> = pins(config)
+        .into_iter()
+        .filter(|pin| !whole(models, pin))
+        .collect();
+    if missing.is_empty() {
         return Ok(());
     }
-    let bytes = pin(language).files.iter().map(|f| f.2).sum();
+    let bytes = missing.iter().flat_map(|pin| pin.files).map(|f| f.2).sum();
     println!(
         "fetching the speech model first, once: about {}",
         about(bytes)
     );
-    fetch(models, language)
+    missing
+        .into_iter()
+        .try_for_each(|pin| fetch_pin(models, pin))
 }
 
 /// `bytes` as a person would round them: to the nearest 10 MB.
@@ -155,10 +205,15 @@ fn about(bytes: u64) -> String {
     format!("{} MB", tens as u64 * 10)
 }
 
-/// Fetch whatever is missing of the model that hears `language` into
-/// `models`.
-pub fn fetch(models: &Path, language: Language) -> Result<()> {
-    let pin = pin(language);
+/// Fetch whatever is missing of what `config` hears with into `models`.
+pub fn fetch(models: &Path, config: &Config) -> Result<()> {
+    pins(config)
+        .into_iter()
+        .try_for_each(|pin| fetch_pin(models, pin))
+}
+
+/// Fetch whatever is missing of `pin` into `models`.
+fn fetch_pin(models: &Path, pin: &Pin) -> Result<()> {
     let dir = models.join(pin.dir);
     for &(file, sha256, bytes) in pin.files {
         let out = dir.join(file);
@@ -218,10 +273,20 @@ mod tests {
     use super::*;
     use crate::config::Language;
 
+    /// Every pin there is: each language's, and on a Mac the offline
+    /// encoder.
+    fn every_pin() -> Vec<&'static Pin> {
+        let fixed = Config::default();
+        Language::ALL
+            .into_iter()
+            .map(pin)
+            .chain(offline(&fixed))
+            .collect()
+    }
+
     #[test]
     fn every_file_is_pinned_by_its_sha256_and_size() {
-        for language in Language::ALL {
-            let pin = pin(language);
+        for pin in every_pin() {
             assert_eq!(pin.revision.len(), 40, "{}", pin.repo);
             for &(path, sha256, bytes) in pin.files {
                 assert_eq!(sha256.len(), 64, "{path}");
@@ -262,6 +327,43 @@ mod tests {
         assert_eq!(pinned.len(), 4, "{pinned:?}");
     }
 
+    /// The offline encoder is the one Unified loads to hear a dictation
+    /// again, fetched whole beside the streaming one, from the same
+    /// export.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_offline_encoder_pinned_is_the_one_loaded() {
+        use engine::unified::coreml::OFFLINE_MARKER;
+        assert_eq!(OFFLINE.files.last().unwrap().0, OFFLINE_MARKER);
+        let encoder = OFFLINE_MARKER.strip_suffix("/weights/weight.bin").unwrap();
+        assert!(OFFLINE.files.iter().all(|f| f.0.starts_with(encoder)));
+        assert_eq!(OFFLINE.files.len(), 4);
+        assert_eq!(
+            (OFFLINE.repo, OFFLINE.revision, OFFLINE.dir),
+            (UNIFIED.repo, UNIFIED.revision, UNIFIED.dir)
+        );
+    }
+
+    /// English fixed fetches the offline encoder too; any language, or
+    /// fixes off, never does.
+    #[test]
+    fn the_offline_encoder_is_fetched_only_while_dictations_are_fixed() {
+        let fixed = Config::default();
+        let off = Config {
+            fix: false,
+            ..Config::default()
+        };
+        let any = Config {
+            language: Language::Any,
+            ..Config::default()
+        };
+        let count = if cfg!(target_os = "macos") { 2 } else { 1 };
+        assert_eq!(pins(&fixed).len(), count);
+        assert_eq!(pins(&off).len(), 1);
+        assert_eq!(pins(&any).len(), 1);
+        assert_eq!(pins(&any)[0].dir, pin(Language::Any).dir);
+    }
+
     /// Only the model of the language chosen is looked for, so someone
     /// on English never needs v3, nor the reverse.
     #[test]
@@ -271,8 +373,34 @@ mod tests {
         let whole = models.path().join(dir).join(marker);
         std::fs::create_dir_all(whole.parent().unwrap()).unwrap();
         std::fs::write(&whole, b"whole").unwrap();
-        assert!(present(models.path(), Language::English));
-        assert!(!present(models.path(), Language::Any));
+        let english = Config {
+            fix: false,
+            ..Config::default()
+        };
+        let any = Config {
+            language: Language::Any,
+            ..english.clone()
+        };
+        assert!(present(models.path(), &english));
+        assert!(!present(models.path(), &any));
+    }
+
+    /// Fixed, English is whole only once the offline encoder is too.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn fixed_english_is_present_once_the_offline_encoder_is() {
+        let models = tempfile::tempdir().unwrap();
+        let config = Config::default();
+        let (dir, marker) = engine::model(Language::English);
+        let mark = |file: &str| {
+            let path = models.path().join(dir).join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, b"whole").unwrap();
+        };
+        mark(marker);
+        assert!(!present(models.path(), &config));
+        mark(engine::unified::coreml::OFFLINE_MARKER);
+        assert!(present(models.path(), &config));
     }
 
     #[test]

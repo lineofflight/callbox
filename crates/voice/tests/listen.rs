@@ -47,9 +47,11 @@ impl Daemon {
             (name == "HOME").then(|| home.path().as_os_str().to_owned())
         });
         std::fs::create_dir_all(&paths.config).unwrap();
+        // Nothing typed into a file is fixed, so the offline encoder is
+        // neither loaded nor, missing, fetched into the real cache.
         std::fs::write(
             paths.config.join("config.toml"),
-            "[listen]\nsounds = false\n",
+            "[listen]\nsounds = false\nfix = false\n",
         )
         .unwrap();
         std::fs::create_dir_all(&paths.cache).unwrap();

@@ -2,7 +2,8 @@
 //! through Core ML on a Mac and ONNX Runtime elsewhere, in the Linux VM.
 //! They need the model (`voice models listen --fetch` with `language =
 //! "english"`, the default), so they are ignored: `cargo test --release -p
-//! listen --test unified -- --ignored`.
+//! listen --test unified -- --ignored`. On a Mac the offline encoder,
+//! which hears a dictation again whole, is loaded too, and needed.
 
 mod wer;
 
@@ -25,11 +26,18 @@ const LIST: &str = "Herdr: herder, hurder\nGhostty\nKokoro\nVoiceInk: voice ink\
 /// 80 ms, as the microphone delivers it.
 const PIECE: usize = SAMPLE_RATE as usize * 80 / 1000;
 
-/// One recogniser for every test, as each holds the encoder in memory.
+/// One recogniser for every test, as each holds the encoders in memory;
+/// on a Mac, with the offline encoder.
 fn engine() -> MutexGuard<'static, Box<dyn Recognizer>> {
     static ENGINE: OnceLock<Mutex<Box<dyn Recognizer>>> = OnceLock::new();
     ENGINE
-        .get_or_init(|| Mutex::new(engine::load(Language::English, &paths::cache_dir()).unwrap()))
+        .get_or_init(|| {
+            let reread = cfg!(target_os = "macos");
+            let started = Instant::now();
+            let engine = engine::load(Language::English, &paths::cache_dir(), reread).unwrap();
+            println!("loaded in {:.2} s", started.elapsed().as_secs_f32());
+            Mutex::new(engine)
+        })
         .lock()
         .unwrap_or_else(|e| e.into_inner())
 }
@@ -195,6 +203,64 @@ fn the_vocabulary_leaves_ordinary_speech_as_it_was() {
         let plain = hear(engine.as_mut(), name, PIECE);
         engine.bias(&Vocabulary::parse(LIST));
         assert_eq!(hear(engine.as_mut(), name, PIECE), plain, "{name}");
+    }
+    engine.bias(&Vocabulary::default());
+}
+
+/// Each recording heard again whole, as a dictation is once it ends: no
+/// worse than as it streamed, within a tenth of a second.
+#[test]
+#[ignore = "needs the Unified model and its offline encoder"]
+#[cfg(target_os = "macos")]
+fn every_recording_heard_again_whole_is_heard_as_well() {
+    let mut engine = engine();
+    for name in FIXTURES {
+        let streamed = hear(engine.as_mut(), name, PIECE);
+        let started = Instant::now();
+        let again = engine.reread().unwrap().expect("heard again");
+        let took = started.elapsed().as_secs_f32();
+        let (rate, before) = (wer(&said(name), &again), wer(&said(name), &streamed));
+        println!(
+            "{name}: {:.1}% (streamed {:.1}%) in {:.0} ms, {again:?}",
+            100.0 * rate,
+            100.0 * before,
+            1000.0 * took
+        );
+        assert!(rate <= before, "{name}: {again:?} for {:?}", said(name));
+        assert!(took < 0.1, "{name}: {took} s");
+        assert_eq!(engine.reread().unwrap(), None, "heard again once");
+    }
+}
+
+/// A dictation over the 15 s the offline encoder hears is not heard
+/// again, and one cancelled is forgotten.
+#[test]
+#[ignore = "needs the Unified model and its offline encoder"]
+#[cfg(target_os = "macos")]
+fn only_a_dictation_of_15_s_or_less_is_heard_again() {
+    let mut engine = engine();
+    let mut samples = audio("long");
+    while samples.len() <= 15 * SAMPLE_RATE as usize {
+        samples.extend(audio("refactor"));
+    }
+    engine::transcribe(engine.as_mut(), &samples, PIECE).unwrap();
+    assert_eq!(engine.reread().unwrap(), None);
+    hear(engine.as_mut(), "refactor", PIECE);
+    engine.reset();
+    assert_eq!(engine.reread().unwrap(), None, "forgotten by the reset");
+}
+
+/// The vocabulary's names are heard again as they streamed.
+#[test]
+#[ignore = "needs the Unified model and its offline encoder"]
+#[cfg(target_os = "macos")]
+fn a_name_in_the_vocabulary_is_heard_again_too() {
+    let mut engine = engine();
+    engine.bias(&Vocabulary::parse(LIST));
+    for (name, term) in NAMED {
+        hear(engine.as_mut(), name, PIECE);
+        let again = engine.reread().unwrap().expect("heard again");
+        assert!(again.contains(term), "{name}: {again:?}");
     }
     engine.bias(&Vocabulary::default());
 }

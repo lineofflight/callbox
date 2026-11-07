@@ -1,12 +1,13 @@
 #!/bin/sh
 # Fetch both of listen's models, pinned by revision: Parakeet Unified,
 # which hears English, and Parakeet TDT v3, which hears any language. On a
-# Mac the Core ML exports (FluidInference), elsewhere the ONNX exports
-# (bobNight's of Unified, istupakov's of v3). The files are the ones
-# crates/listen/src/models.rs pins, each encoder last. `voice models
-# listen --fetch` fetches only the one the language set needs; the tests
-# and the Linux VM hear through both. say's models come with `voice
-# models say --fetch`.
+# Mac the Core ML exports (FluidInference), Unified's offline encoder
+# among them, which fixes a dictation as it ends; elsewhere the ONNX
+# exports (bobNight's of Unified, istupakov's of v3). The files are the
+# ones crates/listen/src/models.rs pins, each encoder last. `voice models
+# listen --fetch` fetches only what the settings need; the tests and the
+# Linux VM hear through both. say's models come with `voice models say
+# --fetch`.
 #   scripts/fetch-models.sh [directory]
 set -eu
 # Where voice looks: the directory given, else the system's cache.
@@ -25,7 +26,7 @@ get() { # repo rev path outdir
 if [ "$(uname)" = Darwin ]; then
 UCM="$DEST/parakeet-unified-en-0.6b-coreml"
 for f in config.json metadata.json vocab.json; do get FluidInference/parakeet-unified-en-0.6b-coreml $UCM_REV $f "$UCM"; done
-for m in parakeet_unified_decoder parakeet_unified_joint_decision_single_step parakeet_unified_encoder_streaming_70_7_7_int8; do
+for m in parakeet_unified_decoder parakeet_unified_joint_decision_single_step parakeet_unified_encoder_streaming_70_7_7_int8 parakeet_unified_encoder_int8; do
   for p in analytics/coremldata.bin coremldata.bin model.mil weights/weight.bin; do
     get FluidInference/parakeet-unified-en-0.6b-coreml $UCM_REV "$m.mlmodelc/$p" "$UCM"
   done

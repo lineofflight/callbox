@@ -42,9 +42,11 @@ impl Ear {
     /// for any language, which every round trip's rates were held to.
     pub fn load() -> Ear {
         let models = common::paths::cache_dir();
-        Ear(listen::engine::load(listen::config::Language::Any, &models)
-            .with_context(|| format!("listen's model in {}", models.display()))
-            .unwrap())
+        Ear(
+            listen::engine::load(listen::config::Language::Any, &models, false)
+                .with_context(|| format!("listen's model in {}", models.display()))
+                .unwrap(),
+        )
     }
 
     /// What the recogniser hears in `pcm24k`, Pocket's 24 kHz.

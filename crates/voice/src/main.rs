@@ -485,16 +485,17 @@ async fn say_models(config: &Config, fetch: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The model that hears the language set, as `dictation models` listed
-/// it: where it is and whether it is whole; with `fetch`, fetched first.
+/// The model that hears the language set, and the offline encoder where
+/// dictations are fixed, as `dictation models` listed it: where each is
+/// and whether it is whole; with `fetch`, fetched first.
 fn listen_models(fetch: bool) -> anyhow::Result<()> {
     let dir = common::paths::cache_dir();
     let (config, _) = listen::config::Config::load(&common::paths::config_file());
     if fetch {
-        listen::models::fetch(&dir, config.language)?;
+        listen::models::fetch(&dir, &config)?;
     }
     out!("models in {}", dir.display());
-    for (name, whole) in listen::tui::status::models(config.language) {
+    for (name, whole) in listen::tui::status::models(&config) {
         out!(
             "  {name}  {}",
             if whole {
@@ -599,7 +600,7 @@ fn transcribe(wav: &Path, timings: bool, chunk_ms: u32) -> anyhow::Result<()> {
     let seconds = samples.len() as f32 / SAMPLE_RATE as f32;
 
     let loading = Instant::now();
-    let engine = engine::load(config.language, &common::paths::cache_dir())?;
+    let engine = engine::load(config.language, &common::paths::cache_dir(), false)?;
     // Long pauses cut short, as a dictation hears them.
     let mut engine: Box<dyn engine::Recognizer> = Box::new(listen::pauses::Pauses::new(engine));
     let loaded = loading.elapsed();

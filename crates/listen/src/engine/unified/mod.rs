@@ -34,12 +34,16 @@ pub const MODEL: (&str, &str) = (coreml::DIR, coreml::MARKER);
 #[cfg(not(target_os = "macos"))]
 pub const MODEL: (&str, &str) = (onnx::DIR, "encoder.int8.onnx.data");
 
-/// Load this system's backend: Core ML on a Mac, ONNX Runtime elsewhere.
-pub fn load(models: &Path) -> Result<Box<dyn Recognizer>> {
+/// Load this system's backend: Core ML on a Mac, with the offline encoder
+/// too if `reread`, ONNX Runtime elsewhere, which has none.
+pub fn load(models: &Path, reread: bool) -> Result<Box<dyn Recognizer>> {
     #[cfg(target_os = "macos")]
-    return Ok(Box::new(coreml::CoreMl::load(models)?));
+    return Ok(Box::new(coreml::CoreMl::load(models, reread)?));
     #[cfg(not(target_os = "macos"))]
-    return Ok(Box::new(onnx::Onnx::load(models)?));
+    {
+        let _ = reread;
+        Ok(Box::new(onnx::Onnx::load(models)?))
+    }
 }
 
 #[cfg(test)]

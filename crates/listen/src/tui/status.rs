@@ -15,14 +15,29 @@ pub struct Status {
     pub models: Vec<(&'static str, bool)>,
 }
 
-/// The model that hears `language`, by name, and whether it is whole.
-pub fn models(language: Language) -> Vec<(&'static str, bool)> {
-    let (sub, marker) = engine::model(language);
-    let name = match language {
+/// What `config` hears with, each by name, and whether it is whole: the
+/// model of its language, and Unified's offline encoder where dictations
+/// are fixed.
+pub fn models(config: &Config) -> Vec<(&'static str, bool)> {
+    let cache = paths::cache_dir();
+    let (sub, marker) = engine::model(config.language);
+    let name = match config.language {
         Language::English => "Parakeet Unified",
         Language::Any => "Parakeet TDT v3",
     };
-    vec![(name, paths::cache_dir().join(sub).join(marker).exists())]
+    #[cfg(target_os = "macos")]
+    let offline = config.fixes().then(|| {
+        let marker = engine::unified::coreml::OFFLINE_MARKER;
+        (
+            "Parakeet Unified, offline, for fixes",
+            cache.join(sub).join(marker).exists(),
+        )
+    });
+    #[cfg(not(target_os = "macos"))]
+    let offline = None;
+    std::iter::once((name, cache.join(sub).join(marker).exists()))
+        .chain(offline)
+        .collect()
 }
 
 /// Where listen's files are, and whether the model of the language set is
@@ -40,6 +55,6 @@ pub fn gather() -> Status {
         config_file: paths::config_file().display().to_string(),
         vocabulary_file: vocabulary_file.display().to_string(),
         terms: terms.len(),
-        models: models(Config::load(&paths::config_file()).0.language),
+        models: models(&Config::load(&paths::config_file()).0),
     }
 }

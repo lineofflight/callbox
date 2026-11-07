@@ -169,6 +169,11 @@ impl Recognizer for Pauses {
         text.push_str(&self.inner.finish()?);
         Ok(text)
     }
+
+    /// Heard again as the recogniser heard it, long pauses cut short.
+    fn reread(&mut self) -> Result<Option<String>> {
+        self.inner.reread()
+    }
 }
 
 #[cfg(test)]

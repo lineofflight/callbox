@@ -6,7 +6,7 @@
 use crate::config::Key;
 use anyhow::Result;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::mpsc::Sender;
 use std::time::Instant;
 
@@ -36,14 +36,19 @@ pub struct Listener {
 
 /// Start watching `key`. `recording` says whether a dictation is running,
 /// for Esc and other keys; every event goes to `tx` with the moment it
-/// happened.
+/// happened. On a Mac, every key and click of the user's but the key is
+/// counted on `touched`, as a dictation is fixed only while there are
+/// none (`crate::fix`); elsewhere nothing is, as none is fixed.
 pub fn listen(
     key: Key,
     recording: Arc<AtomicBool>,
+    touched: Arc<AtomicU64>,
     tx: Sender<(KeyEvent, Instant)>,
 ) -> Result<Listener> {
+    #[cfg(not(target_os = "macos"))]
+    let _ = touched;
     #[cfg(target_os = "macos")]
-    return macos::listen(key, recording, tx).map(|inner| Listener {
+    return macos::listen(key, recording, touched, tx).map(|inner| Listener {
         inner: Box::new(inner),
     });
     #[cfg(target_os = "linux")]

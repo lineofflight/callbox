@@ -370,7 +370,7 @@ mod tests {
         let stop = Cue::Stop.heard();
         let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
         for language in [Language::English, Language::Any] {
-            let mut engine = engine::load(language, &common::paths::cache_dir()).unwrap();
+            let mut engine = engine::load(language, &common::paths::cache_dir(), false).unwrap();
             let mut hear =
                 |audio: &[f32]| words(&engine::transcribe(engine.as_mut(), audio, ms(80)).unwrap());
             for name in ["short", "refactor", "pause", "question", "review", "long"] {

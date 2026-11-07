@@ -103,7 +103,7 @@ fn no_word_is_lost_after_a_long_pause() {
         .sum();
     let pauses = [3.0, 6.0, 10.0, 14.0, 30.0];
     for language in [Language::English, Language::Any] {
-        let load = || engine::load(language, &paths::cache_dir()).unwrap();
+        let load = || engine::load(language, &paths::cache_dir(), false).unwrap();
         for db in [-60.0, -50.0] {
             let mut whole = load();
             let lost: Vec<usize> = pauses

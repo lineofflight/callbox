@@ -51,7 +51,8 @@ pub struct Listen {
 
 impl Listen {
     /// Loads and warms up the recogniser, which takes seconds, so the
-    /// caller runs it off its async threads; then opens the microphone or
+    /// caller runs it off its async threads, with the offline encoder
+    /// where `config` fixes dictations; then opens the microphone or
     /// `options.input`, the keyboard or `options.output`, and is on. With
     /// `config.history` off, the dictations kept are forgotten.
     pub fn on(
@@ -62,11 +63,14 @@ impl Listen {
         hush: impl Fn() -> Box<dyn Hush> + Send + 'static,
     ) -> Result<Listen> {
         let started = Instant::now();
-        let mut engine = engine::load(config.language, models)?;
+        let mut engine = engine::load(config.language, models, config.fixes())?;
         // The first pass through a model compiles it; do that now, not on
-        // the first word.
+        // the first word, nor, for the offline encoder, at the first fix.
         engine::transcribe(engine.as_mut(), &vec![0.0; SAMPLE_RATE as usize], 1600)
             .context("warming up the recogniser")?;
+        engine
+            .reread()
+            .context("warming up the recogniser's offline encoder")?;
         tracing::info!(
             "{} ready in {:.1} s",
             engine.name(),
@@ -107,13 +111,21 @@ impl Listen {
             ..Status::default()
         }));
         let recording = Arc::new(AtomicBool::new(false));
+        let touched = Arc::new(AtomicU64::new(0));
         let (events, received) = channel();
         let tap = if watch_key {
-            watch(config.key, recording.clone(), events.clone(), &status)?
+            let touched = touched.clone();
+            watch(
+                config.key,
+                recording.clone(),
+                touched,
+                events.clone(),
+                &status,
+            )?
         } else {
             None
         };
-        let session = Session::new(
+        let mut session = Session::new(
             config,
             files,
             engine,
@@ -123,6 +135,11 @@ impl Listen {
             status.clone(),
         )
         .hushing(hush);
+        // Fixed only where every key and click that may move the text is
+        // seen.
+        if tap.is_some() {
+            session = session.watching(touched);
+        }
         let ended = Arc::new(OnceLock::new());
         let end = ended.clone();
         let shared = status.clone();
@@ -230,6 +247,7 @@ impl Listen {
 fn watch(
     key: Key,
     recording: Arc<AtomicBool>,
+    touched: Arc<AtomicU64>,
     events: Sender<Event>,
     status: &Mutex<Status>,
 ) -> Result<Option<Listener>> {
@@ -244,7 +262,7 @@ fn watch(
                 }
             }
         })?;
-    match keys::listen(key, recording, tx) {
+    match keys::listen(key, recording, touched, tx) {
         Ok(tap) => {
             tracing::info!("listen ready: {}", key.name());
             Ok(Some(tap))

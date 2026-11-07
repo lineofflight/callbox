@@ -12,11 +12,16 @@
 //! make shortcuts of them (all but macOS, which types without modifiers),
 //! text waits for the key to come up. Typing stops for good if another
 //! app comes to the front or a password field takes the keyboard.
+//!
+//! Once it is all typed, a dictation the recogniser can hear again whole
+//! is, and what it typed is fixed where the second hearing differs
+//! (`fix`), if nothing may have moved it meanwhile.
 
 use crate::audio::cue::{self, Cue, sound};
 use crate::audio::{Capturer, Lowered, Recorded};
 use crate::config::Config;
 use crate::engine::{self, Recognizer};
+use crate::fix;
 use crate::history;
 use crate::keys::KeyEvent;
 use crate::output::Output;
@@ -26,7 +31,7 @@ use crate::text::TextFilter;
 use crate::trigger::{Action, Input, Trigger};
 use crate::vocabulary::Vocabulary;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -128,6 +133,10 @@ pub struct Session {
     /// long as what this returns is held, and that is hushed once the
     /// press is a dictation.
     hush: Option<Box<dyn Fn() -> Box<dyn Hush> + Send>>,
+    /// Counts the keys pressed and clicks made, but the dictation key,
+    /// as the key watcher sees them: a dictation is fixed only while it
+    /// has not moved. Without it, none is.
+    touched: Option<Arc<AtomicU64>>,
 }
 
 struct Dictation {
@@ -163,6 +172,14 @@ struct Dictation {
     tail: Tail,
     /// When the recording was last taken.
     taken: Instant,
+    /// Exactly what it has typed, while that is known: a failure to type
+    /// loses it, and with it any fix.
+    typed: Option<String>,
+    /// The vocabulary it is heard with, which its second hearing is
+    /// filtered with too.
+    vocabulary: Vocabulary,
+    /// The keys and clicks counted as it started (`Session::touched`).
+    touches: u64,
 }
 
 impl Session {
@@ -193,7 +210,16 @@ impl Session {
             waiting: None,
             live: None,
             hush: None,
+            touched: None,
         }
+    }
+
+    /// Count on `touched` for the keys pressed and clicks made, but the
+    /// dictation key, so a dictation that ends with none since it began
+    /// is heard again whole and fixed (`fix`).
+    pub fn watching(mut self, touched: Arc<AtomicU64>) -> Session {
+        self.touched = Some(touched);
+        self
     }
 
     /// Run `hush` as each press begins, so the user is not talked over,
@@ -437,6 +463,7 @@ impl Session {
         // From the press, which the recording began with: a microphone
         // slow to open eats into `ANNOUNCE`, rather than adding to it.
         let started = self.trigger.pressed().unwrap_or(now);
+        let touches = self.touches();
         self.current = Some(Dictation {
             recording,
             filter: TextFilter::new(&vocabulary),
@@ -453,6 +480,9 @@ impl Session {
             stopped: None,
             tail: Tail::default(),
             taken: now,
+            typed: Some(String::new()),
+            vocabulary,
+            touches,
         });
         tracing::info!(
             "dictation started, the microphone open in {} ms",
@@ -550,7 +580,7 @@ impl Session {
 
     /// End the stopped dictation: the rest of its recording heard, and
     /// what it has yet to type typed, sent to its client, or left for the
-    /// key to come up.
+    /// key to come up; then, typed, heard again and fixed if need be.
     fn finish(&mut self) {
         let Some(mut d) = self.current.take() else {
             return;
@@ -582,7 +612,6 @@ impl Session {
             let mut status = self.status.lock().unwrap();
             status.dictations += 1;
         }
-        self.remember(&d.said);
         let tail = d.stopped.map_or(Duration::ZERO, |at| at.elapsed());
         tracing::info!(
             "dictation stopped after {:.1} s and a {:.2} s tail, {} characters to type",
@@ -591,19 +620,99 @@ impl Session {
             text.len()
         );
         if d.halted {
-            return;
-        }
-        if let Some((_, client)) = d.client.as_mut() {
+        } else if let Some((_, client)) = d.client.as_mut() {
             if !text.is_empty()
                 && let Err(e) = client.type_text(&text)
             {
                 tracing::info!("the client took no more: {e:#}");
             }
         } else if self.may_type() {
-            self.type_final(&text, d.front);
+            let whole = self.type_final(&text, d.front);
             self.live = None;
+            match d.typed.as_mut() {
+                Some(typed) if whole => typed.push_str(&text),
+                _ => d.typed = None,
+            }
+            if let Some(typed) = d.typed.as_deref()
+                && let Some(fixed) = self.fix(typed, &d.vocabulary, d.touches, d.front)
+            {
+                d.said = fixed;
+            }
         } else {
             self.waiting = Some((text, d.front));
+        }
+        self.remember(&d.said);
+    }
+
+    /// Hear the dictation that `typed` into `front` again whole and fix
+    /// it: taken back to the first word heard otherwise, and the rest
+    /// typed as heard the second time, through a filter of its own with
+    /// `vocabulary`. Only while the text must still be where it was typed:
+    /// no key or click since `touches` were counted as it began, the same
+    /// window in front and no password field, and at most `fix::MOST`
+    /// characters back. The text as fixed, for history, if it was.
+    fn fix(
+        &mut self,
+        typed: &str,
+        vocabulary: &Vocabulary,
+        touches: u64,
+        front: Option<i64>,
+    ) -> Option<String> {
+        let touched = self.touched.clone()?;
+        if typed.trim().is_empty() || !self.output.erases() {
+            return None;
+        }
+        let untouched = || touched.load(Ordering::SeqCst) == touches;
+        if !untouched() {
+            tracing::info!("not heard again: a key was pressed or a click made");
+            return None;
+        }
+        let started = Instant::now();
+        let heard = match self.engine.reread() {
+            Ok(heard) => heard?,
+            Err(e) => {
+                tracing::warn!("hearing the dictation again failed: {e:#}");
+                return None;
+            }
+        };
+        let mut filter = TextFilter::new(vocabulary);
+        let fixed = filter.push(&heard) + &filter.finish();
+        let took = started.elapsed().as_millis();
+        let Some(change) = fix::correction(typed, &fixed) else {
+            tracing::info!("heard again in {took} ms: nothing to fix");
+            return None;
+        };
+        let why = if change.erase > fix::MOST {
+            Err("it would take back too much")
+        } else if !untouched() {
+            Err("a key was pressed or a click made")
+        } else {
+            guard(self.output.as_ref(), front)
+        };
+        if let Err(why) = why {
+            tracing::info!(
+                "heard again in {took} ms, not fixed: {why} ({} characters)",
+                change.erase
+            );
+            return None;
+        }
+        let fixing = self
+            .output
+            .erase(change.erase)
+            .and_then(|()| self.output.type_text(&change.text));
+        match fixing {
+            Ok(()) => {
+                tracing::info!(
+                    "heard again in {took} ms and fixed: {} characters typed over with {}",
+                    change.erase,
+                    change.text.chars().count()
+                );
+                Some(fixed)
+            }
+            Err(e) => {
+                tracing::warn!("fixing the dictation failed: {e:#}");
+                None
+            }
         }
     }
 
@@ -662,8 +771,16 @@ impl Session {
             Ok(()) => {
                 let text = std::mem::take(&mut d.held);
                 self.live = Some(d.front);
-                if let Err(e) = self.output.type_text(&text) {
-                    tracing::warn!("typing failed: {e:#}");
+                match self.output.type_text(&text) {
+                    Ok(()) => {
+                        if let Some(typed) = d.typed.as_mut() {
+                            typed.push_str(&text);
+                        }
+                    }
+                    Err(e) => {
+                        tracing::warn!("typing failed: {e:#}");
+                        d.typed = None;
+                    }
                 }
             }
             Err(why) => {
@@ -674,18 +791,31 @@ impl Session {
         }
     }
 
-    fn type_final(&mut self, text: &str, front: Option<i64>) {
+    /// Type `text` where the dictation began; whether it was, all of it.
+    fn type_final(&mut self, text: &str, front: Option<i64>) -> bool {
         if text.is_empty() {
-            return;
+            return true;
         }
         match guard(self.output.as_ref(), front) {
-            Ok(()) => {
-                if let Err(e) = self.output.type_text(text) {
+            Ok(()) => match self.output.type_text(text) {
+                Ok(()) => true,
+                Err(e) => {
                     tracing::warn!("typing failed: {e:#}");
+                    false
                 }
+            },
+            Err(why) => {
+                tracing::info!("not typing: {why}");
+                false
             }
-            Err(why) => tracing::info!("not typing: {why}"),
         }
+    }
+
+    /// The keys and clicks counted so far, if any are.
+    fn touches(&self) -> u64 {
+        self.touched
+            .as_ref()
+            .map_or(0, |touched| touched.load(Ordering::SeqCst))
     }
 
     /// Keep a finished dictation's words, typed or not.
@@ -784,6 +914,8 @@ pub(crate) mod tests {
         front: Arc<Mutex<Option<i64>>>,
         /// Types past a held key, as macOS does.
         past_held: bool,
+        /// Characters taken back.
+        erased: Arc<AtomicUsize>,
     }
     impl Output for Typed {
         fn front(&self) -> Option<i64> {
@@ -798,6 +930,17 @@ pub(crate) mod tests {
         }
         fn ignores_held_keys(&self) -> bool {
             self.past_held
+        }
+        fn erases(&self) -> bool {
+            true
+        }
+        fn erase(&mut self, chars: usize) -> Result<()> {
+            let mut text = self.text.lock().unwrap();
+            for _ in 0..chars {
+                text.pop();
+            }
+            self.erased.fetch_add(chars, Ordering::SeqCst);
+            Ok(())
         }
     }
 
@@ -2067,5 +2210,248 @@ pub(crate) mod tests {
         s.tick();
         assert_eq!(typed_now(&typed), "Hello world ");
         assert_eq!(s.status.lock().unwrap().dictations, 1, "cancelled");
+    }
+
+    /// Hears a script as it streams, and `again` when the dictation is
+    /// heard again whole; counts how often it is.
+    struct Twice {
+        script: Script,
+        again: Option<String>,
+        asked: Arc<AtomicUsize>,
+    }
+
+    impl Recognizer for Twice {
+        fn name(&self) -> &'static str {
+            "twice"
+        }
+        fn reset(&mut self) {}
+        fn push(&mut self, samples: &[f32]) -> Result<String> {
+            self.script.push(samples)
+        }
+        fn finish(&mut self) -> Result<String> {
+            self.script.finish()
+        }
+        fn reread(&mut self) -> Result<Option<String>> {
+            self.asked.fetch_add(1, Ordering::SeqCst);
+            Ok(self.again.clone())
+        }
+    }
+
+    /// A session hearing `script` as it streams and `again` whole, typing
+    /// into `typed`, its key watched by `touched`, with `config`.
+    fn twice_with(
+        script: Vec<&'static str>,
+        again: &str,
+        typed: &Typed,
+        config: Config,
+    ) -> (Session, Arc<AtomicU64>, Arc<AtomicUsize>) {
+        let asked = Arc::new(AtomicUsize::new(0));
+        let engine = Twice {
+            script: Script(script),
+            again: Some(again.to_string()),
+            asked: asked.clone(),
+        };
+        let touched = Arc::new(AtomicU64::new(0));
+        let s = Session::new(
+            config,
+            Files {
+                vocabulary: PathBuf::from("/nonexistent/vocabulary.txt"),
+                history: PathBuf::from("/nonexistent/history.txt"),
+            },
+            Box::new(engine),
+            Box::new(Silence),
+            Box::new(typed.clone()),
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(Mutex::new(Status::default())),
+        )
+        .watching(touched.clone());
+        (s, touched, asked)
+    }
+
+    fn twice(
+        script: Vec<&'static str>,
+        again: &str,
+        typed: &Typed,
+    ) -> (Session, Arc<AtomicU64>, Arc<AtomicUsize>) {
+        let config = Config {
+            sounds: false,
+            history: false,
+            ..Config::default()
+        };
+        twice_with(script, again, typed, config)
+    }
+
+    fn erased(typed: &Typed) -> usize {
+        typed.erased.load(Ordering::SeqCst)
+    }
+
+    /// Heard again whole, the dictation is taken back to the first word
+    /// heard otherwise, and the rest typed as heard the second time.
+    #[test]
+    fn a_dictation_heard_otherwise_again_is_fixed_from_the_first_word_that_differs() {
+        let typed = past_held();
+        let (mut s, _, _) = twice(
+            vec!["The demon ", "crashes "],
+            " The daemon crashes when it closes",
+            &typed,
+        );
+        press(&mut s, Duration::from_millis(100));
+        s.tick();
+        s.tick();
+        assert_eq!(typed_now(&typed), "The demon crashes");
+        press(&mut s, Duration::from_millis(50));
+        past_the_tail(&mut s);
+        assert_eq!(typed_now(&typed), "The daemon crashes when it closes ");
+        assert_eq!(erased(&typed), "demon crashes ".len());
+    }
+
+    /// The text filter's rules hold for the second hearing too: fillers
+    /// dropped and the capital moved on, so only a real difference is
+    /// fixed.
+    #[test]
+    fn heard_the_same_again_nothing_is_taken_back() {
+        let typed = past_held();
+        let (mut s, _, asked) = twice(vec!["Um, so we ", "start "], " Um, so we start", &typed);
+        press(&mut s, Duration::from_millis(100));
+        s.tick();
+        s.tick();
+        press(&mut s, Duration::from_millis(50));
+        past_the_tail(&mut s);
+        assert_eq!(asked.load(Ordering::SeqCst), 1, "heard again");
+        assert_eq!(typed_now(&typed), "So we start ");
+        assert_eq!(erased(&typed), 0);
+    }
+
+    /// A key typed or a click made after the release may have moved the
+    /// text: it stands as typed.
+    #[test]
+    fn a_key_after_the_release_leaves_the_text_as_typed() {
+        let typed = past_held();
+        let (mut s, touched, _) = twice(vec!["The demon "], " The daemon", &typed);
+        press(&mut s, Duration::from_millis(100));
+        s.tick();
+        press(&mut s, Duration::from_millis(50));
+        touched.fetch_add(1, Ordering::SeqCst);
+        past_the_tail(&mut s);
+        assert_eq!(typed_now(&typed), "The demon ");
+        assert_eq!(erased(&typed), 0);
+    }
+
+    /// A click while a tapped dictation runs, which moves the cursor but
+    /// cancels nothing, leaves it as typed too, and it is never heard
+    /// again.
+    #[test]
+    fn a_click_during_the_dictation_leaves_the_text_as_typed() {
+        let typed = past_held();
+        let (mut s, touched, asked) = twice(vec!["The demon "], " The daemon", &typed);
+        press(&mut s, Duration::from_millis(100));
+        s.tick();
+        touched.fetch_add(1, Ordering::SeqCst);
+        press(&mut s, Duration::from_millis(50));
+        past_the_tail(&mut s);
+        assert_eq!(typed_now(&typed), "The demon ");
+        assert_eq!(asked.load(Ordering::SeqCst), 0);
+    }
+
+    /// Typing that stopped, as another window came to the front, is
+    /// never fixed.
+    #[test]
+    fn a_dictation_that_stopped_typing_is_not_fixed() {
+        let typed = past_held();
+        *typed.front.lock().unwrap() = Some(1);
+        let (mut s, _, asked) = twice(
+            vec!["The demon ", "crashes "],
+            " The daemon crashes",
+            &typed,
+        );
+        press(&mut s, Duration::from_millis(100));
+        s.tick();
+        *typed.front.lock().unwrap() = Some(2);
+        s.tick();
+        press(&mut s, Duration::from_millis(50));
+        past_the_tail(&mut s);
+        assert_eq!(typed_now(&typed), "The demon");
+        assert_eq!(asked.load(Ordering::SeqCst), 0);
+    }
+
+    /// More than 200 characters back, the text stands.
+    #[test]
+    fn a_fix_that_would_take_back_over_200_characters_is_not_made() {
+        let typed = past_held();
+        let long: &'static str = Box::leak("and on ".repeat(30).into_boxed_str());
+        let (mut s, _, asked) = twice(
+            vec!["The demon ", long],
+            &format!(" The daemon {long}"),
+            &typed,
+        );
+        press(&mut s, Duration::from_millis(100));
+        s.tick();
+        s.tick();
+        press(&mut s, Duration::from_millis(50));
+        past_the_tail(&mut s);
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
+        assert_eq!(typed_now(&typed), format!("The demon {long}"));
+        assert_eq!(erased(&typed), 0);
+    }
+
+    /// A client's words were sent back as heard: nothing is fixed.
+    #[test]
+    fn a_client_s_dictation_is_not_heard_again() {
+        let keyboard = past_held();
+        let (mut s, _, asked) = twice(vec!["The demon "], " The daemon", &keyboard);
+        let client = Typed::default();
+        assert_eq!(s.hear(Box::new(client.clone()), 1), Ok(()));
+        s.tick();
+        s.client_done(1);
+        past_the_tail(&mut s);
+        assert_eq!(typed_now(&client), "The demon ");
+        assert_eq!(asked.load(Ordering::SeqCst), 0);
+        assert_eq!(typed_now(&keyboard), "");
+    }
+
+    /// Where no key watcher counts keys and clicks, nothing is fixed.
+    #[test]
+    fn without_the_key_watched_nothing_is_fixed() {
+        let typed = past_held();
+        let config = Config {
+            sounds: false,
+            history: false,
+            ..Config::default()
+        };
+        let asked = Arc::new(AtomicUsize::new(0));
+        let engine = Twice {
+            script: Script(vec!["The demon "]),
+            again: Some(" The daemon".into()),
+            asked: asked.clone(),
+        };
+        let mut s = with_config(vec![], &typed, config);
+        s.engine = Box::new(engine);
+        press(&mut s, Duration::from_millis(100));
+        s.tick();
+        press(&mut s, Duration::from_millis(50));
+        past_the_tail(&mut s);
+        assert_eq!(typed_now(&typed), "The demon ");
+        assert_eq!(asked.load(Ordering::SeqCst), 0);
+    }
+
+    /// History keeps the dictation as fixed.
+    #[test]
+    fn history_keeps_the_fixed_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let typed = past_held();
+        let config = Config {
+            sounds: false,
+            ..Config::default()
+        };
+        let (mut s, _, _) = twice_with(vec!["The demon "], " The daemon", &typed, config);
+        s.files.history = dir.path().join("history.txt");
+        press(&mut s, Duration::from_millis(100));
+        s.tick();
+        press(&mut s, Duration::from_millis(50));
+        past_the_tail(&mut s);
+        assert_eq!(typed_now(&typed), "The daemon ");
+        let kept = history::load(&s.files.history);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].text, "The daemon");
     }
 }

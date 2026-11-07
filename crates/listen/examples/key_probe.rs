@@ -4,14 +4,15 @@
 use listen::config::Key;
 use listen::keys;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::mpsc::channel;
 
 fn main() -> anyhow::Result<()> {
     let name = std::env::args().nth(1).unwrap_or("f13".into());
     let key: Key = toml::Value::String(name.clone()).try_into()?;
     let (tx, rx) = channel();
-    let _listener = keys::listen(key, Arc::new(AtomicBool::new(true)), tx)?;
+    let touched = Arc::new(AtomicU64::new(0));
+    let _listener = keys::listen(key, Arc::new(AtomicBool::new(true)), touched, tx)?;
     eprintln!("watching {name}; Ctrl-C to stop");
     for (event, _) in rx {
         println!("{event:?}");

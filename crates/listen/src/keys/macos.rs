@@ -14,7 +14,7 @@ use core_graphics::event::{
     CallbackResult, EventField,
 };
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -95,11 +95,25 @@ impl Watched {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
-    /// A click, drag or scroll: a shortcut if the key is held.
-    Pointer,
+    /// A click, or the start of a drag: a shortcut if the key is held.
+    Click,
+    /// A scroll: a shortcut too if the key is held.
+    Scroll,
     FlagsChanged,
     KeyDown,
     KeyUp,
+}
+
+/// Whether the user's event may have typed or moved the text cursor, so
+/// a dictation is no longer fixed (`crate::fix`): any key going down but
+/// the dictation key itself, and a click. A modifier alone, a scroll or
+/// a key coming up moves nothing.
+fn touches(watched: Watched, kind: Kind, code: u16) -> bool {
+    match kind {
+        Kind::Click => true,
+        Kind::KeyDown => watched != Watched::Function { code },
+        Kind::Scroll | Kind::FlagsChanged | Kind::KeyUp => false,
+    }
 }
 
 /// What the tap remembers between events.
@@ -123,7 +137,7 @@ fn decide(
     repeat: bool,
 ) -> (Option<KeyEvent>, bool) {
     match kind {
-        Kind::Pointer => (state.down.then_some(KeyEvent::Other), false),
+        Kind::Click | Kind::Scroll => (state.down.then_some(KeyEvent::Other), false),
         Kind::FlagsChanged => {
             if let Watched::Modifier { code: own, mask } = watched
                 && code == own
@@ -188,22 +202,26 @@ impl Drop for Tap {
     }
 }
 
+/// Watch `key`, and count on `touched` every key and click of the user's
+/// but the key (`touches`).
 pub fn listen(
     key: Key,
     recording: Arc<AtomicBool>,
+    touched: Arc<AtomicU64>,
     tx: Sender<(KeyEvent, Instant)>,
 ) -> Result<Tap> {
     let stop = Arc::new(AtomicBool::new(false));
     let flag = stop.clone();
     std::thread::Builder::new()
         .name("listen-keys".into())
-        .spawn(move || run(Watched::of(key), recording, tx, flag))?;
+        .spawn(move || run(Watched::of(key), recording, touched, tx, flag))?;
     Ok(Tap { stop })
 }
 
 fn install(
     watched: Watched,
     recording: Arc<AtomicBool>,
+    touched: Arc<AtomicU64>,
     tx: Sender<(KeyEvent, Instant)>,
 ) -> Option<CGEventTap<'static>> {
     // The callback re-enables the tap by its port, which exists only once
@@ -232,8 +250,8 @@ fn install(
                 CGEventType::KeyUp => Kind::KeyUp,
                 CGEventType::LeftMouseDown
                 | CGEventType::RightMouseDown
-                | CGEventType::OtherMouseDown
-                | CGEventType::ScrollWheel => Kind::Pointer,
+                | CGEventType::OtherMouseDown => Kind::Click,
+                CGEventType::ScrollWheel => Kind::Scroll,
                 CGEventType::TapDisabledByTimeout | CGEventType::TapDisabledByUserInput => {
                     tracing::warn!("key tap disabled by macOS ({kind:?}); re-enabling");
                     let port = callback_port.load(Ordering::Acquire);
@@ -264,6 +282,9 @@ fn install(
             else {
                 return CallbackResult::Keep;
             };
+            if touches(watched, kind, code) {
+                touched.fetch_add(1, Ordering::SeqCst);
+            }
             let (send, swallow) = decide(
                 watched,
                 &mut state,
@@ -300,6 +321,7 @@ fn install(
 fn run(
     watched: Watched,
     recording: Arc<AtomicBool>,
+    touched: Arc<AtomicU64>,
     tx: Sender<(KeyEvent, Instant)>,
     stop: Arc<AtomicBool>,
 ) {
@@ -307,7 +329,7 @@ fn run(
     let mut warned = false;
     while !stop.load(Ordering::Acquire) {
         if tap.is_none() {
-            tap = install(watched, recording.clone(), tx.clone());
+            tap = install(watched, recording.clone(), touched.clone(), tx.clone());
             if tap.is_some() {
                 tracing::info!("watching the key");
             } else if !warned {
@@ -382,11 +404,30 @@ mod tests {
     #[test]
     fn a_click_or_scroll_with_the_key_held_is_a_shortcut() {
         let mut r = Rig::new(Key::RightCommand);
-        assert_eq!(r.go(Pointer, 0, 0), (None, false));
-        r.go(FlagsChanged, 54, RCMD);
-        assert_eq!(r.go(Pointer, 0, RCMD), (Some(KeyEvent::Other), false));
-        r.go(FlagsChanged, 54, 0);
-        assert_eq!(r.go(Pointer, 0, 0), (None, false));
+        for pointer in [Click, Scroll] {
+            assert_eq!(r.go(pointer, 0, 0), (None, false));
+            r.go(FlagsChanged, 54, RCMD);
+            assert_eq!(r.go(pointer, 0, RCMD), (Some(KeyEvent::Other), false));
+            r.go(FlagsChanged, 54, 0);
+            assert_eq!(r.go(pointer, 0, 0), (None, false));
+        }
+    }
+
+    /// What may move the text a dictation typed: a key, any but the
+    /// dictation key, and a click; not a modifier, a scroll or a release.
+    #[test]
+    fn keys_and_clicks_but_the_dictation_key_touch_the_text() {
+        let command = Watched::of(Key::RightCommand);
+        assert!(touches(command, KeyDown, 8));
+        assert!(touches(command, KeyDown, ESCAPE));
+        assert!(touches(command, Click, 0));
+        assert!(!touches(command, Scroll, 0));
+        assert!(!touches(command, FlagsChanged, 54));
+        assert!(!touches(command, FlagsChanged, 56));
+        assert!(!touches(command, KeyUp, 8));
+        let f13 = Watched::of(Key::F13);
+        assert!(!touches(f13, KeyDown, 105), "the key itself");
+        assert!(touches(f13, KeyDown, 107));
     }
 
     #[test]

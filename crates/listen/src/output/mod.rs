@@ -33,6 +33,17 @@ pub trait Output: Send {
     fn ignores_held_keys(&self) -> bool {
         false
     }
+
+    /// It can take back what it typed (`erase`), to fix a dictation.
+    fn erases(&self) -> bool {
+        false
+    }
+
+    /// Take back `chars` characters before the cursor, as that many
+    /// presses of Delete would, marked as its own as typed text is.
+    fn erase(&mut self, _chars: usize) -> Result<()> {
+        anyhow::bail!("this output cannot take back what it typed")
+    }
 }
 
 /// The system's own keyboard.

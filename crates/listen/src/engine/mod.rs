@@ -53,6 +53,14 @@ pub trait Recognizer: Send {
     /// The dictation is over: hear out the audio still buffered and return
     /// its text. The recogniser is then ready for the next dictation.
     fn finish(&mut self) -> Result<String>;
+
+    /// The dictation `finish` just ended, heard again whole, each word
+    /// with all the others in view: `None` where the recogniser cannot,
+    /// or the dictation ran longer than it hears at once. Heard once, and
+    /// forgotten by `reset`.
+    fn reread(&mut self) -> Result<Option<String>> {
+        Ok(None)
+    }
 }
 
 /// How often the recogniser for `language` gives text while speech goes
@@ -84,10 +92,13 @@ pub fn model(language: Language) -> (&'static str, &'static str) {
 }
 
 /// Load the recogniser for `language` on this system: Core ML on a Mac,
-/// where nothing else is tried, and ONNX Runtime elsewhere.
-pub fn load(language: Language, models: &Path) -> Result<Box<dyn Recognizer>> {
+/// where nothing else is tried, and ONNX Runtime elsewhere. With
+/// `reread`, Unified on Core ML loads its offline encoder too, which
+/// hears a dictation again whole (`Recognizer::reread`); nothing else
+/// has one.
+pub fn load(language: Language, models: &Path, reread: bool) -> Result<Box<dyn Recognizer>> {
     if language == Language::English {
-        return unified::load(models);
+        return unified::load(models, reread);
     }
     let layout = window::Layout::v3(CHUNK, HOLDBACK);
     #[cfg(target_os = "macos")]

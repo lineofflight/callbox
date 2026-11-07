@@ -3,6 +3,8 @@
 //! and its default used, and a file that is not valid TOML is logged and
 //! ignored.
 
+use crate::fix;
+use common::Os;
 use serde::Deserialize;
 use std::path::Path;
 
@@ -128,6 +130,9 @@ pub struct Config {
     pub volume: u32,
     /// Keep the last few dictations, for `voice history`.
     pub history: bool,
+    /// Hear an English dictation again whole as it ends, and fix what it
+    /// typed (`fix`), where that is offered.
+    pub fix: bool,
 }
 
 impl Default for Config {
@@ -138,6 +143,7 @@ impl Default for Config {
             sounds: true,
             volume: 50,
             history: true,
+            fix: true,
         }
     }
 }
@@ -153,6 +159,18 @@ pub const MAX_VOLUME: u32 = 100;
 pub const VOLUME_STEP: u32 = 5;
 
 impl Config {
+    /// Whether this system fixes dictations, as `fixes_on` says for it.
+    pub fn fixes(&self) -> bool {
+        self.fixes_on(Os::HERE)
+    }
+
+    /// Whether dictations are fixed on `os`: in English alone, as only
+    /// Unified has an encoder that hears them whole, and where `fix`
+    /// says it is offered.
+    pub fn fixes_on(&self, os: Os) -> bool {
+        self.fix && self.language == Language::English && fix::offered(os)
+    }
+
     /// Parse `text`, keeping each valid setting and naming each bad one.
     pub fn parse(text: &str) -> (Config, Vec<String>) {
         let mut warnings = Vec::new();
@@ -199,6 +217,7 @@ impl Config {
                     "sounds" => config.sounds = parsed.sounds,
                     "volume" => config.volume = parsed.volume,
                     "history" => config.history = parsed.history,
+                    "fix" => config.fix = parsed.fix,
                     _ => {}
                 },
                 Err(e) => warnings.push(format!("ignoring `{TABLE}.{name}`: {}", e.message())),
@@ -241,13 +260,30 @@ mod tests {
     #[test]
     fn every_setting_parses() {
         let (config, warnings) = Config::parse(
-            "[listen]\nkey = \"right-option\"\nsounds = false\nvolume = 0\nhistory = false\n",
+            "[listen]\nkey = \"right-option\"\nsounds = false\nvolume = 0\nhistory = false\nfix = false\n",
         );
         assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!(config.key, Key::RightOption);
         assert!(!config.sounds);
         assert_eq!(config.volume, 0);
         assert!(!config.history);
+        assert!(!config.fix);
+    }
+
+    #[test]
+    fn english_dictations_are_fixed_on_a_mac_unless_turned_off() {
+        let config = Config::default();
+        assert!(config.fix);
+        assert!(config.fixes_on(Os::Mac));
+        assert!(!config.fixes_on(Os::Linux));
+        assert!(!config.fixes_on(Os::Windows));
+        let any = Config {
+            language: Language::Any,
+            ..Config::default()
+        };
+        assert!(!any.fixes_on(Os::Mac), "v3 has no encoder for it");
+        let off = Config::parse("[listen]\nfix = false\n").0;
+        assert!(!off.fixes_on(Os::Mac));
     }
 
     #[test]
