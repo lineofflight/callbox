@@ -298,7 +298,9 @@ dictation's key, in `crates/listen/`.
   right.
 - `src/keys/` and `src/output/`: watching the key and typing, per
   system. `src/history.rs`: the last 10 dictations.
-- `src/audio/`: the microphone; in `speakers.rs` the Mac's volume,
+- `src/audio/`: the microphone, on Linux through PulseAudio where its
+  server runs, PipeWire's too, since ALSA's 43 ms drops audio that comes
+  in bursts, while say plays through ALSA; in `speakers.rs` the Mac's volume,
   turned down while you dictate; in `cue.rs` the start and stop
   sounds, made of plain tones, written into the cache and played by
   each system's own player; and in `speech.rs` speech told from quiet
