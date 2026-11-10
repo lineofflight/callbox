@@ -850,7 +850,7 @@ as typed, and returns to the end.
 It fixes nothing if you pressed another key or clicked since the
 dictation began, if another window is in front, or if the fix would
 reach more than 200 characters back. Punctuation or capitals alone are
-left as typed. `fix = false` turns it off.
+left as typed. `fix = false` under `[dictation]` turns it off.
 
 - Esc cancels: nothing more is typed, and Esc doesn't reach the agent.
 - Pressed with another key, as in ⌘C, the key is a shortcut: you hear
