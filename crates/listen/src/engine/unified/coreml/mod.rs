@@ -12,7 +12,8 @@
 //! once with full attention, every frame with all the others in view: a
 //! dictation that fits is heard again with it once it ends
 //! (`crate::fix`), through the same mel front end, decoder and
-//! vocabulary.
+//! vocabulary; and after the dictation before it, as one stretch, which
+//! tells whether the two are one sentence.
 
 mod mel;
 mod rnnt;
@@ -20,7 +21,7 @@ mod rnnt;
 use super::LAYOUT;
 use crate::engine::Recognizer;
 use crate::engine::bias::{self, Flow, Pending, Terms, Token};
-use crate::engine::window::{Plan, Windower};
+use crate::engine::window::{FRAME_SAMPLES, Plan, Windower};
 use crate::vocabulary::Vocabulary;
 use anyhow::{Context, Result};
 use common::coreml as ml;
@@ -91,12 +92,14 @@ pub struct CoreMl {
     offline: Option<Offline>,
 }
 
-/// The offline encoder, and the dictation it hears again.
+/// The offline encoder, and the dictations it hears again.
 struct Offline {
     encoder: Retained<MLModel>,
     mel: Mel,
     window: Vec<f32>,
     whole: Whole,
+    /// The dictation before, if it fit the window.
+    before: Vec<f32>,
     pending: Pending<Step>,
 }
 
@@ -118,21 +121,39 @@ impl Whole {
         }
     }
 
-    /// The dictation, unless it ran past the window; either way it is
-    /// forgotten.
-    fn take(&mut self) -> Option<Vec<f32>> {
-        let heard = std::mem::take(&mut self.heard);
-        let samples = std::mem::take(&mut self.samples);
-        if heard > OFFLINE_SAMPLES {
+    /// The dictation, unless it ran past the window.
+    fn all(&self) -> Option<&[f32]> {
+        if self.heard > OFFLINE_SAMPLES {
             tracing::debug!(
                 "not heard again: {:.1} s, over the {} s the offline encoder hears",
-                heard as f32 / 16_000.0,
+                self.heard as f32 / 16_000.0,
                 OFFLINE_SAMPLES / 16_000
             );
             return None;
         }
-        Some(samples)
+        Some(&self.samples)
     }
+
+    /// The dictation, or nothing of one that ran past the window; either
+    /// way it is forgotten.
+    fn take(&mut self) -> Vec<f32> {
+        self.heard = 0;
+        std::mem::take(&mut self.samples)
+    }
+}
+
+/// `before` and `after` as one stretch, and where in it `after` starts,
+/// if both fit the offline window whole. The quiet where they meet is
+/// heard as it is, each having had its long pauses cut (`crate::pauses`).
+/// Over 4 pairs of sentences and 8 sentences said over two presses, each
+/// with 0.7 to 6.8 s between, no pair was heard as one sentence so; with
+/// that quiet cut to 0.2 s one was, and with only the last 1.5 s of
+/// `before` heard, 2 of 16.
+fn joined(before: &[f32], after: &[f32]) -> Option<(Vec<f32>, usize)> {
+    if before.is_empty() || after.is_empty() || before.len() + after.len() > OFFLINE_SAMPLES {
+        return None;
+    }
+    Some(([before, after].concat(), before.len()))
 }
 
 // SAFETY: the Core ML objects are owned by this one value and only touched
@@ -193,6 +214,7 @@ impl CoreMl {
                 mel: Mel::new(OFFLINE_SAMPLES, MELS),
                 window: vec![0.0; OFFLINE_SAMPLES],
                 whole: Whole::default(),
+                before: Vec::new(),
                 pending: Pending::new(Terms::compile(&Vocabulary::default(), &pieces), bias::BOOST),
             })
         } else {
@@ -336,18 +358,39 @@ impl CoreMl {
     /// The dictation kept, heard again whole by the offline encoder, if
     /// it is loaded and the dictation fits.
     fn hear_again(&mut self) -> Result<Option<String>> {
-        let Some(offline) = self.offline.as_mut() else {
+        let Some(samples) = self
+            .offline
+            .as_ref()
+            .and_then(|offline| offline.whole.all())
+            .filter(|samples| !samples.is_empty())
+            .map(<[f32]>::to_vec)
+        else {
             return Ok(None);
         };
-        let Some(samples) = offline.whole.take() else {
+        let (text, _) = self.hear_whole(&samples, None)?;
+        Ok(Some(text))
+    }
+
+    /// The dictation before and the one kept, heard again as one
+    /// stretch, if both fit: what is heard of each.
+    fn hear_joined(&mut self) -> Result<Option<(String, String)>> {
+        let Some((samples, at)) = self.offline.as_ref().and_then(|offline| {
+            let after = offline.whole.all()?;
+            joined(&offline.before, after)
+        }) else {
             return Ok(None);
         };
-        if samples.is_empty() {
-            return Ok(None);
-        }
+        self.hear_whole(&samples, Some(at)).map(Some)
+    }
+
+    /// `samples`, no more than the offline window, heard whole by the
+    /// offline encoder; with `split`, the words that start before that
+    /// sample and those from it on, apart.
+    fn hear_whole(&mut self, samples: &[f32], split: Option<usize>) -> Result<(String, String)> {
+        let offline = self.offline.as_mut().context("no offline encoder")?;
         let started = Instant::now();
         offline.window.fill(0.0);
-        offline.window[..samples.len()].copy_from_slice(&samples);
+        offline.window[..samples.len()].copy_from_slice(samples);
         let (encoded, dim, total, n) = encode(
             &offline.encoder,
             &self.names,
@@ -363,28 +406,49 @@ impl CoreMl {
         self.rnnt.reset();
         let tokens = self.rnnt.decode(&frames);
         self.rnnt.reset();
-        offline.pending.reset();
-        for token in tokens? {
-            offline.pending.push(Token {
-                id: token.id,
-                frame: token.frame,
-                state: token.step,
-            });
-        }
+        let tokens = tokens?;
+        // The first word begun once the second stretch has.
+        let second = split.map_or(tokens.len(), |at| {
+            let frame = at / FRAME_SAMPLES;
+            tokens
+                .iter()
+                .position(|token| {
+                    token.frame >= frame
+                        && self
+                            .pieces
+                            .get(token.id as usize)
+                            .is_some_and(|piece| piece.starts_with(' '))
+                })
+                .unwrap_or(tokens.len())
+        });
         let mut scorer = Scorer {
             rnnt: &self.rnnt,
             frames: &frames,
             first: 0,
         };
-        let text = offline.pending.resolve(&mut scorer, n, Flow::Final);
         offline.pending.reset();
+        let mut texts = [String::new(), String::new()];
+        let mut tokens = tokens.into_iter();
+        for (text, count) in texts.iter_mut().zip([second, usize::MAX]) {
+            for token in tokens.by_ref().take(count) {
+                offline.pending.push(Token {
+                    id: token.id,
+                    frame: token.frame,
+                    state: token.step,
+                });
+            }
+            let heard = offline.pending.resolve(&mut scorer, n, Flow::Final);
+            offline.pending.reset();
+            *text = heard?;
+        }
         tracing::debug!(
             "heard {:.1} s again in {} ms, {} ms of it encoding",
             samples.len() as f32 / 16_000.0,
             started.elapsed().as_millis(),
             encoding.as_millis()
         );
-        text.map(Some)
+        let [first, second] = texts;
+        Ok((first, second))
     }
 }
 
@@ -420,10 +484,18 @@ impl Recognizer for CoreMl {
         "Parakeet Unified on Core ML"
     }
 
+    /// The dictation kept becomes the one before the next.
     fn reset(&mut self) {
         self.forget_stream();
         if let Some(offline) = self.offline.as_mut() {
+            offline.before = offline.whole.take();
+        }
+    }
+
+    fn forget(&mut self) {
+        if let Some(offline) = self.offline.as_mut() {
             offline.whole = Whole::default();
+            offline.before = Vec::new();
         }
     }
 
@@ -443,7 +515,7 @@ impl Recognizer for CoreMl {
     }
 
     /// The stream is heard out and forgotten; the dictation is kept for
-    /// `reread` until the next `reset`.
+    /// `reread` and `rejoin` until the next `reset`.
     fn finish(&mut self) -> Result<String> {
         let text = self.hear(true);
         self.forget_stream();
@@ -452,6 +524,10 @@ impl Recognizer for CoreMl {
 
     fn reread(&mut self) -> Result<Option<String>> {
         autoreleasepool(|_| self.hear_again())
+    }
+
+    fn rejoin(&mut self) -> Result<Option<(String, String)>> {
+        autoreleasepool(|_| self.hear_joined())
     }
 }
 
@@ -474,10 +550,10 @@ mod tests {
         let mut whole = Whole::default();
         whole.push(&[0.5; 1_000]);
         whole.push(&[0.25; OFFLINE_SAMPLES - 1_000]);
-        let kept = whole.take().unwrap();
+        let kept = whole.all().unwrap();
         assert_eq!(kept.len(), OFFLINE_SAMPLES);
         assert_eq!((kept[0], kept[OFFLINE_SAMPLES - 1]), (0.5, 0.25));
-        assert_eq!(whole.take(), Some(vec![]), "taken once");
+        assert_eq!(whole.all().map(<[f32]>::len), Some(OFFLINE_SAMPLES));
     }
 
     #[test]
@@ -487,9 +563,28 @@ mod tests {
         whole.push(&[0.5; 1]);
         assert!(whole.samples.is_empty(), "let go of at once");
         whole.push(&[0.5; 160]);
-        assert_eq!(whole.take(), None);
+        assert_eq!(whole.all(), None);
+        assert_eq!(whole.take(), Vec::<f32>::new());
         whole.push(&[0.5; 160]);
-        assert_eq!(whole.take().map(|s| s.len()), Some(160), "the next is kept");
+        assert_eq!(whole.all().map(<[f32]>::len), Some(160), "the next is kept");
+        assert_eq!(whole.take().len(), 160);
+        assert_eq!(whole.all(), Some(&[][..]), "and forgotten");
+    }
+
+    /// The second starts where the first ends, both heard whole or not
+    /// together at all.
+    #[test]
+    fn two_dictations_that_fit_the_window_are_heard_as_one_stretch() {
+        let (before, after) = (vec![0.5; 32_000], vec![0.25; 16_000]);
+        let (samples, at) = joined(&before, &after).unwrap();
+        assert_eq!(at, 32_000);
+        assert_eq!((&samples[..at], &samples[at..]), (&before[..], &after[..]));
+        assert_eq!(joined(&[], &after), None);
+        assert_eq!(joined(&before, &[]), None);
+        let after = vec![0.25; OFFLINE_SAMPLES - 32_000];
+        assert!(joined(&before, &after).is_some());
+        let after = vec![0.25; OFFLINE_SAMPLES - 32_000 + 1];
+        assert_eq!(joined(&before, &after), None);
     }
 
     #[test]

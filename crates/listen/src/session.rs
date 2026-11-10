@@ -19,7 +19,11 @@
 //!
 //! Once it is all typed, a dictation the recogniser can hear again whole
 //! is, and what it typed is fixed where the second hearing differs
-//! (`fix`), if nothing may have moved it meanwhile.
+//! (`fix`), if nothing may have moved it meanwhile. One that starts soon
+//! after the last, in the same window with no key or click between, is
+//! also heard after it as one stretch, and where a sentence runs on
+//! from the one into the other, the full stop and the capital between
+//! them go (`join`).
 
 use crate::audio::cue::{self, Cue, sound};
 use crate::audio::{Capturer, Lowered, Recorded};
@@ -59,6 +63,15 @@ const ANNOUNCE: Duration = Duration::from_millis(250);
 /// ms. A shorter wait would type each step's last word on its own, and
 /// split the vocabulary's names of two words.
 const SETTLE: Duration = Duration::from_millis(250);
+
+/// A dictation that starts this soon after the last one ended may go on
+/// with its sentence, and the two are heard as one stretch (`join`). A
+/// sentence said over several presses picks up within a breath or a
+/// thought, a few seconds; after 10 the next is far likelier a new one,
+/// and the last one's words and audio, kept in memory until then, are
+/// let go. What is heard decides, not the clock: at 0.7 s between them
+/// and at 6.8 s the same pairs were heard as one sentence.
+const JOINS: Duration = Duration::from_secs(10);
 
 /// Whether the start sound plays before the microphone opens on `os`. On a
 /// Mac the microphone opens only once its device has started, about half
@@ -158,9 +171,24 @@ pub struct Session {
     /// as the key watcher sees them: a dictation is fixed only while it
     /// has not moved. Without it, none is.
     touched: Option<Arc<AtomicU64>>,
+    /// The last dictation, while the next may go on with its sentence.
+    last: Option<Last>,
     play: Player,
     /// The start sound plays before the microphone opens, not after.
     sound_first: bool,
+}
+
+/// A dictation typed, kept for `JOINS` in case the next goes on with its
+/// sentence.
+struct Last {
+    /// What stands where it was typed, as far back as is known.
+    text: String,
+    /// The app it was typed into.
+    front: Option<i64>,
+    /// The keys and clicks counted as it started.
+    touches: u64,
+    /// When its key came up.
+    ended: Instant,
 }
 
 struct Dictation {
@@ -235,6 +263,7 @@ impl Session {
             live: None,
             hush: None,
             touched: None,
+            last: None,
             play: Arc::new(sound),
             sound_first: sound_first(Os::HERE),
         }
@@ -521,6 +550,14 @@ impl Session {
 
     fn tick(&mut self) {
         let Some(d) = self.current.as_mut() else {
+            // No dictation can go on with the last one's sentence now.
+            if self
+                .last
+                .as_ref()
+                .is_some_and(|l| l.ended.elapsed() > JOINS)
+            {
+                self.forget();
+            }
             return;
         };
         let samples = match d.recording.take_new() {
@@ -617,6 +654,7 @@ impl Session {
         let Some(mut d) = self.current.take() else {
             return;
         };
+        let before = self.last.take();
         let elapsed = d
             .stopped
             .unwrap_or_else(Instant::now)
@@ -675,15 +713,39 @@ impl Session {
                 Some(typed) if whole => typed.push_str(&text),
                 _ => d.typed = None,
             }
-            if let Some(typed) = d.typed.as_deref()
-                && let Some(fixed) = self.fix(typed, &d.vocabulary, d.touches, d.front)
-            {
-                d.said = fixed;
+            if let Some(mut stands) = d.typed.take().filter(|typed| !typed.trim().is_empty()) {
+                if let Some((fixed, change)) = self.fix(&stands, &d.vocabulary, d.touches, d.front)
+                {
+                    d.said = fixed;
+                    stands = change.apply(&stands);
+                }
+                if let Some(before) = before
+                    && let Some(joined) =
+                        self.join(&before, &stands, d.started, d.front, &d.vocabulary)
+                {
+                    stands = joined;
+                }
+                self.last = Some(Last {
+                    text: stands,
+                    front: d.front,
+                    touches: d.touches,
+                    ended: d.stopped.unwrap_or_else(Instant::now),
+                });
             }
         } else {
             self.waiting = Some((text, d.front));
         }
+        // Nothing the next could go on from: its audio is let go too.
+        if self.last.is_none() {
+            self.engine.forget();
+        }
         self.remember(&d.said);
+    }
+
+    /// Let go of the last dictation's words and audio.
+    fn forget(&mut self) {
+        self.last = None;
+        self.engine.forget();
     }
 
     /// Hear the dictation that `typed` into `front` again whole and fix
@@ -692,20 +754,19 @@ impl Session {
     /// `vocabulary`. Only while the text must still be where it was typed:
     /// no key or click since `touches` were counted as it began, the same
     /// window in front and no password field, and at most `fix::MOST`
-    /// characters back. The text as fixed, for history, if it was.
+    /// characters back. The text as heard again, for history, and what
+    /// was done to what was typed, if anything was.
     fn fix(
         &mut self,
         typed: &str,
         vocabulary: &Vocabulary,
         touches: u64,
         front: Option<i64>,
-    ) -> Option<String> {
-        let touched = self.touched.clone()?;
-        if typed.trim().is_empty() || !self.output.erases() {
+    ) -> Option<(String, fix::Correction)> {
+        if !self.output.erases() {
             return None;
         }
-        let untouched = || touched.load(Ordering::SeqCst) == touches;
-        if !untouched() {
+        if !self.untouched(touches)? {
             tracing::info!("not heard again: a key was pressed or a click made");
             return None;
         }
@@ -724,27 +785,7 @@ impl Session {
             tracing::info!("heard again in {took} ms: nothing to fix");
             return None;
         };
-        let reach = change.back + change.erase;
-        let why = if reach > fix::MOST {
-            Err("it would reach back too far")
-        } else if !untouched() {
-            Err("a key was pressed or a click made")
-        } else {
-            guard(self.output.as_ref(), front)
-        };
-        if let Err(why) = why {
-            tracing::info!("heard again in {took} ms, not fixed: {why} ({reach} characters)");
-            return None;
-        }
-        let output = &mut self.output;
-        let fixing = output.left(change.back).and_then(|()| {
-            let put = output
-                .erase(change.erase)
-                .and_then(|()| output.type_text(&change.text));
-            // Back at the end, where the next dictation types.
-            output.right(change.back).and(put)
-        });
-        match fixing {
+        match self.put(&change, touches, front) {
             Ok(()) => {
                 tracing::info!(
                     "heard again in {took} ms and fixed: {} characters typed over with {}, {} after them kept",
@@ -752,13 +793,105 @@ impl Session {
                     change.text.chars().count(),
                     change.back
                 );
-                Some(fixed)
+                Some((fixed, change))
             }
-            Err(e) => {
-                tracing::warn!("fixing the dictation failed: {e:#}");
+            Err(why) => {
+                tracing::info!("heard again in {took} ms, not fixed: {why}");
                 None
             }
         }
+    }
+
+    /// Hear the dictation that `started` then and `stands` in `front`,
+    /// typed and fixed, after the one `before` it as one stretch, its
+    /// words filtered with `vocabulary`, and where a sentence runs on
+    /// from the one into the other, take the full stop off the first and
+    /// the capital off the second (`fix::join`). Only if it started
+    /// within `JOINS` of the first's end, in the same window, and no key
+    /// was pressed or click made since the first began; and under the
+    /// limits of any fix. Both as they then stand, if they were joined.
+    fn join(
+        &mut self,
+        before: &Last,
+        stands: &str,
+        started: Instant,
+        front: Option<i64>,
+        vocabulary: &Vocabulary,
+    ) -> Option<String> {
+        let soon = started.saturating_duration_since(before.ended) <= JOINS;
+        if !soon || !self.output.erases() || before.front != front {
+            return None;
+        }
+        if !self.untouched(before.touches)? {
+            return None;
+        }
+        let started = Instant::now();
+        let (heard, then) = match self.engine.rejoin() {
+            Ok(heard) => heard?,
+            Err(e) => {
+                tracing::warn!("hearing two dictations as one failed: {e:#}");
+                return None;
+            }
+        };
+        let mut filter = TextFilter::new(vocabulary);
+        let heard = filter.push(&heard) + &filter.flush();
+        let then = filter.push(&then) + &filter.finish();
+        let took = started.elapsed().as_millis();
+        let Some(change) = fix::join(&before.text, stands, &heard, &then) else {
+            tracing::info!("heard after the dictation before in {took} ms: nothing to join");
+            return None;
+        };
+        match self.put(&change, before.touches, front) {
+            Ok(()) => {
+                tracing::info!(
+                    "heard after the dictation before in {took} ms and joined: {} characters typed over with {}, {} after them kept",
+                    change.erase,
+                    change.text.chars().count(),
+                    change.back
+                );
+                Some(change.apply(&format!("{}{stands}", before.text)))
+            }
+            Err(why) => {
+                tracing::info!("heard after the dictation before in {took} ms, not joined: {why}");
+                None
+            }
+        }
+    }
+
+    /// Whether no key was pressed and no click made since `touches` were
+    /// counted; `None` where none are counted.
+    fn untouched(&self, touches: u64) -> Option<bool> {
+        let touched = self.touched.as_ref()?;
+        Some(touched.load(Ordering::SeqCst) == touches)
+    }
+
+    /// Make `change` to the text typed into `front`, which ends at the
+    /// cursor; or why not: it reaches back over `fix::MOST` characters,
+    /// a key or click since `touches` were counted may have moved the
+    /// text, or the window is no longer in front.
+    fn put(
+        &mut self,
+        change: &fix::Correction,
+        touches: u64,
+        front: Option<i64>,
+    ) -> Result<(), String> {
+        let reach = change.back + change.erase;
+        if reach > fix::MOST {
+            return Err(format!("it would reach back too far ({reach} characters)"));
+        }
+        if self.untouched(touches) != Some(true) {
+            return Err("a key was pressed or a click made".into());
+        }
+        guard(self.output.as_ref(), front)?;
+        let output = &mut self.output;
+        let put = output.left(change.back).and_then(|()| {
+            let put = output
+                .erase(change.erase)
+                .and_then(|()| output.type_text(&change.text));
+            // Back at the end, where the next dictation types.
+            output.right(change.back).and(put)
+        });
+        put.map_err(|e| format!("typing failed: {e:#}"))
     }
 
     /// Drop what has not been typed. Cancelled by Esc after typing as it
@@ -779,6 +912,8 @@ impl Session {
             let cue = self.config.sounds && d.announced && d.stopped.is_none();
             turn_up(d.lowered.take(), cue.then(|| self.play.clone()));
             tracing::info!("dictation cancelled");
+            // Whatever it typed, the next goes on from no sentence.
+            self.forget();
         }
         // The one a press ended in its tail was stopped, not cancelled:
         // what it left waiting goes as this key comes up.
@@ -2381,6 +2516,24 @@ pub(crate) mod tests {
         script: Script,
         again: Option<String>,
         asked: Arc<AtomicUsize>,
+        /// What it hears of the dictation before and of this one, as one
+        /// stretch, and how often it is asked to, and to forget.
+        as_one: Option<(String, String)>,
+        joins: Joins,
+    }
+
+    /// How often a recogniser heard two dictations as one stretch, and
+    /// was told to forget them.
+    #[derive(Clone, Default)]
+    struct Joins {
+        asked: Arc<AtomicUsize>,
+        forgot: Arc<AtomicUsize>,
+    }
+
+    impl Joins {
+        fn asked(&self) -> usize {
+            self.asked.load(Ordering::SeqCst)
+        }
     }
 
     impl Recognizer for Twice {
@@ -2398,6 +2551,13 @@ pub(crate) mod tests {
             self.asked.fetch_add(1, Ordering::SeqCst);
             Ok(self.again.clone())
         }
+        fn rejoin(&mut self) -> Result<Option<(String, String)>> {
+            self.joins.asked.fetch_add(1, Ordering::SeqCst);
+            Ok(self.as_one.clone())
+        }
+        fn forget(&mut self) {
+            self.joins.forgot.fetch_add(1, Ordering::SeqCst);
+        }
     }
 
     /// A session hearing `script` as it streams and `again` whole, typing
@@ -2413,6 +2573,8 @@ pub(crate) mod tests {
             script: Script(script),
             again: Some(again.to_string()),
             asked: asked.clone(),
+            as_one: None,
+            joins: Joins::default(),
         };
         let touched = Arc::new(AtomicU64::new(0));
         let s = Session::new(
@@ -2645,6 +2807,8 @@ pub(crate) mod tests {
             script: Script(vec!["The demon "]),
             again: Some(" The daemon".into()),
             asked: asked.clone(),
+            as_one: None,
+            joins: Joins::default(),
         };
         let mut s = with_config(vec![], &typed, config);
         s.engine = Box::new(engine);
@@ -2675,5 +2839,247 @@ pub(crate) mod tests {
         let kept = history::load(&s.files.history);
         assert_eq!(kept.len(), 1);
         assert_eq!(kept[0].text, "The daemon");
+    }
+
+    /// One more dictation in `s`: `script` as it streams, heard again
+    /// whole the same, and with the dictation before it `as_one`.
+    fn dictate(s: &mut Session, script: &'static str, as_one: (&str, &str)) -> Joins {
+        dictate_fixed(s, script, &format!(" {script}"), as_one)
+    }
+
+    /// As `dictate`, heard `again` whole.
+    fn dictate_fixed(
+        s: &mut Session,
+        script: &'static str,
+        again: &str,
+        as_one: (&str, &str),
+    ) -> Joins {
+        let joins = Joins::default();
+        s.engine = Box::new(Twice {
+            script: Script(vec![script]),
+            again: Some(again.to_string()),
+            asked: Arc::default(),
+            as_one: Some((as_one.0.to_string(), as_one.1.to_string())),
+            joins: joins.clone(),
+        });
+        press(s, Duration::from_millis(100));
+        s.tick();
+        press(s, Duration::from_millis(50));
+        past_the_tail(s);
+        joins
+    }
+
+    /// A session whose key is watched, typing into `typed`.
+    fn watched(typed: &Typed) -> (Session, Arc<AtomicU64>) {
+        let (s, touched, _) = twice(vec![], "", typed);
+        (s, touched)
+    }
+
+    /// A sentence said over two presses: heard as one stretch, the full
+    /// stop that ended the first goes, and the capital of the second.
+    #[test]
+    fn a_sentence_said_over_two_dictations_is_joined() {
+        let typed = past_held();
+        let (mut s, _) = watched(&typed);
+        let first = dictate(&mut s, "Pay the installment. ", ("", ""));
+        assert_eq!(first.asked(), 0, "nothing before the first");
+        assert_eq!(typed_now(&typed), "Pay the installment. ");
+        let second = dictate(
+            &mut s,
+            "But actually it waits. ",
+            (" Pay the installment", " but actually it waits."),
+        );
+        assert_eq!(second.asked(), 1);
+        assert_eq!(
+            typed_now(&typed),
+            "Pay the installment but actually it waits. "
+        );
+        assert_eq!(erased(&typed), ". B".len());
+        assert_eq!(typed.at.load(Ordering::SeqCst), 0, "back at the end");
+    }
+
+    /// Heard as one stretch, two sentences stay two.
+    #[test]
+    fn two_sentences_over_two_dictations_stand_as_typed() {
+        let typed = past_held();
+        let (mut s, _) = watched(&typed);
+        dictate(&mut s, "Run the tests. ", ("", ""));
+        let second = dictate(
+            &mut s,
+            "Then tell me. ",
+            (" Run the tests.", " Then tell me."),
+        );
+        assert_eq!(second.asked(), 1);
+        assert_eq!(typed_now(&typed), "Run the tests. Then tell me. ");
+        assert_eq!(erased(&typed), 0);
+    }
+
+    /// The second is fixed as any dictation is, and then the join.
+    #[test]
+    fn the_second_dictation_is_fixed_and_then_joined() {
+        let typed = past_held();
+        let (mut s, _) = watched(&typed);
+        dictate(&mut s, "Pay the installment. ", ("", ""));
+        dictate_fixed(
+            &mut s,
+            "But actually it weights. ",
+            " But actually it waits.",
+            (" Pay the installment", " but actually it waits."),
+        );
+        assert_eq!(
+            typed_now(&typed),
+            "Pay the installment but actually it waits. "
+        );
+    }
+
+    /// A third goes on from the second as it stands, joined or not.
+    #[test]
+    fn a_sentence_said_over_three_dictations_is_joined_twice() {
+        let typed = past_held();
+        let (mut s, _) = watched(&typed);
+        dictate(&mut s, "We ship. ", ("", ""));
+        dictate(&mut s, "On Monday. ", (" We ship", " on Monday."));
+        dictate(&mut s, "If it passes. ", (" on Monday", " if it passes."));
+        assert_eq!(typed_now(&typed), "We ship on Monday if it passes. ");
+    }
+
+    /// A key or a click between the two may have moved the text: they
+    /// are not heard together.
+    #[test]
+    fn a_key_between_two_dictations_leaves_them_as_typed() {
+        let typed = past_held();
+        let (mut s, touched) = watched(&typed);
+        dictate(&mut s, "Pay the installment. ", ("", ""));
+        touched.fetch_add(1, Ordering::SeqCst);
+        let second = dictate(
+            &mut s,
+            "But actually. ",
+            (" Pay the installment", " but actually."),
+        );
+        assert_eq!(second.asked(), 0);
+        assert_eq!(typed_now(&typed), "Pay the installment. But actually. ");
+    }
+
+    /// Nor are two typed into different windows.
+    #[test]
+    fn another_window_between_two_dictations_leaves_them_as_typed() {
+        let typed = past_held();
+        *typed.front.lock().unwrap() = Some(1);
+        let (mut s, _) = watched(&typed);
+        dictate(&mut s, "Pay the installment. ", ("", ""));
+        *typed.front.lock().unwrap() = Some(2);
+        let second = dictate(
+            &mut s,
+            "But actually. ",
+            (" Pay the installment", " but actually."),
+        );
+        assert_eq!(second.asked(), 0);
+        assert_eq!(typed_now(&typed), "Pay the installment. But actually. ");
+    }
+
+    /// Nor is one that starts more than `JOINS` after the last ended.
+    #[test]
+    fn a_dictation_long_after_the_last_is_not_joined() {
+        let typed = past_held();
+        let (mut s, _) = watched(&typed);
+        dictate(&mut s, "Pay the installment. ", ("", ""));
+        s.last.as_mut().unwrap().ended -= JOINS + Duration::from_millis(1);
+        let second = dictate(
+            &mut s,
+            "But actually. ",
+            (" Pay the installment", " but actually."),
+        );
+        assert_eq!(second.asked(), 0);
+        assert_eq!(typed_now(&typed), "Pay the installment. But actually. ");
+    }
+
+    /// One that starts just within it is.
+    #[test]
+    fn a_dictation_soon_after_the_last_is_joined() {
+        let typed = past_held();
+        let (mut s, _) = watched(&typed);
+        dictate(&mut s, "Pay the installment. ", ("", ""));
+        s.last.as_mut().unwrap().ended -= JOINS - Duration::from_secs(1);
+        dictate(
+            &mut s,
+            "But actually. ",
+            (" Pay the installment", " but actually."),
+        );
+        assert_eq!(typed_now(&typed), "Pay the installment but actually. ");
+    }
+
+    /// The last dictation's words and audio are kept only that long.
+    #[test]
+    fn the_last_dictation_is_forgotten_once_none_can_join_it() {
+        let typed = past_held();
+        let (mut s, _) = watched(&typed);
+        let first = dictate(&mut s, "Pay the installment. ", ("", ""));
+        s.tick();
+        assert!(s.last.is_some(), "kept for the next");
+        assert_eq!(first.forgot.load(Ordering::SeqCst), 0);
+        s.last.as_mut().unwrap().ended -= JOINS + Duration::from_millis(1);
+        s.tick();
+        assert!(s.last.is_none());
+        assert_eq!(first.forgot.load(Ordering::SeqCst), 1);
+    }
+
+    /// A dictation cancelled between the two ends the sentence's run.
+    #[test]
+    fn a_cancelled_dictation_between_two_leaves_them_as_typed() {
+        let typed = past_held();
+        let (mut s, _) = watched(&typed);
+        dictate(&mut s, "Pay the installment. ", ("", ""));
+        let t = Instant::now();
+        s.key(KeyEvent::Down, t);
+        s.key(KeyEvent::Escape, t);
+        s.key(KeyEvent::Up, t + Duration::from_millis(50));
+        assert!(s.last.is_none());
+        let second = dictate(
+            &mut s,
+            "But actually. ",
+            (" Pay the installment", " but actually."),
+        );
+        assert_eq!(second.asked(), 0);
+        assert_eq!(typed_now(&typed), "Pay the installment. But actually. ");
+    }
+
+    /// The join counts against the 200 characters a fix may reach back.
+    #[test]
+    fn a_join_over_200_characters_back_is_not_made() {
+        let typed = past_held();
+        let (mut s, _) = watched(&typed);
+        dictate(&mut s, "Pay the installment. ", ("", ""));
+        let long: &'static str =
+            Box::leak(format!("But {}", "and on ".repeat(29)).into_boxed_str());
+        let then = format!(" but {}", "and on ".repeat(29));
+        let second = dictate(&mut s, long, (" Pay the installment", &then));
+        assert_eq!(second.asked(), 1);
+        assert_eq!(typed_now(&typed), format!("Pay the installment. {long}"));
+        assert_eq!(erased(&typed), 0);
+    }
+
+    /// A client's dictation is typed nowhere, and joins nothing.
+    #[test]
+    fn a_client_s_dictation_is_not_joined() {
+        let keyboard = past_held();
+        let (mut s, _) = watched(&keyboard);
+        dictate(&mut s, "Pay the installment. ", ("", ""));
+        let joins = Joins::default();
+        s.engine = Box::new(Twice {
+            script: Script(vec!["But actually. "]),
+            again: None,
+            asked: Arc::default(),
+            as_one: Some((" Pay the installment".into(), " but actually.".into())),
+            joins: joins.clone(),
+        });
+        let client = Typed::default();
+        assert_eq!(s.hear(Box::new(client.clone()), 1), Ok(()));
+        s.tick();
+        s.client_done(1);
+        past_the_tail(&mut s);
+        assert_eq!(joins.asked(), 0);
+        assert_eq!(typed_now(&client), "But actually. ");
+        assert_eq!(typed_now(&keyboard), "Pay the installment. ");
+        assert!(s.last.is_none());
     }
 }

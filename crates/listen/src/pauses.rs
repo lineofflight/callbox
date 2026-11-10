@@ -174,6 +174,14 @@ impl Recognizer for Pauses {
     fn reread(&mut self) -> Result<Option<String>> {
         self.inner.reread()
     }
+
+    fn rejoin(&mut self) -> Result<Option<(String, String)>> {
+        self.inner.rejoin()
+    }
+
+    fn forget(&mut self) {
+        self.inner.forget();
+    }
 }
 
 #[cfg(test)]

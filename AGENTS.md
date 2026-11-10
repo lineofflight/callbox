@@ -52,7 +52,11 @@ to change it.
   in a grown one, through both (`cargo test --release -p listen --test
   tail -- --ignored`), and `tests/pauses.rs` hears the words after
   long pauses, cut short and whole, through both (`cargo test
-  --release -p listen --test pauses -- --ignored`). `voice models speech --fetch` gets English's
+  --release -p listen --test pauses -- --ignored`), and on a Mac
+  `tests/joins.rs` hears pairs of recordings as two presses, one
+  sentence over both or two, and holds how many are joined, and that
+  two sentences never are (`cargo test --release -p listen --test joins
+  -- --ignored`). `voice models speech --fetch` gets English's
   pack and the default voice, `voice models dictation --fetch` the Parakeet
   of the language set, and `scripts/fetch-models.sh` both Parakeets,
   which the tests need; another language's pack lands in the cache
@@ -69,7 +73,7 @@ to change it.
   Kyutai's state of it, held to within 2 points of it; it needs the
   encoder and English's projection too, English's pack and Parakeet v3.
   `scripts/make-fixtures.sh` remakes listen's test recordings (macOS
-  only). The ignored tests in `audio::playback` (say) and
+  only), the pairs under `fixtures/joins/` among them. The ignored tests in `audio::playback` (say) and
   `audio::speakers` (listen) play sound or turn the volume down: run
   them only when the user asks.
 - Each language's round trip (`crates/say/tests/<language>.rs`) hears
@@ -268,13 +272,18 @@ dictation's key, in `crates/listen/`.
   dictation, which waits until it ends, types (live, or after the
   release where a held modifier would reach the keys), stops, recording
   a tail past the key so the last word is heard whole, fixes what it
-  typed, and what it keeps in history; or, for a client, its words sent
+  typed and its join to the last one, whose words it keeps 10 s for
+  that, and what it keeps in history; or, for a client, its words sent
   back instead of typed.
 - `src/fix.rs`: that fix: an English dictation of up to 15 s heard
   again whole by Unified's offline encoder as it ends, and the words
   whose letters differ, through the same text filter, deleted and
   typed again in place, the cursor stepped back past the words after
-  them by the arrow keys and on to the end again. Never once the Mac's
+  them by the arrow keys and on to the end again. And the join: a
+  dictation that starts within 10 s of the last, in the same window
+  with no key or click between, is heard after it as one stretch, and
+  where the sentence runs on, the first's full stop and the second's
+  capital go, a name's kept. Never once the Mac's
   key tap has counted another key or a click since it began, in
   another window, for a client, or reaching more than 200 characters
   back. `offered` is the one place that says which systems fix: a Mac
@@ -298,7 +307,9 @@ dictation's key, in `crates/listen/`.
   window, `LAYOUT` (70/7/7 frames, 1.12 s); `unified/coreml/` is the
   backend on a Mac, ported from FluidAudio's `StreamingUnifiedAsrManager`
   with its mel front end and RNN-T decoder, and beside it, with `fix`,
-  the offline encoder that hears a dictation again (`reread`); and
+  the offline encoder that hears a dictation again (`reread`), and
+  after the one before it (`rejoin`), kept until the session lets it
+  go; and
   `unified/onnx.rs` elsewhere, through parakeet-rs. `bias.rs`: the vocabulary's terms
   heard, after Hex's rescoring: a span that looks or sounds like a term
   is scored again as the term on its own frames, and a word that may

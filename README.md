@@ -847,10 +847,18 @@ voice puts just those right where they stand, about 0.1 seconds after
 the stop: the cursor steps back past the words after them, which stay
 as typed, and returns to the end.
 
+A sentence said over 2 presses comes out as 2: the first ends with a
+full stop and the second starts with a capital. So a dictation that
+starts within 10 seconds of the last one is also heard after it, the 2
+as one stretch, if together they fit the 15 seconds. Where the sentence
+runs on, the full stop goes, and the capital too, unless the word is a
+name. Where voice hears 2 sentences, or isn't sure, both stand as typed.
+
 It fixes nothing if you pressed another key or clicked since the
-dictation began, if another window is in front, or if the fix would
-reach more than 200 characters back. Punctuation or capitals alone are
-left as typed. `fix = false` under `[dictation]` turns it off.
+dictation began, or for a join since the one before it began, if
+another window is in front, or if the fix would reach more than 200
+characters back. Elsewhere, punctuation or capitals alone are left as
+typed. `fix = false` under `[dictation]` turns it off.
 
 - Esc cancels: nothing more is typed, and Esc doesn't reach the agent.
 - Pressed with another key, as in ⌘C, the key is a shortcut: you hear

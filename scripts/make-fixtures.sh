@@ -2,7 +2,8 @@
 # On a Mac: make listen's test recordings in crates/listen/tests/fixtures
 # with macOS's `say`: 16 kHz mono WAVs of prompts one might dictate to an
 # agent, each beside its text. `[[slnc N]]` is N ms of silence, to check a
-# sentence survives a pause.
+# sentence survives a pause. Under `joins/`, pairs said one after the other
+# as two presses of the key are: one sentence over both, or two sentences.
 set -eu
 cd "$(dirname "$0")/../crates/listen/tests/fixtures"
 make() { # name voice text
@@ -18,4 +19,24 @@ make short "Flo (English (UK))" "Run the tests again."
 make yes "Samantha (English (US))" "Yes."
 make no "Daniel (English (UK))" "No."
 make okay "Karen" "Okay."
-ls -1
+mkdir -p joins
+pair() { # name voice first second
+	say -v "$2" -o "joins/$1-1.wav" --data-format=LEI16@16000 "$3"
+	say -v "$2" -o "joins/$1-2.wav" --data-format=LEI16@16000 "$4"
+}
+# One sentence over two presses.
+pair installment "Samantha (English (US))" "I was going to pay the installment" "but actually it can wait until next week."
+pair daemon "Daniel (English (UK))" "Can you check whether the daemon" "still crashes when the socket is closed?"
+pair folder "Karen" "Let's move the config file" "into the same folder as the tests."
+pair token "Moira" "When the token has expired" "the server should return an error."
+pair commits "Reed (English (US))" "Please review the last three commits" "and tell me if anything looks risky."
+pair parser "Flo (English (UK))" "I think we should rewrite the parser" "before we cut the release."
+# One sentence, the second press starting on a name.
+pair monday "Samantha (English (US))" "Let's ship the release on" "Monday if the tests pass."
+pair linux "Daniel (English (UK))" "After that we should try it on" "Linux as well."
+# Two sentences.
+pair tests "Karen" "Run the tests again." "Then tell me what failed."
+pair build "Moira" "The build is broken." "Can you look at it first?"
+pair server "Reed (English (US))" "Why does the server return an error?" "I thought we fixed that yesterday."
+pair right "Flo (English (UK))" "That looks right." "Monday works for me."
+ls -1 . joins

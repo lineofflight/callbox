@@ -56,11 +56,22 @@ pub trait Recognizer: Send {
 
     /// The dictation `finish` just ended, heard again whole, each word
     /// with all the others in view: `None` where the recogniser cannot,
-    /// or the dictation ran longer than it hears at once. Heard once, and
-    /// forgotten by `reset`.
+    /// or the dictation ran longer than it hears at once.
     fn reread(&mut self) -> Result<Option<String>> {
         Ok(None)
     }
+
+    /// The dictation `finish` just ended heard again after the one before
+    /// it, the one `reset` last followed, as one stretch: what
+    /// is heard of each, which says whether a sentence runs on from the
+    /// one into the other. `None` where the recogniser cannot, there is
+    /// none before, or the two do not fit what it hears at once.
+    fn rejoin(&mut self) -> Result<Option<(String, String)>> {
+        Ok(None)
+    }
+
+    /// Let go of the dictations kept to be heard again.
+    fn forget(&mut self) {}
 }
 
 /// How often the recogniser for `language` gives text while speech goes

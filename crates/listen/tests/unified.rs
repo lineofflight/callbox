@@ -228,7 +228,6 @@ fn every_recording_heard_again_whole_is_heard_as_well() {
         );
         assert!(rate <= before, "{name}: {again:?} for {:?}", said(name));
         assert!(took < 0.1, "{name}: {took} s");
-        assert_eq!(engine.reread().unwrap(), None, "heard again once");
     }
 }
 
