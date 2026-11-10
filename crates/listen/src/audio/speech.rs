@@ -55,15 +55,20 @@ impl Floor {
         };
         self.db = Some(floor);
         Level {
-            speech: db > (floor + SPEECH_DB).max(SPEECH_LEAST_DB),
+            speech: speech(db, floor),
             quiet: db <= (floor + QUIET_DB).max(QUIET_ANYWAY_DB),
         }
     }
 }
 
+/// A frame at `db` dBFS is speech over a floor at `floor`.
+pub fn speech(db: f32, floor: f32) -> bool {
+    db > (floor + SPEECH_DB).max(SPEECH_LEAST_DB)
+}
+
 /// `frame`'s level in dBFS, its offset taken out: some microphones carry
 /// one louder than the speech on them.
-fn level_db(frame: &[f32]) -> f32 {
+pub fn level_db(frame: &[f32]) -> f32 {
     let n = frame.len().max(1) as f32;
     let mean = frame.iter().sum::<f32>() / n;
     let energy = frame.iter().map(|s| (s - mean) * (s - mean)).sum::<f32>() / n;

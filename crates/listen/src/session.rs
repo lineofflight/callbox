@@ -13,6 +13,10 @@
 //! text waits for the key to come up. Typing stops for good if another
 //! app comes to the front or a password field takes the keyboard.
 //!
+//! Nothing is typed until speech has been heard (`Tail::spoken`), and a
+//! dictation that heard none types nothing: on the room alone, under a
+//! second of it, Unified often hears "Okay." or "Yeah.".
+//!
 //! Once it is all typed, a dictation the recogniser can hear again whole
 //! is, and what it typed is fixed where the second hearing differs
 //! (`fix`), if nothing may have moved it meanwhile.
@@ -188,7 +192,7 @@ struct Dictation {
     /// When it was stopped: it records on for its tail from then.
     stopped: Option<Instant>,
     /// The audio heard, told speech or not, which says when the tail is
-    /// over.
+    /// over, and whether there is anything to type.
     tail: Tail,
     /// When the recording was last taken.
     taken: Instant,
@@ -621,6 +625,7 @@ impl Session {
             tracing::warn!("recording ended badly: {e:#}");
             Vec::new()
         });
+        d.tail.push(&rest);
         let heard = self
             .engine
             .push(&rest)
@@ -636,6 +641,15 @@ impl Session {
         d.said.push_str(&rest);
         let mut text = std::mem::take(&mut d.held);
         text.push_str(&rest);
+        // Whatever the recogniser made of a dictation with no speech in
+        // it, the room's noise or a sound, was never said.
+        if !d.tail.spoken() {
+            if !text.is_empty() {
+                tracing::info!("no speech heard: {} characters not typed", text.len());
+            }
+            text.clear();
+            d.said.clear();
+        }
         {
             let mut status = self.status.lock().unwrap();
             status.dictations += 1;
@@ -785,8 +799,14 @@ impl Session {
         let Some(d) = self.current.as_mut() else {
             return;
         };
-        // What a dictation ended in its tail left waiting goes first.
-        if d.held.is_empty() || d.halted || !d.announced || self.waiting.is_some() {
+        // What a dictation ended in its tail left waiting goes first; what
+        // was heard before any speech waits for it.
+        if d.held.is_empty()
+            || d.halted
+            || !d.announced
+            || !d.tail.spoken()
+            || self.waiting.is_some()
+        {
             return;
         }
         if let Some((_, client)) = d.client.as_mut() {
@@ -923,21 +943,48 @@ pub(crate) mod tests {
         }
     }
 
+    /// Records a word, then silence.
     pub(crate) struct Silence;
     impl Capturer for Silence {
         fn start(&self) -> Result<Box<dyn Recorded>> {
-            Ok(Box::new(Quiet))
+            Ok(Box::new(Quiet::default()))
         }
     }
-    struct Quiet;
+    /// A word, then silence: speech heard, none running into the tail.
+    #[derive(Default)]
+    struct Quiet {
+        said: bool,
+    }
     impl Recorded for Quiet {
         fn take_new(&mut self) -> Result<Vec<f32>> {
-            Ok(vec![0.0; 160])
+            Ok(take(&mut self.said))
         }
+        /// The word, if it was never taken.
         fn stop(self: Box<Self>) -> Result<Vec<f32>> {
-            Ok(Vec::new())
+            Ok(if self.said { Vec::new() } else { word() })
         }
         fn cancel(self: Box<Self>) {}
+    }
+
+    /// A word, as a microphone records one, 180 ms: the room, 100 ms of
+    /// speech, and the room again, so it runs into no tail.
+    fn word() -> Vec<f32> {
+        use crate::audio::speech::tests::noise;
+        let mut seed = 1;
+        let mut audio = noise(20, -60.0, &mut seed);
+        audio.extend(noise(100, -20.0, &mut seed));
+        audio.extend(noise(60, -60.0, &mut seed));
+        audio
+    }
+
+    /// A take of a recording that says a word first, unless it has `said`
+    /// it, then silence.
+    fn take(said: &mut bool) -> Vec<f32> {
+        if std::mem::replace(said, true) {
+            vec![0.0; 160]
+        } else {
+            word()
+        }
     }
 
     #[derive(Clone, Default)]
@@ -1072,7 +1119,7 @@ pub(crate) mod tests {
     impl Capturer for Speakers {
         fn start(&self) -> Result<Box<dyn Recorded>> {
             *self.1.lock().unwrap() = Some(self.lowered());
-            Ok(Box::new(Quiet))
+            Ok(Box::new(Quiet::default()))
         }
         fn lower(&self, to: f32) -> Lowered {
             *self.0.lock().unwrap() = Some(to);
@@ -1107,14 +1154,14 @@ pub(crate) mod tests {
         s.key(KeyEvent::Up, t + held);
     }
 
-    /// Records in silence, and keeps whether the start sound had played as
-    /// the microphone opened.
+    /// Records a word, then silence, and keeps whether the start sound had
+    /// played as the microphone opened.
     #[derive(Clone, Default)]
     struct Sounded(Arc<AtomicBool>, Arc<Mutex<Option<bool>>>);
     impl Capturer for Sounded {
         fn start(&self) -> Result<Box<dyn Recorded>> {
             *self.1.lock().unwrap() = Some(self.0.load(Ordering::SeqCst));
-            Ok(Box::new(Quiet))
+            Ok(Box::new(Quiet::default()))
         }
     }
 
@@ -1425,7 +1472,7 @@ pub(crate) mod tests {
         fn start(&self) -> Result<Box<dyn Recorded>> {
             *self.held_as_opening.lock().unwrap() = Some(self.say.held());
             std::thread::sleep(self.delay);
-            Ok(Box::new(Quiet))
+            Ok(Box::new(Quiet::default()))
         }
     }
 
@@ -1958,12 +2005,14 @@ pub(crate) mod tests {
         assert!(!s.trigger.key_down());
     }
 
-    /// Records in silence, and notes when its recording was stopped, or
-    /// that it was cancelled.
+    /// Records a word, then silence, and notes when its recording was
+    /// stopped, or that it was cancelled.
     #[derive(Clone, Default)]
     struct Tape {
         stopped: Arc<Mutex<Option<Instant>>>,
         cancelled: Arc<AtomicBool>,
+        /// This recording's word is said.
+        said: bool,
     }
 
     impl Tape {
@@ -1984,7 +2033,7 @@ pub(crate) mod tests {
 
     impl Recorded for Tape {
         fn take_new(&mut self) -> Result<Vec<f32>> {
-            Ok(vec![0.0; 160])
+            Ok(take(&mut self.said))
         }
         fn stop(self: Box<Self>) -> Result<Vec<f32>> {
             *self.stopped.lock().unwrap() = Some(Instant::now());
@@ -2285,18 +2334,18 @@ pub(crate) mod tests {
         assert!((seconds - 5.8).abs() < 0.01, "{seconds} s heard");
     }
 
-    /// Records in silence for so many takes, then fails.
-    struct UnpluggedAfter(usize);
+    /// Records a word, then silence, for so many takes, then fails.
+    struct UnpluggedAfter(usize, bool);
     impl Capturer for UnpluggedAfter {
         fn start(&self) -> Result<Box<dyn Recorded>> {
-            Ok(Box::new(UnpluggedAfter(self.0)))
+            Ok(Box::new(UnpluggedAfter(self.0, false)))
         }
     }
     impl Recorded for UnpluggedAfter {
         fn take_new(&mut self) -> Result<Vec<f32>> {
             anyhow::ensure!(self.0 > 0, "unplugged");
             self.0 -= 1;
-            Ok(vec![0.0; 160])
+            Ok(take(&mut self.1))
         }
         fn stop(self: Box<Self>) -> Result<Vec<f32>> {
             Ok(Vec::new())
@@ -2318,7 +2367,7 @@ pub(crate) mod tests {
             vec!["Hello ", "world "],
             &typed,
             config,
-            Box::new(UnpluggedAfter(1)),
+            Box::new(UnpluggedAfter(1, false)),
         );
         held(&mut s);
         s.tick();
@@ -2397,6 +2446,45 @@ pub(crate) mod tests {
 
     fn erased(typed: &Typed) -> usize {
         typed.erased.load(Ordering::SeqCst)
+    }
+
+    /// Records the room alone, at -65 dBFS.
+    struct Room;
+    impl Capturer for Room {
+        fn start(&self) -> Result<Box<dyn Recorded>> {
+            Ok(Box::new(Takes(Mutex::new(
+                (1..=40)
+                    .map(|mut seed| crate::audio::speech::tests::noise(80, -65.0, &mut seed))
+                    .collect(),
+            ))))
+        }
+    }
+
+    /// On the room alone the recogniser may hear a word, as Unified hears
+    /// "Okay." or "Yeah.": nothing of it is typed, live or at the end, kept
+    /// or heard again.
+    #[test]
+    fn a_dictation_that_heard_no_speech_types_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let typed = past_held();
+        let config = Config {
+            sounds: false,
+            ..Config::default()
+        };
+        let (mut s, _, asked) =
+            twice_with(vec!["Okay. ", "Yeah. "], " Okay. Yeah.", &typed, config);
+        s.capturer = Box::new(Room);
+        s.files.history = dir.path().join("history.txt");
+        press(&mut s, Duration::from_millis(100));
+        s.tick();
+        s.tick();
+        assert_eq!(typed_now(&typed), "", "typed live");
+        press(&mut s, Duration::from_millis(50));
+        past_the_tail(&mut s);
+        assert!(s.current.is_none(), "still in its tail");
+        assert_eq!(typed_now(&typed), "");
+        assert_eq!(asked.load(Ordering::SeqCst), 0, "heard again");
+        assert!(history::load(&s.files.history).is_empty(), "kept");
     }
 
     /// The words after the one heard otherwise stay as typed: only it is

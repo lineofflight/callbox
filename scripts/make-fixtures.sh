@@ -15,4 +15,7 @@ make review "Karen" "Please review the last three commits and tell me if anythin
 make question "Moira" "Why does the server return a four hundred error when the token has expired?"
 make long "Reed (English (US))" "I want to split the project into two halves. One half speaks for the agents, and the other half listens to me. Keep it simple, test it on the Mac first, and then make sure it builds on Linux as well."
 make short "Flo (English (UK))" "Run the tests again."
+make yes "Samantha (English (US))" "Yes."
+make no "Daniel (English (UK))" "No."
+make okay "Karen" "Okay."
 ls -1

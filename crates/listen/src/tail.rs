@@ -5,10 +5,17 @@
 //! <https://github.com/anomalyco/hex>).
 //!
 //! A frame is speech by its level (`audio::speech`), unless most of it is
-//! at the stop sound's pitch: the stop sound plays as the key comes up, and
+//! at either sound's pitch: the stop sound plays as the key comes up, and
 //! a laptop's microphone hears it, but it never grows the tail, however
-//! late the speakers and the microphone hand it on. A key's click is too
+//! late the speakers and the microphone hand it on; nor does the start
+//! sound, which a microphone quick to open hears. A key's click is too
 //! short to.
+//!
+//! The same frames say whether the dictation heard speech at all
+//! (`spoken`): a run of it as long as a word's, over the quietest frame
+//! heard, so a word the microphone opens on counts too. On the room alone,
+//! under a second of it, Parakeet Unified often hears a word, "Okay." or
+//! "Yeah.".
 //!
 //! The release is placed in the audio by count: the samples taken when the
 //! key came up, and as many more as the time since that take holds. The
@@ -17,7 +24,7 @@
 //! than the release, and a word said up to it is heard.
 
 use crate::audio::cue::Cue;
-use crate::audio::speech::{FRAME, Floor, share};
+use crate::audio::speech::{self, FRAME, Floor, level_db, share};
 use crate::engine::SAMPLE_RATE;
 use std::time::Duration;
 
@@ -34,8 +41,8 @@ const TALKING: usize = 5;
 const GAP: usize = 2;
 /// Frames without speech in a row that end a tail grown, 160 ms.
 const QUIET: usize = 8;
-/// A frame with more than this share of its energy at the stop sound's
-/// pitch is the stop sound.
+/// A frame with more than this share of its energy at either sound's
+/// pitch is that sound.
 const NOTE: f32 = 0.5;
 
 /// A dictation's audio, told speech or not a frame at a time as it comes,
@@ -51,6 +58,12 @@ pub struct Tail {
     speech: Vec<bool>,
     /// The sample the key came up at.
     release: Option<usize>,
+    /// Each whole frame's level in dBFS, or none for either sound's.
+    levels: Vec<Option<f32>>,
+    /// The quietest of them, the room's.
+    room: Option<f32>,
+    /// A run of speech has been heard.
+    spoken: bool,
 }
 
 impl Tail {
@@ -62,12 +75,52 @@ impl Tail {
             self.part.extend_from_slice(&samples[..take]);
             samples = &samples[take..];
             if self.part.len() == FRAME {
-                let speech = self.floor.level(&self.part).speech
-                    && share(&self.part, Cue::Stop.pitch(), SAMPLE_RATE) <= NOTE;
+                let note = [Cue::Start, Cue::Stop]
+                    .iter()
+                    .any(|cue| share(&self.part, cue.pitch(), SAMPLE_RATE) > NOTE);
+                let speech = self.floor.level(&self.part).speech && !note;
                 self.speech.push(speech);
+                let db = (!note).then(|| level_db(&self.part));
+                if let Some(db) = db {
+                    self.room = Some(self.room.map_or(db, |room| room.min(db)));
+                }
+                self.levels.push(db);
                 self.part.clear();
             }
         }
+        self.spoken = self.spoken || self.heard_speech();
+    }
+
+    /// Speech has been heard: a run of it as long as a word's, which the
+    /// room, a click or either sound never is.
+    pub fn spoken(&self) -> bool {
+        self.spoken
+    }
+
+    /// A run of `TALKING` frames or more, skipping `GAP` at most at a
+    /// time, that are speech over the quietest frame heard, not the floor
+    /// as it went: that starts at the first frame, so a word the
+    /// microphone opened on would be no speech.
+    fn heard_speech(&self) -> bool {
+        let Some(room) = self.room else {
+            return false;
+        };
+        let (mut run, mut gap) = (0, 0);
+        for db in &self.levels {
+            if db.is_some_and(|db| speech::speech(db, room)) {
+                run += 1;
+                gap = 0;
+                if run >= TALKING {
+                    return true;
+                }
+            } else {
+                gap += 1;
+                if gap > GAP {
+                    run = 0;
+                }
+            }
+        }
+        false
     }
 
     /// The key came up `late` after the audio last pushed was taken.
@@ -330,5 +383,102 @@ mod tests {
         let mut tail = Tail::default();
         tail.push(&dictation(&mut seed));
         assert!(!tail.over(Duration::from_secs(10)));
+    }
+
+    /// `audio` heard 80 ms at a time: whether it held speech.
+    fn spoken(audio: &[f32]) -> bool {
+        let mut tail = Tail::default();
+        for piece in audio.chunks(PIECE) {
+            tail.push(piece);
+        }
+        tail.spoken()
+    }
+
+    /// `sound` added into `audio` from `ms` in, times `gain`.
+    fn mix(audio: &mut [f32], sound: &[f32], ms: usize, gain: f32) {
+        for (s, x) in audio[samples(ms)..].iter_mut().zip(sound) {
+            *s += gain * x;
+        }
+    }
+
+    /// The recording `name`, from where its speech begins, its loudest 20
+    /// ms at `db` dBFS.
+    fn word(name: &str, db: f32) -> Vec<f32> {
+        let fixtures = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        let word = crate::engine::read_wav(&fixtures.join(format!("{name}.wav"))).unwrap();
+        let rms: Vec<f32> = word
+            .chunks(FRAME)
+            .map(|f| (f.iter().map(|s| s * s).sum::<f32>() / f.len() as f32).sqrt())
+            .collect();
+        let loudest = rms.iter().copied().fold(0.0, f32::max);
+        let onset = rms.iter().position(|&r| r > 0.02 * loudest).unwrap() * FRAME;
+        let gain = 10f32.powf(db / 20.0) / loudest;
+        word[onset..].iter().map(|s| s * gain).collect()
+    }
+
+    /// A word said quietly, its loudest 20 ms at -40 dBFS, over a room at
+    /// -65: speech, after the room, or from the first frame, as when the
+    /// microphone opens on it.
+    #[test]
+    fn a_word_said_quietly_is_speech() {
+        for name in ["yes", "no", "okay", "short"] {
+            let word = word(name, -40.0);
+            let ms = word.len() * 1000 / SAMPLE_RATE as usize;
+            for at in [100, 0] {
+                let mut seed = 11;
+                let mut audio = noise(at + ms + 300, -65.0, &mut seed);
+                mix(&mut audio, &word, at, 1.0);
+                assert!(spoken(&audio), "{name}, {at} ms in");
+            }
+        }
+    }
+
+    /// What a press held 0.75 s with nothing said records once the
+    /// microphone is open: the room, the start sound's end, a key's click,
+    /// the stop sound, or the microphone settling as it opens. No speech.
+    #[test]
+    fn the_room_and_what_sounds_in_it_is_no_speech() {
+        let mut seed = 12;
+        for db in [-75.0, -65.0, -45.0] {
+            assert!(!spoken(&noise(600, db, &mut seed)), "the room at {db} dBFS");
+        }
+        let room = noise(600, -65.0, &mut seed);
+        for ms in [0, 50] {
+            let mut start = room.clone();
+            mix(&mut start, &Cue::Start.heard(), ms, 1.0);
+            assert!(!spoken(&start), "the start sound {ms} ms in");
+        }
+        for gain in [1.0, 0.1] {
+            let mut stop = room.clone();
+            mix(&mut stop, &Cue::Stop.heard(), 250, gain);
+            assert!(!spoken(&stop), "the stop sound at {gain}x");
+        }
+        let mut click = room.clone();
+        let burst = noise(15, -15.0, &mut seed);
+        let decay = |(i, s): (usize, &f32)| s * (-(i as f32) / samples(3) as f32).exp();
+        let burst: Vec<f32> = burst.iter().enumerate().map(decay).collect();
+        mix(&mut click, &burst, 250, 1.0);
+        mix(&mut click, &burst, 290, 0.5);
+        mix(&mut click, &Cue::Stop.heard(), 350, 0.3);
+        assert!(!spoken(&click), "a key's click and the stop sound");
+        let mut settling = room.clone();
+        for (i, s) in settling.iter_mut().enumerate() {
+            *s += 0.05 * (-(i as f32) / samples(30) as f32).exp();
+        }
+        assert!(!spoken(&settling), "the microphone settling");
+    }
+
+    /// Speech after the room, as when a dictation starts before the first
+    /// word, and so on to the end.
+    #[test]
+    fn speech_once_heard_stays_heard() {
+        let mut seed = 13;
+        let mut tail = Tail::default();
+        tail.push(&room(1000, &mut seed));
+        assert!(!tail.spoken());
+        tail.push(&speech(300, &mut seed));
+        assert!(tail.spoken());
+        tail.push(&room(3000, &mut seed));
+        assert!(tail.spoken());
     }
 }
