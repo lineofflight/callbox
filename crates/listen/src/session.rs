@@ -30,6 +30,7 @@ use crate::tail::{self, Tail};
 use crate::text::TextFilter;
 use crate::trigger::{Action, Input, Trigger};
 use crate::vocabulary::Vocabulary;
+use common::Os;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
@@ -54,6 +55,22 @@ const ANNOUNCE: Duration = Duration::from_millis(250);
 /// ms. A shorter wait would type each step's last word on its own, and
 /// split the vocabulary's names of two words.
 const SETTLE: Duration = Duration::from_millis(250);
+
+/// Whether the start sound plays before the microphone opens on `os`. On a
+/// Mac the microphone opens only once its device has started, about half
+/// a second, so the sound goes first and both are ready together. On
+/// Linux the stream opens at once and the device starts behind it, and a
+/// virtual machine's host starts its devices one at a time: the sound
+/// first has the host start the speakers, then the microphone, live half
+/// a second after the sound, so the first word said after it is lost.
+/// There the microphone opens first, and the sound's speakers start
+/// behind it.
+fn sound_first(os: Os) -> bool {
+    os != Os::Linux
+}
+
+/// Plays a cue: the system's player, or a test's.
+type Player = Arc<dyn Fn(Cue) + Send + Sync>;
 
 /// What `voice status` reports.
 #[derive(Debug, Clone, Default)]
@@ -137,6 +154,9 @@ pub struct Session {
     /// as the key watcher sees them: a dictation is fixed only while it
     /// has not moved. Without it, none is.
     touched: Option<Arc<AtomicU64>>,
+    play: Player,
+    /// The start sound plays before the microphone opens, not after.
+    sound_first: bool,
 }
 
 struct Dictation {
@@ -211,6 +231,8 @@ impl Session {
             live: None,
             hush: None,
             touched: None,
+            play: Arc::new(sound),
+            sound_first: sound_first(Os::HERE),
         }
     }
 
@@ -438,8 +460,8 @@ impl Session {
         // Dropped, should the microphone fail or the press be a shortcut,
         // it speaks on at once; hushed once the press is a dictation.
         let say = self.hush.as_ref().map(|hush| hush());
-        if self.config.sounds {
-            sound(Cue::Start);
+        if self.config.sounds && self.sound_first {
+            (self.play)(Cue::Start);
         }
         // Down before the microphone opens too, so the first word is not
         // heard over the music. Dropped, should the microphone fail, it
@@ -456,6 +478,9 @@ impl Session {
             }
         };
         let opened = opening.elapsed();
+        if self.config.sounds && !self.sound_first {
+            (self.play)(Cue::Start);
+        }
         self.engine.reset();
         let vocabulary = Vocabulary::load(&self.files.vocabulary);
         self.engine.bias(&vocabulary);
@@ -569,7 +594,10 @@ impl Session {
         let Some(d) = self.current.as_mut() else {
             return;
         };
-        turn_up(d.lowered.take(), self.config.sounds);
+        turn_up(
+            d.lowered.take(),
+            self.config.sounds.then(|| self.play.clone()),
+        );
         let now = Instant::now();
         d.stopped = Some(now);
         d.tail.stop(now.saturating_duration_since(d.taken));
@@ -735,7 +763,7 @@ impl Session {
             self.engine.reset();
             // Played at the key already, for one stopped.
             let cue = self.config.sounds && d.announced && d.stopped.is_none();
-            turn_up(d.lowered.take(), cue);
+            turn_up(d.lowered.take(), cue.then(|| self.play.clone()));
             tracing::info!("dictation cancelled");
         }
         // The one a press ended in its tail was stopped, not cancelled:
@@ -852,11 +880,11 @@ fn guard(output: &dyn Output, front: Option<i64>) -> Result<(), &'static str> {
 }
 
 /// Turn the speakers back up, if they were turned down, and then play the
-/// stop sound if `cue`, so it is heard whole.
-fn turn_up(lowered: Option<Lowered>, cue: bool) {
+/// stop sound through `cue`, if given, so it is heard whole.
+fn turn_up(lowered: Option<Lowered>, cue: Option<Player>) {
     let then = move || {
-        if cue {
-            sound(Cue::Stop);
+        if let Some(play) = cue {
+            play(Cue::Stop);
         }
     };
     match lowered {
@@ -1077,6 +1105,53 @@ pub(crate) mod tests {
         let t = Instant::now();
         s.key(KeyEvent::Down, t);
         s.key(KeyEvent::Up, t + held);
+    }
+
+    /// Records in silence, and keeps whether the start sound had played as
+    /// the microphone opened.
+    #[derive(Clone, Default)]
+    struct Sounded(Arc<AtomicBool>, Arc<Mutex<Option<bool>>>);
+    impl Capturer for Sounded {
+        fn start(&self) -> Result<Box<dyn Recorded>> {
+            *self.1.lock().unwrap() = Some(self.0.load(Ordering::SeqCst));
+            Ok(Box::new(Quiet))
+        }
+    }
+
+    /// Whether the start sound had played as the microphone opened, in a
+    /// session with sounds on that plays them `first` or after.
+    fn sounded_as_opened(first: bool) -> Option<bool> {
+        let sounded = Sounded::default();
+        let config = Config {
+            sounds: false,
+            history: false,
+            ..Config::default()
+        };
+        let mut s = with_capturer(vec![], &Typed::default(), config, Box::new(sounded.clone()));
+        // Past `new`, which would write the sounds to the cache.
+        s.config.sounds = true;
+        let played = sounded.0.clone();
+        s.play = Arc::new(move |cue| {
+            if matches!(cue, Cue::Start) {
+                played.store(true, Ordering::SeqCst);
+            }
+        });
+        s.sound_first = first;
+        s.key(KeyEvent::Down, Instant::now());
+        assert!(sounded.0.load(Ordering::SeqCst), "no start sound");
+        *sounded.1.lock().unwrap()
+    }
+
+    /// On a Mac the start sound plays as the microphone opens, which waits
+    /// for the device; on Linux the microphone opens first, so a virtual
+    /// machine's host starts it before the sound's speakers.
+    #[test]
+    fn the_start_sound_goes_first_on_a_mac_and_the_microphone_on_linux() {
+        assert!(sound_first(Os::Mac));
+        assert!(sound_first(Os::Windows));
+        assert!(!sound_first(Os::Linux));
+        assert_eq!(sounded_as_opened(true), Some(true));
+        assert_eq!(sounded_as_opened(false), Some(false));
     }
 
     #[test]
