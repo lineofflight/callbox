@@ -34,13 +34,13 @@ pub fn named(key: Key, own: bool) -> String {
     }
 }
 
-/// What `voice listen on` says once listen is on: which key to hold, or
+/// What `voice dictation on` says once dictation is on: which key to hold, or
 /// where the key is not voice's `own`, that the compositor binds it.
 pub fn ready(key: Key, own: bool) -> String {
     if own {
-        format!("listen ready: hold {} to dictate", key.label())
+        format!("dictation ready: hold {} to dictate", key.label())
     } else {
-        "listen ready: hold the key your compositor binds to voice key".to_string()
+        "dictation ready: hold the key your compositor binds to voice key".to_string()
     }
 }
 
@@ -102,11 +102,14 @@ mod tests {
     }
 
     #[test]
-    fn listen_on_says_which_key_to_hold_or_that_the_compositor_binds_it() {
-        assert_eq!(ready(Key::F19, true), "listen ready: hold F19 to dictate");
+    fn dictation_on_says_which_key_to_hold_or_that_the_compositor_binds_it() {
+        assert_eq!(
+            ready(Key::F19, true),
+            "dictation ready: hold F19 to dictate"
+        );
         assert_eq!(
             ready(Key::F19, false),
-            "listen ready: hold the key your compositor binds to voice key"
+            "dictation ready: hold the key your compositor binds to voice key"
         );
     }
 }
