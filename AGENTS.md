@@ -52,8 +52,8 @@ to change it.
   in a grown one, through both (`cargo test --release -p listen --test
   tail -- --ignored`), and `tests/pauses.rs` hears the words after
   long pauses, cut short and whole, through both (`cargo test
-  --release -p listen --test pauses -- --ignored`). `voice models say --fetch` gets English's
-  pack and the default voice, `voice models listen --fetch` the Parakeet
+  --release -p listen --test pauses -- --ignored`). `voice models speech --fetch` gets English's
+  pack and the default voice, `voice models dictation --fetch` the Parakeet
   of the language set, and `scripts/fetch-models.sh` both Parakeets,
   which the tests need; another language's pack lands in the cache
   the first time voice speaks it, and the tests fetch nothing. The
@@ -104,7 +104,7 @@ to change it.
   run the eval scripts, unless the user asks.
 - Prompt for a grant. The daemon checks the Microphone and
   Accessibility through `listen::grants::Granter`, so a test gives it
-  `grants::Fake`; nor does a test run `voice start` or `voice listen
+  `grants::Fake`; nor does a test run `voice start` or `voice dictation
   on`, which register a job with the real launchd and fetch a model.
 - Run `ps aux` or `pgrep -fl`: a process listing on this Mac prints a
   live token.
@@ -130,8 +130,9 @@ to change it.
   say why, and terse names.
 - Write the name as voice, lower case, in prose and in text users see,
   except in the menu bar app, which writes it Voice, as the apps are
-  named; the parts are say and listen. "A dictation" is one spoken
-  stretch.
+  named; the parts are say and listen in the code, and users see them
+  as speech and dictation: commands, settings, status, logs, the README
+  and the menu bar name them so. "A dictation" is one spoken stretch.
 - A commit's subject is a plain sentence saying what the program now
   does, the way the README would: "Starting a dictation stops what an
   agent is saying". No `Co-Authored-By`, `Claude-Session` or other
@@ -176,8 +177,8 @@ PSST's speech, in `crates/say/`.
   all of it.
 - `src/settings.rs`: every user setting, declared once; parsing, writing
   and `voice config` read it.
-- `src/config.rs`: say's settings from `config.toml`, past the
-  `[listen]` table; `src/project.rs`: the file, re-read when it changes,
+- `src/config.rs`: say's settings from `config.toml`'s `[speech]`
+  table, past the `[dictation]` table; `src/project.rs`: the file, re-read when it changes,
   and its `[projects."<dir>"]` and `[agents.<name>]` entries.
 - `src/vocabulary.rs`: the pronunciations say takes from the vocabulary:
   a respelling is what it speaks; a phoneme form is listen's, skipped
@@ -318,10 +319,11 @@ dictation's key, in `crates/listen/`.
   each system's own player; and in `speech.rs` speech told from quiet
   by level, against the dictation's own noise floor, and a note told
   from speech by its pitch.
-- `src/config.rs`: the `[listen]` table, `language` and `fix` among
-  it. `src/models.rs`: each language's Parakeet, fetched with `curl`
-  and pinned file by file, only the one the language set needs, and
-  Unified's offline encoder while dictations are fixed.
+- `src/config.rs`: the `[dictation]` table, `language` and `fix` among
+  it, and `[dictation.background]`, the Mac's other sound while you
+  dictate. `src/models.rs`: each language's Parakeet, fetched with
+  `curl` and pinned file by file, only the one the language set needs,
+  and Unified's offline encoder while dictations are fixed.
 - `src/tui/`: listen's tab in `voice config`, You.
 
 ### voice
@@ -329,8 +331,8 @@ dictation's key, in `crates/listen/`.
 The one binary, in `crates/voice/`.
 
 - `src/main.rs`: the command line.
-- `src/part.rs`: say and listen, as `voice models` and `voice run` name
-  them.
+- `src/part.rs`: say and listen as `voice models` and `voice run` name
+  them, speech and dictation.
 - `src/daemon/`: `voice run`, the one daemon (`mod.rs`): it serves the
   socket, runs say for as long as it runs, turns listen on and off,
   holds listen back until its grants are there, starts itself again
@@ -338,12 +340,12 @@ The one binary, in `crates/voice/`.
   change, and records a client for `voice clone` with its own
   Microphone grant. `parts.rs` is `parts.toml`, whether listen is on;
   `protocol.rs` what is asked and answered over the socket.
-- `src/service/`: `voice start`, `voice stop` and `voice listen`,
+- `src/service/`: `voice start`, `voice stop` and `voice dictation`,
   clients of the daemon: `macos.rs` registers its one launchd job,
   `windows.rs` its one Task Scheduler task and the supervisor that
   starts a crashed daemon again, as launchd does, and `mod.rs` holds
   what they share, and Linux, where nothing registers it.
-- `src/checklist.rs`: `voice listen on` in a terminal, walking you
+- `src/checklist.rs`: `voice dictation on` in a terminal, walking you
   through the grants; a pure state machine `service` drives.
 - `src/hear.rs`: `voice transcribe` without a file, a dictation whose
   words come back over the socket.
@@ -356,9 +358,9 @@ The one binary, in `crates/voice/`.
 - `src/tui/`: `voice config`, a pure state machine (`app.rs`) drawn by
   `view.rs` and driven by `mod.rs`.
 - `src/settings.rs`: `voice config get` and `set`, say's two user-wide
-  settings, the character agents speak in, and listen's six without
-  the screen (five where dictations are not fixed), and the JSON the
-  menu bar app reads.
+  settings and the character agents speak in, as `speech.<key>`, and
+  listen's six, as `dictation.<key>` (five where dictations are not
+  fixed), without the screen, and the JSON the menu bar app reads.
 - `tests/config_tui.rs` drives `voice config` in a real pseudo-terminal;
   `tests/daemon.rs` runs the daemon end to end, and `tests/listen.rs`
   listen; `tests/cli.rs` the commands.
@@ -418,7 +420,7 @@ The one binary, in `crates/voice/`.
 
 `scripts/eval.sh` runs `evals/cases/` through `claude plugin eval`:
 fresh Claude Code sessions with only a throwaway plugin named voice,
-talking to `voice run say --serve-only --speak-log` on a free port, so
+talking to `voice run speech --serve-only --speak-log` on a free port, so
 nothing is heard and neither 7778 nor 8642 is touched. There is one
 case, a failing command to run and explain; each grader is one rule of
 the instructions, the default persona one of them: the empty home sets
