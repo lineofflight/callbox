@@ -90,7 +90,10 @@ fn focused_window() -> Option<i64> {
 }
 
 /// `text` as UTF-16 chunks of at most `CHUNK` units, none splitting a
-/// surrogate pair. Line breaks become spaces: Return is never pressed.
+/// surrogate pair and none starting with a space: the Herdr app, built on
+/// GPUI, takes a keystroke that starts with one for the space bar and
+/// drops the rest, so such a space is a keystroke of its own.
+/// Line breaks become spaces: Return is never pressed.
 fn chunks(text: &str) -> Vec<Vec<u16>> {
     let mut out = Vec::new();
     let mut current: Vec<u16> = Vec::new();
@@ -100,6 +103,10 @@ fn chunks(text: &str) -> Vec<Vec<u16>> {
         let units = c.encode_utf16(&mut buf);
         if current.len() + units.len() > CHUNK {
             out.push(std::mem::take(&mut current));
+        }
+        if current.is_empty() && c == ' ' {
+            out.push(vec![b' '.into()]);
+            continue;
         }
         current.extend_from_slice(units);
     }
@@ -196,6 +203,22 @@ mod tests {
         assert_eq!(parts.len(), 2);
         assert_eq!(parts[0].len(), 19);
         assert_eq!(String::from_utf16(&parts[1]).unwrap(), "😀");
+    }
+
+    #[test]
+    fn a_space_starting_a_chunk_is_a_keystroke_of_its_own() {
+        let words = |text: &str| -> Vec<String> {
+            chunks(text)
+                .iter()
+                .map(|c| String::from_utf16(c).unwrap())
+                .collect()
+        };
+        assert_eq!(words(" three four"), [" ", "three four"]);
+        assert_eq!(
+            words(&format!("{} bb", "a".repeat(20))),
+            ["a".repeat(20), " ".into(), "bb".into()]
+        );
+        assert_eq!(words("  x"), [" ", " ", "x"]);
     }
 
     #[test]
