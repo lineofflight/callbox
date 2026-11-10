@@ -73,7 +73,7 @@ fix = false
             .unwrap();
         let daemon = Daemon { child, home, port };
         let deadline = Instant::now() + Duration::from_secs(120);
-        while !daemon.cli(&["status"]).contains("\nlisten: on\n") {
+        while !daemon.cli(&["status"]).contains("\ndictation: on\n") {
             assert!(Instant::now() < deadline, "the daemon never answered");
             sleep(Duration::from_millis(250));
         }
