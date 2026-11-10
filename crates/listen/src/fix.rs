@@ -37,8 +37,8 @@ pub struct Correction {
 }
 
 /// How `typed` becomes `fixed`: from the start of the first word whose
-/// letters differ to the last word that differs at all, `typed` taken
-/// back and `fixed` typed in its place, so the words after it stay put.
+/// letters differ to the last, `typed` taken back and `fixed` typed in
+/// its place, so the words after it stay put.
 /// Punctuation and capitals alone are no mistake: the two hear sentences
 /// apart differently, and the stream's stand. `None` when no word
 /// differs, or nothing was heard the second time, which would take
@@ -63,13 +63,18 @@ pub fn correction(typed: &str, fixed: &str) -> Option<Correction> {
     }
     let at =
         |words: &[(usize, &str)], text: &str, i: usize| words.get(i).map_or(text.len(), |w| w.0);
-    // The words after the change stay if typed exactly as heard again.
-    let kept = said[first..]
+    // The words after the change stay, as typed, if their letters match;
+    // the first of them only if typed exactly as heard again, as its
+    // capital or stop goes with the word before it.
+    let mut kept = said[first..]
         .iter()
         .rev()
         .zip(heard[first..].iter().rev())
-        .take_while(|((_, a), (_, b))| a == b)
+        .take_while(|((_, a), (_, b))| normalise(a) == normalise(b))
         .count();
+    while kept > 0 && said[said.len() - kept].1 != heard[heard.len() - kept].1 {
+        kept -= 1;
+    }
     // The cursor steps a character a press only over ASCII for sure:
     // past anything else, what is kept is typed again.
     let kept = if typed[at(&said, typed, said.len() - kept)..].is_ascii() {
@@ -148,6 +153,28 @@ mod tests {
         assert_eq!(
             correction("Close door ", "Close the door "),
             fix(5, 0, "the ")
+        );
+    }
+
+    /// The two often end a sentence apart: a stop or a capital heard
+    /// otherwise after the change still keeps the words, as typed, but
+    /// for the first kept, whose capital or stop goes with the word
+    /// before it.
+    #[test]
+    fn words_kept_after_the_change_keep_their_punctuation_as_typed() {
+        assert_eq!(
+            correction(
+                "The demon crashes when it closes. ",
+                "The daemon crashes when it closes "
+            ),
+            fix(24, 6, "daemon ")
+        );
+        assert_eq!(
+            correction(
+                "The demon crashes. When it closes, ",
+                "The daemon crashes when it closes. "
+            ),
+            fix(11, 20, "daemon crashes when ")
         );
     }
 
