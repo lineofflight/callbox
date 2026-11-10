@@ -16,7 +16,7 @@ final class FakeRunner: Runner {
 @Suite struct ClientTests {
     @Test func statusAndHistoryAreAskedAsJson() throws {
         let runner = FakeRunner()
-        runner.replies["status --json"] = Outcome(status: 0, stdout: #"{"daemon": null, "say": null}"#, stderr: "")
+        runner.replies["status --json"] = Outcome(status: 0, stdout: #"{"daemon": null, "speech": null}"#, stderr: "")
         runner.replies["history --json"] = Outcome(status: 0, stdout: #"[{"number": 1, "at": 1, "ago": "just now", "text": "hi"}]"#, stderr: "")
         let client = Client(runner: runner)
         #expect(client.status()?.running == false)
@@ -46,17 +46,17 @@ final class FakeRunner: Runner {
     @Test func theConfigIsAskedAsJsonAndChangesAreSet() throws {
         let runner = FakeRunner()
         runner.replies["config get --json"] = Outcome(status: 0, stdout: sampleConfig, stderr: "")
-        runner.replies["config set volume 0.5"] = Outcome(status: 0, stdout: "", stderr: "")
-        runner.replies["config set volume 2.0"] = Outcome(status: 1, stdout: "", stderr: "voice: volume: 2.0 is outside 0.1 to 1.0\n")
+        runner.replies["config set speech.volume 0.5"] = Outcome(status: 0, stdout: "", stderr: "")
+        runner.replies["config set speech.volume 2.0"] = Outcome(status: 1, stdout: "", stderr: "voice: speech.volume: 2.0 is outside 0.1 to 1.0\n")
         let client = Client(runner: runner)
-        #expect(try client.config().say.voice.value == "emma")
-        #expect(client.set(.volume(0.5)) == nil)
-        #expect(client.set(.volume(2)) == "volume: 2.0 is outside 0.1 to 1.0")
+        #expect(try client.config().speech.voice.value == "emma")
+        #expect(client.set(.speechVolume(0.5)) == nil)
+        #expect(client.set(.speechVolume(2)) == "speech.volume: 2.0 is outside 0.1 to 1.0")
     }
 
     @Test func eachActionIsItsCommand() {
         let runner = FakeRunner()
-        for line in ["history copy 2", "history clear", "mute 30m", "mute", "unmute", "listen on", "listen off", "say --voice emma Hi, I'm Emma."] {
+        for line in ["history copy 2", "history clear", "mute 30m", "mute", "unmute", "dictation on", "dictation off", "say --voice emma Hi, I'm Emma."] {
             runner.replies[line] = Outcome(status: 0, stdout: "", stderr: "")
         }
         let client = Client(runner: runner)
@@ -65,12 +65,12 @@ final class FakeRunner: Runner {
         #expect(client.mute("30m") == nil)
         #expect(client.mute(nil) == nil)
         #expect(client.unmute() == nil)
-        #expect(client.listen(on: true) == nil)
-        #expect(client.listen(on: false) == nil)
+        #expect(client.dictation(on: true) == nil)
+        #expect(client.dictation(on: false) == nil)
         #expect(client.preview(voice: "emma", name: "Emma") == nil)
         #expect(runner.calls == [
             ["history", "copy", "2"], ["history", "clear"], ["mute", "30m"], ["mute"], ["unmute"],
-            ["listen", "on"], ["listen", "off"],
+            ["dictation", "on"], ["dictation", "off"],
             ["say", "--voice", "emma", "Hi, I'm Emma."],
         ])
     }

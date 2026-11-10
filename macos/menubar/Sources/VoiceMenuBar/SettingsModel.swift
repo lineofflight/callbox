@@ -21,14 +21,14 @@ final class SettingsModel: ObservableObject {
     @Published var key = ""
     @Published var language = ""
     @Published var sounds = true
-    /// The Mac's volume while you dictate, where its slider stands.
+    /// How loud the Mac's other sound plays while you dictate, as a percentage of your volume, where its slider stands.
     @Published var level = 50.0
     /// Whether a dictation is heard again as it ends and fixed.
     @Published var fix = true
     @Published var history = true
     /// voice's state as last read, for the Dictation switch.
     @Published private(set) var status: Status?
-    /// Which way the switch is being turned while `voice listen on` or
+    /// Which way the switch is being turned while `voice dictation on` or
     /// `off` runs, which may fetch a model first; else nil.
     @Published private(set) var turning: Bool?
     /// Why the last read or write failed, or nil.
@@ -52,7 +52,7 @@ final class SettingsModel: ObservableObject {
 
     /// The name of the voice chosen, for the preview.
     var voiceName: String {
-        config?.say.voice.choices.first { $0.id == voice }?.name ?? voice
+        config?.speech.voice.choices.first { $0.id == voice }?.name ?? voice
     }
 
     func load() {
@@ -68,7 +68,7 @@ final class SettingsModel: ObservableObject {
                 switch read {
                 case .success(let config):
                     self.show(config)
-                    log("settings read: \(config.say.voice.choices.count) voices, from \(config.file)")
+                    log("settings read: \(config.speech.voice.choices.count) voices, from \(config.file)")
                 case .failure(let why):
                     self.error = "\(why)"
                     log("could not read the settings: \(why)")
@@ -79,16 +79,16 @@ final class SettingsModel: ObservableObject {
 
     private func show(_ config: Config) {
         self.config = config
-        voice = config.say.voice.value
-        volume = config.say.volume.value
+        voice = config.speech.voice.value
+        volume = config.speech.volume.value
         savedVolume = volume
-        key = config.listen.key.value
-        language = config.listen.language.value
-        sounds = config.listen.sounds.value
-        level = Double(config.listen.volume.value)
-        savedLevel = config.listen.volume.value
-        fix = config.listen.fix.value
-        history = config.listen.history.value
+        key = config.dictation.key.value
+        language = config.dictation.language.value
+        sounds = config.dictation.sounds.value
+        level = Double(config.dictation.background.volume.value)
+        savedLevel = config.dictation.background.volume.value
+        fix = config.dictation.fix.value
+        history = config.dictation.history.value
         error = nil
     }
 
@@ -97,17 +97,17 @@ final class SettingsModel: ObservableObject {
         dictationSwitch(status: status, turning: turning)
     }
 
-    /// Turns listen on or off, off the main thread, then reads the state
+    /// Turns dictation on or off, off the main thread, then reads the state
     /// it ended in.
-    func turnListen(_ on: Bool) {
+    func turnDictation(_ on: Bool) {
         guard let client, turning == nil else { return }
         turning = on
         DispatchQueue.global().async {
-            let failed = client.listen(on: on)
+            let failed = client.dictation(on: on)
             DispatchQueue.main.async {
                 self.turning = nil
                 self.error = failed
-                log(failed.map { "could not turn listen \(on ? "on" : "off"): \($0)" } ?? "turned listen \(on ? "on" : "off")")
+                log(failed.map { "could not turn dictation \(on ? "on" : "off"): \($0)" } ?? "turned dictation \(on ? "on" : "off")")
                 self.readStatus()
             }
         }
@@ -129,14 +129,14 @@ final class SettingsModel: ObservableObject {
 
     /// The volume at its nearest step, as it is saved and shown.
     var steppedVolume: Double {
-        guard let range = config?.say.volume else { return volume }
+        guard let range = config?.speech.volume else { return volume }
         return snapped(volume, step: range.step, in: range.min...range.max)
     }
 
     private func saveVolume() {
         let level = steppedVolume
         guard level != savedVolume else { return }
-        change(.volume(level)) { self.savedVolume = level }
+        change(.speechVolume(level)) { self.savedVolume = level }
     }
 
     /// The volume while you dictate, as slid or stepped by a key;
@@ -147,13 +147,13 @@ final class SettingsModel: ObservableObject {
 
     /// That volume at its nearest step, as it is saved and shown.
     var steppedLevel: Int {
-        config?.listen.volume.stepped(level) ?? Int(level)
+        config?.dictation.background.volume.stepped(level) ?? Int(level)
     }
 
     private func saveLevel() {
         let level = steppedLevel
         guard level != savedLevel else { return }
-        change(.listenVolume(level)) { self.savedLevel = level }
+        change(.dictationBackgroundVolume(level)) { self.savedLevel = level }
     }
 
     /// Runs `work` 0.6 s from now, in place of any `key` still waiting.

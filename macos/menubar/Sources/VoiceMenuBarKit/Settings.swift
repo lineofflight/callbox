@@ -1,37 +1,42 @@
 import Foundation
 
-/// The settings as `voice config get --json` prints them: say's two and
-/// listen's six, each with its value, its help line and its choices or
+/// The settings as `voice config get --json` prints them: speech's two and
+/// dictation's six, each with its value, its help line and its choices or
 /// range, so the Settings window offers what `voice config` does. The
 /// character agents speak in, which only `voice config set` changes, is
 /// left out.
 public struct Config: Decodable, Equatable {
     public let file: String
-    public let say: Say
-    public let listen: Listen
+    public let speech: Speech
+    public let dictation: Dictation
 
-    public struct Say: Decodable, Equatable {
+    public struct Speech: Decodable, Equatable {
         public let voice: VoiceSetting
         public let volume: VolumeSetting
     }
 
-    public struct Listen: Decodable, Equatable {
+    public struct Dictation: Decodable, Equatable {
         public let key: ChoiceSetting
         public let language: ChoiceSetting
         public let sounds: BoolSetting
-        public let volume: LevelSetting
+        public let background: Background
         /// Whether a dictation is heard again as it ends and fixed.
         public let fix: BoolSetting
         public let history: BoolSetting
+
+        /// What plays under your dictation: more settings may follow.
+        public struct Background: Decodable, Equatable {
+            public let volume: LevelSetting
+        }
     }
 
-    /// `{"daemon": ..., "say": ...}` as the command prints it.
+    /// `{"file": ..., "speech": ..., "dictation": ...}` as the command prints it.
     public static func decode(_ json: String) throws -> Config {
         try JSONDecoder().decode(Config.self, from: Data(json.utf8))
     }
 }
 
-/// One of say's voices, under the language its source gives it; the
+/// One of speech's voices, under the language its source gives it; the
 /// user's own have none.
 public struct VoiceChoice: Decodable, Equatable, Identifiable {
     public let id: String
@@ -78,8 +83,9 @@ public struct BoolSetting: Decodable, Equatable {
     public let help: String
 }
 
-/// listen's volume: a whole percentage from `min` to `max`, which the
-/// slider moves by `step`.
+/// How loud the Mac's other sound plays while you dictate, as a whole
+/// percentage of your volume from `min` to `max`, which the slider moves
+/// by `step`. It is not the microphone.
 public struct LevelSetting: Decodable, Equatable {
     public let value: Int
     public let help: String
@@ -121,26 +127,26 @@ public func voiceSections(_ voices: [VoiceChoice]) -> [VoiceSection] {
 
 /// A change to one setting, as `voice config set` takes it.
 public enum Change: Equatable {
-    case voice(String)
-    case volume(Double)
-    case listenKey(String)
-    case listenLanguage(String)
-    case listenSounds(Bool)
-    case listenVolume(Int)
-    case listenFix(Bool)
-    case listenHistory(Bool)
+    case speechVoice(String)
+    case speechVolume(Double)
+    case dictationKey(String)
+    case dictationLanguage(String)
+    case dictationSounds(Bool)
+    case dictationBackgroundVolume(Int)
+    case dictationFix(Bool)
+    case dictationHistory(Bool)
 
     /// The arguments to `voice`.
     public var arguments: [String] {
         let (key, value): (String, String) = switch self {
-        case .voice(let id): ("voice", id)
-        case .volume(let level): ("volume", Change.number(level))
-        case .listenKey(let key): ("listen.key", key)
-        case .listenLanguage(let language): ("listen.language", language)
-        case .listenSounds(let on): ("listen.sounds", String(on))
-        case .listenVolume(let percent): ("listen.volume", String(percent))
-        case .listenFix(let on): ("listen.fix", String(on))
-        case .listenHistory(let on): ("listen.history", String(on))
+        case .speechVoice(let id): ("speech.voice", id)
+        case .speechVolume(let level): ("speech.volume", Change.number(level))
+        case .dictationKey(let key): ("dictation.key", key)
+        case .dictationLanguage(let language): ("dictation.language", language)
+        case .dictationSounds(let on): ("dictation.sounds", String(on))
+        case .dictationBackgroundVolume(let percent): ("dictation.background.volume", String(percent))
+        case .dictationFix(let on): ("dictation.fix", String(on))
+        case .dictationHistory(let on): ("dictation.history", String(on))
         }
         return ["config", "set", key, value]
     }

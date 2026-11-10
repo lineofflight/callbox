@@ -91,7 +91,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self.status = status
                 self.history = history
                 self.rebuild()
-                let state = status.map { "\($0.running ? "running" : "not running"), \($0.muted ? "muted" : "not muted"), listen \($0.listen.rawValue)" } ?? "no status"
+                let state = status.map { "\($0.running ? "running" : "not running"), \($0.muted ? "muted" : "not muted"), dictation \($0.dictation.rawValue)" } ?? "no status"
                 log("voice \(state); \(history.count) dictations")
             }
         }

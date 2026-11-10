@@ -20,7 +20,7 @@ public protocol Runner {
 }
 
 /// `voice` at a path, run as a child process, its output collected. No
-/// timeout: `voice listen on` may fetch a model first, and every call
+/// timeout: `voice dictation on` may fetch a model first, and every call
 /// is made off the main thread.
 public final class Shell: Runner {
     public let path: String
@@ -128,9 +128,9 @@ public final class Client {
         failure(["unmute"])
     }
 
-    /// `voice listen on` or `voice listen off`.
-    public func listen(on: Bool) -> String? {
-        failure(["listen", on ? "on" : "off"])
+    /// `voice dictation on` or `voice dictation off`.
+    public func dictation(on: Bool) -> String? {
+        failure(["dictation", on ? "on" : "off"])
     }
 
     /// `voice say --voice ID "Hi, I'm Name."`, as `voice config` previews

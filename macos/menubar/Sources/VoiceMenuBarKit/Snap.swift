@@ -7,7 +7,7 @@ public func snapped(_ value: Double, step: Double, in range: ClosedRange<Double>
 }
 
 /// A setting's help as a sentence, its first letter a capital and a full
-/// stop at the end: `voice config`'s listen help is written as fragments.
+/// stop at the end: `voice config`'s dictation help is written as fragments.
 public func sentence(_ help: String) -> String {
     guard let first = help.first else { return help }
     let capital = first.uppercased() + help.dropFirst()

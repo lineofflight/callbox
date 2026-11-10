@@ -71,9 +71,9 @@ struct AgentsTab: View {
                     HStack {
                         Picker("Voice", selection: Binding(
                             get: { model.voice },
-                            set: { model.voice = $0; model.change(.voice($0)) }
+                            set: { model.voice = $0; model.change(.speechVoice($0)) }
                         )) {
-                            ForEach(voiceSections(config.say.voice.choices), id: \.title) { section in
+                            ForEach(voiceSections(config.speech.voice.choices), id: \.title) { section in
                                 Section(section.title) {
                                     ForEach(section.voices) { voice in
                                         Text(voice.name).tag(voice.id)
@@ -90,7 +90,7 @@ struct AgentsTab: View {
                 }
                 Row("Volume:") {
                     HStack {
-                        Slider(value: $model.volume, in: config.say.volume.min...config.say.volume.max)
+                        Slider(value: $model.volume, in: config.speech.volume.min...config.speech.volume.max)
                             .frame(width: 180)
                             .onChange(of: model.volume) { _, _ in model.volumeChanged() }
                         Text("\(Int((model.steppedVolume * 100).rounded()))%")
@@ -118,7 +118,7 @@ struct YouTab: View {
             Row("Dictation:", help: dictation.note) {
                 Toggle("Dictation", isOn: Binding(
                     get: { dictation.on },
-                    set: { model.turnListen($0) }
+                    set: { model.turnDictation($0) }
                 ))
                 .toggleStyle(.switch)
                 .labelsHidden()
@@ -126,12 +126,12 @@ struct YouTab: View {
             }
             if let config = model.config {
                 Group {
-                    Row("Key:", help: config.listen.key.help) {
+                    Row("Key:", help: config.dictation.key.help) {
                         Picker("Key", selection: Binding(
                             get: { model.key },
-                            set: { model.key = $0; model.change(.listenKey($0)) }
+                            set: { model.key = $0; model.change(.dictationKey($0)) }
                         )) {
-                            ForEach(config.listen.key.choices) { Text($0.label).tag($0.id) }
+                            ForEach(config.dictation.key.choices) { Text($0.label).tag($0.id) }
                         }
                         .labelsHidden()
                         .fixedSize()
@@ -139,23 +139,23 @@ struct YouTab: View {
                     Row("Language:") {
                         Picker("Language", selection: Binding(
                             get: { model.language },
-                            set: { model.language = $0; model.change(.listenLanguage($0)) }
+                            set: { model.language = $0; model.change(.dictationLanguage($0)) }
                         )) {
-                            ForEach(config.listen.language.choices) { Text($0.label).tag($0.id) }
+                            ForEach(config.dictation.language.choices) { Text($0.label).tag($0.id) }
                         }
                         .labelsHidden()
                         .fixedSize()
                     }
-                    Row("Mistakes:", help: config.listen.fix.help) {
+                    Row("Mistakes:", help: config.dictation.fix.help) {
                         Toggle("Fix mistakes when I let go", isOn: Binding(
                             get: { model.fix },
-                            set: { model.fix = $0; model.change(.listenFix($0)) }
+                            set: { model.fix = $0; model.change(.dictationFix($0)) }
                         ))
                         .disabled(model.language != "english")
                     }
-                    Row("Volume:", help: config.listen.volume.help) {
+                    Row("Background volume:", help: config.dictation.background.volume.help) {
                         HStack {
-                            Slider(value: $model.level, in: config.listen.volume.range)
+                            Slider(value: $model.level, in: config.dictation.background.volume.range)
                                 .frame(width: 180)
                                 .onChange(of: model.level) { _, _ in model.levelChanged() }
                             Text("\(model.steppedLevel)%")
@@ -166,13 +166,13 @@ struct YouTab: View {
                     Row("Sound:") {
                         Toggle("Play a sound as dictation starts and stops", isOn: Binding(
                             get: { model.sounds },
-                            set: { model.sounds = $0; model.change(.listenSounds($0)) }
+                            set: { model.sounds = $0; model.change(.dictationSounds($0)) }
                         ))
                     }
                     Row("History:") {
                         Toggle("Keep the last 10 dictations", isOn: Binding(
                             get: { model.history },
-                            set: { model.history = $0; model.change(.listenHistory($0)) }
+                            set: { model.history = $0; model.change(.dictationHistory($0)) }
                         ))
                     }
                 }

@@ -2,8 +2,8 @@ import Testing
 @testable import VoiceMenuBarKit
 
 @Suite struct MenuTests {
-    func status(running: Bool = true, muted: Bool = false, listen: ListenState = .on, recent: [MuteChoice] = []) -> Status {
-        Status(running: running, muted: muted, listen: listen, recentMutes: recent)
+    func status(running: Bool = true, muted: Bool = false, dictation: DictationState = .on, recent: [MuteChoice] = []) -> Status {
+        Status(running: running, muted: muted, dictation: dictation, recentMutes: recent)
     }
 
     let plain = muteItems(recent: [])
@@ -13,7 +13,7 @@ import Testing
         Dictation(number: 2, at: 1, ago: "4 min ago", text: "run it again"),
     ]
 
-    /// Listen's switch is on Settings' You tab, not here.
+    /// Dictation's switch is on Settings' You tab, not here.
     @Test func historyComesFirstThenMuteThenSettingsAndQuit() {
         let entries = menuEntries(status: status(), history: two)
         #expect(entries == [
@@ -105,27 +105,27 @@ import Testing
         #expect(entries[0] == .mute(items: muteItems(recent: recent), enabled: true))
     }
 
-    /// You's switch: on while listen is on or on its way, the rest of the
+    /// You's switch: on while dictation is on or on its way, the rest of the
     /// tab grayed out while it is off.
-    @Test func theDictationSwitchFollowsListen() {
-        #expect(dictationSwitch(status: status(listen: .on), turning: nil) == DictationSwitch(on: true, enabled: true, note: nil))
-        #expect(dictationSwitch(status: status(listen: .off), turning: nil) == DictationSwitch(on: false, enabled: true, note: nil))
-        #expect(dictationSwitch(status: status(listen: .starting), turning: nil).on)
-        #expect(dictationSwitch(status: status(listen: .starting), turning: nil).note == "Starting…")
+    @Test func theDictationSwitchFollowsDictation() {
+        #expect(dictationSwitch(status: status(dictation: .on), turning: nil) == DictationSwitch(on: true, enabled: true, note: nil))
+        #expect(dictationSwitch(status: status(dictation: .off), turning: nil) == DictationSwitch(on: false, enabled: true, note: nil))
+        #expect(dictationSwitch(status: status(dictation: .starting), turning: nil).on)
+        #expect(dictationSwitch(status: status(dictation: .starting), turning: nil).note == "Starting…")
     }
 
-    @Test func itSaysWhatListenWaitsForOrWhyItStopped() {
-        let waiting = dictationSwitch(status: status(listen: .waiting), turning: nil)
+    @Test func itSaysWhatDictationWaitsForOrWhyItStopped() {
+        let waiting = dictationSwitch(status: status(dictation: .waiting), turning: nil)
         #expect(waiting.on && waiting.enabled)
-        #expect(waiting.note == "Waiting for macOS's permission; run voice listen on in a terminal to give it.")
-        let failed = dictationSwitch(status: status(listen: .failed), turning: nil)
+        #expect(waiting.note == "Waiting for macOS's permission; run voice dictation on in a terminal to give it.")
+        let failed = dictationSwitch(status: status(dictation: .failed), turning: nil)
         #expect(!failed.on && failed.enabled)
         #expect(failed.note == "It could not start; voice status says why.")
     }
 
     @Test func itWaitsWhileTurning() {
-        #expect(dictationSwitch(status: status(listen: .off), turning: true) == DictationSwitch(on: true, enabled: false, note: "Turning on…"))
-        #expect(dictationSwitch(status: status(listen: .on), turning: false) == DictationSwitch(on: false, enabled: false, note: "Turning off…"))
+        #expect(dictationSwitch(status: status(dictation: .off), turning: true) == DictationSwitch(on: true, enabled: false, note: "Turning on…"))
+        #expect(dictationSwitch(status: status(dictation: .on), turning: false) == DictationSwitch(on: false, enabled: false, note: "Turning off…"))
     }
 
     @Test func notRunningItIsOffAndSaysSo() {

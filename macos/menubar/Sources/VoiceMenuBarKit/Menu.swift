@@ -71,8 +71,8 @@ public struct DictationSwitch: Equatable {
 }
 
 /// The switch for `status`, nil when `voice status` did not answer, while
-/// `turning` it on or off, or nil when nothing is: on while listen is on
-/// or on its way, held while `voice listen on` or `off` runs.
+/// `turning` it on or off, or nil when nothing is: on while dictation is on
+/// or on its way, held while `voice dictation on` or `off` runs.
 public func dictationSwitch(status: Status?, turning: Bool?) -> DictationSwitch {
     guard let status, status.running else {
         return DictationSwitch(on: false, enabled: false, note: "Voice is not running.")
@@ -80,13 +80,13 @@ public func dictationSwitch(status: Status?, turning: Bool?) -> DictationSwitch 
     if let turning {
         return DictationSwitch(on: turning, enabled: false, note: turning ? "Turning on…" : "Turning off…")
     }
-    let note: String? = switch status.listen {
+    let note: String? = switch status.dictation {
     case .starting: "Starting…"
-    case .waiting: "Waiting for macOS's permission; run voice listen on in a terminal to give it."
+    case .waiting: "Waiting for macOS's permission; run voice dictation on in a terminal to give it."
     case .failed: "It could not start; voice status says why."
     case .on, .off: nil
     }
-    return DictationSwitch(on: status.listen.isOn, enabled: true, note: note)
+    return DictationSwitch(on: status.dictation.isOn, enabled: true, note: note)
 }
 
 /// What the dropdown shows for `status`, nil when `voice status` did not
@@ -94,7 +94,7 @@ public func dictationSwitch(status: Status?, turning: Bool?) -> DictationSwitch 
 /// dictations, newest first, and Delete All History; `pending`, what
 /// an action still running is doing, such as `muting agents…`; then
 /// mute or unmute, disabled when voice is not running, then Settings and
-/// Quit. Listen's switch is on Settings' You tab. The icon never
+/// Quit. Dictation's switch is on Settings' You tab. The icon never
 /// changes; the menu says the rest.
 public func menuEntries(status: Status?, history: [Dictation], pending: String? = nil) -> [MenuEntry] {
     var entries: [MenuEntry] = []
