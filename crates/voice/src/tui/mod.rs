@@ -424,7 +424,7 @@ async fn preview(client: &reqwest::Client, url: &str, voice: &Voice, volume: f64
         ),
         Err(e) if e.is_connect() => Previewed::NotRunning,
         Err(e) if e.is_timeout() => {
-            Previewed::Failed("preview timed out; say may still be starting".into())
+            Previewed::Failed("preview timed out; voice may still be starting".into())
         }
         Err(e) => Previewed::Failed(format!("preview failed: {e}")),
     }

@@ -95,7 +95,7 @@ impl Pending {
         loop {
             match &*slot {
                 Slot::Set(tts) => return Ok(tts.clone()),
-                Slot::Abandoned => anyhow::bail!("say turned off before its models loaded"),
+                Slot::Abandoned => anyhow::bail!("speech turned off before its models loaded"),
                 Slot::Waiting => slot = self.arrived.wait(slot).unwrap_or_else(|e| e.into_inner()),
             }
         }

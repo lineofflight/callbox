@@ -74,7 +74,7 @@ pub fn target(dir: &str) -> PathBuf {
 /// A cache of links, read and never written: lineofflight's packs from
 /// `target/pocket-packs/`, where they were converted, their ONNX bundles'
 /// voices Kyutai's files the conversion fetched; or, where that tree is
-/// not, from voice's own cache, English's once `voice models say
+/// not, from voice's own cache, English's once `voice models speech
 /// --fetch` has fetched it and another language's once voice has spoken
 /// it. Kokoro's voices come from the cache either way, once voice has
 /// spoken in them.

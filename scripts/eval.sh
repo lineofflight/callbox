@@ -1,7 +1,7 @@
 #!/bin/sh
 # Run the eval of say's speak prompt, evals/cases, with `claude plugin
-# eval`, against a silent say on a free port and never a live one: `voice
-# run say --serve-only` serves the MCP instructions and `say` as usual,
+# eval`, against a silent speech on a free port and never a live one: `voice
+# run speech --serve-only` serves the MCP instructions and `say` as usual,
 # but loads no models and plays nothing.
 #
 # Usage: scripts/eval.sh [claude plugin eval options...]
@@ -34,7 +34,7 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 130' INT TERM
 
-# A port nothing answers on, and never 7778 or 8642, where PSST and say listen.
+# A port nothing answers on, and never 7778 or 8642, where PSST and speech listen.
 free_port() {
   for _ in 1 2 3 4 5 6 7 8 9 10; do
     port=$(awk 'BEGIN { srand(); print int(20000 + rand() * 40000) }')
@@ -60,7 +60,7 @@ mkdir -p "$work/home" "$work/config" "$work/data" "$work/cache" "$work/state"
 port=$(free_port)
 HOME="$work/home" XDG_CONFIG_HOME="$work/config" XDG_DATA_HOME="$work/data" \
   XDG_CACHE_HOME="$work/cache" XDG_STATE_HOME="$work/state" \
-  VOICE_PORT="$port" "$root/target/debug/voice" run say --serve-only \
+  VOICE_PORT="$port" "$root/target/debug/voice" run speech --serve-only \
   --speak-log "$out/speak.jsonl" >"$out/daemon.log" 2>&1 &
 daemon=$!
 
@@ -70,7 +70,7 @@ until curl -sf "http://127.0.0.1:$port/health" 2>/dev/null |
   grep -q "\"pid\":${daemon}[,}]"; do
   tries=$((tries + 1))
   if [ "$tries" -gt 100 ] || ! kill -0 "$daemon" 2>/dev/null; then
-    echo "say did not start on port $port; see $out/daemon.log" >&2
+    echo "speech did not start on port $port; see $out/daemon.log" >&2
     exit 1
   fi
   sleep 0.1
@@ -79,7 +79,7 @@ done
 # `claude plugin eval` tests a plugin, so the case goes in a throwaway one
 # whose only server is this daemon. Named voice, with a server named
 # voice, its tool is mcp__plugin_voice_voice__say, as the graders expect.
-# Users never install it: they add say with their agent's own `mcp add`.
+# Users never install it: they add voice with their agent's own `mcp add`.
 mkdir -p "$work/plugin/.claude-plugin"
 printf '{"name": "voice", "version": "0.0.0"}\n' >"$work/plugin/.claude-plugin/plugin.json"
 printf '{"mcpServers": {"voice": {"type": "http", "url": "http://127.0.0.1:%s/mcp"}}}\n' \

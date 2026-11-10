@@ -151,7 +151,7 @@ impl CoreMl {
         }
         if markers.iter().any(|marker| !dir.join(marker).exists()) {
             anyhow::bail!(
-                "the Core ML model is not in {}; run `voice models listen --fetch`",
+                "the Core ML model is not in {}; run `voice models dictation --fetch`",
                 dir.display()
             );
         }

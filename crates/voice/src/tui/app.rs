@@ -14,7 +14,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 /// The status while previews cannot reach the daemon.
-pub const NOT_RUNNING: &str = "previews off: say is not running";
+pub const NOT_RUNNING: &str = "previews off: voice is not running";
 
 /// The one-line warning for the status area when the running daemon
 /// watches `daemon` rather than `screen`, the file this screen is

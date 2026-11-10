@@ -646,11 +646,11 @@ fn status_row(width: usize, label: &str, value: impl Into<String>) -> Line<'stat
     Line::from(format!("  {label:<width$}{}", value.into()))
 }
 
-/// voice running, with its pid and version, or starting, with what say
-/// is doing; or not, with the hint to start it, or what holds say's port
-/// instead. Then say's `/health` state, the mute folded in, when it
-/// answers; say's failure, once it has failed; and listen, as the daemon
-/// has it.
+/// voice running, with its pid and version, or starting, with what
+/// speech is doing; or not, with the hint to start it, or what holds
+/// speech's port instead. Then speech's `/health` state, the mute folded
+/// in, when it answers; speech's failure, once it has failed; and
+/// dictation, as the daemon has it.
 fn daemon_lines(app: &App) -> Vec<Line<'static>> {
     let first = match &app.daemon {
         Some(daemon) if daemon.say.state == PartState::Starting => {
@@ -673,13 +673,13 @@ fn daemon_lines(app: &App) -> Vec<Line<'static>> {
     let listen = match &app.daemon {
         Some(daemon) => {
             if daemon.say.state == PartState::Failed {
-                rows.push(("say", crate::status::part_word(&daemon.say)));
+                rows.push(("speech", crate::status::part_word(&daemon.say)));
             }
             crate::status::listen_word(&daemon.listen)
         }
         None => "off".to_string(),
     };
-    rows.push(("listen", listen));
+    rows.push(("dictation", listen));
     // The values line up 3 past the daemon's word, "Starting" with
     // "Running".
     let word = if app.daemon.is_some() {
@@ -1634,11 +1634,11 @@ mod tests {
         let app = App::new(
             Settings::default(),
             None,
-            Some("previews off: say is not running".into()),
+            Some("previews off: voice is not running".into()),
         );
         let rows = trimmed(&app, 100, 30);
         let hints = row_with(&rows, "Esc to close");
-        assert_eq!(rows[hints + 1], "  previews off: say is not running");
+        assert_eq!(rows[hints + 1], "  previews off: voice is not running");
     }
 
     #[test]
@@ -1876,7 +1876,7 @@ mod tests {
         };
         let with_status = || {
             let mut app = project_tab(michael());
-            app.status = Some("previews off: say is not running".into());
+            app.status = Some("previews off: voice is not running".into());
             app
         };
         let statuses = || [status_tab(), pressed(status_tab(), &[Key::Up])];
@@ -2148,7 +2148,7 @@ mod tests {
                 "",
                 "  Daemon",
                 "    Not running   voice start",
-                "    listen        off",
+                "    dictation     off",
                 "",
                 "  Agents",
                 "    none connected",
@@ -2183,7 +2183,7 @@ mod tests {
                     "    Not running   port {} is held by another service",
                     common::port()
                 ),
-                "    listen        off".to_string(),
+                "    dictation     off".to_string(),
             ]
         );
         row_with(&trimmed(&app, 100, 30), "none connected");
@@ -2200,7 +2200,7 @@ mod tests {
             [
                 "    Not running   voice start",
                 "    State         idle",
-                "    listen        off",
+                "    dictation     off",
             ]
         );
     }
@@ -2217,7 +2217,7 @@ mod tests {
             daemon_rows(&app),
             [
                 "    Starting  downloading Pocket TTS, English (42 of 100 MB)",
-                "    listen    off",
+                "    dictation off",
             ]
         );
         row_with(&trimmed(&app, 100, 30), "none connected");
@@ -2246,7 +2246,7 @@ mod tests {
             [
                 "    Running   pid 4242, v0.1.0",
                 "    State     idle",
-                "    listen    off",
+                "    dictation off",
             ]
         );
     }
@@ -2275,14 +2275,14 @@ mod tests {
         let held = "port 8642 is held by another service; stop it first";
         app.polled_daemon(answering(
             part(PartState::Failed, Some(held)),
-            part(PartState::Failed, Some("listen panicked: boom")),
+            part(PartState::Failed, Some("dictation panicked: boom")),
         ));
         assert_eq!(
             daemon_rows(&app),
             [
                 "    Running   pid 4242, v0.1.0",
-                "    say       failed: port 8642 is held by another service; stop it first",
-                "    listen    failed: listen panicked: boom",
+                "    speech    failed: port 8642 is held by another service; stop it first",
+                "    dictation failed: dictation panicked: boom",
             ]
         );
 
@@ -2294,7 +2294,7 @@ mod tests {
         ));
         assert_eq!(
             daemon_rows(&app),
-            ["    Running   pid 4242, v0.1.0", "    listen    on"]
+            ["    Running   pid 4242, v0.1.0", "    dictation on"]
         );
 
         // listen waiting for a grant: on, as saved, and which it waits for.
@@ -2304,17 +2304,17 @@ mod tests {
         ));
         assert_eq!(
             daemon_rows(&app)[1],
-            "    listen    on, waiting for Accessibility; `voice listen on` asks for it"
+            "    dictation on, waiting for Accessibility; `voice dictation on` asks for it"
         );
 
-        // A `voice run listen` developer run, with no say.
+        // A `voice run dictation` developer run, with no say.
         app.polled_daemon(answering(
             part(PartState::Off, None),
             part(PartState::On, None),
         ));
         assert_eq!(
             daemon_rows(&app),
-            ["    Running   pid 4242, v0.1.0", "    listen    on"]
+            ["    Running   pid 4242, v0.1.0", "    dictation on"]
         );
     }
 
@@ -2379,11 +2379,11 @@ mod tests {
         // listen failed: why, in the row.
         app.polled_daemon(answering(
             part(PartState::On, None),
-            part(PartState::Failed, Some("listen panicked: boom")),
+            part(PartState::Failed, Some("dictation panicked: boom")),
         ));
         row_with(
             &trimmed(&app, 100, 30),
-            "  Daemon      failed: listen panicked: boom",
+            "  Daemon      failed: dictation panicked: boom",
         );
 
         // No daemon answering.

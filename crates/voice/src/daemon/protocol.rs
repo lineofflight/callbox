@@ -55,7 +55,7 @@ pub const RECORD_SECONDS: u32 = 10;
 /// sound dull.
 pub const RECORD_RATE: u32 = 24_000;
 
-/// What `voice listen on` has the daemon ask macOS for: the daemon
+/// What `voice dictation on` has the daemon ask macOS for: the daemon
 /// asks, so the grant is its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Grant {
@@ -120,7 +120,7 @@ impl Request {
 
 /// Why `record` is refused on a Mac without the Microphone, and why
 /// `voice clone` will not count down there.
-pub const NO_MICROPHONE: &str = "voice has no Microphone grant; `voice listen on` asks for it";
+pub const NO_MICROPHONE: &str = "voice has no Microphone grant; `voice dictation on` asks for it";
 
 /// Why `on say` and `off say` are refused.
 pub const SAY_ALWAYS: &str =
@@ -148,12 +148,15 @@ pub fn outcome(reply: &str) -> anyhow::Result<String> {
     }
 }
 
-/// The daemon and each part, as `status` answers.
+/// The daemon and each part, as `status` answers, the parts named as
+/// users know them: say as speech, listen as dictation.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DaemonStatus {
     pub version: String,
     pub pid: u32,
+    #[serde(rename = "speech")]
     pub say: PartStatus,
+    #[serde(rename = "dictation")]
     pub listen: PartStatus,
     /// listen's grants, as checked for this answer: on a Mac only.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -345,8 +348,8 @@ mod tests {
             serde_json::json!({
                 "version": "0.1.0",
                 "pid": 4242,
-                "say": { "state": "off" },
-                "listen": {
+                "speech": { "state": "off" },
+                "dictation": {
                     "state": "on",
                     "recogniser": "Core ML",
                     "key": "right-command",

@@ -1,5 +1,6 @@
-//! voice's two parts, say and listen, named on the command line where a
-//! command takes one or both.
+//! voice's two parts as users know them, speech and dictation, named on
+//! the command line where a command takes one or both. Inside, speech is
+//! the `say` crate and dictation the `listen` crate.
 
 use clap::ValueEnum;
 
@@ -8,14 +9,14 @@ use clap::ValueEnum;
 #[value(rename_all = "lower")]
 pub enum Part {
     /// The MCP server agents speak through.
-    Say,
+    Speech,
     /// The key that types what you say.
-    Listen,
+    Dictation,
 }
 
 impl Part {
-    /// Both parts, say first.
-    pub const BOTH: [Part; 2] = [Part::Say, Part::Listen];
+    /// Both parts, speech first.
+    pub const BOTH: [Part; 2] = [Part::Speech, Part::Dictation];
 }
 
 /// The parts a command named: `part`, or both when it named none.
@@ -32,17 +33,20 @@ mod tests {
 
     #[test]
     fn a_part_is_named_in_lower_case_on_the_command_line() {
-        assert_eq!(Part::from_str("say", false), Ok(Part::Say));
-        assert_eq!(Part::from_str("listen", false), Ok(Part::Listen));
-        assert!(Part::from_str("Say", false).is_err());
+        assert_eq!(Part::from_str("speech", false), Ok(Part::Speech));
+        assert_eq!(Part::from_str("dictation", false), Ok(Part::Dictation));
+        assert!(Part::from_str("Speech", false).is_err());
         assert!(Part::from_str("both", false).is_err());
+        for old in ["say", "listen"] {
+            assert!(Part::from_str(old, false).is_err(), "{old}");
+        }
     }
 
     #[test]
-    fn no_part_named_means_both_say_first() {
-        assert_eq!(chosen(None), [Part::Say, Part::Listen]);
+    fn no_part_named_means_both_speech_first() {
+        assert_eq!(chosen(None), [Part::Speech, Part::Dictation]);
         assert_eq!(chosen(None), Part::BOTH);
-        assert_eq!(chosen(Some(Part::Listen)), [Part::Listen]);
-        assert_eq!(chosen(Some(Part::Say)), [Part::Say]);
+        assert_eq!(chosen(Some(Part::Dictation)), [Part::Dictation]);
+        assert_eq!(chosen(Some(Part::Speech)), [Part::Speech]);
     }
 }

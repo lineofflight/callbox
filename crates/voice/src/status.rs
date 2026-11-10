@@ -1,17 +1,17 @@
-//! What `voice status` says: voice, running or not, with say under it as
-//! the daemon reports it, and of say on what `psst status` read from
-//! `/health`: state, muted, each agent by name, voice and project, and the
-//! config file; then listen. The words the settings screen shares with it
-//! are here too: `part_word`, `listen_word`, `listen_lines` and
-//! `mute_label`.
+//! What `voice status` says: voice, running or not, with speech (say)
+//! under it as the daemon reports it, and of speech on what `psst status`
+//! read from `/health`: state, muted, each agent by name, voice and
+//! project, and the config file; then dictation (listen). The words the
+//! settings screen shares with it are here too: `part_word`,
+//! `listen_word`, `listen_lines` and `mute_label`.
 
 use crate::daemon::protocol::{DaemonStatus, PartState, PartStatus};
 use say::mcp::{self, Probe};
 use serde_json::Value;
 use std::time::{Duration, UNIX_EPOCH};
 
-/// voice and say, then listen: `daemon` as its socket answers, `None`
-/// when nothing does, and `say` what answers on say's port.
+/// voice and speech, then dictation: `daemon` as its socket answers,
+/// `None` when nothing does, and `say` what answers on speech's port.
 pub fn summary(daemon: Option<&DaemonStatus>, say: &Probe) -> String {
     let mut lines = match daemon {
         Some(daemon) => voice_lines(daemon, say),
@@ -19,21 +19,21 @@ pub fn summary(daemon: Option<&DaemonStatus>, say: &Probe) -> String {
     };
     match daemon {
         Some(daemon) => {
-            lines.push(format!("listen: {}", listen_word(&daemon.listen)));
+            lines.push(format!("dictation: {}", listen_word(&daemon.listen)));
             lines.extend(listen_lines(&daemon.listen));
         }
-        None => lines.push("listen: off".to_string()),
+        None => lines.push("dictation: off".to_string()),
     }
     lines.join("\n")
 }
 
-/// listen's state as `voice status` words it: a listen waiting for a
-/// grant is on, saying which and how to give it; any other, as
-/// `part_word` has it.
+/// dictation's state as `voice status` words it: one waiting for a grant
+/// is on, saying which and how to give it; any other, as `part_word` has
+/// it.
 pub fn listen_word(listen: &PartStatus) -> String {
     match waiting_for(listen) {
         Some(missing) => format!(
-            "on, waiting for {missing}; `voice listen on` asks for {}",
+            "on, waiting for {missing}; `voice dictation on` asks for {}",
             pronoun(missing)
         ),
         None => part_word(listen),
@@ -68,7 +68,7 @@ pub fn part_word(part: &PartStatus) -> String {
     }
 }
 
-/// listen's rows under `listen: on`, indented: the recogniser, the key,
+/// dictation's rows under `dictation: on`, indented: the recogniser, the key,
 /// what it is doing, how many dictations, and the last error if any.
 /// None for a listen that is not on.
 pub fn listen_lines(listen: &PartStatus) -> Vec<String> {
@@ -116,9 +116,10 @@ pub fn clock(unmute_at: Option<u64>) -> Option<String> {
     Some(say::mute::clock(end))
 }
 
-/// voice running, and say under it: starting, with what it is doing, in
-/// voice's own line; on, with `psst status`'s summary indented when
-/// `/health` answers; failed, with why; or off, in a run of listen alone.
+/// voice running, and speech under it: starting, with what it is doing,
+/// in voice's own line; on, with `psst status`'s summary indented when
+/// `/health` answers; failed, with why; or off, in a run of dictation
+/// alone.
 fn voice_lines(daemon: &DaemonStatus, probe: &Probe) -> Vec<String> {
     let say = &daemon.say;
     if say.state == PartState::Starting {
@@ -133,14 +134,15 @@ fn voice_lines(daemon: &DaemonStatus, probe: &Probe) -> Vec<String> {
     match (say.state, probe) {
         (PartState::On, Probe::Running(health)) => lines.extend(health_lines(health)),
         (PartState::On, Probe::Free | Probe::Foreign) => {}
-        _ => lines.push(format!("  say: {}", part_word(say))),
+        _ => lines.push(format!("  speech: {}", part_word(say))),
     }
     lines
 }
 
-/// voice not running, and what holds say's port meanwhile, if anything:
-/// another service, which `voice start` would be refused over, or a say
-/// outside voice, by its pid and, while it starts, what it is doing.
+/// voice not running, and what holds speech's port meanwhile, if
+/// anything: another service, which `voice start` would be refused over,
+/// or speech outside voice, by its pid and, while it starts, what it is
+/// doing.
 fn stopped_lines(probe: &Probe) -> Vec<String> {
     let mut lines = vec!["voice: not running; `voice start` starts it".to_string()];
     let port = common::port();
@@ -152,7 +154,7 @@ fn stopped_lines(probe: &Probe) -> Vec<String> {
         Probe::Running(health) => {
             let doing = mcp::starting(health).map(|doing| format!(": {doing}"));
             lines.push(format!(
-                "say answers on port {port} (pid {}) outside voice{}",
+                "speech answers on port {port} (pid {}) outside voice{}",
                 health["pid"],
                 doing.unwrap_or_default()
             ));
@@ -288,7 +290,7 @@ mod tests {
              \x20\x20Agents:\n\
              \x20\x20\x20\x20none connected\n\
              \x20\x20Config: /Users/x/.config/voice/config.toml\n\
-             listen: off"
+             dictation: off"
         );
     }
 
@@ -301,7 +303,7 @@ mod tests {
         assert_eq!(
             summary(Some(&daemon), &Probe::Free),
             "voice: running, v0.1.0, pid 4242\n\
-             listen: on\n\
+             dictation: on\n\
              \x20\x20recogniser  Core ML\n\
              \x20\x20key         right-command\n\
              \x20\x20now         recording\n\
@@ -324,12 +326,12 @@ mod tests {
         assert_eq!(
             summary(Some(&waiting("waiting for Accessibility")), &Probe::Free),
             "voice: running, v0.1.0, pid 4242\n\
-             listen: on, waiting for Accessibility; `voice listen on` asks for it"
+             dictation: on, waiting for Accessibility; `voice dictation on` asks for it"
         );
         let both = waiting("waiting for the Microphone and Accessibility");
         assert_eq!(
             listen_word(&both.listen),
-            "on, waiting for the Microphone and Accessibility; `voice listen on` asks for them"
+            "on, waiting for the Microphone and Accessibility; `voice dictation on` asks for them"
         );
         assert_eq!(listen_word(&part(PartState::Off, None)), "off");
     }
@@ -344,7 +346,7 @@ mod tests {
         assert_eq!(
             summary(Some(&daemon), &Probe::Running(downloading())),
             "voice: starting, pid 4242: downloading Pocket TTS, English (100 of 310 MB)\n\
-             listen: off"
+             dictation: off"
         );
     }
 
@@ -353,27 +355,27 @@ mod tests {
         let held = "port 8642 is held by another service; stop it first";
         let daemon = running(
             part(PartState::Failed, Some(held)),
-            part(PartState::Failed, Some("listen panicked: boom")),
+            part(PartState::Failed, Some("dictation panicked: boom")),
         );
         assert_eq!(
             summary(Some(&daemon), &Probe::Foreign),
             format!(
                 "voice: running, v0.1.0, pid 4242\n\
-                 \x20\x20say: failed: {held}\n\
-                 listen: failed: listen panicked: boom"
+                 \x20\x20speech: failed: {held}\n\
+                 dictation: failed: dictation panicked: boom"
             )
         );
     }
 
-    /// A `voice run listen` developer run has no say.
+    /// A `voice run dictation` developer run has no speech.
     #[test]
-    fn a_run_of_listen_alone_has_say_off() {
+    fn a_run_of_dictation_alone_has_speech_off() {
         let daemon = running(PartStatus::default(), part(PartState::On, None));
         assert_eq!(
             summary(Some(&daemon), &Probe::Free),
             "voice: running, v0.1.0, pid 4242\n\
-             \x20\x20say: off\n\
-             listen: on"
+             \x20\x20speech: off\n\
+             dictation: on"
         );
     }
 
@@ -381,7 +383,7 @@ mod tests {
     fn a_stopped_voice_says_so() {
         assert_eq!(
             summary(None, &Probe::Free),
-            "voice: not running; `voice start` starts it\nlisten: off"
+            "voice: not running; `voice start` starts it\ndictation: off"
         );
     }
 
@@ -392,14 +394,14 @@ mod tests {
             format!(
                 "voice: not running; `voice start` starts it\n\
                  port {} is held by another service; stop it before voice start\n\
-                 listen: off",
+                 dictation: off",
                 common::port()
             )
         );
     }
 
-    /// A say on the port with no voice answering, such as a `voice run say
-    /// --serve-only` or another home's: named by its port and pid, and
+    /// Speech on the port with no voice answering, such as a `voice run
+    /// speech --serve-only` or another home's: named by its port and pid, and
     /// what it is doing while it starts.
     #[test]
     fn a_say_outside_voice_is_named_by_its_port_and_pid() {
@@ -408,16 +410,16 @@ mod tests {
             summary(None, &Probe::Running(idle())),
             format!(
                 "voice: not running; `voice start` starts it\n\
-                 say answers on port {port} (pid 4242) outside voice\n\
-                 listen: off"
+                 speech answers on port {port} (pid 4242) outside voice\n\
+                 dictation: off"
             )
         );
         assert_eq!(
             summary(None, &Probe::Running(downloading())),
             format!(
                 "voice: not running; `voice start` starts it\n\
-                 say answers on port {port} (pid 4242) outside voice: downloading Pocket TTS, English (100 of 310 MB)\n\
-                 listen: off"
+                 speech answers on port {port} (pid 4242) outside voice: downloading Pocket TTS, English (100 of 310 MB)\n\
+                 dictation: off"
             )
         );
     }
@@ -447,7 +449,7 @@ mod tests {
              \x20\x20\x20\x20claude-code — Michael in ~/code/psst\n\
              \x20\x20\x20\x20codex — Charles\n\
              \x20\x20Config: none\n\
-             listen: off"
+             dictation: off"
         );
     }
 

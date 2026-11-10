@@ -190,7 +190,7 @@ fn say_takes_a_voice_of_your_own() {
     assert!(!output.status.success());
     assert_eq!(
         String::from_utf8(output.stderr).unwrap(),
-        "voice: say is not running; `voice start` starts it\n"
+        "voice: not running; `voice start` starts it\n"
     );
 }
 
@@ -426,7 +426,7 @@ fn a_reader_that_stops_early_ends_a_command_quietly() {
 }
 
 /// A daemon still downloading its models, on a free port, as `voice run
-/// say` serves one: over fakes, its speech waiting for an engine that
+/// speech` serves one: over fakes, its speech waiting for an engine that
 /// never comes.
 async fn starting_daemon() -> (u16, say::mcp::Startup, CancellationToken) {
     let listener = say::mcp::bind(0).await.unwrap();
@@ -502,7 +502,7 @@ async fn voice_in(
 /// With no daemon on the socket under its empty home, a say on the port
 /// is outside voice: named by its port and pid, and how far it has got.
 #[tokio::test]
-async fn status_says_say_is_starting_and_how_far_the_download_has_got() {
+async fn status_says_speech_is_starting_and_how_far_the_download_has_got() {
     let (port, startup, shutdown) = starting_daemon().await;
     startup.downloading("Pocket TTS, English", 100 << 20, Some(310 << 20));
     let (stdout, stderr, ok) = voice_at(port, &["status"]).await;
@@ -511,8 +511,8 @@ async fn status_says_say_is_starting_and_how_far_the_download_has_got() {
         stdout,
         format!(
             "voice: not running; `voice start` starts it\n\
-             say answers on port {port} (pid {}) outside voice: downloading Pocket TTS, English (100 of 310 MB)\n\
-             listen: off\n",
+             speech answers on port {port} (pid {}) outside voice: downloading Pocket TTS, English (100 of 310 MB)\n\
+             dictation: off\n",
             std::process::id()
         )
     );
@@ -530,15 +530,15 @@ async fn stop_stops_a_daemon_still_starting() {
     assert!(shutdown.is_cancelled());
 }
 
-/// `voice run say` beside a say already on its port, even one still
+/// `voice run speech` beside a say already on its port, even one still
 /// starting, cannot turn say on, and ends saying why.
 #[tokio::test]
 async fn run_say_beside_a_running_say_ends_with_why() {
     let (port, _startup, shutdown) = starting_daemon().await;
-    let (_, stderr, ok) = voice_at(port, &["run", "say"]).await;
+    let (_, stderr, ok) = voice_at(port, &["run", "speech"]).await;
     assert!(!ok);
     assert!(
-        stderr.starts_with("voice: say is already running (pid "),
+        stderr.starts_with("voice: speech is already running (pid "),
         "{stderr}"
     );
     shutdown.cancel();
@@ -553,7 +553,7 @@ async fn stop_says_voice_is_not_running_with_nothing_on_its_port() {
     assert_eq!(stdout, "voice is not running\n");
 }
 
-/// `voice listen off` with no daemon on the socket: listen is not
+/// `voice dictation off` with no daemon on the socket: listen is not
 /// running, and is saved off, so the next start of voice leaves it off.
 #[test]
 fn listen_off_without_voice_saves_listen_off() {
@@ -562,13 +562,13 @@ fn listen_off_without_voice_saves_listen_off() {
     std::fs::create_dir_all(&data).unwrap();
     std::fs::write(data.join("parts.toml"), "listen = true\n").unwrap();
     let output = voice(home.path(), free_port())
-        .args(["listen", "off"])
+        .args(["dictation", "off"])
         .output()
         .unwrap();
     assert!(output.status.success(), "{output:?}");
     assert_eq!(
         String::from_utf8(output.stdout).unwrap(),
-        "listen is not running\n"
+        "dictation is not running\n"
     );
     assert_eq!(
         std::fs::read_to_string(data.join("parts.toml")).unwrap(),
@@ -581,11 +581,11 @@ async fn a_command_for_the_daemon_says_it_is_still_starting() {
     let (port, _startup, shutdown) = starting_daemon().await;
     let (_, stderr, ok) = voice_at(port, &["mute"]).await;
     assert!(!ok);
-    assert_eq!(stderr, "voice: say is still starting: loading the models\n");
+    assert_eq!(stderr, "voice: still starting: loading the models\n");
     shutdown.cancel();
 }
 
-/// `voice run say --serve-only` on a free port, killed when dropped.
+/// `voice run speech --serve-only` on a free port, killed when dropped.
 struct ServeOnly {
     child: std::process::Child,
     port: u16,
@@ -598,7 +598,7 @@ impl Drop for ServeOnly {
     }
 }
 
-/// Starts `voice run say --serve-only` with `home` as its home, logging
+/// Starts `voice run speech --serve-only` with `home` as its home, logging
 /// each `say` to `home/speak.jsonl`, and waits until it answers.
 async fn serve_only(home: &Path) -> ServeOnly {
     serve_only_logging(home, Stdio::null()).await
@@ -608,7 +608,7 @@ async fn serve_only(home: &Path) -> ServeOnly {
 async fn serve_only_logging(home: &Path, log: Stdio) -> ServeOnly {
     let port = free_port();
     let child = voice(home, port)
-        .args(["run", "say", "--serve-only", "--speak-log"])
+        .args(["run", "speech", "--serve-only", "--speak-log"])
         .arg(home.join("speak.jsonl"))
         .stdout(Stdio::null())
         .stderr(log)
@@ -790,7 +790,7 @@ async fn commands_reach_the_daemon_past_a_proxy_in_the_environment() {
 
     let (stdout, stderr, ok) = voice_behind(proxy, daemon.port, &["status"]).await;
     assert!(ok, "{stderr}");
-    assert!(stdout.contains("\nsay answers on port "), "{stdout:?}");
+    assert!(stdout.contains("\nspeech answers on port "), "{stdout:?}");
     let (stdout, stderr, ok) = voice_behind(proxy, daemon.port, &["mute"]).await;
     assert!(ok, "{stderr}");
     assert!(stdout.starts_with("Agents are muted"), "{stdout:?}");

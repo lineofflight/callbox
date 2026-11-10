@@ -124,7 +124,7 @@ fn language(code: Option<&str>) -> Language {
     Language::from_code(&primary.to_ascii_lowercase())
         .filter(|l| l.ready())
         .unwrap_or_else(|| {
-            tracing::warn!("speech: {code:?} is not a language say speaks; speaking English");
+            tracing::warn!("speech: {code:?} is not a language voice speaks; speaking English");
             Language::English
         })
 }

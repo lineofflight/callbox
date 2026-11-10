@@ -1,6 +1,6 @@
 # voice for Antigravity (agy)
 
-One plugin does it all: it registers say's MCP server and carries the one
+One plugin does it all: it registers voice's MCP server and carries the one
 rule agy needs to see the server's instructions.
 
 - `mcp_config.json`: the server, named `voice`, at
@@ -10,11 +10,11 @@ rule agy needs to see the server's instructions.
 - `rules/AGENTS.md`: a one-line rule telling the model to read that
   server's instructions before its first reply. agy writes MCP server
   instructions to a file rather than into the prompt, so without the rule
-  the model may never see them. The instructions themselves stay in say.
+  the model may never see them. The instructions themselves stay in voice.
 
 ## Install
 
-Start say first (see the [main README](../../README.md)). Then, from a
+Start voice first (see the [main README](../../README.md)). Then, from a
 voice checkout:
 
 ```sh

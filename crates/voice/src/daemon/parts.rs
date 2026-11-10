@@ -22,12 +22,12 @@ impl Parts {
             Ok(text) => text,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Parts::default(),
             Err(e) => {
-                tracing::warn!("cannot read {}: {e}; listen is off", path.display());
+                tracing::warn!("cannot read {}: {e}; dictation is off", path.display());
                 return Parts::default();
             }
         };
         toml::from_str(&text).unwrap_or_else(|e| {
-            tracing::warn!("{} is not valid: {e}; listen is off", path.display());
+            tracing::warn!("{} is not valid: {e}; dictation is off", path.display());
             Parts::default()
         })
     }

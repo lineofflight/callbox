@@ -1,4 +1,4 @@
-//! `voice listen on` in a terminal, on a Mac: the checklist that walks
+//! `voice dictation on` in a terminal, on a Mac: the checklist that walks
 //! you through the grants listen waits for, the Microphone first, then
 //! Accessibility, until listen is on. A pure state machine, which
 //! `service` drives once a second with the daemon's status, doing each
@@ -53,7 +53,7 @@ impl Pane {
     }
 }
 
-/// Where `voice listen on` is in the grants. Each is asked for once.
+/// Where `voice dictation on` is in the grants. Each is asked for once.
 pub struct Checklist {
     /// The key to hold, as the ready line names it.
     key: String,
@@ -109,14 +109,14 @@ impl Checklist {
         let mut steps = self.arrived(status.grants);
         steps.extend(match listen.state {
             PartState::On => vec![Step::Ready(format!(
-                "listen ready: hold {} to dictate",
+                "dictation ready: hold {} to dictate",
                 self.key
             ))],
             PartState::Failed => {
-                let why = listen.detail.as_deref().unwrap_or("listen failed");
+                let why = listen.detail.as_deref().unwrap_or("dictation failed");
                 vec![Step::Fail(why.to_string())]
             }
-            PartState::Off => vec![Step::Fail("listen was turned off".into())],
+            PartState::Off => vec![Step::Fail("dictation was turned off".into())],
             PartState::Starting => self.starting(now),
             PartState::Waiting => self.waiting(listen.detail.as_deref(), status.grants),
         });
@@ -127,7 +127,7 @@ impl Checklist {
     /// has waited for a grant; else nothing, to end the line ^C is on.
     pub fn interrupted(&self) -> &'static str {
         if self.missed {
-            "listen stays on; the next `voice listen on`, or the next login, picks it up once the grants are there"
+            "dictation stays on; the next `voice dictation on`, or the next login, picks it up once the grants are there"
         } else {
             ""
         }
@@ -156,7 +156,7 @@ impl Checklist {
     fn starting(&self, now: Instant) -> Vec<Step> {
         match self.state {
             Some((_, since)) if now.duration_since(since) > STARTING => vec![Step::Fail(
-                "listen is still starting; see voice status".into(),
+                "dictation is still starting; see voice status".into(),
             )],
             _ => Vec::new(),
         }
@@ -168,7 +168,10 @@ impl Checklist {
         let mut steps = Vec::new();
         if !self.begun {
             self.begun = true;
-            steps.push(print(&format!("listen: {}", detail.unwrap_or("waiting"))));
+            steps.push(print(&format!(
+                "dictation: {}",
+                detail.unwrap_or("waiting")
+            )));
         }
         let Some(grants) = grants else {
             return steps;
@@ -206,7 +209,7 @@ impl Checklist {
                 ]
             }
             Microphone::Restricted => vec![Step::Fail(
-                "the Microphone is restricted on this Mac; listen cannot run".into(),
+                "the Microphone is restricted on this Mac; dictation cannot run".into(),
             )],
             Microphone::Granted | Microphone::NotAsked | Microphone::Denied => Vec::new(),
         }
@@ -217,12 +220,12 @@ fn print(line: &str) -> Step {
     Step::Print(line.to_string())
 }
 
-/// What `voice listen on` says from a script, which no prompt can be
+/// What `voice dictation on` says from a script, which no prompt can be
 /// shown to, when listen waits for a grant: `None` otherwise.
 pub fn scripted(status: Option<&DaemonStatus>) -> Option<String> {
     let missing = waiting_for(&status?.listen)?;
     Some(format!(
-        "listen is waiting for {missing}: run `voice listen on` in a terminal to grant {}",
+        "dictation is waiting for {missing}: run `voice dictation on` in a terminal to grant {}",
         pronoun(missing)
     ))
 }
@@ -282,7 +285,7 @@ mod tests {
         assert_eq!(
             checklist.next(Some(&neither), at + secs(1)),
             [
-                print("listen: waiting for the Microphone and Accessibility"),
+                print("dictation: waiting for the Microphone and Accessibility"),
                 print("  Microphone     asking macOS: allow it in the dialog"),
                 Step::Ask(Grant::Microphone),
             ]
@@ -310,7 +313,7 @@ mod tests {
         assert_eq!(
             checklist.next(Some(&listen(PartState::On, None)), at + secs(9)),
             [Step::Ready(
-                "listen ready: hold Right Command to dictate".into()
+                "dictation ready: hold Right Command to dictate".into()
             )]
         );
     }
@@ -326,7 +329,7 @@ mod tests {
             checklist.next(Some(&listen(PartState::On, None)), at + secs(2)),
             [
                 print("  Accessibility  granted"),
-                Step::Ready("listen ready: hold Right Command to dictate".into()),
+                Step::Ready("dictation ready: hold Right Command to dictate".into()),
             ]
         );
 
@@ -335,7 +338,7 @@ mod tests {
         assert_eq!(
             checklist.next(Some(&listen(PartState::On, None)), at + secs(1)),
             [Step::Ready(
-                "listen ready: hold Right Command to dictate".into()
+                "dictation ready: hold Right Command to dictate".into()
             )]
         );
     }
@@ -344,7 +347,7 @@ mod tests {
     fn listen_starting_for_a_minute_is_given_up_on() {
         let at = Instant::now();
         let mut checklist = Checklist::new("Right Command", at);
-        let fetching = listen(PartState::Starting, Some("fetching the speech model"));
+        let fetching = listen(PartState::Starting, Some("fetching dictation's model"));
         let loading = listen(PartState::Starting, Some("loading the recogniser"));
         checklist.next(Some(&waiting(false, Microphone::Granted)), at);
         checklist.next(Some(&fetching), at + secs(10));
@@ -352,7 +355,7 @@ mod tests {
         assert_eq!(
             checklist.next(Some(&loading), at + secs(71)),
             [Step::Fail(
-                "listen is still starting; see voice status".into()
+                "dictation is still starting; see voice status".into()
             )]
         );
     }
@@ -370,7 +373,7 @@ mod tests {
         checklist.next(Some(&starting), at + secs(3));
         assert_eq!(
             checklist.interrupted(),
-            "listen stays on; the next `voice listen on`, or the next login, picks it up once the grants are there"
+            "dictation stays on; the next `voice dictation on`, or the next login, picks it up once the grants are there"
         );
     }
 
@@ -382,7 +385,7 @@ mod tests {
         assert_eq!(
             checklist.next(Some(&denied), at + secs(1)),
             [
-                print("listen: waiting for the Microphone"),
+                print("dictation: waiting for the Microphone"),
                 print(
                     "  Microphone     denied: switch Voice on in System Settings > Privacy & Security > Microphone"
                 ),
@@ -409,8 +412,8 @@ mod tests {
         assert_eq!(
             checklist.next(Some(&waiting(true, Microphone::Restricted)), at + secs(1)),
             [
-                print("listen: waiting for the Microphone"),
-                Step::Fail("the Microphone is restricted on this Mac; listen cannot run".into()),
+                print("dictation: waiting for the Microphone"),
+                Step::Fail("the Microphone is restricted on this Mac; dictation cannot run".into()),
             ]
         );
     }
@@ -435,14 +438,14 @@ mod tests {
     fn a_failed_or_stopped_listen_ends_the_checklist() {
         let at = Instant::now();
         let mut checklist = Checklist::new("Right Command", at);
-        let failed = listen(PartState::Failed, Some("listen panicked: boom"));
+        let failed = listen(PartState::Failed, Some("dictation panicked: boom"));
         assert_eq!(
             checklist.next(Some(&failed), at),
-            [Step::Fail("listen panicked: boom".into())]
+            [Step::Fail("dictation panicked: boom".into())]
         );
         assert_eq!(
             checklist.next(Some(&listen(PartState::Off, None)), at),
-            [Step::Fail("listen was turned off".into())]
+            [Step::Fail("dictation was turned off".into())]
         );
     }
 
@@ -463,13 +466,13 @@ mod tests {
         assert_eq!(
             scripted(Some(&waiting(false, Microphone::NotAsked))).as_deref(),
             Some(
-                "listen is waiting for the Microphone and Accessibility: run `voice listen on` in a terminal to grant them"
+                "dictation is waiting for the Microphone and Accessibility: run `voice dictation on` in a terminal to grant them"
             )
         );
         let one = scripted(Some(&waiting(false, Microphone::Granted))).unwrap();
         assert_eq!(
             one,
-            "listen is waiting for Accessibility: run `voice listen on` in a terminal to grant it"
+            "dictation is waiting for Accessibility: run `voice dictation on` in a terminal to grant it"
         );
         assert_eq!(scripted(Some(&listen(PartState::On, None))), None);
         assert_eq!(scripted(None), None);

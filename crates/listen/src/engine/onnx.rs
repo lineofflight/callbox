@@ -67,7 +67,7 @@ impl Onnx {
         let dir = models.join(DIR);
         if !dir.join(ENCODER.file).exists() {
             bail!(
-                "the ONNX model is not in {}; run `voice models listen --fetch`",
+                "the ONNX model is not in {}; run `voice models dictation --fetch`",
                 dir.display()
             );
         }
@@ -123,7 +123,7 @@ fn check(graph: &Graph, inputs: &[String], outputs: &[String]) -> Result<()> {
     let has_outputs = graph.outputs.iter().all(|o| has(outputs, o));
     if !(same_inputs && has_outputs) {
         bail!(
-            "{} takes {inputs:?} and gives {outputs:?}, where listen gives {:?} and reads {:?}",
+            "{} takes {inputs:?} and gives {outputs:?}, where dictation gives {:?} and reads {:?}",
             graph.file,
             graph.inputs,
             graph.outputs

@@ -1,5 +1,5 @@
 //! Parakeet TDT v3 through Core ML on the test recordings. They need the
-//! model (`voice models listen --fetch`), so they are ignored: `cargo test
+//! model (`voice models dictation --fetch`), so they are ignored: `cargo test
 //! --release -p listen --test coreml -- --ignored`.
 #![cfg(target_os = "macos")]
 

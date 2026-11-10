@@ -880,7 +880,7 @@ mod tests {
         }
 
         fn check(&self) -> Result<()> {
-            bail!("say has nothing to speak through: no default output device")
+            bail!("speech has nothing to speak through: no default output device")
         }
     }
 
@@ -891,7 +891,7 @@ mod tests {
         let err = say(&s, "hello").unwrap_err();
         assert_eq!(
             err.to_string(),
-            "say has nothing to speak through: no default output device"
+            "speech has nothing to speak through: no default output device"
         );
         assert!(err.downcast_ref::<InvalidText>().is_none(), "not the text");
         assert!(!s.speaking(), "never queued");

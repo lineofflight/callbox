@@ -1,7 +1,7 @@
 //! say, the part of voice that speaks for coding agents: an MCP server,
 //! named `voice`, whose `say` tool queues what an agent says for Pocket
 //! TTS to speak on this machine, in the agent's own voice. It was PSST, cut
-//! down to speech; the `voice` binary runs it as `voice run say` and
+//! down to speech; the `voice` binary runs it as `voice run speech` and
 //! drives it over HTTP.
 //!
 //! Code for one OS keeps to one rule, so that every OS tests it: tables

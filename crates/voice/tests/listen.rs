@@ -39,7 +39,7 @@ struct Daemon {
 }
 
 impl Daemon {
-    /// `voice run listen` hearing `fixture`.
+    /// `voice run dictation` hearing `fixture`.
     fn start(fixture: &str) -> Daemon {
         let port = free_port();
         let home = tempfile::tempdir().unwrap();
@@ -63,7 +63,7 @@ fix = false
             link(&real.join(model), &paths.cache.join(model));
         }
         let child = voice(home.path(), port)
-            .args(["run", "listen", "--no-keys", "--input"])
+            .args(["run", "dictation", "--no-keys", "--input"])
             .arg(fixtures().join(format!("{fixture}.wav")))
             .arg("--output")
             .arg(home.path().join("typed.txt"))

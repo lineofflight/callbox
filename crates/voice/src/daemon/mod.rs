@@ -6,7 +6,7 @@
 //! On a Mac listen turns on only once macOS has granted it what it needs,
 //! Accessibility and the Microphone, which the daemon checks without
 //! prompting; until then listen waits, saying which is missing, and the
-//! daemon asks only when `voice listen on` tells it to. Accessibility
+//! daemon asks only when `voice dictation on` tells it to. Accessibility
 //! granted after voice started has voice start itself again, since a key
 //! tap sees keys only in a process started after the grant. macOS answers
 //! voice as it did when voice started, so while listen waits for
@@ -54,7 +54,7 @@ const TICK: Duration = Duration::from_secs(2);
 /// How often listen's grants are checked while it waits for one.
 const RECHECK: Duration = Duration::from_secs(1);
 /// What listen starting is doing.
-const FETCHING: &str = "fetching the speech model";
+const FETCHING: &str = "fetching dictation's model";
 const LOADING: &str = "loading the recogniser";
 const RESTARTING: &str = "starting again to watch the key";
 /// How often a recording for `voice clone` is taken and sent.
@@ -281,7 +281,7 @@ pub(crate) fn forced_outcome(part: &PartStatus) -> Option<anyhow::Result<()>> {
 /// in the `grants`.
 pub(crate) fn refuse_record(dictating: bool, grants: Grants, needs: Needs) -> Option<String> {
     if dictating {
-        return Some(error("listen is busy: a dictation is running"));
+        return Some(error("a dictation is already running"));
     }
     if needs.microphone && grants.microphone != Microphone::Granted {
         return Some(error(protocol::NO_MICROPHONE));
@@ -403,8 +403,8 @@ impl Daemon {
         let trusted_at_start = granter.check().accessibility;
         let (forced, options) = match forced {
             None => (None, listen::part::Options::default()),
-            Some(Forced::Say) => (Some(Part::Say), listen::part::Options::default()),
-            Some(Forced::Listen(options)) => (Some(Part::Listen), options),
+            Some(Forced::Say) => (Some(Part::Speech), listen::part::Options::default()),
+            Some(Forced::Listen(options)) => (Some(Part::Dictation), options),
         };
         let mut daemon = Daemon {
             forced,
@@ -465,11 +465,11 @@ impl Daemon {
     /// say, but in a run of listen alone; then listen, when it is forced
     /// or saved on.
     async fn start(&mut self) {
-        if self.forced != Some(Part::Listen) {
+        if self.forced != Some(Part::Dictation) {
             self.say_on().await;
         }
         let listen = match self.forced {
-            Some(part) => part == Part::Listen,
+            Some(part) => part == Part::Dictation,
             None => {
                 self.parts = Parts::load(&parts::file());
                 self.parts.listen
@@ -549,7 +549,7 @@ impl Daemon {
     /// say kept as failed, with why, which is logged once: voice runs on
     /// without it, and never tries it again.
     fn say_failed(&mut self, why: String) {
-        warn!("say failed: {why}");
+        warn!("speech failed: {why}");
         self.say = SayPart::Failed(why);
     }
 
@@ -583,7 +583,7 @@ impl Daemon {
         ) {
             ListenPlan::Wait(missing) => {
                 if !matches!(&self.listen, ListenPart::Waiting(was) if *was == missing) {
-                    info!("listen is waiting for {missing}");
+                    info!("dictation is waiting for {missing}");
                 }
                 self.listen = ListenPart::Waiting(missing);
             }
@@ -663,7 +663,7 @@ impl Daemon {
             let loaded = panic::catch_unwind(AssertUnwindSafe(|| {
                 load(loading, &options, &models, hush, &said)
             }))
-            .unwrap_or_else(|_| Err(anyhow::anyhow!("listen panicked while starting")));
+            .unwrap_or_else(|_| Err(anyhow::anyhow!("dictation panicked while starting")));
             let _ = messages.blocking_send(Message::Loaded {
                 generation,
                 listen: loaded,
@@ -694,14 +694,14 @@ impl Daemon {
             }
             Err(e) if wanted => {
                 let why = format!("{e:#}");
-                warn!("listen failed: {why}");
+                warn!("dictation failed: {why}");
                 if let ListenPart::Starting { config, .. } =
                     std::mem::replace(&mut self.listen, ListenPart::Off)
                 {
                     self.listen = ListenPart::Failed { why, config };
                 }
             }
-            Err(e) => tracing::debug!("a listen no longer wanted did not load: {e:#}"),
+            Err(e) => tracing::debug!("a dictation no longer wanted did not load: {e:#}"),
         }
     }
 
@@ -725,15 +725,15 @@ impl Daemon {
     fn hear(&self, connection: &dyn Connection) -> String {
         let listen = match &self.listen {
             ListenPart::On { listen, .. } => listen,
-            ListenPart::Starting { .. } => return error("listen is starting"),
+            ListenPart::Starting { .. } => return error("dictation is starting"),
             ListenPart::Waiting(missing) => {
                 return error(&format!(
-                    "listen is waiting for {missing}; `voice listen on` asks for {}",
+                    "dictation is waiting for {missing}; `voice dictation on` asks for {}",
                     pronoun(missing)
                 ));
             }
             ListenPart::Off | ListenPart::Failed { .. } => {
-                return error("listen is off; `voice listen on` turns it on");
+                return error("dictation is off; `voice dictation on` turns it on");
             }
         };
         let (output, watched) = match connection.try_clone().and_then(|output| {
@@ -845,10 +845,10 @@ impl Daemon {
                     Err(e) => error(&format!("{e:#}")),
                 }
             }
-            ListenPart::Starting { .. } => error("listen is starting"),
-            ListenPart::Waiting(missing) => error(&format!("listen is waiting for {missing}")),
+            ListenPart::Starting { .. } => error("dictation is starting"),
+            ListenPart::Waiting(missing) => error(&format!("dictation is waiting for {missing}")),
             ListenPart::Off | ListenPart::Failed { .. } => {
-                error("listen is off; `voice listen on` turns it on")
+                error("dictation is off; `voice dictation on` turns it on")
             }
         }
     }
@@ -858,7 +858,7 @@ impl Daemon {
         self.check_parts().await;
         self.read_config();
         if self.reload_wanted() {
-            info!("listen settings changed; starting listen again");
+            info!("dictation's settings changed; starting dictation again");
             self.listen_off().await;
             self.listen_on();
         }
@@ -894,7 +894,7 @@ impl Daemon {
                 self.say_failed(why);
             }
             Some(State::Stopped) => {
-                info!("say stopped; stopping voice");
+                info!("speech stopped; stopping voice");
                 self.stopping = true;
             }
             Some(State::Starting(_) | State::On) | None => {}
@@ -904,7 +904,7 @@ impl Daemon {
             _ => None,
         };
         if let Some((why, config)) = ended {
-            warn!("listen failed: {why}");
+            warn!("dictation failed: {why}");
             self.listen_off().await;
             self.listen = ListenPart::Failed { why, config };
         }
@@ -935,8 +935,8 @@ impl Daemon {
 
     fn part_status(&self, part: Part) -> PartStatus {
         match part {
-            Part::Say => self.say_status(),
-            Part::Listen => self.listen_status(),
+            Part::Speech => self.say_status(),
+            Part::Dictation => self.listen_status(),
         }
     }
 
@@ -1056,7 +1056,7 @@ fn again() -> std::io::Result<std::process::Command> {
 /// Waits, off the async threads, for listen to stop.
 async fn off(listen: Listen) {
     if let Err(e) = tokio::task::spawn_blocking(move || listen.off()).await {
-        warn!("listen did not stop: {e}");
+        warn!("dictation did not stop: {e}");
     }
 }
 
@@ -1364,7 +1364,7 @@ mod tests {
 
     #[test]
     fn record_is_refused_while_a_dictation_runs() {
-        let busy = "error: listen is busy: a dictation is running";
+        let busy = "error: a dictation is already running";
         assert_eq!(
             refuse_record(true, Grants::BOTH, Needs::of(&Default::default())).as_deref(),
             Some(busy)
@@ -1410,7 +1410,7 @@ mod tests {
     /// instead.
     #[test]
     fn record_without_the_microphone_grant_points_at_voice_listen_on() {
-        let refused = "error: voice has no Microphone grant; `voice listen on` asks for it";
+        let refused = "error: voice has no Microphone grant; `voice dictation on` asks for it";
         let unheard = Grants {
             accessibility: true,
             microphone: Microphone::NotAsked,
@@ -1571,29 +1571,29 @@ mod tests {
     #[test]
     fn hear_is_refused_until_listen_is_on() {
         let refused = |part| daemon(part, Grants::BOTH, true).hear(&Nowhere);
-        let off = "error: listen is off; `voice listen on` turns it on";
+        let off = "error: dictation is off; `voice dictation on` turns it on";
         assert_eq!(refused(ListenPart::Off), off);
         let failed = ListenPart::Failed {
-            why: "listen panicked".into(),
+            why: "dictation panicked".into(),
             config: listen::config::Config::default(),
         };
         assert_eq!(refused(failed), off);
         assert_eq!(
             refused(ListenPart::Waiting("Accessibility".into())),
-            "error: listen is waiting for Accessibility; `voice listen on` asks for it"
+            "error: dictation is waiting for Accessibility; `voice dictation on` asks for it"
         );
         assert_eq!(
             refused(ListenPart::Waiting(
                 "the Microphone and Accessibility".into()
             )),
-            "error: listen is waiting for the Microphone and Accessibility; `voice listen on` asks for them"
+            "error: dictation is waiting for the Microphone and Accessibility; `voice dictation on` asks for them"
         );
         let starting = ListenPart::Starting {
             generation: 1,
             config: listen::config::Config::default(),
             doing: Arc::new(Mutex::new(LOADING)),
         };
-        assert_eq!(refused(starting), "error: listen is starting");
+        assert_eq!(refused(starting), "error: dictation is starting");
     }
 
     /// The answer that has voice start again says so, not that listen
@@ -1644,7 +1644,7 @@ mod tests {
         assert_eq!(
             log,
             [
-                "listen is waiting for Accessibility",
+                "dictation is waiting for Accessibility",
                 "Accessibility granted; starting again to watch the key",
             ]
         );
@@ -1680,7 +1680,7 @@ mod tests {
         assert_eq!(
             log,
             [
-                "listen is waiting for Accessibility",
+                "dictation is waiting for Accessibility",
                 "cannot check Accessibility in a fresh process: no fresh process",
             ]
         );
@@ -1751,8 +1751,8 @@ mod tests {
         assert_eq!(
             log,
             [
-                "listen is waiting for the Microphone and Accessibility",
-                "listen is waiting for the Microphone",
+                "dictation is waiting for the Microphone and Accessibility",
+                "dictation is waiting for the Microphone",
                 "Accessibility granted; starting again to watch the key",
             ]
         );
@@ -1789,7 +1789,7 @@ mod tests {
         assert_eq!(
             log,
             [
-                "listen is waiting for Accessibility",
+                "dictation is waiting for Accessibility",
                 "Accessibility is granted, but this process cannot see it; start voice again",
             ]
         );
@@ -1922,7 +1922,7 @@ mod tests {
         }
     }
 
-    /// The daemon asks for a grant when `voice listen on` tells it to,
+    /// The daemon asks for a grant when `voice dictation on` tells it to,
     /// so the grant is its own; only a Mac has any to ask for.
     #[test]
     fn a_grant_is_asked_of_macos_on_a_mac_alone() {

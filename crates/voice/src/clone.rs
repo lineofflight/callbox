@@ -53,7 +53,7 @@ pub fn run(name: &str, from: Option<&Path>, socket: &Path) -> Result<()> {
         &mut |line| out!("{line}"),
     )?;
     out!(
-        "`{name}` is yours: set `voice = \"{name}\"` in `voice config`, or hear it with `voice say --voice {name} hello`; other languages are made the first time an agent speaks them."
+        "`{name}` is yours: pick it in `voice config`, or set it with `voice config set speech.voice {name}`, and hear it with `voice say --voice {name} hello`; other languages are made the first time an agent speaks them."
     );
     Ok(())
 }
@@ -307,13 +307,13 @@ mod tests {
         let socket = daemon(dir.path(), |mut client| {
             let _ = writeln!(
                 client,
-                "error: voice has no Microphone grant; `voice listen on` asks for it"
+                "error: voice has no Microphone grant; `voice dictation on` asks for it"
             );
         });
         let e = record(&socket, &mut Vec::new()).unwrap_err();
         assert_eq!(
             e.to_string(),
-            "voice has no Microphone grant; `voice listen on` asks for it"
+            "voice has no Microphone grant; `voice dictation on` asks for it"
         );
     }
 

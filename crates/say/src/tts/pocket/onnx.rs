@@ -237,7 +237,7 @@ fn check(
         .collect();
     ensure!(
         missing.is_empty() && unknown.is_empty(),
-        "{file} lacks {missing:?} and takes {unknown:?}, which say does not give"
+        "{file} lacks {missing:?} and takes {unknown:?}, which speech does not give"
     );
     Ok(())
 }

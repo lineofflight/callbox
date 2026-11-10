@@ -295,10 +295,10 @@ mod tests {
                 ..PartStatus::default()
             })
         };
-        let failed = state(PartState::Failed, "listen panicked: boom");
+        let failed = state(PartState::Failed, "dictation panicked: boom");
         assert_eq!(
             listen_daemon(Some(&failed)).unwrap(),
-            ["failed: listen panicked: boom"]
+            ["failed: dictation panicked: boom"]
         );
         let starting = state(PartState::Starting, "loading the recogniser");
         assert_eq!(
@@ -308,7 +308,7 @@ mod tests {
         let waiting = state(PartState::Waiting, "waiting for Accessibility");
         assert_eq!(
             listen_daemon(Some(&waiting)).unwrap(),
-            ["on, waiting for Accessibility; `voice listen on` asks for it"]
+            ["on, waiting for Accessibility; `voice dictation on` asks for it"]
         );
 
         let on = with_listen(PartStatus {

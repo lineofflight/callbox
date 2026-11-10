@@ -85,7 +85,7 @@ impl Say {
         .keeping_mute(crate::mute::file());
         let mut say = Say::serving(&config, listener, speech, agents, projects, startup.clone());
         info!(
-            "say serving at {}/mcp while the models load",
+            "speech serving at {}/mcp while the models load",
             config.base_url()
         );
         let (failed, shutdown) = (say.failed.clone(), say.shutdown.clone());
@@ -118,7 +118,7 @@ impl Say {
             projects,
             started,
         );
-        info!("say ready at {}/mcp", config.base_url());
+        info!("speech ready at {}/mcp", config.base_url());
         Ok(say)
     }
 
@@ -168,7 +168,7 @@ impl Say {
             return State::Stopped;
         }
         if self.server.is_finished() {
-            return State::Failed("say's server ended".into());
+            return State::Failed("speech's server ended".into());
         }
         match self.startup.doing() {
             Some(doing) => State::Starting(doing),
@@ -194,7 +194,7 @@ impl Say {
     pub async fn off(mut self) {
         self.shutdown.cancel();
         if tokio::time::timeout(STOP, &mut self.server).await.is_err() {
-            tracing::warn!("say did not stop within 12 s");
+            tracing::warn!("speech did not stop within 12 s");
             self.serving.abort();
             let _ = (&mut self.server).await;
         }
@@ -206,7 +206,7 @@ impl Say {
         // fails what still waits for Pocket (see `Drop`).
         self.speech.hush();
         drop(self);
-        info!("say off");
+        info!("speech off");
     }
 }
 
@@ -238,19 +238,19 @@ async fn watch(
     };
     if !shutdown.is_cancelled() {
         let why = match error {
-            Some(e) => format!("say's server ended: {e}"),
-            None => "say's server ended".to_string(),
+            Some(e) => format!("speech's server ended: {e}"),
+            None => "speech's server ended".to_string(),
         };
         let _ = failed.set(why);
     } else if let Some(e) = error {
-        tracing::warn!("say's server: {e}");
+        tracing::warn!("speech's server: {e}");
     }
 }
 
 /// A listener on `port`, unless say or another service has it already.
 async fn claim(port: u16) -> anyhow::Result<TcpListener> {
     match mcp::probe(port).await {
-        Probe::Running(v) => anyhow::bail!("say is already running (pid {})", v["pid"]),
+        Probe::Running(v) => anyhow::bail!("speech is already running (pid {})", v["pid"]),
         Probe::Foreign => anyhow::bail!("port {port} is held by another service; stop it first"),
         Probe::Free => mcp::bind(port).await,
     }
@@ -277,10 +277,10 @@ async fn load(
         Ok(pocket) => {
             pending.set(Arc::new(pocket));
             startup.ready();
-            info!("say ready at {}/mcp", config.base_url());
+            info!("speech ready at {}/mcp", config.base_url());
         }
         Err(e) => {
-            tracing::error!("say could not load its models: {e:#}");
+            tracing::error!("speech could not load its models: {e:#}");
             let _ = failed.set(format!("{e:#}"));
             shutdown.cancel();
         }

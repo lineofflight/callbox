@@ -39,15 +39,15 @@ enum Command {
     Start,
     /// Stop voice, and no longer start it at login.
     Stop,
-    /// Turn listen on or off, now and at every login. On starts voice too
-    /// if it isn't running.
-    Listen {
+    /// Turn dictation on or off, now and at every login. On starts voice
+    /// too if it isn't running.
+    Dictation {
         #[arg(value_enum, value_name = "on|off")]
         switch: Switch,
     },
-    /// Show voice and each part: say's agents and listen's key.
+    /// Show voice and each part: speech's agents and dictation's key.
     Status {
-        /// Print the daemon's status and say's raw `/health` response as
+        /// Print the daemon's status and speech's raw `/health` response as
         /// JSON instead of a summary.
         #[arg(long)]
         json: bool,
@@ -64,7 +64,7 @@ enum Command {
         #[arg(long, value_name = "ID")]
         voice: Option<String>,
         /// The language the words are in, by its code, as `say` takes
-        /// it; English when missing or not one say speaks.
+        /// it; English when missing or not one voice speaks.
         #[arg(long, value_name = "CODE")]
         language: Option<String>,
         /// What to say.
@@ -116,8 +116,8 @@ enum Command {
         #[arg(long, default_value_t = 80, value_name = "MS", requires = "wav")]
         chunk_ms: u32,
     },
-    /// Press, release, toggle or cancel listen's key, for a key bound in
-    /// a compositor, which the README's Linux section binds.
+    /// Press, release, toggle or cancel dictation's key, for a key bound
+    /// in a compositor, which the README's Linux section binds.
     #[command(hide = true)]
     Key {
         #[arg(value_enum)]
@@ -133,8 +133,8 @@ enum Command {
         #[arg(long)]
         fetch: bool,
     },
-    /// Run voice in the foreground, with say, and listen if it is on; or
-    /// one part alone, for a developer run.
+    /// Run voice in the foreground, with speech, and dictation if it is
+    /// on; or one part alone, for a developer run.
     Run {
         #[command(subcommand)]
         part: Option<RunPart>,
@@ -150,17 +150,17 @@ enum Command {
     #[cfg(windows)]
     #[command(hide = true)]
     Supervise,
-    /// Print the prompt say gives agents, for clients that drop it.
+    /// Print the prompt speech gives agents, for clients that drop it.
     #[command(hide = true)]
     Prompt,
     /// Exit 0 when Accessibility is granted, 1 when not: what the daemon
-    /// runs while listen waits for it, since macOS answers a process as
+    /// runs while dictation waits for it, since macOS answers a process as
     /// it did when that process started.
     #[command(hide = true)]
     Trusted,
 }
 
-/// Whether `voice transcribe` turns listen on or off.
+/// Whether `voice dictation` turns it on or off.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 #[value(rename_all = "lower")]
 enum Switch {
@@ -205,12 +205,12 @@ enum ConfigAction {
     },
 }
 
-/// The part `voice run` runs alone, with its own options. Whether listen
-/// is on is left as it was.
+/// The part `voice run` runs alone, with its own options. Whether
+/// dictation is on is left as it was.
 #[derive(Subcommand)]
 enum RunPart {
-    /// say alone, the MCP server agents speak through.
-    Say {
+    /// speech alone, the MCP server agents speak through.
+    Speech {
         /// Serve only the MCP server, for evals: no models or audio, and
         /// `say` plays nothing.
         #[arg(long, hide = true)]
@@ -220,8 +220,8 @@ enum RunPart {
         #[arg(long, hide = true, requires = "serve_only", value_name = "FILE")]
         speak_log: Option<PathBuf>,
     },
-    /// listen alone, the key that types what you say.
-    Listen {
+    /// dictation alone, the key that types what you say.
+    Dictation {
         /// Hear this WAV file, from its start, at each dictation.
         #[arg(long, value_name = "WAV")]
         input: Option<PathBuf>,
@@ -241,11 +241,11 @@ enum RunPart {
 async fn cancel_on(signal: impl Future<Output = std::io::Result<()>>, shutdown: CancellationToken) {
     match signal.await {
         Ok(()) => shutdown.cancel(),
-        Err(e) => tracing::warn!("Ctrl+C will not stop say: {e}"),
+        Err(e) => tracing::warn!("Ctrl+C will not stop speech: {e}"),
     }
 }
 
-/// The MCP server alone, as the daemon serves it once say is on, for
+/// The MCP server alone, as the daemon serves it once speech is on, for
 /// evals: the instructions for the configured voice and `say` with its
 /// usual replies, but no models, audio output or stats, so nothing is
 /// heard.
@@ -276,7 +276,7 @@ async fn serve_only(config: Config, speak_log: Option<PathBuf>) -> anyhow::Resul
         mcp::Startup::started(),
         shutdown.clone(),
     );
-    info!("say serving only at {}/mcp", config.base_url());
+    info!("speech serving only at {}/mcp", config.base_url());
     mcp::serve(listener, router, shutdown).await
 }
 
@@ -295,7 +295,7 @@ fn progress_printer() -> impl FnMut(&str, u64, Option<u64>) {
 }
 
 /// The daemon and each part, as `status::summary` reads them; with
-/// `json`, the daemon's status and say's raw `/health` response, null for
+/// `json`, the daemon's status and speech's raw `/health` response, null for
 /// either that does not answer, and the last mutes asked for, which the
 /// menu bar's Mute lists.
 async fn status(config: &Config, json: bool) -> anyhow::Result<()> {
@@ -306,7 +306,7 @@ async fn status(config: &Config, json: bool) -> anyhow::Result<()> {
         #[derive(serde::Serialize)]
         struct Both<'a> {
             daemon: Option<&'a DaemonStatus>,
-            say: Option<&'a serde_json::Value>,
+            speech: Option<&'a serde_json::Value>,
             recent_mutes: Vec<RecentMute>,
         }
         /// A mute asked for, as `voice mute` takes it and as the menu
@@ -330,7 +330,7 @@ async fn status(config: &Config, json: bool) -> anyhow::Result<()> {
             .collect();
         let both = Both {
             daemon,
-            say,
+            speech: say,
             recent_mutes,
         };
         out!("{}", serde_json::to_string_pretty(&both)?);
@@ -438,14 +438,15 @@ async fn post(config: &Config, path: &str) -> anyhow::Result<reqwest::RequestBui
     Ok(mcp::client(None).post(format!("{}{path}", config.base_url())))
 }
 
-/// An error saying say is not running, and how to start it, when no
-/// daemon is; or what it is doing while it starts.
+/// An error saying voice is not running, and how to start it, when
+/// speech does not answer; or what it is doing while it starts. Behind
+/// `voice: `, as `voice status` words it.
 async fn running(config: &Config) -> anyhow::Result<()> {
     let Probe::Running(health) = mcp::probe(config.port).await else {
-        anyhow::bail!("say is not running; `voice start` starts it");
+        anyhow::bail!("not running; `voice start` starts it");
     };
     if let Some(doing) = mcp::starting(&health) {
-        anyhow::bail!("say is still starting: {doing}");
+        anyhow::bail!("still starting: {doing}");
     }
     Ok(())
 }
@@ -455,15 +456,15 @@ async fn running(config: &Config) -> anyhow::Result<()> {
 async fn models(config: &Config, part: Option<Part>, fetch: bool) -> anyhow::Result<()> {
     for part in part::chosen(part) {
         match part {
-            Part::Say => say_models(config, fetch).await?,
-            Part::Listen => listen_models(fetch)?,
+            Part::Speech => say_models(config, fetch).await?,
+            Part::Dictation => listen_models(fetch)?,
         }
     }
     Ok(())
 }
 
-/// say's models, each by name and path, or missing and how it arrives:
-/// what say starts with, English's pack and the voice, fetched with
+/// speech's models, each by name and path, or missing and how it arrives:
+/// what speech starts with, English's pack and the voice, fetched with
 /// `fetch`; another language's pack the first time it is spoken.
 async fn say_models(config: &Config, fetch: bool) -> anyhow::Result<()> {
     let first = say::models::required(Language::English, config.voice.id)?;
@@ -477,7 +478,7 @@ async fn say_models(config: &Config, fetch: bool) -> anyhow::Result<()> {
         if present {
             out!("{name:<width$} {}", path.display());
         } else if first.iter().any(|file| file.name == name) {
-            out!("{name:<width$} missing: run `voice models say --fetch`");
+            out!("{name:<width$} missing: run `voice models speech --fetch`");
         } else {
             out!("{name:<width$} missing: fetched the first time it is spoken");
         }
@@ -486,8 +487,8 @@ async fn say_models(config: &Config, fetch: bool) -> anyhow::Result<()> {
 }
 
 /// The model that hears the language set, and the offline encoder where
-/// dictations are fixed, as `dictation models` listed it: where each is
-/// and whether it is whole; with `fetch`, fetched first.
+/// dictations are fixed: where each is and whether it is whole; with
+/// `fetch`, fetched first.
 fn listen_models(fetch: bool) -> anyhow::Result<()> {
     let dir = common::paths::cache_dir();
     let (config, _) = listen::config::Config::load(&common::paths::config_file());
@@ -501,7 +502,7 @@ fn listen_models(fetch: bool) -> anyhow::Result<()> {
             if whole {
                 "present"
             } else {
-                "missing: run `voice models listen --fetch`"
+                "missing: run `voice models dictation --fetch`"
             }
         );
     }
@@ -583,14 +584,14 @@ fn copy(number: usize) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// `verb` to listen's key in the running daemon; quiet unless refused.
+/// `verb` to dictation's key in the running daemon; quiet unless refused.
 fn key(verb: Verb) -> anyhow::Result<()> {
     let reply = protocol::ask(&common::paths::socket(), &Request::Key(verb))?;
     protocol::outcome(&reply)?;
     Ok(())
 }
 
-/// Hears `wav` through listen's recogniser for the language set, as the
+/// Hears `wav` through dictation's recogniser for the language set, as the
 /// daemon would, printing the text, then with `timings` the timings to
 /// stderr.
 fn transcribe(wav: &Path, timings: bool, chunk_ms: u32) -> anyhow::Result<()> {
@@ -644,7 +645,7 @@ fn transcribe(wav: &Path, timings: bool, chunk_ms: u32) -> anyhow::Result<()> {
 fn daemon(command: &Command) -> Option<bool> {
     match command {
         Command::Run {
-            part: Some(RunPart::Say {
+            part: Some(RunPart::Speech {
                 serve_only: true, ..
             }),
             ..
@@ -697,13 +698,13 @@ fn fail(error: &anyhow::Error) -> ! {
 }
 
 fn dispatch(command: Command) -> anyhow::Result<()> {
-    // say's commands talk to it over HTTP; the rest to the daemon over its
-    // socket, with no runtime needed.
+    // speech's commands talk to it over HTTP; the rest to the daemon over
+    // its socket, with no runtime needed.
     let runtime = tokio::runtime::Runtime::new()?;
     match command {
         Command::Run {
             part:
-                Some(RunPart::Say {
+                Some(RunPart::Speech {
                     serve_only: true,
                     speak_log,
                 }),
@@ -711,8 +712,8 @@ fn dispatch(command: Command) -> anyhow::Result<()> {
         } => runtime.block_on(serve_only(Config::load(), speak_log)),
         Command::Run { part, log_files } => {
             let forced = part.map(|part| match part {
-                RunPart::Say { .. } => Forced::Say,
-                RunPart::Listen {
+                RunPart::Speech { .. } => Forced::Say,
+                RunPart::Dictation {
                     input,
                     output,
                     no_keys,
@@ -723,7 +724,7 @@ fn dispatch(command: Command) -> anyhow::Result<()> {
                 }),
             });
             let granter = listen::grants::system();
-            // A developer run of listen that hears a file records it too.
+            // A developer run of dictation that hears a file records it too.
             let capturer: Box<dyn listen::audio::Capturer> = match &forced {
                 Some(Forced::Listen(listen::part::Options {
                     input: Some(wav), ..
@@ -743,8 +744,8 @@ fn dispatch(command: Command) -> anyhow::Result<()> {
         }
         Command::Start => runtime.block_on(service::start()),
         Command::Stop => runtime.block_on(service::stop()),
-        Command::Listen { switch: Switch::On } => runtime.block_on(service::listen_on()),
-        Command::Listen {
+        Command::Dictation { switch: Switch::On } => runtime.block_on(service::listen_on()),
+        Command::Dictation {
             switch: Switch::Off,
         } => service::listen_off(),
         #[cfg(windows)]
@@ -849,9 +850,9 @@ mod tests {
             }
         ));
         assert!(matches!(
-            run(&["voice", "run", "say", "--serve-only"]),
+            run(&["voice", "run", "speech", "--serve-only"]),
             Command::Run {
-                part: Some(RunPart::Say {
+                part: Some(RunPart::Speech {
                     serve_only: true,
                     ..
                 }),
@@ -859,13 +860,13 @@ mod tests {
             }
         ));
         assert!(matches!(
-            run(&["voice", "run", "listen", "--no-keys", "--input", "a.wav"]),
+            run(&["voice", "run", "dictation", "--no-keys", "--input", "a.wav"]),
             Command::Run {
-                part: Some(RunPart::Listen { no_keys: true, .. }),
+                part: Some(RunPart::Dictation { no_keys: true, .. }),
                 ..
             }
         ));
-        assert!(Cli::try_parse_from(["voice", "run", "say", "--no-keys"]).is_err());
+        assert!(Cli::try_parse_from(["voice", "run", "speech", "--no-keys"]).is_err());
         assert!(Cli::try_parse_from(["voice", "run", "both"]).is_err());
     }
 
@@ -888,28 +889,67 @@ mod tests {
     }
 
     #[test]
-    fn listen_turns_listen_on_or_off() {
+    fn dictation_turns_dictation_on_or_off() {
         let parse = |args: &[&str]| Cli::try_parse_from(args).map(|cli| cli.command);
         assert!(matches!(
-            parse(&["voice", "listen", "on"]),
-            Ok(Command::Listen { switch: Switch::On })
+            parse(&["voice", "dictation", "on"]),
+            Ok(Command::Dictation { switch: Switch::On })
         ));
         assert!(matches!(
-            parse(&["voice", "listen", "off"]),
-            Ok(Command::Listen {
+            parse(&["voice", "dictation", "off"]),
+            Ok(Command::Dictation {
                 switch: Switch::Off
             })
         ));
-        assert!(parse(&["voice", "listen"]).is_err(), "on or off");
-        assert!(parse(&["voice", "listen", "now"]).is_err());
+        assert!(parse(&["voice", "dictation"]).is_err(), "on or off");
+        assert!(parse(&["voice", "dictation", "now"]).is_err());
+        assert!(parse(&["voice", "listen", "on"]).is_err(), "the old name");
         // The doc comment's period is clap's to drop here.
         assert!(
             help().contains(
-                "  listen      Turn listen on or off, now and at every login. On starts voice too if it isn't running\n"
+                "  dictation   Turn dictation on or off, now and at every login. On starts voice too if it isn't running\n"
             ),
             "{}",
             help()
         );
+    }
+
+    /// The parts are named as users know them wherever a command takes
+    /// one: speech and dictation, never say and listen.
+    #[test]
+    fn a_part_is_named_speech_or_dictation() {
+        let parse = |args: &[&str]| Cli::try_parse_from(args).map(|cli| cli.command);
+        for old in ["say", "listen"] {
+            assert!(parse(&["voice", "run", old]).is_err(), "run {old}");
+            assert!(parse(&["voice", "models", old]).is_err(), "models {old}");
+        }
+        assert!(matches!(
+            parse(&["voice", "models", "speech"]),
+            Ok(Command::Models {
+                part: Some(Part::Speech),
+                fetch: false
+            })
+        ));
+        assert!(
+            help().contains(
+                "  status      Show voice and each part: speech's agents and dictation's key\n"
+            ),
+            "{}",
+            help()
+        );
+        let mut run = Vec::new();
+        Cli::command()
+            .find_subcommand_mut("run")
+            .unwrap()
+            .write_long_help(&mut run)
+            .unwrap();
+        let run = String::from_utf8(run).unwrap();
+        for line in [
+            "  speech     speech alone, the MCP server agents speak through",
+            "  dictation  dictation alone, the key that types what you say",
+        ] {
+            assert!(run.contains(line), "{line}: {run}");
+        }
     }
 
     #[test]
@@ -985,11 +1025,11 @@ mod tests {
             }
         ));
         assert!(matches!(
-            Cli::try_parse_from(["voice", "models", "listen", "--fetch"])
+            Cli::try_parse_from(["voice", "models", "dictation", "--fetch"])
                 .unwrap()
                 .command,
             Command::Models {
-                part: Some(Part::Listen),
+                part: Some(Part::Dictation),
                 fetch: true
             }
         ));
@@ -1000,9 +1040,9 @@ mod tests {
         let run = |args: &[&str]| Cli::try_parse_from(args).unwrap().command;
         for args in [
             &["voice", "run", "--log-files"][..],
-            &["voice", "run", "say", "--log-files"],
-            &["voice", "run", "listen", "--log-files"],
-            &["voice", "run", "--log-files", "listen", "--no-keys"],
+            &["voice", "run", "speech", "--log-files"],
+            &["voice", "run", "dictation", "--log-files"],
+            &["voice", "run", "--log-files", "dictation", "--no-keys"],
         ] {
             let told = run(args);
             assert!(
@@ -1022,14 +1062,14 @@ mod tests {
             !is_daemon(&run(&[
                 "voice",
                 "run",
-                "say",
+                "speech",
                 "--serve-only",
                 "--log-files"
             ])),
             "evals keep their logs in the terminal"
         );
 
-        for part in ["say", "listen"] {
+        for part in ["speech", "dictation"] {
             let help = run_help(part);
             assert!(!help.contains("log-files"), "hidden: {help}");
         }
@@ -1039,20 +1079,20 @@ mod tests {
     fn run_takes_a_hidden_serve_only_flag_that_never_logs_to_files() {
         let run = |args: &[&str]| Cli::try_parse_from(args).unwrap().command;
         assert!(matches!(
-            run(&["voice", "run", "say"]),
+            run(&["voice", "run", "speech"]),
             Command::Run {
-                part: Some(RunPart::Say {
+                part: Some(RunPart::Speech {
                     serve_only: false,
                     speak_log: None,
                 }),
                 log_files: false,
             }
         ));
-        let serve_only = run(&["voice", "run", "say", "--serve-only"]);
+        let serve_only = run(&["voice", "run", "speech", "--serve-only"]);
         assert!(matches!(
             serve_only,
             Command::Run {
-                part: Some(RunPart::Say {
+                part: Some(RunPart::Speech {
                     serve_only: true,
                     speak_log: None,
                 }),
@@ -1061,12 +1101,12 @@ mod tests {
         ));
         assert!(!is_daemon(&serve_only), "launchd never runs it");
         assert!(is_daemon(&run(&["voice", "run"])));
-        assert!(is_daemon(&run(&["voice", "run", "say"])));
-        assert!(is_daemon(&run(&["voice", "run", "listen"])));
+        assert!(is_daemon(&run(&["voice", "run", "speech"])));
+        assert!(is_daemon(&run(&["voice", "run", "dictation"])));
         assert_eq!(daemon(&run(&["voice", "run"])), Some(false));
         assert!(!is_daemon(&run(&["voice", "status"])));
 
-        let help = run_help("say");
+        let help = run_help("speech");
         assert!(!help.contains("serve-only"), "hidden: {help}");
     }
 
@@ -1077,24 +1117,24 @@ mod tests {
         let logging = run(&[
             "voice",
             "run",
-            "say",
+            "speech",
             "--serve-only",
             "--speak-log",
             "speak.jsonl",
         ]);
         let Command::Run {
-            part: Some(RunPart::Say { speak_log, .. }),
+            part: Some(RunPart::Speech { speak_log, .. }),
             ..
         } = logging
         else {
-            panic!("not run say");
+            panic!("not run speech");
         };
         assert_eq!(speak_log, Some(PathBuf::from("speak.jsonl")));
         assert!(
-            Cli::try_parse_from(["voice", "run", "say", "--speak-log", "speak.jsonl"]).is_err(),
+            Cli::try_parse_from(["voice", "run", "speech", "--speak-log", "speak.jsonl"]).is_err(),
             "only with --serve-only"
         );
-        assert!(!run_help("say").contains("speak-log"), "hidden");
+        assert!(!run_help("speech").contains("speak-log"), "hidden");
     }
 
     #[test]
@@ -1108,10 +1148,10 @@ mod tests {
             Command::Stop
         ));
         for verb in ["start", "stop"] {
-            for part in ["listen", "say", "both"] {
+            for part in ["dictation", "speech", "both"] {
                 assert!(
                     Cli::try_parse_from(["voice", verb, part]).is_err(),
-                    "{verb} {part}: `voice listen on` switches listen"
+                    "{verb} {part}: `voice dictation on` switches dictation"
                 );
             }
         }
@@ -1126,7 +1166,7 @@ mod tests {
         {
             assert!(matches!(parsed.unwrap().command, Command::Supervise));
             assert!(
-                Cli::try_parse_from(["voice", "supervise", "say"]).is_err(),
+                Cli::try_parse_from(["voice", "supervise", "speech"]).is_err(),
                 "the one daemon's supervisor"
             );
         }

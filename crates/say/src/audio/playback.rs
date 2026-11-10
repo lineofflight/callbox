@@ -483,7 +483,7 @@ impl Output for Player {
         let Inner { device, found, .. } = &*self.inner;
         if !found.load(Ordering::SeqCst) {
             let looked = device.find();
-            looked.context("say has nothing to speak through")?;
+            looked.context("speech has nothing to speak through")?;
             found.store(true, Ordering::SeqCst);
         }
         Ok(())
@@ -988,7 +988,7 @@ mod tests {
         let err = player.check().unwrap_err();
         assert_eq!(
             format!("{err:#}"),
-            "say has nothing to speak through: no default output device"
+            "speech has nothing to speak through: no default output device"
         );
         fake.absent.store(false, Ordering::SeqCst);
         assert!(player.check().is_ok());
@@ -1067,7 +1067,7 @@ mod tests {
         assert!(log.contains("WARN"), "{log}");
         assert!(
             log.contains(
-                "say has nothing to speak through: no default output device; speech is off until it has"
+                "speech has nothing to speak through: no default output device; speech is off until it has"
             ),
             "{log}"
         );

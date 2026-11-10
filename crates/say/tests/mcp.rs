@@ -696,7 +696,7 @@ impl Output for NoDevice {
     }
 
     fn check(&self) -> anyhow::Result<()> {
-        anyhow::bail!("say has nothing to speak through: no default output device")
+        anyhow::bail!("speech has nothing to speak through: no default output device")
     }
 }
 
@@ -710,7 +710,7 @@ async fn speak_with_no_output_device_is_an_error_that_says_so() {
     assert_eq!(result.is_error, Some(true));
     assert_eq!(
         result.content[0].as_text().unwrap().text,
-        "say has nothing to speak through: no default output device"
+        "speech has nothing to speak through: no default output device"
     );
     assert!(!speaking(port).await, "never queued");
 
@@ -723,7 +723,7 @@ async fn speak_with_no_output_device_is_an_error_that_says_so() {
     assert_eq!(said.status(), reqwest::StatusCode::INTERNAL_SERVER_ERROR);
     assert_eq!(
         said.text().await.unwrap(),
-        "say has nothing to speak through: no default output device\n"
+        "speech has nothing to speak through: no default output device\n"
     );
 
     client.cancel().await.unwrap();
@@ -1437,7 +1437,7 @@ async fn mcp_initialize_works_over_the_localhost_host() {
     shutdown.cancel();
 }
 
-/// A daemon still starting, as `voice run say` serves one while it
+/// A daemon still starting, as `voice run speech` serves one while it
 /// downloads and loads its models, on a free port: its speech waits on
 /// `pending` for the engine, and `startup` says how far the models have
 /// got.
@@ -1605,7 +1605,7 @@ async fn a_starting_daemon_stops_on_shutdown() {
     assert_eq!(r.status(), 200);
     assert!(
         shutdown.is_cancelled(),
-        "so `voice run say` stops downloading"
+        "so `voice run speech` stops downloading"
     );
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(mcp::probe(port).await, Probe::Free);

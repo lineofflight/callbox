@@ -1,12 +1,12 @@
-//! `voice start`, `voice stop` and `voice listen`, clients of the one
+//! `voice start`, `voice stop` and `voice dictation`, clients of the one
 //! daemon. `voice start` has the OS service manager run voice if its
 //! socket does not answer, registering it first if it isn't yet, like
 //! `brew services start`, and starts it again when its say has failed;
 //! `voice stop` asks voice to end, then takes it out of the service
-//! manager. `voice listen on` and `off` ask the daemon to turn listen on
-//! or off, which it remembers: `voice listen on` runs voice first if it
-//! does not answer, and `voice listen off` with no daemon saves listen
-//! off in `parts.toml`. On a Mac, `voice listen on` in a terminal then
+//! manager. `voice dictation on` and `off` ask the daemon to turn listen on
+//! or off, which it remembers: `voice dictation on` runs voice first if it
+//! does not answer, and `voice dictation off` with no daemon saves listen
+//! off in `parts.toml`. On a Mac, `voice dictation on` in a terminal then
 //! walks you through the grants listen waits for (`checklist`).
 //!
 //! macOS registers one LaunchAgent (`macos`) and Windows one logon task
@@ -74,7 +74,7 @@ fn start_plan(daemon: Option<&DaemonStatus>, probe: &Probe, managed: bool) -> St
         }
         Probe::Running(health) if !ours => {
             return Start::Refused(format!(
-                "say answers on port {port} (pid {}) outside voice; stop it first",
+                "speech answers on port {port} (pid {}) outside voice; stop it first",
                 health["pid"]
             ));
         }
@@ -91,7 +91,7 @@ fn start_plan(daemon: Option<&DaemonStatus>, probe: &Probe, managed: bool) -> St
                 Start::Restart(why.to_string())
             } else {
                 Start::Refused(format!(
-                    "say failed: {why}; start `voice run` again from your session"
+                    "speech failed: {why}; start `voice run` again from your session"
                 ))
             }
         }
@@ -121,7 +121,7 @@ pub async fn start() -> anyhow::Result<()> {
         }
         Start::Register => ensure_daemon().await?,
         Start::Restart(why) => {
-            out!("say failed: {why}; starting voice again");
+            out!("speech failed: {why}; starting voice again");
             stopping(&protocol::ask(&socket, &Request::Stop)?)?;
             wait_for_end(&socket).await?;
             ensure_daemon().await?;
@@ -224,7 +224,7 @@ pub async fn stop() -> anyhow::Result<()> {
 }
 
 /// Asks the daemon to stop and waits for it to end; with no daemon
-/// answering, a say still on its port, such as a `voice run say
+/// answering, a say still on its port, such as a `voice run speech
 /// --serve-only`, is asked to shut down as `psst stop` did. Whether
 /// anything ran to stop, or why it would not stop.
 async fn end_voice() -> anyhow::Result<bool> {
@@ -486,7 +486,7 @@ async fn wait_for_health(socket: &Path, logs: &Path) -> anyhow::Result<()> {
             && daemon.say.state == PartState::Failed
         {
             let why = daemon.say.detail.as_deref().unwrap_or("failed");
-            anyhow::bail!("say failed: {why}");
+            anyhow::bail!("speech failed: {why}");
         }
         if let Probe::Running(v) = mcp::probe(port).await {
             if mcp::starting(&v).is_none() {
@@ -512,7 +512,7 @@ async fn wait_for_health(socket: &Path, logs: &Path) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// How long `voice listen on` waits for listen to come on.
+/// How long `voice dictation on` waits for listen to come on.
 const LISTEN_PATIENCE: Duration = Duration::from_secs(60);
 
 /// Asks the daemon at `socket` how listen is doing once a second until it
@@ -528,13 +528,13 @@ async fn wait_for_listen(socket: &Path) -> anyhow::Result<()> {
                 return Ok(());
             }
             Some(part) if part.state == PartState::Failed => {
-                anyhow::bail!("{}", part.detail.as_deref().unwrap_or("listen failed"))
+                anyhow::bail!("{}", part.detail.as_deref().unwrap_or("dictation failed"))
             }
             _ => {}
         }
         tokio::time::sleep(Duration::from_secs(1)).await;
     }
-    eprintln!("listen is still starting; see voice status");
+    eprintln!("dictation is still starting; see voice status");
     Ok(())
 }
 
@@ -553,16 +553,16 @@ async fn stop_say() -> anyhow::Result<()> {
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    anyhow::bail!("say did not stop within 12s")
+    anyhow::bail!("speech did not stop within 12s")
 }
 
-/// What `voice listen off` says, having `stopped` listen or found it not
+/// What `voice dictation off` says, having `stopped` listen or found it not
 /// running.
 fn said(stopped: bool) -> String {
     if stopped {
-        "listen stopped".to_string()
+        "dictation stopped".to_string()
     } else {
-        "listen is not running".to_string()
+        "dictation is not running".to_string()
     }
 }
 
@@ -628,8 +628,8 @@ mod tests {
 
     #[test]
     fn stop_says_what_it_did_to_listen() {
-        assert_eq!(said(true), "listen stopped");
-        assert_eq!(said(false), "listen is not running");
+        assert_eq!(said(true), "dictation stopped");
+        assert_eq!(said(false), "dictation is not running");
     }
 
     #[test]
@@ -706,7 +706,7 @@ mod tests {
         assert_eq!(
             start_plan(Some(&failed), &Probe::Free, false),
             Start::Refused(
-                "say failed: the model would not load; start `voice run` again from your session"
+                "speech failed: the model would not load; start `voice run` again from your session"
                     .into()
             )
         );
@@ -741,7 +741,7 @@ mod tests {
                 Start::Refused(held.clone())
             );
         }
-        let outside = format!("say answers on port {port} (pid 7) outside voice; stop it first");
+        let outside = format!("speech answers on port {port} (pid 7) outside voice; stop it first");
         for state in ["idle", "starting"] {
             let health = serde_json::json!({ "name": "voice", "pid": 7, "state": state });
             for daemon in [None, Some(&failed)] {

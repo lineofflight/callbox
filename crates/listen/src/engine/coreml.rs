@@ -85,7 +85,7 @@ impl CoreMl {
         let dir = models.join(DIR);
         if !dir.join(ENCODER).join("weights/weight.bin").exists() {
             anyhow::bail!(
-                "the Core ML model is not in {}; run `voice models listen --fetch`",
+                "the Core ML model is not in {}; run `voice models dictation --fetch`",
                 dir.display()
             );
         }

@@ -23,7 +23,7 @@ impl Onnx {
         let dir = models.join(DIR);
         if !dir.join(super::MODEL.1).exists() {
             anyhow::bail!(
-                "the ONNX model is not in {}; run `voice models listen --fetch`",
+                "the ONNX model is not in {}; run `voice models dictation --fetch`",
                 dir.display()
             );
         }

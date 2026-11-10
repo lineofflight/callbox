@@ -1,13 +1,13 @@
 #!/bin/sh
-# Fetch both of listen's models, pinned by revision: Parakeet Unified,
+# Fetch both of dictation's models, pinned by revision: Parakeet Unified,
 # which hears English, and Parakeet TDT v3, which hears any language. On a
 # Mac the Core ML exports (FluidInference), Unified's offline encoder
 # among them, which fixes a dictation as it ends; elsewhere the ONNX
 # exports (bobNight's of Unified, istupakov's of v3). The files are the
 # ones crates/listen/src/models.rs pins, each encoder last. `voice models
-# listen --fetch` fetches only what the settings need; the tests and the
-# Linux VM hear through both. say's models come with `voice models say
-# --fetch`.
+# dictation --fetch` fetches only what the settings need; the tests and the
+# Linux VM hear through both. speech's models come with `voice models
+# speech --fetch`.
 #   scripts/fetch-models.sh [directory]
 set -eu
 # Where voice looks: the directory given, else the system's cache.

@@ -36,11 +36,11 @@ cask "voice" do
   ]
 
   caveats <<~EOS
-    Start voice; the first start downloads say's Pocket TTS, about 370 MB:
+    Start voice; the first start downloads speech's Pocket TTS, about 370 MB:
       voice start
-    For dictation, turn listen on too: it downloads Parakeet, about 610 MB
+    For dictation, turn it on too: it downloads Parakeet, about 610 MB
     for English, and walks you through the Microphone and Accessibility:
-      voice listen on
+      voice dictation on
     For a microphone in the menu bar, with your last dictations and the
     settings, open Voice Menu Bar once; it starts at login from then on:
       open -a "Voice Menu Bar"

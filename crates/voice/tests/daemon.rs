@@ -229,7 +229,7 @@ fn the_daemon_runs_with_say_failed_when_its_port_is_held() {
     assert_eq!(
         status.stdout,
         format!(
-            "voice: running, v{}, pid {pid}\n  say: failed: port {port} is held by another service; stop it first\nlisten: off\n",
+            "voice: running, v{}, pid {pid}\n  speech: failed: port {port} is held by another service; stop it first\ndictation: off\n",
             env!("CARGO_PKG_VERSION")
         )
     );
@@ -237,21 +237,25 @@ fn the_daemon_runs_with_say_failed_when_its_port_is_held() {
     let json = daemon.cli(&["status", "--json"]);
     assert!(json.ok, "{}", json.stderr);
     let json: serde_json::Value = serde_json::from_str(&json.stdout).unwrap();
-    assert_eq!(json["daemon"]["say"]["state"], "failed", "{json}");
-    assert_eq!(json["daemon"]["listen"]["state"], "off", "{json}");
+    assert_eq!(json["daemon"]["speech"]["state"], "failed", "{json}");
+    assert_eq!(json["daemon"]["dictation"]["state"], "off", "{json}");
     assert_eq!(json["daemon"]["pid"], pid, "{json}");
     assert!(
-        json["say"].is_null(),
-        "another service's, not say's: {json}"
+        json["speech"].is_null(),
+        "another service's, not speech's: {json}"
     );
+    for old in ["say", "listen"] {
+        assert!(json["daemon"].get(old).is_none(), "{old}: {json}");
+        assert!(json.get(old).is_none(), "{old}: {json}");
+    }
 
     let key = daemon.cli(&["key", "press"]);
     assert!(!key.ok);
     assert_eq!(
         key.stderr,
-        "voice: listen is off; `voice listen on` turns it on\n"
+        "voice: dictation is off; `voice dictation on` turns it on\n"
     );
-    let off = "listen is off; `voice listen on` turns it on";
+    let off = "dictation is off; `voice dictation on` turns it on";
     assert_eq!(daemon.send("hear"), format!("error: {off}"));
     let heard = daemon.cli(&["transcribe"]);
     assert!(!heard.ok);
@@ -268,7 +272,7 @@ fn the_daemon_runs_with_say_failed_when_its_port_is_held() {
     assert!(logs[0].starts_with("voice.log."), "{logs:?}");
     let log = std::fs::read_to_string(paths.logs.join(&logs[0])).unwrap();
     assert!(log.contains(&format!("voice running, pid {pid}")), "{log}");
-    assert_eq!(log.matches("say failed: ").count(), 1, "{log}");
+    assert_eq!(log.matches("speech failed: ").count(), 1, "{log}");
     assert!(!paths.data.exists(), "no parts.toml, and no data");
     assert!(!paths.config.exists(), "no config");
 }
@@ -300,7 +304,7 @@ fn a_second_daemon_is_refused() {
     );
 }
 
-/// `voice listen off` switches listen alone, and `voice stop` ends voice
+/// `voice dictation off` switches listen alone, and `voice stop` ends voice
 /// cleanly. Never run `voice start` here: with no daemon answering it
 /// would register a job with the real launchd under this home, and `voice
 /// listen on` fetches listen's model.
@@ -309,9 +313,9 @@ fn stop_ends_voice_and_listen_off_switches_listen() {
     let home = tempfile::tempdir().unwrap();
     let daemon = Daemon::start(home.path(), held_port(), &[]);
 
-    let listen = daemon.cli(&["listen", "off"]);
+    let listen = daemon.cli(&["dictation", "off"]);
     assert!(listen.ok, "{}", listen.stderr);
-    assert_eq!(listen.stdout, "listen is not running\n");
+    assert_eq!(listen.stdout, "dictation is not running\n");
     assert!(daemon.answers(), "voice runs on");
 
     let stop = daemon.cli(&["stop"]);
@@ -330,7 +334,7 @@ fn a_forced_run_leaves_the_saved_parts_alone_and_ends_when_its_part_fails() {
     std::fs::create_dir_all(&paths.data).unwrap();
     std::fs::write(&parts, "listen = true\n").unwrap();
 
-    let run = Daemon::spawn(home.path(), port, &["say"]).ended_within(Duration::from_secs(10));
+    let run = Daemon::spawn(home.path(), port, &["speech"]).ended_within(Duration::from_secs(10));
     assert!(!run.ok);
     assert_eq!(
         run.stderr,

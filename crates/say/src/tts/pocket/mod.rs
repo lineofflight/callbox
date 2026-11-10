@@ -323,7 +323,7 @@ impl Pocket {
         let english = format.dir(cache, Language::English).unwrap_or_default();
         ensure!(
             packs::all_in(cache, &format.pack(Language::English)),
-            "Pocket's English pack is not whole in {}; run `voice models say --fetch`",
+            "Pocket's English pack is not whole in {}; run `voice models speech --fetch`",
             english.display()
         );
         let shared = Shared {

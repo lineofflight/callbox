@@ -377,7 +377,7 @@ fn the_status_tab_reads_not_running_and_is_reached_with_arrows() {
         "Daemon",
         "Not running",
         "voice start",
-        "listen",
+        "dictation",
         "off",
         "Agents",
         "none connected",
@@ -390,8 +390,8 @@ fn the_status_tab_reads_not_running_and_is_reached_with_arrows() {
     assert!(
         !text
             .lines()
-            .any(|line| line.trim_start().starts_with("say ")),
-        "no say row: {text:?}"
+            .any(|line| line.trim_start().starts_with("speech ")),
+        "no speech row: {text:?}"
     );
 
     // ← clamps at Say rather than wrapping past it.

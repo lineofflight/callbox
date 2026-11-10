@@ -1,6 +1,6 @@
 //! Parakeet Unified, the recogniser for English, on the test recordings:
 //! through Core ML on a Mac and ONNX Runtime elsewhere, in the Linux VM.
-//! They need the model (`voice models listen --fetch` with `language =
+//! They need the model (`voice models dictation --fetch` with `language =
 //! "english"`, the default), so they are ignored: `cargo test --release -p
 //! listen --test unified -- --ignored`. On a Mac the offline encoder,
 //! which hears a dictation again whole, is loaded too, and needed.

@@ -222,14 +222,14 @@ mod tests {
         let socket = daemon(dir.path(), |mut client| {
             let _ = writeln!(
                 client,
-                "error: listen is off; `voice listen on` turns it on"
+                "error: dictation is off; `voice dictation on` turns it on"
             );
         });
         let mut out = Vec::new();
         let e = block_on(listen_once_with(&socket, None, &mut out)).unwrap_err();
         assert_eq!(
             e.to_string(),
-            "listen is off; `voice listen on` turns it on"
+            "dictation is off; `voice dictation on` turns it on"
         );
         assert!(out.is_empty(), "{out:?}");
     }
@@ -292,11 +292,11 @@ mod tests {
             if let Ok(clone) = client.try_clone() {
                 drop(SocketOutput(clone));
             }
-            let _ = writeln!(client, "error: listen is busy: a dictation is running");
+            let _ = writeln!(client, "error: a dictation is already running");
         });
         let mut out = Vec::new();
         let e = block_on(listen_once_with(&socket, None, &mut out)).unwrap_err();
-        assert_eq!(e.to_string(), "listen is busy: a dictation is running");
+        assert_eq!(e.to_string(), "a dictation is already running");
     }
 
     /// The session drops the output as the dictation ends: the client has

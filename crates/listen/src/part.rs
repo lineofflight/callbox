@@ -148,18 +148,18 @@ impl Listen {
             .spawn(move || {
                 let ran = panic::catch_unwind(AssertUnwindSafe(|| session.run(received)));
                 let why = match ran {
-                    Ok(()) => "listen stopped".to_string(),
+                    Ok(()) => "dictation stopped".to_string(),
                     Err(panic) => {
                         // Esc is the apps' again.
                         recording.store(false, Ordering::SeqCst);
                         let mut status = shared.lock().unwrap_or_else(PoisonError::into_inner);
                         status.recording = false;
-                        format!("listen panicked: {}", message(&*panic))
+                        format!("dictation panicked: {}", message(&*panic))
                     }
                 };
                 let _ = end.set(why);
             })?;
-        tracing::info!("listen on");
+        tracing::info!("dictation on");
         Ok(Listen {
             events,
             status,
@@ -187,10 +187,10 @@ impl Listen {
         })?;
         match answer.recv_timeout(ANSWER) {
             Ok(Ok(())) => Ok(id),
-            Ok(Err(Refusal::Busy)) => bail!("listen is busy: a dictation is running"),
-            Ok(Err(Refusal::Unrecorded(why))) => bail!("listen {why}"),
-            Err(RecvTimeoutError::Timeout) => bail!("listen did not answer within 2 s"),
-            Err(RecvTimeoutError::Disconnected) => bail!("listen is stopping"),
+            Ok(Err(Refusal::Busy)) => bail!("a dictation is already running"),
+            Ok(Err(Refusal::Unrecorded(why))) => bail!("dictation {why}"),
+            Err(RecvTimeoutError::Timeout) => bail!("dictation did not answer within 2 s"),
+            Err(RecvTimeoutError::Disconnected) => bail!("dictation is stopping"),
         }
     }
 
@@ -228,16 +228,16 @@ impl Listen {
         if self.session.is_finished() {
             let _ = self.session.join();
         } else {
-            tracing::warn!("listen did not stop within 5 s");
+            tracing::warn!("dictation did not stop within 5 s");
         }
         speakers::settle();
-        tracing::info!("listen off");
+        tracing::info!("dictation off");
     }
 
     fn send(&self, event: Event) -> Result<()> {
         self.events
             .send(event)
-            .map_err(|_| anyhow!("listen is stopping"))
+            .map_err(|_| anyhow!("dictation is stopping"))
     }
 }
 
@@ -264,7 +264,7 @@ fn watch(
         })?;
     match keys::listen(key, recording, touched, tx) {
         Ok(tap) => {
-            tracing::info!("listen ready: {}", keys::named(key, keys::OWN));
+            tracing::info!("dictation ready: {}", keys::named(key, keys::OWN));
             Ok(Some(tap))
         }
         Err(e) => {
@@ -372,10 +372,10 @@ mod tests {
         assert_eq!(listen.ended(), None);
         listen.key(KeyEvent::Down).unwrap();
         assert!(within_2s(|| listen.ended().is_some()));
-        assert_eq!(listen.ended().as_deref(), Some("listen panicked: boom"));
+        assert_eq!(listen.ended().as_deref(), Some("dictation panicked: boom"));
         assert!(!listen.status().recording, "Esc would still be listen's");
         let e = listen.key(KeyEvent::Up).unwrap_err();
-        assert_eq!(e.to_string(), "listen is stopping");
+        assert_eq!(e.to_string(), "dictation is stopping");
         listen.off();
     }
 
@@ -385,7 +385,10 @@ mod tests {
         let listen = on(Box::new(Script(vec![])), &Typed::default(), dir.path());
         listen.key(KeyEvent::Down).unwrap();
         let e = listen.hear(Box::new(Typed::default())).unwrap_err();
-        assert!(e.to_string().contains("listen is busy"), "{e}");
+        assert!(
+            e.to_string().contains("a dictation is already running"),
+            "{e}"
+        );
         listen.key(KeyEvent::Up).unwrap();
         listen.off();
     }
@@ -415,7 +418,7 @@ mod tests {
         )
         .unwrap();
         let e = listen.hear(Box::new(Typed::default())).unwrap_err();
-        assert_eq!(e.to_string(), "listen cannot record: no microphone");
+        assert_eq!(e.to_string(), "dictation cannot record: no microphone");
         listen.off();
     }
 

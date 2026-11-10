@@ -191,7 +191,7 @@ pub fn ensure(models: &Path, config: &Config) -> Result<()> {
     }
     let bytes = missing.iter().flat_map(|pin| pin.files).map(|f| f.2).sum();
     println!(
-        "fetching the speech model first, once: about {}",
+        "fetching dictation's model first, once: about {}",
         about(bytes)
     );
     missing
