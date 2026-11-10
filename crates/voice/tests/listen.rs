@@ -51,7 +51,10 @@ impl Daemon {
         // neither loaded nor, missing, fetched into the real cache.
         std::fs::write(
             paths.config.join("config.toml"),
-            "[listen]\nsounds = false\nfix = false\n",
+            "[dictation]
+sounds = false
+fix = false
+",
         )
         .unwrap();
         std::fs::create_dir_all(&paths.cache).unwrap();

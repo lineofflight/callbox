@@ -1,13 +1,13 @@
-//! Settings. `voice` and `volume` come from
-//! `$XDG_CONFIG_HOME/voice/config.toml` (`~/.config/voice/config.toml` when
-//! unset, macOS included), which the daemon reads again whenever it
-//! changes (see `project`). A `[projects."<dir>"]` entry in it can change
-//! the `voice` for the agents working in that directory, and an
-//! `[agents.<name>]` entry for the agent of that name. The rest are fixed.
-//! A bad value never stops say: it is logged and that key keeps the value
-//! beneath it. The vocabulary sits beside that file (see `vocabulary`).
-//! listen reads the same two files: what is there for it alone, its
-//! `[listen]` table, is left as it is.
+//! Settings. `voice`, `volume` and `character` come from the `[speech]`
+//! table of `$XDG_CONFIG_HOME/voice/config.toml`
+//! (`~/.config/voice/config.toml` when unset, macOS included), which the
+//! daemon reads again whenever it changes (see `project`). A
+//! `[projects."<dir>"]` entry in it can change the `voice` for the agents
+//! working in that directory, and an `[agents.<name>]` entry for the agent
+//! of that name. The rest are fixed. A bad value never stops say: it is
+//! logged and that key keeps the value beneath it. The vocabulary sits
+//! beside that file (see `vocabulary`). listen reads the same two files:
+//! what is there for it alone, its `[dictation]` table, is left as it is.
 
 use crate::settings::{self, SETTINGS};
 use crate::vocabulary::Vocabulary;
@@ -26,25 +26,20 @@ pub const PROJECTS: &str = "projects";
 /// The table of agent entries in the user file.
 pub const AGENTS: &str = "agents";
 
-/// listen's table in the user file, read past here without a warning.
-pub const LISTEN: &str = "listen";
+/// The table of say's user settings, named for the part as users know
+/// it.
+pub const SPEECH: &str = "speech";
 
-/// The key for the character agents speak in, in place of
-/// `mcp::PERSONA`.
+/// listen's table in the user file, its `listen::config::TABLE`, read
+/// past here without a warning.
+pub const DICTATION: &str = "dictation";
+
+/// The key, in `[speech]`, for the character agents speak in, in place
+/// of `mcp::PERSONA`.
 pub const CHARACTER: &str = "character";
 
 /// The most characters a character may have.
 pub const MAX_CHARACTER: usize = 500;
-
-/// listen's settings, which go under `[listen]`. At the top of the file,
-/// where a PSST that dictated kept them, neither part reads them, so the
-/// warning says whose they are and where they go. `volume` at the top is
-/// say's own.
-const LISTENS: [&str; 4] = ["key", "language", "sounds", "history"];
-
-/// What a file that still sets `speed`, as say's did before it spoke
-/// through Pocket, is told, wherever it sets it.
-const SPEED: &str = "speed is no longer a setting: Pocket speaks at one pace";
 
 /// How an agent's replies are spoken. A project or an agent can change
 /// the voice.
@@ -74,8 +69,8 @@ impl Settings {
     }
 }
 
-/// The keys one table sets: the user file's top level, a project entry or
-/// an agent entry. A key it leaves out, or sets to something unusable, is
+/// The keys one table sets: the user file's `[speech]`, a project entry
+/// or an agent entry. A key it leaves out, or sets to something unusable, is
 /// `None` and keeps the value beneath it. A project or agent entry sets
 /// only `voice`.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -98,8 +93,7 @@ impl Overrides {
     /// for each value it cannot use. `base` is what the table overlays, so
     /// what an unusable value falls back to. A `project` entry takes only
     /// the settings a project may set. `other` ends the warning for a key
-    /// it cannot take; at the top of the file, one of listen's is named
-    /// as such instead, and `speed` anywhere as gone.
+    /// it cannot take.
     fn parse(
         table: &toml::Table,
         base: Settings,
@@ -109,19 +103,9 @@ impl Overrides {
         let mut file = Self::default();
         let mut warnings = Vec::new();
         for (key, item) in table {
-            if key == "speed" {
-                warnings.push(SPEED.into());
-                continue;
-            }
             let found = settings::find(key).filter(|s| s.per_project || !project);
             let Some(setting) = found else {
-                if !project && LISTENS.contains(&key.as_str()) {
-                    warnings.push(format!(
-                        "{key}: listen's setting; put it under `[{LISTEN}]`"
-                    ));
-                } else {
-                    warnings.push(format!("{key}: {other}"));
-                }
+                warnings.push(format!("{key}: {other}"));
                 continue;
             };
             let (value, warning) = setting.parse(item, setting.of(&base));
@@ -452,22 +436,36 @@ impl Config {
                 );
             }
         };
+        const UNKNOWN: &str = "unknown key, ignored";
+        let mut warnings = Vec::new();
+        let mut speech = match table.remove(SPEECH) {
+            None => toml::Table::new(),
+            Some(toml::Value::Table(speech)) => speech,
+            Some(other) => {
+                warnings.push(format!(
+                    "{SPEECH}: expected a table, found {}; ignored",
+                    other.type_str()
+                ));
+                toml::Table::new()
+            }
+        };
         let projects = table.remove(PROJECTS);
         let agents = table.remove(AGENTS);
-        table.remove(LISTEN);
-        let written = table.remove(CHARACTER);
+        table.remove(DICTATION);
+        let written = speech.remove(CHARACTER);
         let defaults = Settings::default();
-        let (file, mut warnings) =
-            Overrides::parse(&table, defaults, false, "unknown key, ignored");
+        let (file, found) = Overrides::parse(&speech, defaults, false, UNKNOWN);
+        warnings.extend(found.into_iter().map(|w| format!("{SPEECH}.{w}")));
         let character = written.and_then(|item| {
             let text = item.as_str().ok_or_else(|| {
                 format!("{CHARACTER}: expected a string, found {}", item.type_str())
             });
             text.and_then(character)
-                .map_err(|e| warnings.push(format!("{e}; using the default")))
+                .map_err(|e| warnings.push(format!("{SPEECH}.{e}; using the default")))
                 .ok()
                 .flatten()
         });
+        warnings.extend(table.keys().map(|key| format!("{key}: {UNKNOWN}")));
         let user = defaults.overlay(file);
         let projects = projects
             .map(|projects| Project::parse_all(projects, user, home, &mut warnings))
@@ -597,8 +595,8 @@ mod tests {
     fn a_user_file_is_read_without_its_byte_order_mark() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("config.toml");
-        std::fs::write(&file, "\u{FEFF}volume = 0.5\r\n").unwrap();
-        assert_eq!(read_text(&file).unwrap(), "volume = 0.5\r\n");
+        std::fs::write(&file, "\u{FEFF}[speech]\r\nvolume = 0.5\r\n").unwrap();
+        assert_eq!(read_text(&file).unwrap(), "[speech]\r\nvolume = 0.5\r\n");
         let (c, warnings) = Config::read(&file);
         assert_eq!(c.volume, 0.5);
         assert!(warnings.is_empty(), "{warnings:?}");
@@ -645,27 +643,31 @@ mod tests {
     fn a_valid_file_sets_voice_and_volume() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("config.toml");
-        std::fs::write(&file, "# comment\nvoice = \"eve\"  # Eve\nvolume = 0.5\n").unwrap();
+        std::fs::write(
+            &file,
+            "# comment\n[speech]\nvoice = \"eve\"  # Eve\nvolume = 0.5\n",
+        )
+        .unwrap();
         let (c, warnings) = Config::read(&file);
         assert_eq!((c.voice.id, c.volume), ("eve", 0.5));
         assert!(warnings.is_empty(), "{warnings:?}");
 
-        let (c, warnings) = parse("volume = 1");
+        let (c, warnings) = parse("[speech]\nvolume = 1");
         assert_eq!(c.volume, 1.0, "an integer is a volume too");
         assert!(warnings.is_empty(), "{warnings:?}");
-        let (c, _) = parse("volume = 0.1\nvoice = \"paul\"");
+        let (c, _) = parse("[speech]\nvolume = 0.1\nvoice = \"paul\"");
         assert_eq!((c.voice.id, c.volume), ("paul", 0.1));
-        assert_eq!(parse("volume = 1.0").0.volume, 1.0);
+        assert_eq!(parse("[speech]\nvolume = 1.0").0.volume, 1.0);
     }
 
     #[test]
     fn any_voice_is_a_voice_whatever_its_language() {
         for id in ["estelle", "alba", "azelma"] {
-            let (c, warnings) = parse(&format!("voice = \"{id}\""));
+            let (c, warnings) = parse(&format!("[speech]\nvoice = \"{id}\""));
             assert_eq!(c.voice.id, id);
             assert!(warnings.is_empty(), "{warnings:?}");
         }
-        let (c, _) = parse("voice = \"estelle\"");
+        let (c, _) = parse("[speech]\nvoice = \"estelle\"");
         assert_eq!(c.voice.language, Some(crate::language::Language::French));
     }
 
@@ -674,7 +676,7 @@ mod tests {
         let voices = tempfile::tempdir().unwrap();
         std::fs::create_dir(voices.path().join("config-me")).unwrap();
         assert_eq!(voices::scan(voices.path()), 1);
-        let (c, warnings) = parse("voice = \"config-me\"");
+        let (c, warnings) = parse("[speech]\nvoice = \"config-me\"");
         assert_eq!(c.settings().voice.id, "config-me");
         assert!(warnings.is_empty(), "{warnings:?}");
     }
@@ -682,22 +684,22 @@ mod tests {
     #[test]
     fn a_bad_voice_warns_and_keeps_the_default_voice_only() {
         for text in [
-            "voice = \"xx_nobody\"\nvolume = 0.5",
-            "voice = \"ff_nobody\"\nvolume = 0.5",
-            "voice = \"CHARLES\"\nvolume = 0.5",
-            "voice = 3\nvolume = 0.5",
-            "voice = [\"eve\"]\nvolume = 0.5",
+            "[speech]\nvoice = \"xx_nobody\"\nvolume = 0.5",
+            "[speech]\nvoice = \"ff_nobody\"\nvolume = 0.5",
+            "[speech]\nvoice = \"CHARLES\"\nvolume = 0.5",
+            "[speech]\nvoice = 3\nvolume = 0.5",
+            "[speech]\nvoice = [\"eve\"]\nvolume = 0.5",
         ] {
             let (c, warnings) = parse(text);
             assert_eq!(c.voice.id, "charles", "{text}");
             assert_eq!(c.volume, 0.5, "other keys still apply: {text}");
             assert_eq!(warnings.len(), 1, "{text}: {warnings:?}");
-            assert!(warnings[0].starts_with("voice: "), "{warnings:?}");
+            assert!(warnings[0].starts_with("speech.voice: "), "{warnings:?}");
             assert!(warnings[0].ends_with("using charles"), "{warnings:?}");
         }
-        let (_, warnings) = parse("voice = \"ff_nobody\"");
+        let (_, warnings) = parse("[speech]\nvoice = \"ff_nobody\"");
         assert!(warnings[0].contains("\"ff_nobody\" is not a voice"));
-        let (_, warnings) = parse("voice = 3");
+        let (_, warnings) = parse("[speech]\nvoice = 3");
         assert!(warnings[0].contains("expected a string, found integer"));
     }
 
@@ -705,15 +707,16 @@ mod tests {
     /// voice, `bf_emma` most of all, its default.
     #[test]
     fn a_removed_voice_warns_and_falls_back_rather_than_erroring() {
-        let (c, warnings) = parse("voice = \"bf_emma\"");
+        let (c, warnings) = parse("[speech]\nvoice = \"bf_emma\"");
         assert_eq!(c.voice.id, "charles");
         assert_eq!(
             warnings,
-            ["voice: \"bf_emma\" is not a voice (see `voice config`); using charles"]
+            ["speech.voice: \"bf_emma\" is not a voice (see `voice config`); using charles"]
         );
 
-        let (c, warnings) =
-            parse("voice = \"eve\"\n\n[projects.\"~/code/website\"]\nvoice = \"af_heart\"\n");
+        let (c, warnings) = parse(
+            "[speech]\nvoice = \"eve\"\n\n[projects.\"~/code/website\"]\nvoice = \"af_heart\"\n",
+        );
         assert_eq!(
             c.projects[0].overrides.voice, None,
             "falls back to the user voice, not an error"
@@ -735,10 +738,10 @@ mod tests {
             ("volume = inf", 1.0),
             ("volume = -inf", 0.1),
         ] {
-            let (c, warnings) = parse(text);
+            let (c, warnings) = parse(&format!("[speech]\n{text}"));
             assert_eq!(c.volume, want, "{text}");
             assert_eq!(warnings.len(), 1, "{text}: {warnings:?}");
-            assert!(warnings[0].starts_with("volume: "), "{warnings:?}");
+            assert!(warnings[0].starts_with("speech.volume: "), "{warnings:?}");
             assert!(warnings[0].contains("outside 0.1 to 1.0"), "{warnings:?}");
         }
     }
@@ -746,11 +749,11 @@ mod tests {
     #[test]
     fn a_number_that_is_not_one_warns_and_keeps_the_default() {
         for text in ["volume = \"loud\"", "volume = nan", "volume = true"] {
-            let (c, warnings) = parse(&format!("{text}\nvoice = \"mary\""));
+            let (c, warnings) = parse(&format!("[speech]\n{text}\nvoice = \"mary\""));
             assert_eq!(c.volume, 0.8, "{text}");
             assert_eq!(c.voice.id, "mary", "other keys still apply: {text}");
             assert_eq!(warnings.len(), 1, "{text}: {warnings:?}");
-            assert!(warnings[0].starts_with("volume: "), "{warnings:?}");
+            assert!(warnings[0].starts_with("speech.volume: "), "{warnings:?}");
             assert!(warnings[0].ends_with("using 0.8"), "{warnings:?}");
         }
     }
@@ -758,112 +761,79 @@ mod tests {
     #[test]
     fn a_volume_is_read_and_clamped_into_its_range() {
         assert_eq!(parse("").0.volume, 0.8, "0.8 by default");
-        assert_eq!(parse("volume = 0.5").0.volume, 0.5);
+        assert_eq!(parse("[speech]\nvolume = 0.5").0.volume, 0.5);
         for (text, want) in [("volume = 2", 1.0), ("volume = 0", 0.1)] {
-            let (c, warnings) = parse(text);
+            let (c, warnings) = parse(&format!("[speech]\n{text}"));
             assert_eq!(c.volume, want, "{text}");
             assert_eq!(warnings.len(), 1, "{text}: {warnings:?}");
-            assert!(warnings[0].starts_with("volume: "), "{warnings:?}");
+            assert!(warnings[0].starts_with("speech.volume: "), "{warnings:?}");
             assert!(warnings[0].contains("outside 0.1 to 1.0"), "{warnings:?}");
         }
     }
 
-    /// A file from before say spoke through Pocket may set a speed, which
-    /// Pocket has none of: it is named as gone, wherever it is set.
-    #[test]
-    fn speed_is_no_longer_a_setting() {
-        let (c, warnings) = parse("speed = 1.2\nvoice = \"jane\"");
-        assert_eq!(c.voice.id, "jane", "the rest of the file still counts");
-        assert_eq!(
-            warnings,
-            ["speed is no longer a setting: Pocket speaks at one pace"]
-        );
-
-        let (c, warnings) =
-            parse("[projects.\"~/x\"]\nvoice = \"eve\"\nspeed = 1.2\n[agents.codex]\nspeed = 0.9");
-        assert_eq!(
-            warnings,
-            [
-                "projects.\"~/x\".speed is no longer a setting: Pocket speaks at one pace",
-                "agents.codex.speed is no longer a setting: Pocket speaks at one pace",
-            ]
-        );
-        assert_eq!(c.projects[0].overrides.voice, Some(voice("eve")));
-        assert_eq!(c.agents[0].overrides, Overrides::default());
-    }
-
     #[test]
     fn unknown_keys_are_warned_about_and_ignored() {
-        let (c, warnings) = parse("voice = \"jane\"\npitch = 3\n[extra]\nx = 1");
+        let (c, warnings) = parse("[speech]\nvoice = \"jane\"\npitch = 3\n[extra]\nx = 1");
         assert_eq!(c.voice.id, "jane");
         assert_eq!(
             warnings,
-            ["extra: unknown key, ignored", "pitch: unknown key, ignored"]
+            [
+                "speech.pitch: unknown key, ignored",
+                "extra: unknown key, ignored"
+            ]
         );
     }
 
-    /// A file may still name a setting PSST once had; one that is
-    /// listen's now is named as such.
+    /// A setting at the top of the file, where speech's were before they
+    /// had a table, or one of listen's old table, is unknown, as any
+    /// other key is; so is a setting removed since, such as `speed`.
     #[test]
-    fn a_setting_psst_no_longer_has_is_an_unknown_key() {
-        let (c, warnings) = parse("sounds = false\nvoice = \"jane\"");
-        assert_eq!(c.voice.id, "jane", "the rest of the file still counts");
-        assert_eq!(
-            warnings,
-            ["sounds: listen's setting; put it under `[listen]`"]
-        );
-    }
-
-    /// The same file served a PSST that dictated, whose own settings at
-    /// the top are read by neither part now: each is named, those that
-    /// are listen's with where they go.
-    #[test]
-    fn the_settings_of_a_psst_that_dictates_are_read_past_without_a_word() {
+    fn a_setting_outside_its_table_is_an_unknown_key() {
         let (c, warnings) = parse(
-            "key = \"right-option\"\ndictation = \"tap\"\nlanguage = \"auto\"\nhistory = false\nvolume = 0.5",
+            "voice = \"jane\"\nvolume = 0.5\ncharacter = \"Calm.\"\nkey = \"fn\"\n\n[listen]\nkey = \"fn\"\n\n[speech]\nspeed = 1.2\n",
         );
-        assert_eq!(c.volume, 0.5);
+        assert_eq!(
+            (c.voice.id, c.volume, c.character),
+            ("charles", 0.8, None),
+            "the defaults"
+        );
         assert_eq!(
             warnings,
             [
-                "dictation: unknown key, ignored",
-                "history: listen's setting; put it under `[listen]`",
-                "key: listen's setting; put it under `[listen]`",
-                "language: listen's setting; put it under `[listen]`",
+                "speech.speed: unknown key, ignored",
+                "character: unknown key, ignored",
+                "key: unknown key, ignored",
+                "listen: unknown key, ignored",
+                "voice: unknown key, ignored",
+                "volume: unknown key, ignored",
             ]
         );
 
         // In an entry they were never a setting.
-        let (_, warnings) = parse("[agents.codex]\nkey = \"space\"");
-        assert_eq!(
-            warnings,
-            ["agents.codex.key: only voice can be set per agent; ignored"]
-        );
-    }
-
-    /// Each of listen's settings written above `[listen]`, where neither
-    /// part reads it, is named as listen's; `volume` at the top is say's
-    /// own, and taken.
-    #[test]
-    fn listen_s_settings_at_the_top_level_are_named_as_listen_s() {
-        let (c, warnings) = parse(
-            "key = \"fn\"\nlanguage = \"any\"\nsounds = false\nhistory = false\nvolume = 0.5",
-        );
-        assert_eq!(c.volume, 0.5);
+        let (_, warnings) = parse("[agents.codex]\nkey = \"space\"\nspeed = 0.9");
         assert_eq!(
             warnings,
             [
-                "history: listen's setting; put it under `[listen]`",
-                "key: listen's setting; put it under `[listen]`",
-                "language: listen's setting; put it under `[listen]`",
-                "sounds: listen's setting; put it under `[listen]`",
+                "agents.codex.key: only voice can be set per agent; ignored",
+                "agents.codex.speed: only voice can be set per agent; ignored",
             ]
+        );
+    }
+
+    #[test]
+    fn speech_must_be_a_table() {
+        let (c, warnings) = parse("speech = \"eve\"\n[agents.codex]\nvoice = \"paul\"");
+        assert_eq!(c.voice.id, "charles");
+        assert_eq!(c.agents.len(), 1, "the rest of the file still counts");
+        assert_eq!(
+            warnings,
+            ["speech: expected a table, found string; ignored"]
         );
     }
 
     #[test]
     fn a_character_is_read_with_its_spaces_run_together() {
-        let (c, warnings) = parse("character = \"  Calm,\\n  and brief.  \"");
+        let (c, warnings) = parse("[speech]\ncharacter = \"  Calm,\\n  and brief.  \"");
         assert_eq!(
             (c.character.as_deref(), warnings),
             (Some("Calm, and brief."), vec![])
@@ -873,8 +843,8 @@ mod tests {
     #[test]
     fn an_empty_character_or_the_default_one_is_none() {
         for text in [
-            "character = \"  \"".to_string(),
-            format!("character = {:?}", crate::mcp::PERSONA),
+            "[speech]\ncharacter = \"  \"".to_string(),
+            format!("[speech]\ncharacter = {:?}", crate::mcp::PERSONA),
         ] {
             let (c, warnings) = parse(&text);
             assert_eq!((c.character, warnings), (None, vec![]), "{text}");
@@ -884,27 +854,27 @@ mod tests {
     #[test]
     fn a_character_too_long_or_not_text_warns_and_keeps_the_default() {
         let long = "a".repeat(MAX_CHARACTER + 1);
-        let (c, warnings) = parse(&format!("character = \"{long}\""));
+        let (c, warnings) = parse(&format!("[speech]\ncharacter = \"{long}\""));
         assert_eq!(c.character, None);
         assert_eq!(
             warnings,
-            ["character: 501 characters, over the 500 it can be; using the default"]
+            ["speech.character: 501 characters, over the 500 it can be; using the default"]
         );
-        let (c, warnings) = parse("character = 3");
+        let (c, warnings) = parse("[speech]\ncharacter = 3");
         assert_eq!(c.character, None);
         assert_eq!(
             warnings,
-            ["character: expected a string, found integer; using the default"]
+            ["speech.character: expected a string, found integer; using the default"]
         );
     }
 
     #[test]
-    fn listen_s_table_is_neither_a_setting_nor_a_warning() {
+    fn dictation_s_table_is_neither_a_setting_nor_a_warning() {
         let (c, warnings) = Config::parse(
-            "voice = \"charles\"\n\n[listen]\nkey = \"right-option\"\nvolume = 20\n",
+            "[speech]\nvoice = \"eve\"\n\n[dictation]\nkey = \"right-option\"\nbackground.volume = 20\n",
             None,
         );
-        assert_eq!(c.voice.id, "charles");
+        assert_eq!(c.voice.id, "eve");
         assert!(warnings.is_empty(), "{warnings:?}");
     }
 
@@ -940,18 +910,19 @@ mod tests {
             (c.settings(), c.settings().overlay(entry))
         };
 
-        let (user, _) = layers("voice = \"paul\"");
+        let (user, _) = layers("[speech]\nvoice = \"paul\"");
         assert_eq!((user.voice.id, user.volume), ("paul", 0.8));
 
-        let (user, project) =
-            layers("voice = \"paul\"\nvolume = 0.5\n[projects.\"~/app\"]\nvoice = \"eve\"");
+        let (user, project) = layers(
+            "[speech]\nvoice = \"paul\"\nvolume = 0.5\n[projects.\"~/app\"]\nvoice = \"eve\"",
+        );
         assert_eq!(
             (project.voice.id, project.volume),
             ("eve", 0.5),
             "the user volume stays"
         );
 
-        let (_, project) = layers("voice = \"paul\"\nvolume = 0.5\n[projects.\"~/app\"]");
+        let (_, project) = layers("[speech]\nvoice = \"paul\"\nvolume = 0.5\n[projects.\"~/app\"]");
         assert_eq!(project, user, "an empty entry changes nothing");
         assert_eq!(defaults.overlay(Overrides::default()), defaults);
     }
@@ -989,7 +960,7 @@ mod tests {
     #[test]
     fn project_entries_set_the_voice_for_a_directory() {
         let (c, warnings) = parse(&format!(
-            "voice = \"charles\"\n\n[projects.\"~/code/website\"]\nvoice = \"michael\"\n\n[projects.{ABSOLUTE:?}]\nvoice = \"paul\"\n\n[projects.\"~\"]\n",
+            "[speech]\nvoice = \"charles\"\n\n[projects.\"~/code/website\"]\nvoice = \"michael\"\n\n[projects.{ABSOLUTE:?}]\nvoice = \"paul\"\n\n[projects.\"~\"]\n",
         ));
         assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!(c.voice.id, "charles", "the user settings");
@@ -1024,7 +995,7 @@ mod tests {
     #[test]
     fn agent_entries_set_the_voice_by_name() {
         let (c, warnings) = parse(
-            "voice = \"charles\"\n\n[agents.codex]\nvoice = \"michael\"\n\n[agents.pi-psst]\nvoice = \"paul\"\n",
+            "[speech]\nvoice = \"charles\"\n\n[agents.codex]\nvoice = \"michael\"\n\n[agents.pi-psst]\nvoice = \"paul\"\n",
         );
         assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!(c.voice.id, "charles", "the user settings");
@@ -1052,7 +1023,7 @@ mod tests {
 
     #[test]
     fn agents_and_each_entry_must_be_tables() {
-        let (c, warnings) = parse("voice = \"eve\"\nagents = \"codex\"");
+        let (c, warnings) = parse("agents = \"codex\"\n[speech]\nvoice = \"eve\"");
         assert_eq!(c.voice.id, "eve", "the user settings still apply");
         assert_eq!(c.agents, []);
         assert_eq!(
@@ -1072,7 +1043,7 @@ mod tests {
     #[test]
     fn an_agent_sets_only_the_voice() {
         let (c, warnings) = parse(
-            "volume = 0.5\n[agents.codex]\nvoice = \"michael\"\nvolume = 0.9\nhold_key = \"fn\"\nagents = 1",
+            "[speech]\nvolume = 0.5\n[agents.codex]\nvoice = \"michael\"\nvolume = 0.9\nhold_key = \"fn\"\nagents = 1",
         );
         assert_eq!(
             c.agents[0].overrides,
@@ -1094,8 +1065,9 @@ mod tests {
 
     #[test]
     fn bad_agent_values_warn_and_fall_back_to_the_user_settings() {
-        let (c, warnings) =
-            parse("voice = \"eve\"\n\n[agents.codex]\nvoice = \"xx\"\n\n[agents.agy]\nvoice = 3\n");
+        let (c, warnings) = parse(
+            "[speech]\nvoice = \"eve\"\n\n[agents.codex]\nvoice = \"xx\"\n\n[agents.agy]\nvoice = 3\n",
+        );
         assert_eq!(
             warnings,
             [
@@ -1282,7 +1254,7 @@ mod tests {
 
     #[test]
     fn projects_and_each_entry_must_be_tables() {
-        let (c, warnings) = parse("voice = \"eve\"\nprojects = \"~/code\"");
+        let (c, warnings) = parse("projects = \"~/code\"\n[speech]\nvoice = \"eve\"");
         assert_eq!(c.voice.id, "eve", "the user settings still apply");
         assert_eq!(c.projects, []);
         assert_eq!(
@@ -1303,7 +1275,7 @@ mod tests {
     #[test]
     fn a_project_sets_only_the_voice() {
         let (c, warnings) = parse(
-            "volume = 0.5\n[projects.\"~/code/website\"]\nvoice = \"michael\"\nvolume = 0.9\nhold_key = \"fn\"\nprojects = 1",
+            "[speech]\nvolume = 0.5\n[projects.\"~/code/website\"]\nvoice = \"michael\"\nvolume = 0.9\nhold_key = \"fn\"\nprojects = 1",
         );
         assert_eq!(
             c.projects[0].overrides,
@@ -1327,7 +1299,7 @@ mod tests {
     #[test]
     fn bad_project_values_warn_and_fall_back_to_the_user_settings() {
         let (c, warnings) = parse(
-            "voice = \"eve\"\n\n[projects.\"~/code/website\"]\nvoice = \"xx\"\n\n[projects.\"~/code/api\"]\nvoice = 3\n",
+            "[speech]\nvoice = \"eve\"\n\n[projects.\"~/code/website\"]\nvoice = \"xx\"\n\n[projects.\"~/code/api\"]\nvoice = 3\n",
         );
         assert_eq!(
             warnings,

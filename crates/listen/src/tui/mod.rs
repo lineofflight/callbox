@@ -1,19 +1,19 @@
 //! listen's settings, as `voice config` shows them. They are saved into
-//! `config.toml`'s `[listen]` table in place, keeping its comments and
+//! `config.toml`'s `[dictation]` table in place, keeping its comments and
 //! every other line.
 
 pub mod app;
 pub mod status;
 pub mod view;
 
-use crate::config::TABLE;
+use crate::config::{BACKGROUND, TABLE};
 use anyhow::{Context, Result};
 use app::{Key, Setting};
 use ratatui::crossterm::event::{KeyCode, KeyModifiers};
 use std::path::Path;
-use toml_edit::{DocumentMut, Item, TableLike, value};
+use toml_edit::{DocumentMut, Item, Table, TableLike, value};
 
-/// Write `setting` into `[listen]` in the file at `path`, creating either
+/// Write `setting` into `[dictation]` in the file at `path`, creating either
 /// if need be and touching nothing else.
 pub fn save(path: &Path, setting: &Setting) -> Result<()> {
     let text = match std::fs::read_to_string(path) {
@@ -33,7 +33,24 @@ pub fn save(path: &Path, setting: &Setting) -> Result<()> {
         Setting::Key(k) => set(table, "key", value(k.name())),
         Setting::Language(l) => set(table, "language", value(l.name())),
         Setting::Sounds(on) => set(table, "sounds", value(*on)),
-        Setting::Volume(percent) => set(table, "volume", value(i64::from(*percent))),
+        Setting::BackgroundVolume(percent) => {
+            // Dotted under `[dictation]` unless the file gives it a table.
+            let background = table
+                .entry(BACKGROUND)
+                .or_insert_with(|| {
+                    let mut background = Table::new();
+                    background.set_dotted(true);
+                    Item::Table(background)
+                })
+                .as_table_like_mut()
+                .with_context(|| {
+                    format!(
+                        "`{TABLE}.{BACKGROUND}` in {} is not a table",
+                        path.display()
+                    )
+                })?;
+            set(background, "volume", value(i64::from(*percent)))
+        }
         Setting::Fix(on) => set(table, "fix", value(*on)),
         Setting::History(on) => set(table, "history", value(*on)),
     }
@@ -76,11 +93,41 @@ mod tests {
     fn saving_creates_the_file_and_directory() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("nested/config.toml");
-        save(&path, &Setting::Volume(0)).unwrap();
+        save(&path, &Setting::BackgroundVolume(0)).unwrap();
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
-            "[listen]\nvolume = 0\n"
+            "[dictation]\nbackground.volume = 0\n"
         );
+    }
+
+    /// The background's volume goes where the file has the background,
+    /// as dotted keys under `[dictation]` unless it has a table of its
+    /// own, keeping what else is there.
+    #[test]
+    fn the_background_volume_is_saved_in_the_background_s_table() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        std::fs::write(&path, "[dictation]\nkey = \"fn\"\nhistory = false\n").unwrap();
+        save(&path, &Setting::BackgroundVolume(20)).unwrap();
+        save(&path, &Setting::Sounds(false)).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "[dictation]\nkey = \"fn\"\nhistory = false\nbackground.volume = 20\nsounds = false\n"
+        );
+        save(&path, &Setting::BackgroundVolume(30)).unwrap();
+        assert_eq!(Config::load(&path).0.background.volume, 30);
+
+        let own = "[dictation]\nkey = \"fn\"\n\n# Music.\n[dictation.background]\nvolume = 10 # quiet\nlater = 1\n";
+        std::fs::write(&path, own).unwrap();
+        save(&path, &Setting::BackgroundVolume(0)).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            own.replace("volume = 10", "volume = 0")
+        );
+
+        std::fs::write(&path, "[dictation]\nbackground = 5\n").unwrap();
+        let e = save(&path, &Setting::BackgroundVolume(0)).unwrap_err();
+        assert!(e.to_string().contains("is not a table"), "{e}");
     }
 
     #[test]
@@ -90,7 +137,7 @@ mod tests {
         save(&path, &Setting::Language(Language::Any)).unwrap();
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
-            "[listen]\nlanguage = \"any\"\n"
+            "[dictation]\nlanguage = \"any\"\n"
         );
         assert_eq!(Config::load(&path).0.language, Language::Any);
     }
@@ -101,7 +148,7 @@ mod tests {
         let path = dir.path().join("config.toml");
         std::fs::write(
             &path,
-            "[listen]\n# my keys\nkey = \"fn\" # hold it\nengine = \"onnx\"\nsounds = true\n",
+            "[dictation]\n# my keys\nkey = \"fn\" # hold it\nengine = \"onnx\"\nsounds = true\n",
         )
         .unwrap();
         save(&path, &Setting::Key(Hotkey::F13)).unwrap();
@@ -109,7 +156,7 @@ mod tests {
         save(&path, &Setting::Fix(false)).unwrap();
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
-            "[listen]\n# my keys\nkey = \"f13\" # hold it\nengine = \"onnx\"\nsounds = true\nhistory = false\nfix = false\n"
+            "[dictation]\n# my keys\nkey = \"f13\" # hold it\nengine = \"onnx\"\nsounds = true\nhistory = false\nfix = false\n"
         );
         assert!(!Config::load(&path).0.fix);
     }
@@ -124,23 +171,25 @@ mod tests {
     }
 
     #[test]
-    fn saving_writes_into_listen_s_table_and_keeps_the_rest() {
+    fn saving_writes_into_dictation_s_table_and_keeps_the_rest() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
         std::fs::write(
             &path,
-            "voice = \"charles\" # mine\n\n[projects.\"~/x\"]\nvoice = \"eve\"\n",
+            "[speech]\nvoice = \"charles\" # mine\n\n[projects.\"~/x\"]\nvoice = \"eve\"\n",
         )
         .unwrap();
-        save(&path, &Setting::Volume(0)).unwrap();
+        save(&path, &Setting::BackgroundVolume(0)).unwrap();
         save(&path, &Setting::History(false)).unwrap();
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(
-            text.starts_with("voice = \"charles\" # mine\n\n[projects.\"~/x\"]\nvoice = \"eve\"\n"),
+            text.starts_with(
+                "[speech]\nvoice = \"charles\" # mine\n\n[projects.\"~/x\"]\nvoice = \"eve\"\n"
+            ),
             "{text}"
         );
         let (c, warnings) = Config::parse(&text);
-        assert_eq!((c.volume, c.history), (0, false));
+        assert_eq!((c.background.volume, c.history), (0, false));
         assert!(warnings.is_empty());
     }
 }

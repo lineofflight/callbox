@@ -91,7 +91,11 @@ fn prompt_prints_the_mcp_instructions() {
 
     let config = paths(home.path()).config;
     std::fs::create_dir_all(&config).unwrap();
-    std::fs::write(config.join("config.toml"), "character = \"Calm.\"\n").unwrap();
+    std::fs::write(
+        config.join("config.toml"),
+        "[speech]\ncharacter = \"Calm.\"\n",
+    )
+    .unwrap();
     assert_eq!(
         run(home.path(), &["prompt"]).0,
         format!("{}\n", say::mcp::instructions(Some("Calm.")))
@@ -236,11 +240,11 @@ fn clone_refuses_a_bad_name_and_touches_nothing() {
     );
 }
 
-/// listen's settings line for `listen.fix`, which a system that fixes
-/// dictations has, before `listen.history`.
+/// dictation's settings line for `dictation.fix`, which a system that
+/// fixes dictations has, before `dictation.history`.
 fn fix_line() -> &'static str {
     if listen::fix::offered(Os::HERE) {
-        "listen.fix = true\n"
+        "dictation.fix = true\n"
     } else {
         ""
     }
@@ -251,31 +255,48 @@ fn config_set_writes_a_setting_that_get_reads_back() {
     let home = tempfile::tempdir().unwrap();
     let file = paths(home.path()).config.join("config.toml");
     let quiet = (String::new(), String::new(), Some(0));
-    assert_eq!(run(home.path(), &["config", "set", "volume", "0.5"]), quiet);
     assert_eq!(
-        run(home.path(), &["config", "get", "volume"]),
+        run(home.path(), &["config", "set", "speech.volume", "0.5"]),
+        quiet
+    );
+    assert_eq!(
+        run(home.path(), &["config", "get", "speech.volume"]),
         ("0.5\n".into(), String::new(), Some(0))
     );
-    assert_eq!(std::fs::read_to_string(&file).unwrap(), "volume = 0.5\n");
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "[speech]\nvolume = 0.5\n"
+    );
 
     assert_eq!(
         run(
             home.path(),
-            &["config", "set", "listen.key", "right-option"]
+            &["config", "set", "dictation.key", "right-option"]
         ),
         quiet
     );
     assert_eq!(
-        run(home.path(), &["config", "get", "listen.key"]).0,
+        run(home.path(), &["config", "get", "dictation.key"]).0,
         "right-option\n"
+    );
+    assert_eq!(
+        run(
+            home.path(),
+            &["config", "set", "dictation.background.volume", "20"]
+        ),
+        quiet
     );
     assert_eq!(
         run(home.path(), &["config", "get"]).0,
         format!(
-            "voice = \"charles\"\nvolume = 0.5\ncharacter = \"{}\"\nlisten.key = \"right-option\"\nlisten.language = \"english\"\nlisten.sounds = true\nlisten.volume = 50\n{}listen.history = true\n",
+            "speech.voice = \"charles\"\nspeech.volume = 0.5\nspeech.character = \"{}\"\ndictation.key = \"right-option\"\ndictation.language = \"english\"\ndictation.sounds = true\ndictation.background.volume = 20\n{}dictation.history = true\n",
             say::mcp::PERSONA,
             fix_line()
         )
+    );
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "[speech]\nvolume = 0.5\n\n[dictation]\nkey = \"right-option\"\nbackground.volume = 20\n"
     );
 }
 
@@ -283,28 +304,31 @@ fn config_set_writes_a_setting_that_get_reads_back() {
 fn config_set_refuses_what_a_setting_cannot_take_and_leaves_the_file() {
     let home = tempfile::tempdir().unwrap();
     let file = paths(home.path()).config.join("config.toml");
-    run(home.path(), &["config", "set", "volume", "0.5"]);
+    run(home.path(), &["config", "set", "speech.volume", "0.5"]);
     assert_eq!(
-        run(home.path(), &["config", "set", "volume", "2"]),
+        run(home.path(), &["config", "set", "speech.volume", "2"]),
         (
             String::new(),
-            "voice: volume: 2.0 is outside 0.1 to 1.0\n".into(),
+            "voice: speech.volume: 2.0 is outside 0.1 to 1.0\n".into(),
             Some(1)
         )
     );
-    assert_eq!(std::fs::read_to_string(&file).unwrap(), "volume = 0.5\n");
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "[speech]\nvolume = 0.5\n"
+    );
 
     let (stdout, stderr, code) = run(home.path(), &["config", "get", "colour"]);
     assert_eq!((stdout.as_str(), code), ("", Some(1)));
     let fix = if fix_line().is_empty() {
         ""
     } else {
-        "listen.fix, "
+        "dictation.fix, "
     };
     assert_eq!(
         stderr,
         format!(
-            "voice: no setting \"colour\"; the settings are voice, volume, character, listen.key, listen.language, listen.sounds, listen.volume, {fix}listen.history\n"
+            "voice: no setting \"colour\"; the settings are speech.voice, speech.volume, speech.character, dictation.key, dictation.language, dictation.sounds, dictation.background.volume, {fix}dictation.history\n"
         )
     );
 }
@@ -328,27 +352,27 @@ fn config_get_json_shows_every_setting_and_what_it_can_be() {
         keys.sort();
         keys
     };
-    assert_eq!(keys("say"), ["character", "voice", "volume"]);
-    let mut listen = vec!["history", "key", "language", "sounds", "volume"];
+    assert_eq!(keys("speech"), ["character", "voice", "volume"]);
+    let mut dictation = vec!["background", "history", "key", "language", "sounds"];
     if !fix_line().is_empty() {
-        listen.insert(0, "fix");
+        dictation.insert(1, "fix");
     }
-    assert_eq!(keys("listen"), listen);
+    assert_eq!(keys("dictation"), dictation);
 
-    let voices = json["say"]["voice"]["choices"].as_array().unwrap();
+    let voices = json["speech"]["voice"]["choices"].as_array().unwrap();
     assert!(voices.len() >= 29, "{}", voices.len());
     assert_eq!(
         voices.last().unwrap(),
         &serde_json::json!({"id": "me", "name": "Me", "language": null, "gender": null})
     );
-    assert_eq!(json["say"]["voice"]["value"], "charles");
-    assert_eq!(json["say"]["volume"]["min"], 0.1);
-    assert_eq!(json["say"]["volume"]["max"], 1.0);
-    assert_eq!(json["say"]["volume"]["step"], 0.05);
-    assert_eq!(json["say"]["character"]["value"], say::mcp::PERSONA);
-    assert_eq!(json["say"]["character"]["max"], 500);
+    assert_eq!(json["speech"]["voice"]["value"], "charles");
+    assert_eq!(json["speech"]["volume"]["min"], 0.1);
+    assert_eq!(json["speech"]["volume"]["max"], 1.0);
+    assert_eq!(json["speech"]["volume"]["step"], 0.05);
+    assert_eq!(json["speech"]["character"]["value"], say::mcp::PERSONA);
+    assert_eq!(json["speech"]["character"]["max"], 500);
 
-    let listen = &json["listen"];
+    let listen = &json["dictation"];
     assert_eq!(listen["key"]["choices"].as_array().unwrap().len(), 12);
     assert_eq!(
         listen["language"]["choices"],
@@ -357,10 +381,12 @@ fn config_get_json_shows_every_setting_and_what_it_can_be() {
             {"id": "any", "label": "Any language"},
         ])
     );
-    assert_eq!(listen["volume"]["min"], 0);
-    assert_eq!(listen["volume"]["max"], 100);
-    assert_eq!(listen["volume"]["step"], 5);
-    assert!(listen["volume"].get("choices").is_none());
+    let volume = &listen["background"]["volume"];
+    assert_eq!(volume["value"], 50);
+    assert_eq!(volume["min"], 0);
+    assert_eq!(volume["max"], 100);
+    assert_eq!(volume["step"], 5);
+    assert!(volume.get("choices").is_none());
 }
 
 #[test]
@@ -608,7 +634,11 @@ async fn serve_only_serves_the_instructions_and_speak_and_nothing_else() {
     let home = tempfile::tempdir().unwrap();
     let config = home.path().join(".config/voice");
     std::fs::create_dir_all(&config).unwrap();
-    std::fs::write(config.join("config.toml"), "voice = \"michael\"\n").unwrap();
+    std::fs::write(
+        config.join("config.toml"),
+        "[speech]\nvoice = \"michael\"\n",
+    )
+    .unwrap();
     let daemon = serve_only(home.path()).await;
 
     let uri = format!("http://127.0.0.1:{}/mcp", daemon.port);
@@ -723,14 +753,15 @@ async fn the_last_mutes_are_remembered_for_the_menu_bar() {
     );
 }
 
-/// A file may still name a setting say once had. It is listen's now, or
-/// an unknown key: say says so, starts, and uses the rest of the file.
+/// A file may name a setting where say no longer reads it, such as its
+/// voice at the top of the file: say says so, starts, and uses the rest
+/// of the file.
 #[tokio::test]
 async fn say_starts_with_a_setting_it_no_longer_has_in_its_file() {
     let home = tempfile::tempdir().unwrap();
     let config = home.path().join(".config/voice");
     std::fs::create_dir_all(&config).unwrap();
-    let text = "sounds = false\nvoice = \"michael\"\n";
+    let text = "voice = \"eve\"\n[speech]\nsounds = false\nvoice = \"michael\"\n";
     std::fs::write(config.join("config.toml"), text).unwrap();
     let log = home.path().join("log");
     let daemon = serve_only_logging(home.path(), std::fs::File::create(&log).unwrap().into()).await;
@@ -740,10 +771,12 @@ async fn say_starts_with_a_setting_it_no_longer_has_in_its_file() {
     };
     assert_eq!(health["voice"], "michael", "the rest of the file counts");
     let log = std::fs::read_to_string(log).unwrap();
-    assert!(
-        log.contains("sounds: listen's setting; put it under `[listen]`"),
-        "{log}"
-    );
+    for warning in [
+        "speech.sounds: unknown key, ignored",
+        "voice: unknown key, ignored",
+    ] {
+        assert!(log.contains(warning), "{warning}: {log}");
+    }
 }
 
 /// A proxy the shell exports is for other machines. A command still

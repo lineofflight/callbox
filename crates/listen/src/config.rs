@@ -1,4 +1,4 @@
-//! `config.toml`'s `[listen]` table; the rest of the file is say's. Every
+//! `config.toml`'s `[dictation]` table; the rest of the file is say's. Every
 //! setting has a default, so the table is optional; a bad value is logged
 //! and its default used, and a file that is not valid TOML is logged and
 //! ignored.
@@ -125,14 +125,29 @@ pub struct Config {
     pub language: Language,
     /// A sound when dictation starts and stops.
     pub sounds: bool,
-    /// The Mac's volume while you dictate, as a percentage of yours: 0
-    /// mutes it, 100 leaves it alone.
-    pub volume: u32,
+    /// The Mac's other sound while you dictate.
+    pub background: Background,
     /// Keep the last few dictations, for `voice history`.
     pub history: bool,
     /// Hear an English dictation again whole as it ends, and fix what it
     /// typed (`fix`), where that is offered.
     pub fix: bool,
+}
+
+/// `[dictation.background]`: what the Mac's other sound does while you
+/// dictate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Background {
+    /// How loud it plays, as a percentage of your volume: 0 mutes it, 100
+    /// leaves it alone.
+    pub volume: u32,
+}
+
+impl Default for Background {
+    fn default() -> Self {
+        Background { volume: 50 }
+    }
 }
 
 impl Default for Config {
@@ -141,21 +156,25 @@ impl Default for Config {
             key: Key::RightCommand,
             language: Language::English,
             sounds: true,
-            volume: 50,
+            background: Background::default(),
             history: true,
             fix: true,
         }
     }
 }
 
-/// The table in `config.toml` that holds listen's settings.
-pub const TABLE: &str = "listen";
+/// The table in `config.toml` that holds listen's settings, named for
+/// the part as users know it.
+pub const TABLE: &str = "dictation";
 
-/// The most `volume` takes, as a whole percentage from 0: yours, left
-/// alone.
+/// The table under `TABLE` that holds `Background`.
+pub const BACKGROUND: &str = "background";
+
+/// The most the background's volume takes, as a whole percentage from 0:
+/// yours, left alone.
 pub const MAX_VOLUME: u32 = 100;
 
-/// The step the menu bar's slider moves `volume` by.
+/// The step the menu bar's slider moves the background's volume by.
 pub const VOLUME_STEP: u32 = 5;
 
 impl Config {
@@ -181,7 +200,7 @@ impl Config {
                 return (Config::default(), warnings);
             }
         };
-        // The file is say's too: only `[listen]` is listen's to read.
+        // The file is say's too: only `[dictation]` is listen's to read.
         let table = match document.remove(TABLE) {
             None => toml::Table::new(),
             Some(toml::Value::Table(table)) => table,
@@ -192,21 +211,8 @@ impl Config {
         };
         let mut config = Config::default();
         for (name, value) in table {
-            // Each language's model hears through one window; a file
-            // that chose between two is told so, not that the key is
-            // unknown.
-            if name == "latency" {
-                warnings.push(
-                    "latency is no longer a setting: listen hears each language at one pace".into(),
-                );
-                continue;
-            }
-            // It ran `psst hush` as dictation began, which a dictation
-            // now does itself.
-            if name == "on_start" {
-                warnings.push(
-                    "on_start is no longer a setting: a dictation hushes agents by itself".into(),
-                );
+            if name == BACKGROUND {
+                config.background = Background::parse(value, &mut warnings);
                 continue;
             }
             let one = toml::Table::from_iter([(name.clone(), value)]);
@@ -215,20 +221,12 @@ impl Config {
                     "key" => config.key = parsed.key,
                     "language" => config.language = parsed.language,
                     "sounds" => config.sounds = parsed.sounds,
-                    "volume" => config.volume = parsed.volume,
                     "history" => config.history = parsed.history,
                     "fix" => config.fix = parsed.fix,
                     _ => {}
                 },
                 Err(e) => warnings.push(format!("ignoring `{TABLE}.{name}`: {}", e.message())),
             }
-        }
-        if config.volume > MAX_VOLUME {
-            warnings.push(format!(
-                "volume {} is over {MAX_VOLUME}; using 50",
-                config.volume
-            ));
-            config.volume = 50;
         }
         (config, warnings)
     }
@@ -246,6 +244,39 @@ impl Config {
     }
 }
 
+impl Background {
+    /// `value`, `[dictation.background]`, keeping each valid setting and
+    /// naming each bad one in `warnings`.
+    fn parse(value: toml::Value, warnings: &mut Vec<String>) -> Background {
+        let mut background = Background::default();
+        let toml::Value::Table(table) = value else {
+            warnings.push(format!(
+                "ignoring `{TABLE}.{BACKGROUND}`: expected a table, found {}",
+                value.type_str()
+            ));
+            return background;
+        };
+        for (name, value) in table {
+            let one = toml::Table::from_iter([(name.clone(), value)]);
+            match Background::deserialize(one) {
+                Ok(parsed) => background.volume = parsed.volume,
+                Err(e) => warnings.push(format!(
+                    "ignoring `{TABLE}.{BACKGROUND}.{name}`: {}",
+                    e.message()
+                )),
+            }
+        }
+        if background.volume > MAX_VOLUME {
+            warnings.push(format!(
+                "{TABLE}.{BACKGROUND}.volume: {} is over {MAX_VOLUME}; using 50",
+                background.volume
+            ));
+            background.volume = Background::default().volume;
+        }
+        background
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -260,12 +291,12 @@ mod tests {
     #[test]
     fn every_setting_parses() {
         let (config, warnings) = Config::parse(
-            "[listen]\nkey = \"right-option\"\nsounds = false\nvolume = 0\nhistory = false\nfix = false\n",
+            "[dictation]\nkey = \"right-option\"\nsounds = false\nbackground.volume = 0\nhistory = false\nfix = false\n",
         );
         assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!(config.key, Key::RightOption);
         assert!(!config.sounds);
-        assert_eq!(config.volume, 0);
+        assert_eq!(config.background.volume, 0);
         assert!(!config.history);
         assert!(!config.fix);
     }
@@ -282,13 +313,13 @@ mod tests {
             ..Config::default()
         };
         assert!(!any.fixes_on(Os::Mac), "v3 has no encoder for it");
-        let off = Config::parse("[listen]\nfix = false\n").0;
+        let off = Config::parse("[dictation]\nfix = false\n").0;
         assert!(!off.fixes_on(Os::Mac));
     }
 
     #[test]
     fn a_bad_value_keeps_the_others() {
-        let (config, warnings) = Config::parse("[listen]\nkey = \"space\"\nsounds = false\n");
+        let (config, warnings) = Config::parse("[dictation]\nkey = \"space\"\nsounds = false\n");
         assert_eq!(config.key, Key::RightCommand);
         assert!(!config.sounds);
         assert_eq!(warnings.len(), 1);
@@ -297,7 +328,7 @@ mod tests {
 
     #[test]
     fn an_unknown_setting_is_named() {
-        let (_, warnings) = Config::parse("[listen]\nvoice = \"charles\"\n");
+        let (_, warnings) = Config::parse("[dictation]\nvoice = \"charles\"\n");
         assert_eq!(warnings.len(), 1);
         assert!(warnings[0].contains("voice"), "{warnings:?}");
     }
@@ -305,10 +336,10 @@ mod tests {
     #[test]
     fn listen_hears_english_unless_told_any_language() {
         assert_eq!(Config::default().language, Language::English);
-        let (config, warnings) = Config::parse("[listen]\nlanguage = \"any\"\n");
+        let (config, warnings) = Config::parse("[dictation]\nlanguage = \"any\"\n");
         assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!(config.language, Language::Any);
-        let (config, warnings) = Config::parse("[listen]\nlanguage = \"french\"\n");
+        let (config, warnings) = Config::parse("[dictation]\nlanguage = \"french\"\n");
         assert_eq!(config.language, Language::English);
         assert_eq!(warnings.len(), 1, "{warnings:?}");
         assert!(warnings[0].contains("language"), "{warnings:?}");
@@ -317,65 +348,108 @@ mod tests {
     #[test]
     fn a_language_is_named_as_written_and_as_said() {
         for language in Language::ALL {
-            let text = format!("[listen]\nlanguage = \"{}\"\n", language.name());
+            let text = format!("[dictation]\nlanguage = \"{}\"\n", language.name());
             assert_eq!(Config::parse(&text).0.language, language);
         }
         assert_eq!(Language::English.label(), "English");
         assert_eq!(Language::Any.label(), "Any language");
     }
 
+    /// A key of the old `[listen]` table, or one it no longer had, is
+    /// unknown in `[dictation]`, as any other is.
     #[test]
-    fn a_latency_key_is_unknown_now() {
-        let (config, warnings) = Config::parse("[listen]\nlatency = 320\n");
-        assert_eq!(config, Config::default());
+    fn an_old_key_is_unknown() {
+        for text in [
+            "[dictation]\nvolume = 20\n",
+            "[dictation]\nlatency = 320\n",
+            "[dictation]\non_start = \"voice hush\"\n",
+        ] {
+            let (config, warnings) = Config::parse(text);
+            assert_eq!(config, Config::default(), "{text}");
+            assert_eq!(warnings.len(), 1, "{text}: {warnings:?}");
+            assert!(
+                warnings[0].starts_with("ignoring `dictation."),
+                "{warnings:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_background_volume_defaults_to_50() {
+        assert_eq!(Config::default().background.volume, 50);
+    }
+
+    /// The background's settings are a table of their own, written as
+    /// one or as dotted keys under `[dictation]`.
+    #[test]
+    fn the_background_is_a_table_of_its_own() {
+        for text in [
+            "[dictation]\nbackground.volume = 20\n",
+            "[dictation]\nkey = \"fn\"\n\n[dictation.background]\nvolume = 20\n",
+        ] {
+            let (config, warnings) = Config::parse(text);
+            assert!(warnings.is_empty(), "{text}: {warnings:?}");
+            assert_eq!(config.background.volume, 20, "{text}");
+        }
+        let (config, warnings) =
+            Config::parse("[dictation]\nsounds = false\nbackground = 20\n\n[dictation.x]\ny = 1\n");
+        assert_eq!(config.background, Background::default());
+        assert!(!config.sounds, "the rest still counts");
         assert_eq!(
             warnings,
-            ["latency is no longer a setting: listen hears each language at one pace"]
+            [
+                "ignoring `dictation.background`: expected a table, found integer",
+                "ignoring `dictation.x`: unknown field `x`, expected one of `key`, `language`, `sounds`, `background`, `history`, `fix`",
+            ]
+        );
+        let (config, warnings) =
+            Config::parse("[dictation.background]\nvolume = \"loud\"\npitch = 3\n");
+        assert_eq!(config.background, Background::default());
+        assert_eq!(warnings.len(), 2, "{warnings:?}");
+        assert!(
+            warnings[0].starts_with("ignoring `dictation.background.pitch`: "),
+            "{warnings:?}"
+        );
+        assert!(
+            warnings[1].starts_with("ignoring `dictation.background.volume`: "),
+            "{warnings:?}"
         );
     }
 
     #[test]
-    fn the_volume_defaults_to_50() {
-        assert_eq!(Config::default().volume, 50);
-    }
-
-    #[test]
-    fn a_volume_over_100_falls_back() {
-        let (config, warnings) = Config::parse("[listen]\nvolume = 150\n");
-        assert_eq!(config.volume, 50);
-        assert!(warnings[0].contains("using 50"), "{warnings:?}");
-        assert_eq!(warnings.len(), 1);
+    fn a_background_volume_over_100_falls_back() {
+        let (config, warnings) = Config::parse("[dictation]\nbackground.volume = 150\n");
+        assert_eq!(config.background.volume, 50);
+        assert_eq!(
+            warnings,
+            ["dictation.background.volume: 150 is over 100; using 50"]
+        );
     }
 
     #[test]
     fn invalid_toml_is_the_defaults() {
-        let (config, warnings) = Config::parse("[listen]\nkey = ");
+        let (config, warnings) = Config::parse("[dictation]\nkey = ");
         assert_eq!(config, Config::default());
         assert_eq!(warnings.len(), 1);
     }
 
     #[test]
-    fn an_on_start_key_is_no_longer_a_setting() {
-        let (config, warnings) = Config::parse("[listen]\non_start = \"voice hush\"\n");
-        assert_eq!(config, Config::default());
+    fn listen_reads_its_own_table_and_nothing_else() {
+        let text = "key = \"fn\"\n\n[speech]\nvoice = \"charles\"\n\n[listen]\nkey = \"f13\"\n\n[projects.\"~/x\"]\nvoice = \"eve\"\n\n[dictation]\nkey = \"right-option\"\nbackground.volume = 0\n";
+        let (c, warnings) = Config::parse(text);
+        assert_eq!((c.key, c.background.volume), (Key::RightOption, 0));
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(Config::parse("key = \"fn\"\n").0, Config::default());
         assert_eq!(
-            warnings,
-            ["on_start is no longer a setting: a dictation hushes agents by itself"]
+            Config::parse("[listen]\nkey = \"fn\"\n").0,
+            Config::default(),
+            "the old table is not listen's"
         );
     }
 
     #[test]
-    fn listen_reads_its_own_table_and_nothing_else() {
-        let text = "voice = \"charles\"\nkey = \"fn\"\n\n[projects.\"~/x\"]\nvoice = \"eve\"\n\n[listen]\nkey = \"right-option\"\nvolume = 0\n";
-        let (c, warnings) = Config::parse(text);
-        assert_eq!((c.key, c.volume), (Key::RightOption, 0));
-        assert!(warnings.is_empty(), "{warnings:?}");
-        assert_eq!(Config::parse("key = \"fn\"\n").0, Config::default());
-    }
-
-    #[test]
-    fn an_unknown_key_in_listen_s_table_is_a_warning() {
-        let (_, warnings) = Config::parse("[listen]\nengine = \"onnx\"\n");
+    fn an_unknown_key_in_dictation_s_table_is_a_warning() {
+        let (_, warnings) = Config::parse("[dictation]\nengine = \"onnx\"\n");
         assert_eq!(warnings.len(), 1, "{warnings:?}");
     }
 }

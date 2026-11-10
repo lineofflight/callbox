@@ -5,7 +5,7 @@ use crate::config::{Config, Key as Hotkey, Language};
 use crate::fix;
 use common::Os;
 
-/// The volumes offered, as a percentage of yours.
+/// The background volumes offered, as a percentage of yours.
 pub const VOLUMES: [u32; 6] = [0, 10, 20, 30, 50, 100];
 
 /// A key, as the screen understands it.
@@ -28,7 +28,7 @@ pub enum Row {
     Key,
     Language,
     Sounds,
-    Volume,
+    BackgroundVolume,
     Fix,
     History,
 }
@@ -38,7 +38,7 @@ pub const ALL: [Row; 6] = [
     Row::Key,
     Row::Language,
     Row::Sounds,
-    Row::Volume,
+    Row::BackgroundVolume,
     Row::Fix,
     Row::History,
 ];
@@ -61,7 +61,7 @@ impl Row {
             Row::Key => "Key",
             Row::Language => "Language",
             Row::Sounds => "Sounds",
-            Row::Volume => "Volume",
+            Row::BackgroundVolume => "Background",
             Row::Fix => "Fix",
             Row::History => "History",
         }
@@ -76,7 +76,9 @@ impl Row {
                 "English, typed as you speak, or any of 25 languages, typed about 2 s behind you"
             }
             Row::Sounds => "a sound as dictation starts and stops",
-            Row::Volume => "the Mac's volume while you dictate, as a percentage of yours",
+            Row::BackgroundVolume => {
+                "how loud the Mac's other sound plays while you dictate, as a percentage of your volume"
+            }
             Row::Fix => {
                 "English only: as a dictation ends, it is heard again whole and the words it misheard retyped"
             }
@@ -91,7 +93,7 @@ pub enum Setting {
     Key(Hotkey),
     Language(Language),
     Sounds(bool),
-    Volume(u32),
+    BackgroundVolume(u32),
     Fix(bool),
     History(bool),
 }
@@ -119,7 +121,7 @@ pub struct App {
     pub key: Hotkey,
     pub language: Language,
     pub sounds: bool,
-    pub volume: u32,
+    pub background_volume: u32,
     pub fix: bool,
     pub history: bool,
     pub cursor: usize,
@@ -150,7 +152,7 @@ impl App {
             key: config.key,
             language: config.language,
             sounds: config.sounds,
-            volume: config.volume,
+            background_volume: config.background.volume,
             fix: config.fix,
             history: config.history,
             cursor: 0,
@@ -190,7 +192,7 @@ impl App {
                     self.mode = Mode::Picker(at);
                 }
                 Row::Key => {}
-                Row::Language | Row::Sounds | Row::Volume | Row::Fix | Row::History => {
+                Row::Language | Row::Sounds | Row::BackgroundVolume | Row::Fix | Row::History => {
                     return self.cycle(true);
                 }
             },
@@ -217,9 +219,9 @@ impl App {
                 self.sounds = !self.sounds;
                 self.save(Setting::Sounds(self.sounds))
             }
-            Row::Volume => {
-                self.volume = cycle(&VOLUMES, self.volume, forward);
-                self.save(Setting::Volume(self.volume))
+            Row::BackgroundVolume => {
+                self.background_volume = cycle(&VOLUMES, self.background_volume, forward);
+                self.save(Setting::BackgroundVolume(self.background_volume))
             }
             Row::Fix => {
                 self.fix = !self.fix;
@@ -323,7 +325,7 @@ mod tests {
                 "tap or hold to dictate",
                 "English, typed as you speak, or any of 25 languages, typed about 2 s behind you",
                 "a sound as dictation starts and stops",
-                "the Mac's volume while you dictate, as a percentage of yours",
+                "how loud the Mac's other sound plays while you dictate, as a percentage of your volume",
                 "English only: as a dictation ends, it is heard again whole and the words it misheard retyped",
                 "keeps the last 10 for voice history; off forgets them",
             ]
@@ -339,7 +341,7 @@ mod tests {
                 Row::Key,
                 Row::Language,
                 Row::Sounds,
-                Row::Volume,
+                Row::BackgroundVolume,
                 Row::Fix,
                 Row::History
             ]
@@ -377,13 +379,16 @@ mod tests {
         for _ in 0..3 {
             a.update(Key::Down);
         }
-        assert_eq!(a.row(), Row::Volume);
+        assert_eq!(a.row(), Row::BackgroundVolume);
         assert_eq!(
             a.update(Key::Right),
-            vec![Effect::Save(Setting::Volume(100))]
+            vec![Effect::Save(Setting::BackgroundVolume(100))]
         );
         a.update(Key::Left);
-        assert_eq!(a.update(Key::Left), vec![Effect::Save(Setting::Volume(30))]);
+        assert_eq!(
+            a.update(Key::Left),
+            vec![Effect::Save(Setting::BackgroundVolume(30))]
+        );
     }
 
     #[test]

@@ -444,7 +444,7 @@ impl Session {
         // Down before the microphone opens too, so the first word is not
         // heard over the music. Dropped, should the microphone fail, it
         // comes back up at once.
-        let volume = self.config.volume;
+        let volume = self.config.background.volume;
         let lowered = (volume < 100).then(|| self.capturer.lower(volume as f32 / 100.0));
         let opening = Instant::now();
         let recording = match self.capturer.start() {
@@ -1062,7 +1062,7 @@ pub(crate) mod tests {
         let config = Config {
             sounds: false,
             history: false,
-            volume,
+            background: crate::config::Background { volume },
             ..Config::default()
         };
         with_capturer(

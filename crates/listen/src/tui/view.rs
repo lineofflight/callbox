@@ -16,7 +16,7 @@ fn value(app: &App, row: Row) -> String {
         Row::Key => app.key.label().to_string(),
         Row::Language => app.language.label().to_string(),
         Row::Sounds => (if app.sounds { "on" } else { "off" }).to_string(),
-        Row::Volume => format!("{}%", app.volume),
+        Row::BackgroundVolume => format!("{}%", app.background_volume),
         Row::Fix => (if app.fix { "on" } else { "off" }).to_string(),
         Row::History => (if app.history { "on" } else { "off" }).to_string(),
     }
@@ -29,10 +29,10 @@ fn hint(app: &App, row: Row) -> &'static str {
             Language::English => "English only, typed about 1.1 s behind you",
             Language::Any => "25 languages, typed about 2 s behind you",
         },
-        Row::Volume => match app.volume {
-            0 => "the Mac is muted while you dictate",
-            100 => "the Mac's volume is left alone",
-            _ => "of your volume, while you dictate",
+        Row::BackgroundVolume => match app.background_volume {
+            0 => "the Mac's other sound is muted while you dictate",
+            100 => "the Mac's other sound is left at your volume",
+            _ => "of your volume, for other sound while you dictate",
         },
         Row::Key if !app.own_key => "bound there to voice key press and release",
         Row::Fix => match app.language {
@@ -58,7 +58,7 @@ pub fn draw_in(frame: &mut Frame, area: Rect, app: &App, status: &Status) {
         .iter()
         .map(|&row| {
             ListItem::new(Line::from(vec![
-                Span::raw(format!("{:10}", row.label())),
+                Span::raw(format!("{:12}", row.label())),
                 Span::styled(
                     format!("{:22}", value(app, row)),
                     Style::new().add_modifier(Modifier::BOLD),
@@ -106,9 +106,9 @@ fn picker(frame: &mut Frame, area: Rect, at: usize) {
     let height = Key::ALL.len() as u16 + 2;
     // Just below the Key row.
     let rect = Rect {
-        x: area.x + 12,
+        x: area.x + 14,
         y: area.y + 1,
-        width: 22.min(area.width.saturating_sub(12)),
+        width: 22.min(area.width.saturating_sub(14)),
         height: height.min(area.height.saturating_sub(1)),
     };
     let items: Vec<ListItem> = Key::ALL.iter().map(|k| ListItem::new(k.label())).collect();
@@ -165,12 +165,12 @@ mod tests {
         let text = render(&App::keyed(&Config::default(), true));
         for want in [
             "Right Command",
-            "Language  English",
+            "Language    English",
             "English only, typed about 1.1 s behind you",
             "Sounds",
             "on",
-            "Volume",
-            "50%",
+            "Background  50%",
+            "of your volume, for other sound while you dictate",
             "Daemon      on",
             "            recogniser  Core ML",
             "/c/config.toml",

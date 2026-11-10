@@ -216,7 +216,7 @@ fn home_with(voice: &str, volume: &str) -> tempfile::TempDir {
     std::fs::create_dir_all(home.path().join(".config/voice")).unwrap();
     std::fs::write(
         home.path().join(".config/voice/config.toml"),
-        format!("voice = \"{voice}\"\nvolume = {volume}\n"),
+        format!("[speech]\nvoice = \"{voice}\"\nvolume = {volume}\n"),
     )
     .unwrap();
     home
@@ -287,7 +287,10 @@ fn choosing_a_different_voice_saves_it_and_the_list_shows_it() {
     let text = screen.wait_for("back at the list", |s| s.contains("to change"));
     assert!(text.contains("Vera"), "{text:?}");
     assert!(!text.contains("Paul"), "{text:?}");
-    assert_eq!(config_toml(&home), "voice = \"vera\"\nvolume = 0.8\n");
+    assert_eq!(
+        config_toml(&home),
+        "[speech]\nvoice = \"vera\"\nvolume = 0.8\n"
+    );
 }
 
 #[test]
@@ -308,7 +311,7 @@ fn esc_in_a_picker_cancels_without_saving() {
     assert!(text.contains("0.5"), "the volume row unchanged: {text:?}");
     assert_eq!(
         config_toml(&home),
-        "voice = \"charles\"\nvolume = 0.5\n",
+        "[speech]\nvoice = \"charles\"\nvolume = 0.5\n",
         "nothing written"
     );
 }
@@ -457,17 +460,17 @@ fn the_status_tab_finds_say_past_a_proxy_in_the_environment() {
     assert!(text.contains("Not running"), "{text:?}");
 }
 
-/// A setting PSST once had at the top of the file is listen's now, or an
-/// unknown key: the screen says so, and saving another setting leaves it
-/// in the file.
+/// A setting at the top of the file, outside its table, is an unknown
+/// key: the screen says so, and saving another setting leaves it in the
+/// file.
 #[test]
-fn a_setting_psst_no_longer_has_is_named_and_left_alone() {
+fn a_setting_outside_its_table_is_named_and_left_alone() {
     let home = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(home.path().join(".config/voice")).unwrap();
     let file = home.path().join(".config/voice/config.toml");
     std::fs::write(
         &file,
-        "sounds = false\nkey = \"cmd+shift+d\"\nvolume = 0.8\n",
+        "voice = \"eve\"\nkey = \"cmd+shift+d\"\n\n[speech]\nvolume = 0.8\n",
     )
     .unwrap();
     let cwd = tempfile::tempdir().unwrap();
@@ -476,8 +479,7 @@ fn a_setting_psst_no_longer_has_is_named_and_left_alone() {
     // terminal still turns Enter into a newline: the hints are the
     // screen's alone, so wait for both.
     screen.wait_for("the warning under the hints", |s| {
-        s.contains("Esc to close")
-            && s.contains("key: listen's setting; put it under `[listen]` (+1 more)")
+        s.contains("Esc to close") && s.contains("key: unknown key, ignored (+1 more)")
     });
 
     screen.send(DOWN); // to the Volume row
@@ -489,7 +491,7 @@ fn a_setting_psst_no_longer_has_is_named_and_left_alone() {
     screen.wait_for("back at the list", |s| s.contains("to change"));
     assert_eq!(
         config_toml(&home),
-        "sounds = false\nkey = \"cmd+shift+d\"\nvolume = 0.85\n"
+        "voice = \"eve\"\nkey = \"cmd+shift+d\"\n\n[speech]\nvolume = 0.85\n"
     );
 }
 
@@ -583,7 +585,7 @@ fn the_stats_tab_shows_the_replies_in_the_database() {
 }
 
 /// The You tab, after Agents: listen's settings in the same screen,
-/// saved under `[listen]` in the same file, which the daemon reads again
+/// saved under `[dictation]` in the same file, which the daemon reads again
 /// itself: quitting restarts nothing.
 #[test]
 fn the_listen_tab_changes_listen_s_settings() {
@@ -596,15 +598,15 @@ fn the_listen_tab_changes_listen_s_settings() {
     screen.send(TAB); // Per agent -> You
     // The Key row's value is the system's: a Mac's key, or on Linux the
     // compositor's bind.
-    let text = screen.wait_for_text("Sounds    on");
+    let text = screen.wait_for_text("Sounds      on");
     assert!(text.contains("Key"), "{text:?}");
 
     screen.send(DOWN); // to Language
     screen.send(RIGHT); // English -> Any language, saved at once
-    screen.wait_for_text("Language  Any language");
+    screen.wait_for_text("Language    Any language");
     screen.send(DOWN); // to Sounds
     screen.send(RIGHT); // on -> off
-    screen.wait_for_text("Sounds    off");
+    screen.wait_for_text("Sounds      off");
 
     screen.send(ESC);
     let status = screen.wait_for_exit();
@@ -615,11 +617,11 @@ fn the_listen_tab_changes_listen_s_settings() {
     );
     let text = config_toml(&home);
     assert!(
-        text.starts_with("voice = \"charles\"\nvolume = 0.8\n"),
+        text.starts_with("[speech]\nvoice = \"charles\"\nvolume = 0.8\n"),
         "{text}"
     );
     assert!(
-        text.ends_with("[listen]\nlanguage = \"any\"\nsounds = false\n"),
+        text.ends_with("[dictation]\nlanguage = \"any\"\nsounds = false\n"),
         "{text}"
     );
 }

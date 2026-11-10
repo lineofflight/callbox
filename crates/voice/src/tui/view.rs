@@ -2049,17 +2049,17 @@ mod tests {
             rows[1]
         );
         let mut listen = vec![
-            "  > Key       Right Command         tap or hold to dictate",
-            "    Language  English               English only, typed about 1.1 s behind you",
-            "    Sounds    on                    a sound as dictation starts and stops",
-            "    Volume    50%                   of your volume, while you dictate",
-            "    History   on                    keeps the last 10 for voice history; off forgets them",
+            "  > Key         Right Command         tap or hold to dictate",
+            "    Language    English               English only, typed about 1.1 s behind you",
+            "    Sounds      on                    a sound as dictation starts and stops",
+            "    Background  50%                   of your volume, for other sound while you dictate",
+            "    History     on                    keeps the last 10 for voice history; off forgets them",
         ];
         // Where dictations are fixed, a row for it before History.
         if listen::fix::offered(common::Os::HERE) {
             listen.insert(
                 4,
-                "    Fix       on                    mistakes when you let go, hearing it all again",
+                "    Fix         on                    mistakes when you let go, hearing it all again",
             );
         }
         assert_eq!(rows[3..3 + listen.len()], listen);

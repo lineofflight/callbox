@@ -1,16 +1,17 @@
 //! `voice config get` and `voice config set`: the settings the screen
 //! edits, and the character agents speak in, read and written one at a
-//! time, for scripts and the menu bar app. say's three user-wide settings
-//! go by their keys in the file, listen's as `listen.<key>`, six on a Mac
-//! and five where dictations are not fixed; a
-//! project's or an agent's entry is the screen's alone. A value is written as the screen writes it, keeping
-//! the file's comments, and a value the setting cannot take is refused,
-//! never clamped.
+//! time, for scripts and the menu bar app. Each goes by its place in the
+//! file: say's three user-wide settings as `speech.<key>`, listen's as
+//! `dictation.<key>`, six on a Mac and five where dictations are not
+//! fixed; a project's or an agent's entry is the screen's
+//! alone. A value is written as the screen writes it, keeping the file's
+//! comments, and a value the setting cannot take is refused, never
+//! clamped.
 
 use anyhow::{Context, Result, anyhow, bail};
 use listen::config::{Key as Hotkey, Language, MAX_VOLUME, VOLUME_STEP};
 use listen::tui::app::{Row, Setting as Listened, rows};
-use say::config::{self, CHARACTER, MAX_CHARACTER};
+use say::config::{self, CHARACTER, MAX_CHARACTER, SPEECH};
 use say::mcp::PERSONA;
 use say::settings::{self as said, Kind, Os, SETTINGS, Setting, Value};
 use say::voices::{self, Voice};
@@ -47,12 +48,12 @@ const CHARACTER_HELP: &str = "Restart an agent to hear a change.";
 /// A setting, as `get` and `set` name it.
 #[derive(Clone, Copy)]
 enum Key {
-    /// One of say's, at the top of the file.
+    /// One of say's, under `[speech]`.
     Say(&'static Setting),
-    /// The character agents speak in, also at the top: text, which no
-    /// screen setting is.
+    /// The character agents speak in, also under `[speech]`: text, which
+    /// no screen setting is.
     Character,
-    /// One of listen's, under `[listen]`.
+    /// One of listen's, under `[dictation]`.
     Listen(Row),
 }
 
@@ -66,7 +67,8 @@ impl Key {
             .chain(rows().into_iter().map(Key::Listen))
     }
 
-    /// Its key in its part's table of the file.
+    /// Its key in its part's table of the file, dotted where it is in a
+    /// table of its own there.
     fn key(self) -> &'static str {
         match self {
             Key::Say(setting) => setting.key,
@@ -75,19 +77,24 @@ impl Key {
                 Row::Key => "key",
                 Row::Language => "language",
                 Row::Sounds => "sounds",
-                Row::Volume => "volume",
+                Row::BackgroundVolume => "background.volume",
                 Row::Fix => "fix",
                 Row::History => "history",
             },
         }
     }
 
-    /// As `get` and `set` take it: say's by its key, listen's as
-    /// `listen.<key>`.
+    /// As `get` and `set` take it: its part's table, then its key there,
+    /// such as `speech.voice` and `dictation.background.volume`.
     fn name(self) -> String {
+        format!("{}.{}", self.table(), self.key())
+    }
+
+    /// Its part's table: `speech` or `dictation`.
+    fn table(self) -> &'static str {
         match self {
-            Key::Say(_) | Key::Character => self.key().to_string(),
-            Key::Listen(_) => format!("{}.{}", listen::config::TABLE, self.key()),
+            Key::Say(_) | Key::Character => SPEECH,
+            Key::Listen(_) => listen::config::TABLE,
         }
     }
 
@@ -154,7 +161,7 @@ impl Current {
                 Row::Key => listen.key.name().into(),
                 Row::Language => listen.language.name().into(),
                 Row::Sounds => listen.sounds.into(),
-                Row::Volume => listen.volume.into(),
+                Row::BackgroundVolume => listen.background.volume.into(),
                 Row::Fix => listen.fix.into(),
                 Row::History => listen.history.into(),
             },
@@ -211,9 +218,9 @@ impl Current {
                             })
                             .into(),
                     )),
-                    Row::Sounds | Row::Volume | Row::Fix | Row::History => None,
+                    Row::Sounds | Row::BackgroundVolume | Row::Fix | Row::History => None,
                 };
-                let range = (row == Row::Volume).then_some(Range::Percent {
+                let range = (row == Row::BackgroundVolume).then_some(Range::Percent {
                     min: 0,
                     max: MAX_VOLUME,
                     step: VOLUME_STEP,
@@ -298,11 +305,38 @@ struct Text {
 }
 
 /// Pairs as a JSON object, in their order.
-struct Object(Vec<(&'static str, Shown)>);
+struct Object(Vec<(&'static str, Entry)>);
 
 impl Serialize for Object {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.collect_map(self.0.iter().map(|(key, shown)| (key, shown)))
+        serializer.collect_map(self.0.iter().map(|(key, entry)| (key, entry)))
+    }
+}
+
+/// What a key in a part's object holds: a setting, or a table of them,
+/// as the file nests `dictation.background.volume`.
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Entry {
+    Setting(Shown),
+    Table(Object),
+}
+
+impl Object {
+    /// `shown` under `key`, a dotted one in a table of its own.
+    fn insert(&mut self, key: &'static str, shown: Shown) {
+        let Some((table, rest)) = key.split_once('.') else {
+            self.0.push((key, Entry::Setting(shown)));
+            return;
+        };
+        let at = self.0.iter().position(|(name, _)| *name == table);
+        let at = at.unwrap_or_else(|| {
+            self.0.push((table, Entry::Table(Object(Vec::new()))));
+            self.0.len() - 1
+        });
+        if let Entry::Table(inner) = &mut self.0[at].1 {
+            inner.insert(rest, shown);
+        }
     }
 }
 
@@ -311,8 +345,8 @@ impl Serialize for Object {
 struct All {
     /// The file, from `~`.
     file: String,
-    say: Object,
-    listen: Object,
+    speech: Object,
+    dictation: Object,
 }
 
 /// `value` bare, as `get KEY` prints it: a string unquoted, nothing for
@@ -350,15 +384,17 @@ pub fn read(path: &Path, home: Option<&Path>, key: Option<&str>, json: bool) -> 
             lines.join("\n")
         }
         (None, true) => {
-            let part = |say: bool| {
-                let keys =
-                    Key::all().filter(|key| matches!(key, Key::Say(_) | Key::Character) == say);
-                Object(keys.map(|key| (key.key(), current.shown(key))).collect())
+            let part = |table: &str| {
+                let mut object = Object(Vec::new());
+                for key in Key::all().filter(|key| key.table() == table) {
+                    object.insert(key.key(), current.shown(key));
+                }
+                object
             };
             serde_json::to_string_pretty(&All {
                 file: config::tilde(path, home),
-                say: part(true),
-                listen: part(false),
+                speech: part(SPEECH),
+                dictation: part(listen::config::TABLE),
             })?
         }
     };
@@ -371,25 +407,24 @@ pub fn write(path: &Path, key: &str, value: &str) -> Result<()> {
     match Key::find(key)? {
         Key::Say(setting) => said::save(path, setting.key, said_value(setting, value)?),
         Key::Character => {
-            let character = config::character(value).map_err(|e| anyhow!(e))?;
+            let character = config::character(value).map_err(|e| anyhow!("{SPEECH}.{e}"))?;
             said::save_character(path, character.as_deref())
         }
         Key::Listen(row) => listen::tui::save(path, &listened(row, value)?),
     }
 }
 
-/// `value` as say's `setting` takes it, or why it cannot.
+/// `value` as say's `setting` takes it, or why it cannot, the setting
+/// named as `set` takes it: say words it by its key alone.
 fn said_value(setting: &Setting, value: &str) -> Result<Value> {
-    match setting.kind {
-        Kind::Voice => said::voice(value).map(Value::Voice).map_err(|e| anyhow!(e)),
-        Kind::Number { .. } => {
-            let n: f64 = value
-                .trim()
-                .parse()
-                .map_err(|_| anyhow!("{}: {value:?} is not a number", setting.key))?;
-            setting.number(n).map(Value::Number).map_err(|e| anyhow!(e))
-        }
-    }
+    let parsed = match setting.kind {
+        Kind::Voice => said::voice(value).map(Value::Voice),
+        Kind::Number { .. } => match value.trim().parse() {
+            Ok(n) => setting.number(n).map(Value::Number),
+            Err(_) => Err(format!("{}: {value:?} is not a number", setting.key)),
+        },
+    };
+    parsed.map_err(|e| anyhow!("{SPEECH}.{e}"))
 }
 
 /// `value` as listen's `row` takes it, or why it cannot.
@@ -420,7 +455,7 @@ fn listened(row: Row, value: &str) -> Result<Listened> {
                 .ok_or_else(|| one_of("language", &Language::ALL.map(Language::name)))?,
         ),
         Row::Sounds => Listened::Sounds(truth()?),
-        Row::Volume => Listened::Volume(
+        Row::BackgroundVolume => Listened::BackgroundVolume(
             value
                 .trim()
                 .parse()
@@ -477,29 +512,29 @@ mod tests {
         })
     }
 
-    /// Whether this system fixes dictations, and so has `listen.fix`.
+    /// Whether this system fixes dictations, and so has `dictation.fix`.
     fn fixes() -> bool {
         listen::fix::offered(common::Os::HERE)
     }
 
-    /// listen's settings this system has, as `get` names them, in order.
+    /// dictation's settings this system has, as `get` names them, in order.
     fn listen_names() -> Vec<&'static str> {
         let mut names = vec![
-            "listen.key",
-            "listen.language",
-            "listen.sounds",
-            "listen.volume",
+            "dictation.key",
+            "dictation.language",
+            "dictation.sounds",
+            "dictation.background.volume",
         ];
         if fixes() {
-            names.push("listen.fix");
+            names.push("dictation.fix");
         }
-        names.push("listen.history");
+        names.push("dictation.history");
         names
     }
 
     #[test]
-    fn the_settings_are_say_s_three_then_listen_s() {
-        let mut want = vec!["voice", "volume", "character"];
+    fn the_settings_are_speech_s_three_then_dictation_s() {
+        let mut want = vec!["speech.voice", "speech.volume", "speech.character"];
         want.extend(listen_names());
         assert_eq!(names(), want);
         assert_eq!(names().len(), if fixes() { 9 } else { 8 });
@@ -509,7 +544,7 @@ mod tests {
     fn an_unknown_setting_names_the_settings() {
         let (_dir, path) = file("");
         let why = format!(
-            "no setting \"colour\"; the settings are voice, volume, character, {}",
+            "no setting \"colour\"; the settings are speech.voice, speech.volume, speech.character, {}",
             listen_names().join(", ")
         );
         for json in [false, true] {
@@ -524,22 +559,22 @@ mod tests {
     #[test]
     fn get_prints_a_setting_bare() {
         let (_dir, path) = file(
-            "voice = \"emma\"\ncharacter = \"Calm.\"\n\n[listen]\nkey = \"f13\"\nvolume = 0\n",
+            "[speech]\nvoice = \"emma\"\ncharacter = \"Calm.\"\n\n[dictation]\nkey = \"f13\"\nbackground.volume = 0\n",
         );
         for (key, want) in [
-            ("voice", "emma\n"),
-            ("volume", "0.8\n"),
-            ("character", "Calm.\n"),
-            ("listen.key", "f13\n"),
-            ("listen.language", "english\n"),
-            ("listen.sounds", "true\n"),
-            ("listen.volume", "0\n"),
-            ("listen.history", "true\n"),
+            ("speech.voice", "emma\n"),
+            ("speech.volume", "0.8\n"),
+            ("speech.character", "Calm.\n"),
+            ("dictation.key", "f13\n"),
+            ("dictation.language", "english\n"),
+            ("dictation.sounds", "true\n"),
+            ("dictation.background.volume", "0\n"),
+            ("dictation.history", "true\n"),
         ] {
             assert_eq!(get(&path, Some(key), false), want, "{key}");
         }
         if fixes() {
-            assert_eq!(get(&path, Some("listen.fix"), false), "true\n");
+            assert_eq!(get(&path, Some("dictation.fix"), false), "true\n");
         }
     }
 
@@ -547,11 +582,15 @@ mod tests {
     fn with_no_file_get_lists_the_defaults_as_toml() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
-        let fix = if fixes() { "listen.fix = true\n" } else { "" };
+        let fix = if fixes() {
+            "dictation.fix = true\n"
+        } else {
+            ""
+        };
         assert_eq!(
             get(&path, None, false),
             format!(
-                "voice = \"charles\"\nvolume = 0.8\ncharacter = \"{PERSONA}\"\nlisten.key = \"right-command\"\nlisten.language = \"english\"\nlisten.sounds = true\nlisten.volume = 50\n{fix}listen.history = true\n"
+                "speech.voice = \"charles\"\nspeech.volume = 0.8\nspeech.character = \"{PERSONA}\"\ndictation.key = \"right-command\"\ndictation.language = \"english\"\ndictation.sounds = true\ndictation.background.volume = 50\n{fix}dictation.history = true\n"
             )
         );
         assert!(!path.exists(), "reading writes nothing");
@@ -559,12 +598,21 @@ mod tests {
 
     #[test]
     fn the_list_is_toml_that_reads_back() {
-        let (_dir, path) = file("volume = 1\ncharacter = 'Say \"hi\".'\n");
+        let (_dir, path) = file("[speech]\nvolume = 1\ncharacter = 'Say \"hi\".'\n");
         let list = get(&path, None, false);
-        assert!(list.contains("\nvolume = 1.0\n"), "{list}");
+        assert!(list.contains("\nspeech.volume = 1.0\n"), "{list}");
         let table: toml::Table = list.parse().unwrap();
-        assert_eq!(table["character"].as_str(), Some("Say \"hi\"."));
-        assert_eq!(table["voice"].as_str(), Some("charles"));
+        let speech = table["speech"].as_table().unwrap();
+        assert_eq!(speech["character"].as_str(), Some("Say \"hi\"."));
+        assert_eq!(speech["voice"].as_str(), Some("charles"));
+        let dictation = table["dictation"].as_table().unwrap();
+        assert_eq!(dictation["background"]["volume"].as_integer(), Some(50));
+        let (read, warnings) = say::config::Config::parse(&list, None);
+        assert!(warnings.is_empty(), "as voice reads it: {warnings:?}");
+        assert_eq!(read.volume, 1.0);
+        let (read, warnings) = listen::config::Config::parse(&list);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(read, listen::config::Config::default());
     }
 
     #[test]
@@ -581,29 +629,41 @@ mod tests {
         let keys = |part: &str| -> Vec<String> {
             json[part].as_object().unwrap().keys().cloned().collect()
         };
-        let mut say = keys("say");
-        say.sort();
-        assert_eq!(say, ["character", "voice", "volume"]);
-        let mut listen = keys("listen");
-        listen.sort();
-        let mut want = vec!["history", "key", "language", "sounds", "volume"];
+        let mut speech = keys("speech");
+        speech.sort();
+        assert_eq!(speech, ["character", "voice", "volume"]);
+        let mut dictation = keys("dictation");
+        dictation.sort();
+        let mut want = vec!["background", "history", "key", "language", "sounds"];
         if fixes() {
-            want.insert(0, "fix");
+            want.insert(1, "fix");
         }
-        assert_eq!(listen, want);
+        assert_eq!(dictation, want);
+        let background: Vec<_> = json["dictation"]["background"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .collect();
+        assert_eq!(background, ["volume"], "a table of its own");
+        assert_eq!(
+            json.as_object().unwrap().len(),
+            3,
+            "file, speech, dictation"
+        );
         assert!(
             in_order(
                 &printed,
                 &[
                     "\"file\"",
-                    "\"say\"",
+                    "\"speech\"",
                     "\"voice\"",
                     "\"volume\"",
                     "\"character\"",
-                    "\"listen\"",
+                    "\"dictation\"",
                     "\"key\"",
                     "\"language\"",
                     "\"sounds\"",
+                    "\"background\"",
                     "\"volume\"",
                     "\"history\"",
                 ]
@@ -611,7 +671,7 @@ mod tests {
             "in the file's order: {printed}"
         );
 
-        let voice = &json["say"]["voice"];
+        let voice = &json["speech"]["voice"];
         assert_eq!(voice["value"], "charles");
         assert_eq!(voice["help"], VOICE.help(Os::HERE));
         let voices = voice["choices"].as_array().unwrap();
@@ -624,15 +684,15 @@ mod tests {
         let listed: Vec<_> = say::voices::in_order().map(|v| v.id).collect();
         assert_eq!(ids, listed, "as the screen lists them");
         assert_eq!(
-            json["say"]["volume"],
+            json["speech"]["volume"],
             json!({"value": 0.8, "help": VOLUME.help(Os::HERE), "min": 0.1, "max": 1.0, "step": 0.05})
         );
         assert_eq!(
-            json["say"]["character"],
+            json["speech"]["character"],
             json!({"value": PERSONA, "help": "Restart an agent to hear a change.", "default": PERSONA, "max": 500})
         );
 
-        let listen = &json["listen"];
+        let listen = &json["dictation"];
         let key_choices = listen["key"]["choices"].as_array().unwrap();
         assert_eq!(key_choices.len(), 12);
         assert_eq!(
@@ -658,10 +718,10 @@ mod tests {
             json!({"value": true, "help": "a sound as dictation starts and stops"})
         );
         assert_eq!(
-            listen["volume"],
+            listen["background"]["volume"],
             json!({
                 "value": 50,
-                "help": "the Mac's volume while you dictate, as a percentage of yours",
+                "help": "how loud the Mac's other sound plays while you dictate, as a percentage of your volume",
                 "min": 0,
                 "max": 100,
                 "step": 5,
@@ -681,39 +741,40 @@ mod tests {
 
     #[test]
     fn json_for_one_setting_is_its_object_alone() {
-        let (_dir, path) = file("[listen]\nsounds = false\n");
+        let (_dir, path) = file("[dictation]\nsounds = false\n");
         assert_eq!(
-            get_json(&path, "listen.sounds"),
+            get_json(&path, "dictation.sounds"),
             json!({"value": false, "help": "a sound as dictation starts and stops"})
         );
-        assert_eq!(get_json(&path, "volume")["value"], 0.8);
-        assert_eq!(get_json(&path, "voice")["value"], "charles");
+        assert_eq!(get_json(&path, "dictation.background.volume")["value"], 50);
+        assert_eq!(get_json(&path, "speech.volume")["value"], 0.8);
+        assert_eq!(get_json(&path, "speech.voice")["value"], "charles");
     }
 
     #[test]
     fn a_file_that_is_not_toml_is_refused() {
-        let (_dir, path) = file("volume = \n");
-        for key in [None, Some("volume")] {
+        let (_dir, path) = file("[speech]\nvolume = \n");
+        for key in [None, Some("speech.volume")] {
             let e = read(&path, None, key, false).unwrap_err();
-            assert!(e.to_string().contains("not valid TOML at line 1"), "{e}");
+            assert!(e.to_string().contains("not valid TOML at line 2"), "{e}");
         }
     }
 
     #[test]
     fn set_writes_each_setting_where_the_screen_does_keeping_comments() {
-        let (_dir, path) = file("# mine\nvoice = \"charles\"  # the voice\n");
+        let (_dir, path) = file("# mine\n[speech]\nvoice = \"charles\"  # the voice\n");
         let mut settings = vec![
-            ("voice", "emma"),
-            ("volume", "0.5"),
-            ("character", "Calm, and brief."),
-            ("listen.key", "right-option"),
-            ("listen.language", "any"),
-            ("listen.sounds", "false"),
-            ("listen.volume", "20"),
-            ("listen.history", "false"),
+            ("speech.voice", "emma"),
+            ("speech.volume", "0.5"),
+            ("speech.character", "Calm, and brief."),
+            ("dictation.key", "right-option"),
+            ("dictation.language", "any"),
+            ("dictation.sounds", "false"),
+            ("dictation.background.volume", "20"),
+            ("dictation.history", "false"),
         ];
         if fixes() {
-            settings.push(("listen.fix", "false"));
+            settings.push(("dictation.fix", "false"));
         }
         for (key, value) in settings {
             write(&path, key, value).unwrap();
@@ -723,96 +784,125 @@ mod tests {
         assert_eq!(
             text(&path),
             format!(
-                "# mine\nvoice = \"emma\"  # the voice\nvolume = 0.5\ncharacter = \"Calm, and brief.\"\n\n[listen]\nkey = \"right-option\"\nlanguage = \"any\"\nsounds = false\nvolume = 20\nhistory = false\n{fix}"
+                "# mine\n[speech]\nvoice = \"emma\"  # the voice\nvolume = 0.5\ncharacter = \"Calm, and brief.\"\n\n[dictation]\nkey = \"right-option\"\nlanguage = \"any\"\nsounds = false\nbackground.volume = 20\nhistory = false\n{fix}"
             )
         );
     }
 
     #[test]
     fn a_character_runs_its_spaces_together_and_an_empty_or_the_default_one_removes_it() {
-        let (_dir, path) = file("volume = 0.5\n");
-        write(&path, "character", "  Calm,\n  and brief. ").unwrap();
+        let (_dir, path) = file("[speech]\nvolume = 0.5\n");
+        write(&path, "speech.character", "  Calm,\n  and brief. ").unwrap();
         assert_eq!(
             text(&path),
-            "volume = 0.5\ncharacter = \"Calm, and brief.\"\n"
+            "[speech]\nvolume = 0.5\ncharacter = \"Calm, and brief.\"\n"
         );
         for value in ["", PERSONA] {
-            write(&path, "character", "Calm.").unwrap();
-            write(&path, "character", value).unwrap();
-            assert_eq!(text(&path), "volume = 0.5\n", "{value:?}");
-            assert_eq!(get(&path, Some("character"), false), format!("{PERSONA}\n"));
+            write(&path, "speech.character", "Calm.").unwrap();
+            write(&path, "speech.character", value).unwrap();
+            assert_eq!(text(&path), "[speech]\nvolume = 0.5\n", "{value:?}");
+            assert_eq!(
+                get(&path, Some("speech.character"), false),
+                format!("{PERSONA}\n")
+            );
         }
     }
 
     #[test]
     fn a_character_over_500_characters_is_refused() {
-        let (_dir, path) = file("volume = 0.5\n");
-        let e = write(&path, "character", &"a".repeat(501)).unwrap_err();
+        let (_dir, path) = file("[speech]\nvolume = 0.5\n");
+        let e = write(&path, "speech.character", &"a".repeat(501)).unwrap_err();
         assert_eq!(
             e.to_string(),
-            "character: 501 characters, over the 500 it can be"
+            "speech.character: 501 characters, over the 500 it can be"
         );
-        assert_eq!(text(&path), "volume = 0.5\n");
-        write(&path, "character", &"a".repeat(500)).unwrap();
+        assert_eq!(text(&path), "[speech]\nvolume = 0.5\n");
+        write(&path, "speech.character", &"a".repeat(500)).unwrap();
     }
 
     #[test]
     fn set_creates_a_missing_file() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("voice").join("config.toml");
-        write(&path, "listen.key", "f13").unwrap();
-        write(&path, "volume", "0.5").unwrap();
-        assert_eq!(get(&path, Some("listen.key"), false), "f13\n");
-        assert_eq!(get(&path, Some("volume"), false), "0.5\n");
+        write(&path, "dictation.key", "f13").unwrap();
+        write(&path, "speech.volume", "0.5").unwrap();
+        assert_eq!(get(&path, Some("dictation.key"), false), "f13\n");
+        assert_eq!(get(&path, Some("speech.volume"), false), "0.5\n");
+        assert_eq!(
+            text(&path),
+            "[dictation]\nkey = \"f13\"\n\n[speech]\nvolume = 0.5\n"
+        );
     }
 
     #[test]
     fn set_refuses_what_a_setting_cannot_take_and_leaves_the_file_alone() {
-        let before = "volume = 0.8\n";
+        let before = "[speech]\nvolume = 0.8\n";
         let (_dir, path) = file(before);
         for (key, value, why) in [
             (
-                "voice",
+                "speech.voice",
                 "nobody",
-                "voice: \"nobody\" is not a voice (see `voice config`)",
+                "speech.voice: \"nobody\" is not a voice (see `voice config`)",
             ),
-            ("volume", "2", "volume: 2.0 is outside 0.1 to 1.0"),
-            ("volume", "0.05", "volume: 0.05 is outside 0.1 to 1.0"),
-            ("volume", "loud", "volume: \"loud\" is not a number"),
             (
-                "listen.key",
+                "speech.volume",
+                "2",
+                "speech.volume: 2.0 is outside 0.1 to 1.0",
+            ),
+            (
+                "speech.volume",
+                "0.05",
+                "speech.volume: 0.05 is outside 0.1 to 1.0",
+            ),
+            (
+                "speech.volume",
+                "loud",
+                "speech.volume: \"loud\" is not a number",
+            ),
+            (
+                "dictation.key",
                 "space",
-                "listen.key: \"space\" is not a key; the keys are right-command, right-option, right-control, right-shift, fn, f13, f14, f15, f16, f17, f18, f19",
+                "dictation.key: \"space\" is not a key; the keys are right-command, right-option, right-control, right-shift, fn, f13, f14, f15, f16, f17, f18, f19",
             ),
             (
-                "listen.language",
+                "dictation.language",
                 "french",
-                "listen.language: \"french\" is not a language; the languages are english, any",
+                "dictation.language: \"french\" is not a language; the languages are english, any",
             ),
             (
-                "listen.sounds",
+                "dictation.sounds",
                 "yes",
-                "listen.sounds: \"yes\" is not true or false",
+                "dictation.sounds: \"yes\" is not true or false",
             ),
             (
-                "listen.history",
+                "dictation.history",
                 "on",
-                "listen.history: \"on\" is not true or false",
+                "dictation.history: \"on\" is not true or false",
             ),
             (
-                "listen.volume",
+                "dictation.background.volume",
                 "150",
-                "listen.volume: \"150\" is not a whole number from 0 to 100",
+                "dictation.background.volume: \"150\" is not a whole number from 0 to 100",
             ),
             (
-                "listen.volume",
+                "dictation.background.volume",
                 "-1",
-                "listen.volume: \"-1\" is not a whole number from 0 to 100",
+                "dictation.background.volume: \"-1\" is not a whole number from 0 to 100",
             ),
         ] {
             let e = write(&path, key, value).unwrap_err();
             assert_eq!(e.to_string(), why, "{key} {value}");
             assert_eq!(text(&path), before, "{key} {value}");
+        }
+        // The old names are no settings now.
+        let all = names().join(", ");
+        for old in ["voice", "listen.key", "listen.fix"] {
+            let e = write(&path, old, "emma").unwrap_err();
+            assert_eq!(
+                e.to_string(),
+                format!("no setting {old:?}; the settings are {all}")
+            );
+            assert_eq!(text(&path), before, "{old}");
         }
     }
 }

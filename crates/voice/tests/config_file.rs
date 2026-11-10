@@ -1,5 +1,5 @@
-//! One `config.toml` for both parts: say writes its settings at the top
-//! and in `[projects]` and `[agents]`, listen in `[listen]`, and each
+//! One `config.toml` for both parts: say writes its settings in
+//! `[speech]`, `[projects]` and `[agents]`, listen in `[dictation]`, and each
 //! parser reads its own, leaving the other's lines, and the user's
 //! comments, as they were.
 
@@ -11,19 +11,19 @@ fn both_parts_write_one_file_and_keep_each_other_s_lines() {
     let path = dir.path().join("config.toml");
     std::fs::write(
         &path,
-        "# the voice agents start from\nvoice = \"charles\"\n\n[projects.\"~/x\"]\nvoice = \"eve\"\n\n[listen]\nkey = \"fn\"\n",
+        "[speech]\n# the voice agents start from\nvoice = \"charles\"\n\n[projects.\"~/x\"]\nvoice = \"eve\"\n\n[dictation]\nkey = \"fn\"\n",
     )
     .unwrap();
 
     say::settings::save(&path, "volume", say::settings::Value::Number(0.5)).unwrap();
-    listen::tui::save(&path, &listen::tui::app::Setting::Volume(0)).unwrap();
+    listen::tui::save(&path, &listen::tui::app::Setting::BackgroundVolume(0)).unwrap();
 
     let text = std::fs::read_to_string(&path).unwrap();
-    // The order, the comment and the `[listen]` table are as they were;
+    // The order, the comment and the `[dictation]` table are as they were;
     // each part's change lands in its own place.
     assert_eq!(
         text,
-        "# the voice agents start from\nvoice = \"charles\"\nvolume = 0.5\n\n[projects.\"~/x\"]\nvoice = \"eve\"\n\n[listen]\nkey = \"fn\"\nvolume = 0\n"
+        "[speech]\n# the voice agents start from\nvoice = \"charles\"\nvolume = 0.5\n\n[projects.\"~/x\"]\nvoice = \"eve\"\n\n[dictation]\nkey = \"fn\"\nbackground.volume = 0\n"
     );
 
     let (say, warnings) = say::config::Config::parse(&text, Some(Path::new("/Users/me")));
@@ -37,5 +37,5 @@ fn both_parts_write_one_file_and_keep_each_other_s_lines() {
     let (listen, warnings) = listen::config::Config::parse(&text);
     assert!(warnings.is_empty(), "{warnings:?}");
     assert_eq!(listen.key, listen::config::Key::Fn);
-    assert_eq!(listen.volume, 0);
+    assert_eq!(listen.background.volume, 0);
 }

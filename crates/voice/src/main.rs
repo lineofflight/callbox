@@ -187,9 +187,9 @@ enum HistoryAction {
 enum ConfigAction {
     /// Print a setting's value, or every one's as TOML.
     Get {
-        /// The setting: voice, volume, character, listen.key,
-        /// listen.language, listen.sounds, listen.volume or
-        /// listen.history.
+        /// The setting: speech.voice, speech.volume, speech.character,
+        /// dictation.key, dictation.language, dictation.sounds,
+        /// dictation.background.volume or dictation.history.
         key: Option<String>,
         /// Print JSON instead, with each setting's help and choices.
         #[arg(long)]
@@ -1301,24 +1301,24 @@ mod tests {
             })
         ));
         assert!(matches!(
-            parse(&["voice", "config", "get", "voice", "--json"]),
+            parse(&["voice", "config", "get", "speech.voice", "--json"]),
             Ok(Command::Config {
                 action: Some(ConfigAction::Get { key: Some(key), json: true })
-            }) if key == "voice"
+            }) if key == "speech.voice"
         ));
         assert!(matches!(
-            parse(&["voice", "config", "set", "voice", "emma"]),
+            parse(&["voice", "config", "set", "speech.voice", "emma"]),
             Ok(Command::Config {
                 action: Some(ConfigAction::Set { key, value })
-            }) if key == "voice" && value == "emma"
+            }) if key == "speech.voice" && value == "emma"
         ));
         assert!(
-            parse(&["voice", "config", "set", "voice"]).is_err(),
+            parse(&["voice", "config", "set", "speech.voice"]).is_err(),
             "no value"
         );
         assert!(
             matches!(
-                parse(&["voice", "config", "set", "listen.volume", "-1"]),
+                parse(&["voice", "config", "set", "dictation.background.volume", "-1"]),
                 Ok(Command::Config {
                     action: Some(ConfigAction::Set { value, .. })
                 }) if value == "-1"
@@ -1326,7 +1326,7 @@ mod tests {
             "refused as a value, not taken for a flag"
         );
         assert!(matches!(
-            parse(&["voice", "config", "set", "character", ""]),
+            parse(&["voice", "config", "set", "speech.character", ""]),
             Ok(Command::Config {
                 action: Some(ConfigAction::Set { value, .. })
             }) if value.is_empty()

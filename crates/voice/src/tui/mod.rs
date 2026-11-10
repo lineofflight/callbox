@@ -501,7 +501,7 @@ mod tests {
             "no file"
         );
 
-        std::fs::write(&path, "volume = 0.5\n").unwrap();
+        std::fs::write(&path, "[speech]\nvolume = 0.5\n").unwrap();
         assert_eq!(
             read(&path, None),
             Some((
@@ -517,7 +517,7 @@ mod tests {
 
         std::fs::write(
             &path,
-            "volume = 0.5\n[projects.\"~/app\"]\nvoice = \"eve\"\n[projects.\"/srv/api\"]\nvoice = \"vera\"\n",
+            "[speech]\nvolume = 0.5\n[projects.\"~/app\"]\nvoice = \"eve\"\n[projects.\"/srv/api\"]\nvoice = \"vera\"\n",
         )
         .unwrap();
         let (_, entry, _) = read(&path, Some("~/app")).unwrap();
@@ -665,7 +665,7 @@ mod tests {
     fn project_writes_reach_the_file_and_the_screen() {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().join("config.toml");
-        std::fs::write(&path, "volume = 0.5\n").unwrap();
+        std::fs::write(&path, "[speech]\nvolume = 0.5\n").unwrap();
         let yours = Settings {
             volume: 0.5,
             ..Settings::default()
@@ -679,14 +679,17 @@ mod tests {
         written(&mut app, &path, result);
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
-            "volume = 0.5\n\n[projects.\"~/code/website\"]\nvoice = \"michael\"\n"
+            "[speech]\nvolume = 0.5\n\n[projects.\"~/code/website\"]\nvoice = \"michael\"\n"
         );
         assert_eq!(entry(&app).voice, Some(michael));
         assert_eq!(app.saved, yours);
 
         let result = settings::unset_project(&path, &website, "voice");
         written(&mut app, &path, result);
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "volume = 0.5\n");
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "[speech]\nvolume = 0.5\n"
+        );
         assert_eq!(entry(&app), Overrides::default());
         assert_eq!(app.status, None);
     }

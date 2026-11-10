@@ -2,7 +2,9 @@
 //! the file writer, and `voice config` all read `SETTINGS`, so a new setting
 //! of an existing kind needs no screen code.
 
-use crate::config::{AGENTS, CHARACTER, MAX_VOLUME, MIN_VOLUME, Overrides, PROJECTS, Settings};
+use crate::config::{
+    AGENTS, CHARACTER, MAX_VOLUME, MIN_VOLUME, Overrides, PROJECTS, SPEECH, Settings,
+};
 use crate::voices::{self, Voice};
 use anyhow::{Context, Result, anyhow};
 use std::fmt;
@@ -234,29 +236,40 @@ fn put(table: &mut dyn TableLike, key: &str, mut new: toml_edit::Value) {
     *item = Item::Value(new);
 }
 
-/// Writes `key = value` into the user settings of the TOML file at `path`.
-/// See `edit` for how the file is replaced.
+/// Writes `key = value` into the user settings, `[speech]`, of the TOML
+/// file at `path`, creating the table when there is none. See `edit` for
+/// how the file is replaced.
 pub fn save(path: &Path, key: &str, value: Value) -> Result<()> {
     edit(path, |doc| {
-        set(doc.as_table_mut(), key, value);
+        set(speech(doc)?, key, value);
         Ok(true)
     })
 }
 
-/// Writes the character agents speak in into the user settings of the
-/// TOML file at `path`, or with `None` takes it out, so the default
-/// stands. See `edit` for how the file is replaced.
+/// Writes the character agents speak in into the user settings,
+/// `[speech]`, of the TOML file at `path`, or with `None` takes it out, so
+/// the default stands. See `edit` for how the file is replaced.
 pub fn save_character(path: &Path, text: Option<&str>) -> Result<()> {
     edit(path, |doc| {
-        let table = doc.as_table_mut();
         Ok(match text {
             Some(text) => {
-                put(table, CHARACTER, toml_edit::Value::from(text));
+                put(speech(doc)?, CHARACTER, toml_edit::Value::from(text));
                 true
             }
-            None => table.remove(CHARACTER).is_some(),
+            None => doc
+                .get_mut(SPEECH)
+                .and_then(Item::as_table_like_mut)
+                .is_some_and(|speech| speech.remove(CHARACTER).is_some()),
         })
     })
+}
+
+/// `doc`'s `[speech]`, created when missing.
+fn speech(doc: &mut DocumentMut) -> Result<&mut dyn TableLike> {
+    doc.entry(SPEECH)
+        .or_insert_with(|| Item::Table(Table::new()))
+        .as_table_like_mut()
+        .with_context(|| format!("{SPEECH} is not a table"))
 }
 
 /// Writes `key = value` into the entry for the project `dir`, the key as
@@ -416,39 +429,70 @@ mod tests {
 
     #[test]
     fn saving_keeps_comments_other_keys_and_their_order() {
-        let before = "# voice\n\n# The voice.\nvoice = \"charles\"  # English\n\n# Volume.\nvolume = 0.8\nextra = true\n";
+        let before = "# voice\n\n[speech]\n# The voice.\nvoice = \"charles\"  # English\n\n# Volume.\nvolume = 0.8\nextra = true\n";
         assert_eq!(
             saved(before, "volume", Value::Number(0.5)),
-            "# voice\n\n# The voice.\nvoice = \"charles\"  # English\n\n# Volume.\nvolume = 0.5\nextra = true\n"
+            "# voice\n\n[speech]\n# The voice.\nvoice = \"charles\"  # English\n\n# Volume.\nvolume = 0.5\nextra = true\n"
         );
         assert_eq!(
             saved(before, "voice", voice_named("vera")),
-            "# voice\n\n# The voice.\nvoice = \"vera\"  # English\n\n# Volume.\nvolume = 0.8\nextra = true\n"
+            "# voice\n\n[speech]\n# The voice.\nvoice = \"vera\"  # English\n\n# Volume.\nvolume = 0.8\nextra = true\n"
         );
     }
 
     #[test]
-    fn a_character_is_saved_above_listen_s_table_and_none_takes_it_out() {
+    fn a_character_is_saved_in_speech_s_table_and_none_takes_it_out() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
-        std::fs::write(&path, "voice = \"charles\"\n\n[listen]\nkey = \"fn\"\n").unwrap();
+        std::fs::write(
+            &path,
+            "[speech]\nvoice = \"charles\"\n\n[dictation]\nkey = \"fn\"\n",
+        )
+        .unwrap();
         save_character(&path, Some("Calm, and brief.")).unwrap();
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
-            "voice = \"charles\"\ncharacter = \"Calm, and brief.\"\n\n[listen]\nkey = \"fn\"\n"
+            "[speech]\nvoice = \"charles\"\ncharacter = \"Calm, and brief.\"\n\n[dictation]\nkey = \"fn\"\n"
         );
         save_character(&path, None).unwrap();
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
-            "voice = \"charles\"\n\n[listen]\nkey = \"fn\"\n"
+            "[speech]\nvoice = \"charles\"\n\n[dictation]\nkey = \"fn\"\n"
         );
+        let modified = std::fs::metadata(&path).unwrap().modified().unwrap();
+        save_character(&path, None).unwrap();
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().modified().unwrap(),
+            modified,
+            "none to take out: not written"
+        );
+    }
+
+    #[test]
+    fn saving_into_a_file_without_speech_s_table_adds_it() {
+        assert_eq!(
+            saved("[dictation]\nkey = \"fn\"\n", "voice", voice_named("vera")),
+            "[dictation]\nkey = \"fn\"\n\n[speech]\nvoice = \"vera\"\n"
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        save_character(&path, None).unwrap();
+        assert!(!path.exists(), "nothing to take out, so no file");
+        std::fs::write(&path, "speech = 1\n").unwrap();
+        let e = save(&path, "volume", Value::Number(0.5)).unwrap_err();
+        assert!(e.to_string().ends_with("speech is not a table"), "{e}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "speech = 1\n");
     }
 
     #[test]
     fn saving_adds_a_missing_key_at_the_end() {
         assert_eq!(
-            saved("voice = \"charles\"\n", "volume", Value::Number(0.5)),
-            "voice = \"charles\"\nvolume = 0.5\n"
+            saved(
+                "[speech]\nvoice = \"charles\"\n",
+                "volume",
+                Value::Number(0.5)
+            ),
+            "[speech]\nvoice = \"charles\"\nvolume = 0.5\n"
         );
     }
 
@@ -457,14 +501,17 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("voice/config.toml");
         save(&path, "volume", Value::Number(0.5)).unwrap();
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), "volume = 0.5\n");
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "[speech]\nvolume = 0.5\n"
+        );
     }
 
     #[test]
     fn numbers_are_written_to_2_places() {
         assert_eq!(
             saved("", "volume", Value::Number(0.1 + 0.05 * 8.0)),
-            "volume = 0.5\n"
+            "[speech]\nvolume = 0.5\n"
         );
         assert_eq!(rounded(1.0999999999999999), 1.1);
     }
@@ -486,7 +533,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let target = dir.path().join("dotfiles/config.toml");
         std::fs::create_dir_all(target.parent().unwrap()).unwrap();
-        std::fs::write(&target, "volume = 0.8\n").unwrap();
+        std::fs::write(&target, "[speech]\nvolume = 0.8\n").unwrap();
         std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o600)).unwrap();
         let link = dir.path().join("config.toml");
         std::os::unix::fs::symlink(&target, &link).unwrap();
@@ -500,7 +547,10 @@ mod tests {
                 .is_symlink(),
             "still a link"
         );
-        assert_eq!(std::fs::read_to_string(&target).unwrap(), "volume = 0.5\n");
+        assert_eq!(
+            std::fs::read_to_string(&target).unwrap(),
+            "[speech]\nvolume = 0.5\n"
+        );
         assert_eq!(
             std::fs::metadata(&target).unwrap().permissions().mode() & 0o777,
             0o600
@@ -579,11 +629,11 @@ mod tests {
     fn saving_a_user_setting_keeps_it_above_the_projects() {
         assert_eq!(
             saved(
-                "voice = \"charles\"\n\n[projects.\"~/code/website\"]\nvoice = \"michael\"\n",
+                "[speech]\nvoice = \"charles\"\n\n[projects.\"~/code/website\"]\nvoice = \"michael\"\n",
                 "volume",
                 Value::Number(0.5)
             ),
-            "voice = \"charles\"\nvolume = 0.5\n\n[projects.\"~/code/website\"]\nvoice = \"michael\"\n"
+            "[speech]\nvoice = \"charles\"\nvolume = 0.5\n\n[projects.\"~/code/website\"]\nvoice = \"michael\"\n"
         );
     }
 

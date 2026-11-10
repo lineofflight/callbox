@@ -288,7 +288,7 @@ async fn initialize_lists_speak_and_instructions() {
 async fn a_new_session_is_told_the_character_in_the_file() {
     let home = tempfile::tempdir().unwrap();
     let file = home.path().join("config.toml");
-    std::fs::write(&file, "character = \"Calm, and brief.\"\n").unwrap();
+    std::fs::write(&file, "[speech]\ncharacter = \"Calm, and brief.\"\n").unwrap();
     let tts = Arc::new(say::engine::RecordingTts::default());
     let (port, shutdown, _speech) = start_watching(tts, &file, |_| None).await;
     let connect = || async {
@@ -750,7 +750,11 @@ fn outcome(outcome: &str) -> (u16, String) {
 async fn say_speaks_the_user_settings_with_the_request_over_them() {
     let project = tempfile::tempdir().unwrap();
     let dir = project.path().to_path_buf();
-    let config = parsed(&with_project("voice = \"eve\"\n", &dir, "voice = \"mary\""));
+    let config = parsed(&with_project(
+        "[speech]\nvoice = \"eve\"\n",
+        &dir,
+        "voice = \"mary\"",
+    ));
     let tts = Arc::new(say::engine::RecordingTts::default());
     let (port, shutdown, speech) = start_serving(
         Arc::new(NullOutput::new()),
@@ -776,7 +780,7 @@ async fn say_speaks_the_user_settings_with_the_request_over_them() {
 
 #[tokio::test]
 async fn say_takes_a_language_too() {
-    let config = parsed("voice = \"eve\"\n");
+    let config = parsed("[speech]\nvoice = \"eve\"\n");
     let tts = Arc::new(say::engine::RecordingTts::default());
     let (port, shutdown, speech) =
         start_serving(Arc::new(NullOutput::new()), tts.clone(), config, |_| None).await;

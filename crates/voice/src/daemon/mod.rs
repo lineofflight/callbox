@@ -790,7 +790,7 @@ impl Daemon {
             .unwrap_or_else(PoisonError::into_inner)
             .clone();
         let quiet = speech.map(|speech| speech.hold(QUIET));
-        let volume = self.listen_config.volume;
+        let volume = self.listen_config.background.volume;
         let lowered = (volume < 100).then(|| self.capturer.lower(volume as f32 / 100.0));
         let stop = Arc::new(AtomicBool::new(false));
         let stopping = stop.clone();

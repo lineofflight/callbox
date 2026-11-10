@@ -312,7 +312,7 @@ mod tests {
     use std::fs;
 
     /// The user settings every test's entries lie over.
-    const USER: &str = "voice = \"paul\"\nvolume = 0.5\n";
+    const USER: &str = "[speech]\nvoice = \"paul\"\nvolume = 0.5\n";
 
     fn user() -> Settings {
         Settings {
@@ -610,7 +610,7 @@ mod tests {
 
     #[test]
     fn the_user_file_is_read_again_when_it_changes() {
-        let (_dir, path) = user_file("volume = 0.5\n");
+        let (_dir, path) = user_file("[speech]\nvolume = 0.5\n");
         let first = fs::metadata(&path).unwrap().modified().unwrap();
         let projects = watching(&path, None);
         assert_eq!(projects.user().volume, 0.5);
@@ -629,7 +629,7 @@ mod tests {
 
     #[test]
     fn config_path_names_the_watched_file_or_none() {
-        let (_dir, path) = user_file("volume = 0.5\n");
+        let (_dir, path) = user_file("[speech]\nvolume = 0.5\n");
         assert_eq!(watching(&path, None).config_path(), Some(path));
         let config = Config::default();
         assert_eq!(
@@ -642,12 +642,12 @@ mod tests {
     #[test]
     fn watching_re_reads_a_file_edited_before_the_first_user_call() {
         // Settings worked out from the file as it read at startup...
-        let (_dir, path) = user_file("volume = 0.5\n");
+        let (_dir, path) = user_file("[speech]\nvolume = 0.5\n");
         let text = fs::read_to_string(&path).unwrap();
         let config = Config::parse(&text, None).0;
         // ...then, before `Projects::live` gets around to watching it
         // (model loading can take minutes), the file is edited.
-        fs::write(&path, "volume = 0.7\n").unwrap();
+        fs::write(&path, "[speech]\nvolume = 0.7\n").unwrap();
         let projects = Projects::new(&config, None, |_| None).watching(path.to_path_buf());
         assert_eq!(projects.user().volume, 0.7, "the edit is not missed");
     }
@@ -764,12 +764,12 @@ mod tests {
     #[test]
     fn a_reload_logs_the_settings_and_the_project_count() {
         let parse = |text| Config::parse(text, Some(Path::new("/home/me"))).0;
-        let config = parse("volume = 0.5\n[projects.\"~/a\"]\n[projects.\"~/b\"]");
+        let config = parse("[speech]\nvolume = 0.5\n[projects.\"~/a\"]\n[projects.\"~/b\"]");
         assert_eq!(
             reloaded(&config),
             "config reloaded: voice charles, 2 projects"
         );
-        let config = parse("voice = \"mary\"\n[projects.\"~/a\"]");
+        let config = parse("[speech]\nvoice = \"mary\"\n[projects.\"~/a\"]");
         assert_eq!(reloaded(&config), "config reloaded: voice mary, 1 project");
         assert_eq!(
             reloaded(&Config::default()),
