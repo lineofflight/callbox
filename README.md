@@ -606,7 +606,7 @@ reading it for 10 s, and makes the voice:
     recording… 10 of 10 s
     encoding 9.6 s of speech
     English's state made
-    `me` is yours: set `voice = "me"` in `voice config`, or hear it with `voice say --voice me hello`; other languages are made the first time an agent speaks them.
+    `me` is yours: pick it in `voice config`, or set it with `voice config set speech.voice me`, and hear it with `voice say --voice me hello`; other languages are made the first time an agent speaks them.
 
 It makes a state for each language whose pack is in the cache, and the
 others the first time an agent speaks them (see
