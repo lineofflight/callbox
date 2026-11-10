@@ -1697,8 +1697,11 @@ mod tests {
         assert_eq!(runs[0], alone("One.")[0], "nothing added after the first");
         let added = SPEAKER_PAUSE - SENTENCE_PAUSE;
         let lead = lead(&runs[1]);
+        // The tone's own first sample is 0 too, so the lead may count one
+        // more than the pause added, when it was added whole.
+        let sample = Duration::from_secs_f64(1.0 / 24_000.0);
         assert!(
-            lead <= added && lead > added - Duration::from_millis(50),
+            lead <= added + sample && lead > added - Duration::from_millis(50),
             "{lead:?} before the second agent"
         );
         let second = &alone("Two.")[0];
