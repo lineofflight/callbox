@@ -838,14 +838,15 @@ voice doesn't take it for you talking.
 
 In English on a Mac, once a dictation of up to 15 seconds ends, voice
 hears it again whole, each word with everything after it in view, which
-mishears about a fifth fewer words. Where a word comes out different,
-voice deletes what it typed from that word on and types the rest again,
-about 0.1 seconds after the stop.
+mishears about a fifth fewer words. Where words come out different,
+voice puts just those right where they stand, about 0.1 seconds after
+the stop: the cursor steps back past the words after them, which stay
+as typed, and returns to the end.
 
 It fixes nothing if you pressed another key or clicked since the
-dictation began, if another window is in front, or if it would delete
-more than 200 characters. Punctuation or capitals alone are left as
-typed. `fix = false` turns it off.
+dictation began, if another window is in front, or if the fix would
+reach more than 200 characters back. Punctuation or capitals alone are
+left as typed. `fix = false` turns it off.
 
 - Esc cancels: nothing more is typed, and Esc doesn't reach the agent.
 - Pressed with another key, as in ⌘C, the key is a shortcut: you hear

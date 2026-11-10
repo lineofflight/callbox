@@ -270,12 +270,14 @@ dictation's key, in `crates/listen/`.
   typed, and what it keeps in history; or, for a client, its words sent
   back instead of typed.
 - `src/fix.rs`: that fix: an English dictation of up to 15 s heard
-  again whole by Unified's offline encoder as it ends, and what it
-  typed deleted back to the first word whose letters differ and typed
-  again, through the same text filter. Never once the Mac's key tap
-  has counted another key or a click since it began, in another
-  window, for a client, or more than 200 characters back. `offered` is
-  the one place that says which systems fix: a Mac alone.
+  again whole by Unified's offline encoder as it ends, and the words
+  whose letters differ, through the same text filter, deleted and
+  typed again in place, the cursor stepped back past the words after
+  them by the arrow keys and on to the end again. Never once the Mac's
+  key tap has counted another key or a click since it began, in
+  another window, for a client, or reaching more than 200 characters
+  back. `offered` is the one place that says which systems fix: a Mac
+  alone.
 - `src/tail.rs`: that tail, 0.3 s, and while speech runs into its end,
   on until 160 ms without speech, up to 0.8 s; speech by level, and
   never the stop sound, told by its pitch.
@@ -306,7 +308,8 @@ dictation's key, in `crates/listen/`.
   right.
 - `src/keys/` and `src/output/`: watching the key and typing, per
   system; on a Mac the tap also counts the keys and clicks that could
-  move the text, and the keyboard deletes, for a fix. `src/history.rs`: the last 10 dictations.
+  move the text, and the keyboard deletes and steps the cursor, for a
+  fix. `src/history.rs`: the last 10 dictations.
 - `src/audio/`: the microphone; in `speakers.rs` the Mac's volume,
   turned down while you dictate; in `cue.rs` the start and stop
   sounds, made of plain tones, written into the cache and played by

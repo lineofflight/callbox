@@ -682,30 +682,33 @@ impl Session {
             tracing::info!("heard again in {took} ms: nothing to fix");
             return None;
         };
-        let why = if change.erase > fix::MOST {
-            Err("it would take back too much")
+        let reach = change.back + change.erase;
+        let why = if reach > fix::MOST {
+            Err("it would reach back too far")
         } else if !untouched() {
             Err("a key was pressed or a click made")
         } else {
             guard(self.output.as_ref(), front)
         };
         if let Err(why) = why {
-            tracing::info!(
-                "heard again in {took} ms, not fixed: {why} ({} characters)",
-                change.erase
-            );
+            tracing::info!("heard again in {took} ms, not fixed: {why} ({reach} characters)");
             return None;
         }
-        let fixing = self
-            .output
-            .erase(change.erase)
-            .and_then(|()| self.output.type_text(&change.text));
+        let output = &mut self.output;
+        let fixing = output.left(change.back).and_then(|()| {
+            let put = output
+                .erase(change.erase)
+                .and_then(|()| output.type_text(&change.text));
+            // Back at the end, where the next dictation types.
+            output.right(change.back).and(put)
+        });
         match fixing {
             Ok(()) => {
                 tracing::info!(
-                    "heard again in {took} ms and fixed: {} characters typed over with {}",
+                    "heard again in {took} ms and fixed: {} characters typed over with {}, {} after them kept",
                     change.erase,
-                    change.text.chars().count()
+                    change.text.chars().count(),
+                    change.back
                 );
                 Some(fixed)
             }
@@ -867,6 +870,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::config::Language;
     use crate::trigger::HOLD;
+    use anyhow::Context;
     use anyhow::Result;
     use std::sync::atomic::AtomicUsize;
     use std::sync::mpsc::{Sender, channel};
@@ -916,6 +920,26 @@ pub(crate) mod tests {
         past_held: bool,
         /// Characters taken back.
         erased: Arc<AtomicUsize>,
+        /// Characters the cursor stands back from the end.
+        at: Arc<AtomicUsize>,
+    }
+    impl Typed {
+        /// Where the cursor is in `text`, as a byte offset.
+        fn cursor(&self, text: &str) -> usize {
+            before(text, text.len(), self.at.load(Ordering::SeqCst)).unwrap_or(0)
+        }
+    }
+
+    /// The byte offset `chars` characters before `end` in `text`.
+    fn before(text: &str, end: usize, chars: usize) -> Option<usize> {
+        match chars {
+            0 => Some(end),
+            _ => text[..end]
+                .char_indices()
+                .rev()
+                .nth(chars - 1)
+                .map(|(i, _)| i),
+        }
     }
     impl Output for Typed {
         fn front(&self) -> Option<i64> {
@@ -925,7 +949,9 @@ pub(crate) mod tests {
             false
         }
         fn type_text(&mut self, text: &str) -> Result<()> {
-            self.text.lock().unwrap().push_str(text);
+            let mut typed = self.text.lock().unwrap();
+            let at = self.cursor(&typed);
+            typed.insert_str(at, text);
             Ok(())
         }
         fn ignores_held_keys(&self) -> bool {
@@ -936,10 +962,23 @@ pub(crate) mod tests {
         }
         fn erase(&mut self, chars: usize) -> Result<()> {
             let mut text = self.text.lock().unwrap();
-            for _ in 0..chars {
-                text.pop();
-            }
+            let end = self.cursor(&text);
+            let start = before(&text, end, chars).context("nothing to erase")?;
+            text.replace_range(start..end, "");
             self.erased.fetch_add(chars, Ordering::SeqCst);
+            Ok(())
+        }
+        fn left(&mut self, chars: usize) -> Result<()> {
+            let len = self.text.lock().unwrap().chars().count();
+            let at = self.at.load(Ordering::SeqCst) + chars;
+            anyhow::ensure!(at <= len, "stepped past the start");
+            self.at.store(at, Ordering::SeqCst);
+            Ok(())
+        }
+        fn right(&mut self, chars: usize) -> Result<()> {
+            let at = self.at.load(Ordering::SeqCst);
+            anyhow::ensure!(chars <= at, "stepped past the end");
+            self.at.store(at - chars, Ordering::SeqCst);
             Ok(())
         }
     }
@@ -2283,6 +2322,26 @@ pub(crate) mod tests {
 
     fn erased(typed: &Typed) -> usize {
         typed.erased.load(Ordering::SeqCst)
+    }
+
+    /// The words after the one heard otherwise stay as typed: only it is
+    /// taken back, and the cursor ends where it began, at the end.
+    #[test]
+    fn a_word_heard_otherwise_is_put_right_in_place() {
+        let typed = past_held();
+        let (mut s, _, _) = twice(
+            vec!["The demon ", "crashes when it closes "],
+            " The daemon crashes when it closes",
+            &typed,
+        );
+        press(&mut s, Duration::from_millis(100));
+        s.tick();
+        s.tick();
+        press(&mut s, Duration::from_millis(50));
+        past_the_tail(&mut s);
+        assert_eq!(typed_now(&typed), "The daemon crashes when it closes ");
+        assert_eq!(erased(&typed), "demon ".len());
+        assert_eq!(typed.at.load(Ordering::SeqCst), 0, "back at the end");
     }
 
     /// Heard again whole, the dictation is taken back to the first word

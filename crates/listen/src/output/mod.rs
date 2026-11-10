@@ -34,7 +34,8 @@ pub trait Output: Send {
         false
     }
 
-    /// It can take back what it typed (`erase`), to fix a dictation.
+    /// It can take back what it typed (`erase`) and step the cursor along
+    /// it (`left`, `right`), to fix a dictation.
     fn erases(&self) -> bool {
         false
     }
@@ -43,6 +44,16 @@ pub trait Output: Send {
     /// presses of Delete would, marked as its own as typed text is.
     fn erase(&mut self, _chars: usize) -> Result<()> {
         anyhow::bail!("this output cannot take back what it typed")
+    }
+
+    /// Step the cursor back `chars` characters, as the left arrow would.
+    fn left(&mut self, _chars: usize) -> Result<()> {
+        anyhow::bail!("this output cannot step along what it typed")
+    }
+
+    /// Step the cursor on `chars` characters, as the right arrow would.
+    fn right(&mut self, _chars: usize) -> Result<()> {
+        anyhow::bail!("this output cannot step along what it typed")
     }
 }
 

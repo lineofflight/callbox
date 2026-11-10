@@ -2,18 +2,20 @@
 //! heard with a second or so of what follows it; once it ends, English is
 //! heard again whole, every word with all the others in view, by Parakeet
 //! Unified's offline encoder, which mishears about a fifth fewer words,
-//! a third fewer over 4 to 15 s. What it typed is then taken back to the
-//! first word heard otherwise, and the rest typed as heard the second
-//! time; a difference of punctuation or capitals alone changes nothing.
+//! a third fewer over 4 to 15 s. The words heard otherwise are then put
+//! right where they stand: the cursor steps back past the words after
+//! them, which stay as typed, so the text around them never moves; a
+//! difference of punctuation or capitals alone changes nothing.
 //!
 //! Only where the text is surely still where it was typed: nothing is
 //! fixed once another key or a click may have moved it, nor in another
-//! window, nor more than `MOST` characters back.
+//! window, nor more than `MOST` characters back from the end.
 
 use crate::vocabulary::normalise;
 use common::Os;
 
-/// The most characters a fix takes back; past them, the text stands.
+/// The furthest back from the end a fix reaches, in characters; past
+/// it, the text stands.
 pub const MOST: usize = 200;
 
 /// Whether dictations are fixed on `os`: on a Mac, whose key tap sees
@@ -24,19 +26,22 @@ pub fn offered(os: Os) -> bool {
     os == Os::Mac
 }
 
-/// What to do to the text typed: take back `erase` characters, then type
-/// `text`.
+/// What to do to the text typed: step the cursor `back` characters, take
+/// back the `erase` before it, type `text` there, and step on to the end
+/// again.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Correction {
+    pub back: usize,
     pub erase: usize,
     pub text: String,
 }
 
 /// How `typed` becomes `fixed`: from the start of the first word whose
-/// letters differ, the rest of `typed` taken back and the rest of `fixed`
-/// typed. Punctuation and capitals alone are no mistake: the two hear
-/// sentences apart differently, and the stream's stand. `None` when no
-/// word differs, or nothing was heard the second time, which would take
+/// letters differ to the last word that differs at all, `typed` taken
+/// back and `fixed` typed in its place, so the words after it stay put.
+/// Punctuation and capitals alone are no mistake: the two hear sentences
+/// apart differently, and the stream's stand. `None` when no word
+/// differs, or nothing was heard the second time, which would take
 /// everything back.
 pub fn correction(typed: &str, fixed: &str) -> Option<Correction> {
     if fixed.trim().is_empty() {
@@ -56,11 +61,31 @@ pub fn correction(typed: &str, fixed: &str) -> Option<Correction> {
     if first == said.len() && first > 0 && !typed.ends_with(char::is_whitespace) {
         first -= 1;
     }
-    let at = |words: &[(usize, &str)], text: &str| words.get(first).map_or(text.len(), |w| w.0);
-    let (from, to) = (at(&said, typed), at(&heard, fixed));
+    let at =
+        |words: &[(usize, &str)], text: &str, i: usize| words.get(i).map_or(text.len(), |w| w.0);
+    // The words after the change stay if typed exactly as heard again.
+    let kept = said[first..]
+        .iter()
+        .rev()
+        .zip(heard[first..].iter().rev())
+        .take_while(|((_, a), (_, b))| a == b)
+        .count();
+    // The cursor steps a character a press only over ASCII for sure:
+    // past anything else, what is kept is typed again.
+    let kept = if typed[at(&said, typed, said.len() - kept)..].is_ascii() {
+        kept
+    } else {
+        0
+    };
+    let (from, end) = (at(&said, typed, first), at(&said, typed, said.len() - kept));
+    let (to, stop) = (
+        at(&heard, fixed, first),
+        at(&heard, fixed, heard.len() - kept),
+    );
     Some(Correction {
-        erase: typed[from..].chars().count(),
-        text: fixed[to..].to_string(),
+        back: typed[end..].chars().count(),
+        erase: typed[from..end].chars().count(),
+        text: fixed[to..stop].to_string(),
     })
 }
 
@@ -88,8 +113,9 @@ fn words(text: &str) -> Vec<(usize, &str)> {
 mod tests {
     use super::*;
 
-    fn fix(erase: usize, text: &str) -> Option<Correction> {
+    fn fix(back: usize, erase: usize, text: &str) -> Option<Correction> {
         Some(Correction {
+            back,
             erase,
             text: text.into(),
         })
@@ -100,22 +126,51 @@ mod tests {
         assert_eq!(correction("Hello world ", "Hello world "), None);
     }
 
+    /// The cursor steps back past the words after it, which stay as
+    /// typed, so nothing after it moves.
     #[test]
-    fn a_word_is_taken_back_whole_with_all_after_it() {
+    fn a_word_is_put_right_in_place() {
         assert_eq!(
             correction(
                 "The demon crashes when the socket is closed. ",
                 "The daemon crashes when the socket is closed. "
             ),
-            fix(41, "daemon crashes when the socket is closed. ")
+            fix(35, 6, "daemon ")
         );
     }
 
     #[test]
+    fn a_word_dropped_or_added_inside_is_put_right_in_place() {
+        assert_eq!(
+            correction("Close the the door ", "Close the door "),
+            fix(5, 4, "")
+        );
+        assert_eq!(
+            correction("Close door ", "Close the door "),
+            fix(5, 0, "the ")
+        );
+    }
+
+    /// From the first word that differs to the last, all of it as heard
+    /// the second time.
+    #[test]
+    fn words_apart_are_put_right_with_those_between() {
+        assert_eq!(
+            correction(
+                "The demon reads the conflict file ",
+                "The daemon reads the config file "
+            ),
+            fix(5, 25, "daemon reads the config ")
+        );
+    }
+
+    /// A word kept after the change keeps it only as typed exactly: here
+    /// its capital goes with the word before it.
+    #[test]
     fn the_first_word_can_differ() {
         assert_eq!(
             correction("Weather turned cold. ", "The weather turned cold. "),
-            fix(21, "The weather turned cold. ")
+            fix(13, 8, "The weather ")
         );
     }
 
@@ -139,32 +194,40 @@ mod tests {
     fn what_is_typed_before_the_first_word_that_differs_stays_as_typed() {
         assert_eq!(
             correction("Hello, world. The demon ", "Hello world, the daemon "),
-            fix(6, "daemon ")
+            fix(0, 6, "daemon ")
         );
     }
 
     #[test]
     fn a_word_heard_the_second_time_alone_is_typed_on() {
-        assert_eq!(correction("Hello ", "Hello world "), fix(0, "world "));
+        assert_eq!(correction("Hello ", "Hello world "), fix(0, 0, "world "));
     }
 
     #[test]
     fn a_word_dropped_the_second_time_is_taken_back() {
-        assert_eq!(correction("Hello world ", "Hello "), fix(6, ""));
+        assert_eq!(correction("Hello world ", "Hello "), fix(0, 6, ""));
     }
 
     #[test]
     fn a_word_cut_short_is_taken_back_from_its_start() {
-        assert_eq!(correction("Hello wor", "Hello world "), fix(3, "world "));
+        assert_eq!(correction("Hello wor", "Hello world "), fix(0, 3, "world "));
+    }
+
+    #[test]
+    fn past_letters_beyond_ascii_what_follows_is_typed_again() {
+        assert_eq!(
+            correction("The demon in the café ", "The daemon in the café "),
+            fix(0, 18, "daemon in the café ")
+        );
     }
 
     #[test]
     fn letters_beyond_ascii_count_once_each() {
         assert_eq!(
             correction("a café open ", "a café opens "),
-            fix(5, "opens ")
+            fix(0, 5, "opens ")
         );
-        assert_eq!(correction("café ", "cafés "), fix(5, "cafés "));
+        assert_eq!(correction("café ", "cafés "), fix(0, 5, "cafés "));
     }
 
     #[test]

@@ -40,6 +40,16 @@ const CHUNK: usize = 20;
 /// (`kVK_Delete`).
 const DELETE: u16 = 51;
 
+/// The arrow keys, which step the cursor a character (`kVK_LeftArrow`,
+/// `kVK_RightArrow`).
+const LEFT: u16 = 123;
+const RIGHT: u16 = 124;
+
+/// What the keyboard itself sets on an arrow key, so apps take ours as
+/// they take its own.
+const ARROW: CGEventFlags =
+    CGEventFlags::CGEventFlagNumericPad.union(CGEventFlags::CGEventFlagSecondaryFn);
+
 pub struct Keyboard;
 
 impl Keyboard {
@@ -129,7 +139,7 @@ impl super::Output for Keyboard {
     fn type_text(&mut self, text: &str) -> Result<()> {
         let source = source()?;
         for chunk in chunks(text) {
-            press(&source, 0, |event| {
+            press(&source, 0, CGEventFlags::CGEventFlagNull, |event| {
                 event.set_string_from_utf16_unchecked(&chunk)
             })?;
             std::thread::sleep(Duration::from_millis(2));
@@ -145,18 +155,30 @@ impl super::Output for Keyboard {
         true
     }
 
-    /// Delete pressed `chars` times, at the pace text is typed: a pause
-    /// each `CHUNK` presses.
     fn erase(&mut self, chars: usize) -> Result<()> {
-        let source = source()?;
-        for done in 1..=chars {
-            press(&source, DELETE, |_| {})?;
-            if done % CHUNK == 0 {
-                std::thread::sleep(Duration::from_millis(2));
-            }
-        }
-        Ok(())
+        presses(DELETE, CGEventFlags::CGEventFlagNull, chars)
     }
+
+    fn left(&mut self, chars: usize) -> Result<()> {
+        presses(LEFT, ARROW, chars)
+    }
+
+    fn right(&mut self, chars: usize) -> Result<()> {
+        presses(RIGHT, ARROW, chars)
+    }
+}
+
+/// Key `code` pressed `times` times with `flags`, at the pace text is
+/// typed: a pause each `CHUNK` presses.
+fn presses(code: u16, flags: CGEventFlags, times: usize) -> Result<()> {
+    let source = source()?;
+    for done in 1..=times {
+        press(&source, code, flags, |_| {})?;
+        if done % CHUNK == 0 {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+    Ok(())
 }
 
 fn source() -> Result<CGEventSource> {
@@ -164,15 +186,20 @@ fn source() -> Result<CGEventSource> {
         .map_err(|()| anyhow!("cannot make a keyboard event source"))
 }
 
-/// Key `code` down and up, each event made by `make` first, with no
-/// modifier and marked as ours.
-fn press(source: &CGEventSource, code: u16, make: impl Fn(&CGEvent)) -> Result<()> {
+/// Key `code` down and up, each event made by `make` first, with `flags`
+/// alone and marked as ours.
+fn press(
+    source: &CGEventSource,
+    code: u16,
+    flags: CGEventFlags,
+    make: impl Fn(&CGEvent),
+) -> Result<()> {
     for down in [true, false] {
         let event = CGEvent::new_keyboard_event(source.clone(), code, down)
             .map_err(|()| anyhow!("cannot make a keyboard event"))?;
         make(&event);
         // A modifier still held must not turn the words into shortcuts.
-        event.set_flags(CGEventFlags::CGEventFlagNull);
+        event.set_flags(flags);
         // So the key tap knows these keystrokes are ours.
         event.set_integer_value_field(EventField::EVENT_SOURCE_USER_DATA, super::TYPED_MARK);
         event.post(CGEventTapLocation::HID);
