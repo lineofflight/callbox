@@ -107,7 +107,7 @@ impl Listen {
     ) -> Result<Listen> {
         let status = Arc::new(Mutex::new(Status {
             engine: engine.name().to_string(),
-            key: config.key.name().to_string(),
+            key: keys::named(config.key, keys::OWN),
             ..Status::default()
         }));
         let recording = Arc::new(AtomicBool::new(false));
@@ -264,7 +264,7 @@ fn watch(
         })?;
     match keys::listen(key, recording, touched, tx) {
         Ok(tap) => {
-            tracing::info!("listen ready: {}", key.name());
+            tracing::info!("listen ready: {}", keys::named(key, keys::OWN));
             Ok(Some(tap))
         }
         Err(e) => {

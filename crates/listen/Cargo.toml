@@ -11,7 +11,7 @@ publish.workspace = true
 anyhow.workspace = true
 common = { path = "../common" }
 cpal.workspace = true
-enigo = { version = "0.6", features = ["wayland"] }
+enigo = "0.6"
 hound.workspace = true
 ratatui.workspace = true
 serde.workspace = true
@@ -35,6 +35,13 @@ serde_json.workspace = true
 [target.'cfg(not(target_os = "macos"))'.dependencies]
 ort.workspace = true
 parakeet-rs = "0.4.3"
+
+# Wayland's virtual keyboard, which voice types through there; enigo
+# keeps X11.
+[target.'cfg(target_os = "linux")'.dependencies]
+libc.workspace = true
+wayland-client = "0.31"
+wayland-protocols-misc = { version = "0.3", features = ["client"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true

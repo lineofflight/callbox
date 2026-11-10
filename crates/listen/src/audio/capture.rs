@@ -59,7 +59,8 @@ pub fn start_at(target: u32) -> Result<Recording> {
             let errors = Arc::new(Errors::default());
             let reported = errors.clone();
             let outcome = (|| -> Result<(CaptureSetup, StreamResampler)> {
-                let device = cpal::default_host()
+                let host = cpal::default_host();
+                let device = host
                     .default_input_device()
                     .context("no default input device")?;
                 let supported = device.default_input_config()?;
@@ -68,6 +69,8 @@ pub fn start_at(target: u32) -> Result<Recording> {
                 }
                 let rate = supported.sample_rate();
                 let channels = supported.channels() as usize;
+                let mut config: cpal::StreamConfig = supported.into();
+                config.buffer_size = buffer(host.id(), rate);
                 let resampler = StreamResampler::new(rate, target)?;
                 // Grows as needed; seeded with one second so the audio
                 // callback rarely reallocates between polls. The callback
@@ -76,7 +79,7 @@ pub fn start_at(target: u32) -> Result<Recording> {
                 let buffer = Arc::new(Mutex::new(Vec::with_capacity(rate as usize * channels)));
                 let b = buffer.clone();
                 let stream = device.build_input_stream(
-                    supported.into(),
+                    config,
                     move |data: &[f32], _: &cpal::InputCallbackInfo| {
                         b.lock().unwrap().extend_from_slice(data);
                     },
@@ -109,6 +112,21 @@ pub fn start_at(target: u32) -> Result<Recording> {
         })?;
     ready_rx.recv().context("capture thread died")??;
     Ok(Recording { cmd: cmd_tx })
+}
+
+/// The buffer to ask of `host` for a recording at `rate`. On Linux the
+/// default host is PulseAudio wherever its server runs, PipeWire's too:
+/// through ALSA, cpal holds two periods, 43 ms on PipeWire, and audio
+/// that arrives in bursts, as a virtual machine's does, overruns them.
+/// PulseAudio's own default fragment is 2 s, which would hold back the
+/// first words, so it is asked for 50 ms. Every other host keeps its own.
+#[cfg_attr(not(target_os = "linux"), allow(unused_variables))]
+fn buffer(host: cpal::HostId, rate: u32) -> cpal::BufferSize {
+    #[cfg(target_os = "linux")]
+    if host == cpal::HostId::PulseAudio {
+        return cpal::BufferSize::Fixed(rate / 20);
+    }
+    cpal::BufferSize::Default
 }
 
 /// Hands over, as mono, the frames of `channels` at `rate` the audio
@@ -300,6 +318,19 @@ mod tests {
         }
 
         fn cancel(self: Box<Self>) {}
+    }
+
+    #[test]
+    fn pulseaudio_alone_is_asked_for_a_buffer_of_its_own() {
+        for &host in cpal::ALL_HOSTS {
+            let asked = buffer(host, 48_000);
+            #[cfg(target_os = "linux")]
+            if host == cpal::HostId::PulseAudio {
+                assert_eq!(asked, cpal::BufferSize::Fixed(2_400), "50 ms");
+                continue;
+            }
+            assert_eq!(asked, cpal::BufferSize::Default, "{host:?}");
+        }
     }
 
     #[test]

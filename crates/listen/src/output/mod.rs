@@ -6,10 +6,16 @@ use anyhow::Result;
 use std::io::Write;
 use std::path::PathBuf;
 
+#[cfg(any(target_os = "linux", all(test, unix)))]
+mod hyprland;
+#[cfg(any(target_os = "linux", test))]
+mod keymap;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(target_os = "linux")]
+mod wayland;
 #[cfg(windows)]
 mod windows;
 
@@ -62,7 +68,7 @@ pub fn system() -> Result<Box<dyn Output>> {
     #[cfg(target_os = "macos")]
     return Ok(Box::new(macos::Keyboard::new()?));
     #[cfg(target_os = "linux")]
-    return Ok(Box::new(linux::Keyboard::new()?));
+    return linux::system();
     #[cfg(windows)]
     return Ok(Box::new(windows::Keyboard::new()?));
     #[allow(unreachable_code)]

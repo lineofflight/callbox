@@ -13,7 +13,9 @@ publish = false
 anyhow = "1"
 audioadapter-buffers = "5.1"
 clap = { version = "4.6", features = ["derive"] }
-cpal = "0.18"
+# PulseAudio, on Linux alone, which listen records through: see
+# `listen::audio::capture`. Pure Rust; say still plays through ALSA.
+cpal = { version = "0.18", features = ["pulseaudio"] }
 hound = "3"
 libc = "0.2"
 objc2 = "0.6"

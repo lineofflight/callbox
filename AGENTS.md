@@ -310,7 +310,9 @@ dictation's key, in `crates/listen/`.
   system; on a Mac the tap also counts the keys and clicks that could
   move the text, and the keyboard deletes and steps the cursor, for a
   fix. `src/history.rs`: the last 10 dictations.
-- `src/audio/`: the microphone; in `speakers.rs` the Mac's volume,
+- `src/audio/`: the microphone, on Linux through PulseAudio where its
+  server runs, PipeWire's too, since ALSA's 43 ms drops audio that comes
+  in bursts, while say plays through ALSA; in `speakers.rs` the Mac's volume,
   turned down while you dictate; in `cue.rs` the start and stop
   sounds, made of plain tones, written into the cache and played by
   each system's own player; and in `speech.rs` speech told from quiet

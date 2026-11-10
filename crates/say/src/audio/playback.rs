@@ -29,7 +29,7 @@ const QUEUE: usize = 64;
 /// whenever a stream opens (the default device can change, e.g. a
 /// Bluetooth speaker connects or a monitor is unplugged).
 fn default_f32_output() -> Result<(cpal::Device, cpal::SupportedStreamConfig)> {
-    let device = cpal::default_host()
+    let device = host()
         .default_output_device()
         .context("no default output device")?;
     let config = device.default_output_config()?;
@@ -37,6 +37,17 @@ fn default_f32_output() -> Result<(cpal::Device, cpal::SupportedStreamConfig)> {
         bail!("output device {device} is not f32; unsupported in v1");
     }
     Ok((device, config))
+}
+
+/// The host speech plays through: on Linux ALSA, though PulseAudio, which
+/// listen records through, is the default there. PulseAudio's default
+/// buffer holds about 2 s, which an interrupt could not cut short.
+fn host() -> cpal::Host {
+    #[cfg(target_os = "linux")]
+    if let Ok(host) = cpal::host_from_id(cpal::HostId::Alsa) {
+        return host;
+    }
+    cpal::default_host()
 }
 
 /// Samples at the stream's rate, queued under generation `since`.

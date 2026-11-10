@@ -12,6 +12,7 @@ use ratatui::widgets::{Block, Clear, List, ListItem, ListState, Paragraph};
 
 fn value(app: &App, row: Row) -> String {
     match row {
+        Row::Key if !app.own_key => "your compositor's".to_string(),
         Row::Key => app.key.label().to_string(),
         Row::Language => app.language.label().to_string(),
         Row::Sounds => (if app.sounds { "on" } else { "off" }).to_string(),
@@ -33,6 +34,7 @@ fn hint(app: &App, row: Row) -> &'static str {
             100 => "the Mac's volume is left alone",
             _ => "of your volume, while you dictate",
         },
+        Row::Key if !app.own_key => "bound there to voice key press and release",
         Row::Fix => match app.language {
             Language::English => "mistakes when you let go, hearing it all again",
             Language::Any => "English only",
@@ -160,7 +162,7 @@ mod tests {
 
     #[test]
     fn the_screen_shows_settings_and_status() {
-        let text = render(&App::new(&Config::default()));
+        let text = render(&App::keyed(&Config::default(), true));
         for want in [
             "Right Command",
             "Language  English",
@@ -181,8 +183,19 @@ mod tests {
     }
 
     #[test]
+    fn where_the_compositor_binds_the_key_the_row_says_so() {
+        let text = render(&App::keyed(&Config::default(), false));
+        assert!(text.contains("your compositor's"), "{text}");
+        assert!(
+            text.contains("bound there to voice key press and release"),
+            "{text}"
+        );
+        assert!(!text.contains("Right Command"), "{text}");
+    }
+
+    #[test]
     fn the_picker_lists_the_keys() {
-        let mut app = App::new(&Config::default());
+        let mut app = App::keyed(&Config::default(), true);
         app.mode = Mode::Picker(0);
         let text = render(&app);
         for want in ["Right Option", "Right Shift", "F19"] {

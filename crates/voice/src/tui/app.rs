@@ -905,8 +905,12 @@ mod tests {
     use say::language::Language;
     use say::settings;
 
+    /// With a key of voice's own on the You tab, as on a Mac, whatever
+    /// system runs the tests.
     fn app() -> App {
-        App::new(Settings::default(), None, None)
+        let mut app = App::new(Settings::default(), None, None);
+        app.listen = listen_app::App::keyed(&listen::config::Config::default(), true);
+        app
     }
 
     #[test]
