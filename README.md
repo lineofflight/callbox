@@ -1060,6 +1060,10 @@ estimate, as in "Record a clip", read as in "have a read", and minute
 as in tiny after is or are.
 A line of yours for one of them wins.
 
+A capitalised word inside a sentence, as in "the Plugins tab", is read
+as its lowercase where Pocket knows that better. A word in capitals or
+with one inside, such as API or LiveView, is read as written.
+
 A pronunciation is for a single word in letters. On a term with digits
 such as `k8s`, speech ignores it and logs a warning naming the term, once
 each time it reads the file again. On a term of several words it is

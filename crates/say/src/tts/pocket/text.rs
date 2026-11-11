@@ -144,6 +144,44 @@ fn matching(text: &str, term: &str) -> Option<usize> {
     Some(chars.next().map_or(text.len(), |(i, _)| i))
 }
 
+/// `text` as English's pack is given it to tokenize: a word whose only
+/// capital is its first letter in lowercase, where that splits into fewer
+/// pieces. The pack knows plugins as plug-in-s, but spells Plugins out,
+/// P-lu-g-in-s, and says it wrong now and then, as in "the Plugins tab".
+/// A word in capitals or with one inside, as API and LiveView, stays as
+/// written, and so does the word that starts a sentence: without its
+/// capital the pack speaks at once, with no silence before it, and
+/// drops a first sound now and then.
+pub fn lowered(text: &str, language: Language, tokenizer: &Tokenizer) -> String {
+    if language != Language::English {
+        return text.to_string();
+    }
+    let mut starts = true;
+    let words: Vec<String> = text
+        .split(' ')
+        .map(|word| {
+            let lowered = (!starts).then(|| lower(word, tokenizer)).flatten();
+            starts = word
+                .trim_end_matches(|c: char| CLOSERS.contains(c))
+                .ends_with(|c: char| STOPS.contains(c));
+            lowered.unwrap_or_else(|| word.to_string())
+        })
+        .collect();
+    words.join(" ")
+}
+
+/// `word` with its first letter in lowercase, if that is its only
+/// capital and the word is fewer pieces so.
+fn lower(word: &str, tokenizer: &Tokenizer) -> Option<String> {
+    let (at, first) = word.char_indices().find(|(_, c)| c.is_alphabetic())?;
+    let rest = &word[at + first.len_utf8()..];
+    if !first.is_uppercase() || rest.chars().any(char::is_uppercase) {
+        return None;
+    }
+    let lowered = format!("{}{}{rest}", &word[..at], first.to_lowercase());
+    (tokenizer.encode(&lowered).len() < tokenizer.encode(word).len()).then_some(lowered)
+}
+
 /// How many frames Pocket keeps generating once it says it is done with a
 /// chunk of `words` words, before the 2 every chunk gets: more for a
 /// short one.
@@ -532,6 +570,82 @@ mod tests {
                 text: text.into(),
                 mid_sentence: false
             }]
+        );
+    }
+
+    /// A tokenizer that knows plugins and the in lowercase, The whole, and
+    /// spells other capitals a letter at a time, as English's pack does.
+    fn pack() -> Tokenizer {
+        let pieces: Vec<(&str, f32, u64)> = [
+            "\u{2581}",
+            "\u{2581}plug",
+            "in",
+            "s",
+            "\u{2581}P",
+            "lu",
+            "g",
+            "\u{2581}The",
+            "\u{2581}the",
+            "\u{2581}tab",
+            "\u{2581}A",
+            "P",
+            "I",
+            "\u{2581}a",
+            "pi",
+            "\u{2581}\"",
+            "plug",
+            ".",
+            ",",
+            "-",
+            "\u{2581}I",
+            "\u{2581}i",
+            "n",
+        ]
+        .into_iter()
+        .map(|piece| (piece, -1.0, 1))
+        .collect();
+        Tokenizer::from_model(&fake::model(&pieces)).unwrap()
+    }
+
+    /// English's pack splits Plugins as P-lu-g-in-s and says it wrong now
+    /// and then, and plugins as plug-in-s, which it says right.
+    #[test]
+    fn a_capitalised_word_is_read_as_its_lowercase_where_that_is_fewer_pieces() {
+        let pack = pack();
+        assert_eq!(
+            lowered(
+                "The Plugins tab, \"Plugins,\" the Plugin-in.",
+                English,
+                &pack
+            ),
+            "The plugins tab, \"plugins,\" the plugin-in.",
+            "The is one piece in either case, and stays"
+        );
+        assert_eq!(
+            lowered("The API, PlugIns and I.", English, &pack),
+            "The API, PlugIns and I.",
+            "a word with another capital in it stays, and one no shorter"
+        );
+        assert_eq!(
+            lowered("The Plugins.", French, &pack),
+            "The Plugins.",
+            "English's alone"
+        );
+    }
+
+    /// Given "plugins are loaded." the pack starts speaking at once,
+    /// without the fifth of a second it leaves before a sentence, and
+    /// was heard to drop the first sound of the word.
+    #[test]
+    fn the_word_that_starts_a_sentence_keeps_its_capital() {
+        let pack = pack();
+        assert_eq!(
+            lowered(
+                "Plugins. \"Plugins?\" Plugins, the Plugins.",
+                English,
+                &pack
+            ),
+            "Plugins. \"Plugins?\" Plugins, the plugins."
         );
     }
 

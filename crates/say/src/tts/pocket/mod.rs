@@ -672,7 +672,9 @@ impl Pocket {
             } else {
                 text::frames_after_eos(words)
             };
-            let ids = pack.tokenizer.encode(&chunk.text);
+            let ids = pack
+                .tokenizer
+                .encode(&text::lowered(&chunk.text, language, &pack.tokenizer));
             samples.extend(self.generate(&pack, &snapshot, &ids, words, after)?);
         }
         let zeroed = zero_non_finite(&mut samples);
