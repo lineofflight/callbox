@@ -274,6 +274,8 @@ history clear` does. There is no list while history is off or empty.
 
 Under them: Mute, or Unmute while agents are muted; Settings…; and
 Quit. While voice isn't running, Mute is disabled and a line says so.
+In quiet hours, a line above Unmute says when they end, as in "Quiet
+hours until 07:00".
 
 Mute lists the last 5 timed mutes you set, here or with `voice mute`,
 newest first, filled out with 30 minutes, 1 hour and Until 7:00. Until…
@@ -282,7 +284,8 @@ asks for a time of day, and Until unmuted sits under a separator.
 Settings opens a window with 4 tabs. General has Launch at login and
 says where the settings are saved. Agents has the voice your agents
 speak in, with a play button that has it introduce itself, as `p` does
-in `voice config`, and their volume.
+in `voice config`, their volume, and the quiet hours: a checkbox, Mute
+agents every day, and the 2 times.
 
 You has a Dictation switch, which turns dictation on or off as `voice
 dictation on` and `voice dictation off` do, and dictation's settings
@@ -472,7 +475,9 @@ setting under the cursor, Enter again saves the choice, and Esc goes
 back without saving.
 
 Voices are listed by name under the language their source gives each,
-with its id beside it; ←→ move the volume slider, and `p` plays a preview. Tab moves
+with its id beside it; ←→ move the volume slider, and `p` plays a preview.
+In Quiet hours, ←→ choose the start or the end, ↑↓ move it by 15
+minutes, and ⌫ turns them off. Tab moves
 between its tabs: Agents, Project, Per agent, You, Status and Stats.
 
 It saves to `~/.config/voice/config.toml` (or under
@@ -482,6 +487,7 @@ settings sit under `[speech]`:
     [speech]
     voice = "charles"   # a voice id, as voice config lists them
     volume = 0.8        # 0.1 to 1.0, under your computer's volume
+    quiet_hours = "off" # or hours when agents are muted, as "22:00-07:00"
     # character = "..." # how your agents sound, in up to 500 characters
 
 Those are the defaults.
@@ -504,6 +510,22 @@ voice reads the file again when it changes, so a change applies from the
 next reply without a restart. A new voice downloads when it first
 speaks, up to 12 MB.
 
+`quiet_hours` mutes your agents in the same hours every day, by your
+computer's clock, over midnight when the end is the earlier time:
+
+    $ voice config set speech.quiet_hours 22:00-07:00
+    $ voice status
+    voice: running, v0.1.0, pid 4242
+      State: idle
+      Quiet hours until 07:00
+
+From 22:00 they mute as `voice mute 7:00` would: speech in progress
+stops, and `say` keeps succeeding but plays nothing. `voice unmute` in quiet
+hours lets agents speak until the next ones begin, and leaves the
+setting as it is. A mute that ends later than they do keeps going, and
+one that ends in them gives way to them. `voice config set
+speech.quiet_hours off` ends them.
+
 `character` replaces the character agents speak in, which by default
 is upbeat and dry at once. It's for tinkering: the default is the one
 the instructions are tested with, so no settings screen offers it, and
@@ -518,13 +540,15 @@ when it starts.
 
 `voice config get` and `voice config set KEY VALUE` read and write the
 same file without the screen, one setting at a time. The keys are
-speech's, `speech.voice`, `speech.volume` and `speech.character`, then
+speech's, `speech.voice`, `speech.volume`, `speech.quiet_hours` and
+`speech.character`, then
 dictation's: `dictation.key`, `dictation.language`, `dictation.sounds`,
 `dictation.background.volume`, `dictation.fix` (on a Mac) and
 `dictation.history`. `voice config get` alone lists them as TOML:
 
     speech.voice = "charles"
     speech.volume = 0.8
+    speech.quiet_hours = "off"
     speech.character = "Upbeat and dry at once: every problem is fixable, and every win gets celebrated out loud. Treat a disaster as a mild inconvenience, and let the odd deadpan aside do the work."
     dictation.key = "right-command"
     dictation.language = "english"
@@ -783,7 +807,9 @@ language.
   7:00, today or tomorrow; `23:30`, `7am` and `7:30pm` work too. A mute
   holds through voice restarting. `voice status` shows it, with how long
   is left for a span, as in `Muted, 25 min left`, or the time it ends,
-  as in `Muted until 07:00`. `voice say` still plays. The last 5 timed
+  as in `Muted until 07:00`, or `Quiet hours until 07:00` in the quiet
+  hours you set (see [Configuration](#configuration)). `voice say` still
+  plays. The last 5 timed
   mutes you set are kept in `mutes.json`, for the menu bar's Mute.
 - Agents only reconnect on their next request, so voice remembers them
   across restarts in `agents.json` in the cache. An agent that exits is

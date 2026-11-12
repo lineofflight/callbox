@@ -847,6 +847,7 @@ mod tests {
                 muted: true,
                 unmute_in_secs: Some(45),
                 unmute_at: None,
+                quiet_hours: false,
                 agents: vec![],
             })
         );

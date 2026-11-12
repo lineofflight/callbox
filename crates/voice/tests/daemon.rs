@@ -525,6 +525,66 @@ fn the_daemon_ends_once_say_is_shut_down() {
     assert!(!paths(home.path()).data.join("parts.toml").exists());
 }
 
+/// Quiet hours set while voice runs mute agents within a second or so,
+/// with no restart; `voice unmute` lets them speak, and stays so through
+/// voice restarting; and turned off, they mute no more.
+#[test]
+#[ignore = "needs the models"]
+fn quiet_hours_set_while_voice_runs_mute_until_their_end_or_an_unmute() {
+    let home = tempfile::tempdir().unwrap();
+    let port = free_port();
+    link_say_s_models(home.path());
+    let hours = say::mute::hours_around(std::time::SystemTime::now());
+    let quiet = format!("\n  Quiet hours until {}\n", hours.end);
+    let status_has = |daemon: &Daemon, line: &str| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let status = daemon.cli(&["status"]).stdout;
+            if status.contains(line) {
+                return;
+            }
+            assert!(Instant::now() < deadline, "no {line:?} in {status}");
+            sleep(Duration::from_millis(250));
+        }
+    };
+
+    let daemon = Daemon::start(home.path(), port, &[]);
+    let status = daemon.wait_for_say();
+    assert!(status.contains("\n  Not muted\n"), "{status}");
+    let set = daemon.cli(&["config", "set", "speech.quiet_hours", &hours.to_string()]);
+    assert!(set.ok, "{}", set.stderr);
+    status_has(&daemon, &quiet);
+    let json = daemon.cli(&["status", "--json"]).stdout;
+    let json: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(json["speech"]["muted"], true, "{json}");
+    assert_eq!(json["speech"]["quiet_hours"], true, "{json}");
+
+    let mute = daemon.cli(&["mute"]);
+    assert!(mute.ok, "{}", mute.stderr);
+    status_has(&daemon, "\n  Muted\n");
+    let unmute = daemon.cli(&["unmute"]);
+    assert!(unmute.ok, "{}", unmute.stderr);
+    status_has(&daemon, "\n  Not muted\n");
+    let stop = daemon.cli(&["stop"]);
+    assert!(stop.ok, "{}", stop.stderr);
+    assert!(daemon.ended_within(Duration::from_secs(15)).ok);
+
+    let daemon = Daemon::start(home.path(), port, &[]);
+    let status = daemon.wait_for_say();
+    assert!(
+        status.contains("\n  Not muted\n"),
+        "still unmuted: {status}"
+    );
+    let mute = daemon.cli(&["mute", "1s"]);
+    assert!(mute.ok, "{}", mute.stderr);
+    status_has(&daemon, &quiet);
+    let set = daemon.cli(&["config", "set", "speech.quiet_hours", "off"]);
+    assert!(set.ok, "{}", set.stderr);
+    status_has(&daemon, "\n  Not muted\n");
+    let stop = daemon.cli(&["stop"]);
+    assert!(stop.ok, "{}", stop.stderr);
+}
+
 /// The user's mute outlasts voice: the next run is muted until the same
 /// time, and `voice unmute` clears what was kept.
 #[test]

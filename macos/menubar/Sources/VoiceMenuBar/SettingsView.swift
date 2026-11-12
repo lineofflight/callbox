@@ -59,8 +59,9 @@ struct GeneralTab: View {
     }
 }
 
-/// The voice, with a button to hear it, and the volume. The character
-/// agents speak in is left to `voice config set character`.
+/// The voice, with a button to hear it, the volume, and the quiet hours.
+/// The character agents speak in is left to `voice config set
+/// speech.character`.
 struct AgentsTab: View {
     @ObservedObject var model: SettingsModel
 
@@ -96,6 +97,23 @@ struct AgentsTab: View {
                         Text("\(Int((model.steppedVolume * 100).rounded()))%")
                             .monospacedDigit()
                             .foregroundStyle(.secondary)
+                    }
+                }
+                if config.speech.quietHours != nil {
+                    Row("Quiet hours:") {
+                        Toggle("Mute agents every day", isOn: Binding(
+                            get: { model.quiet },
+                            set: { model.quiet = $0; model.quietHoursChanged() }
+                        ))
+                        HStack {
+                            Text("From")
+                            DatePicker("From", selection: model.quietTime(\.start), displayedComponents: .hourAndMinute)
+                                .labelsHidden()
+                            Text("to")
+                            DatePicker("To", selection: model.quietTime(\.end), displayedComponents: .hourAndMinute)
+                                .labelsHidden()
+                        }
+                        .disabled(!model.quiet)
                     }
                 }
                 Errors(error: model.error)

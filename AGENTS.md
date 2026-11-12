@@ -239,7 +239,10 @@ PSST's speech, in `crates/say/`.
   place, read as each session starts.
 - `src/mute.rs`: the user's mute, for a span, until a time of day or
   until unmuted, kept in `mute.json` beside `parts.toml` so it outlasts
-  voice restarting; a hold, as for a recording, in memory alone; and
+  voice restarting; quiet hours, the `quiet_hours` setting, a window of
+  every day read off the local clock, which `part.rs` hands it once a
+  second, and an unmute in them, kept there too until they end; a
+  hold, as for a recording, in memory alone; and
   the last 5 timed mutes asked for, in `mutes.json`, which `voice
   status --json` lists for the menu bar.
 - `src/speech.rs`: the queue an utterance waits in, synthesized and
@@ -370,7 +373,7 @@ The one binary, in `crates/voice/`.
 - `src/status.rs`: what `voice status` says.
 - `src/tui/`: `voice config`, a pure state machine (`app.rs`) drawn by
   `view.rs` and driven by `mod.rs`.
-- `src/settings.rs`: `voice config get` and `set`, say's two user-wide
+- `src/settings.rs`: `voice config get` and `set`, say's three user-wide
   settings and the character agents speak in, as `speech.<key>`, and
   listen's six, as `dictation.<key>` (five where dictations are not
   fixed), without the screen, and the JSON the menu bar app reads.

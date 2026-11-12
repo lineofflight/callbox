@@ -318,6 +318,7 @@ mod tests {
         Settings {
             voice: crate::voices::find("paul").unwrap(),
             volume: 0.5,
+            quiet_hours: None,
         }
     }
 
@@ -371,6 +372,7 @@ mod tests {
                 settings: Settings {
                     voice: crate::voices::find("eve").unwrap(),
                     volume: 0.5,
+                    quiet_hours: None,
                 },
                 project: written(&app),
                 agent: None,
@@ -441,6 +443,7 @@ mod tests {
                 settings: Settings {
                     voice: crate::voices::find("eve").unwrap(),
                     volume: 0.5,
+                    quiet_hours: None,
                 },
                 project: None,
                 agent: Some("codex".into()),
@@ -481,6 +484,7 @@ mod tests {
                 settings: Settings {
                     voice: crate::voices::find("vera").unwrap(),
                     volume: 0.5,
+                    quiet_hours: None,
                 },
                 project: written(&app),
                 agent: Some("codex".into()),
@@ -494,6 +498,7 @@ mod tests {
                 settings: Settings {
                     voice: crate::voices::find("eve").unwrap(),
                     volume: 0.5,
+                    quiet_hours: None,
                 },
                 project: written(&app),
                 agent: None,
@@ -625,6 +630,10 @@ mod tests {
         settings::save(&path, "voice", Value::Voice(vera)).unwrap();
         assert_eq!(projects.user().voice.id, "vera");
         assert_eq!(projects.user().volume, 0.6);
+        assert_eq!(projects.user().quiet_hours, None);
+        let hours = crate::mute::hours("22:00-07:00").unwrap();
+        settings::save(&path, "quiet_hours", Value::Hours(hours)).unwrap();
+        assert_eq!(projects.user().quiet_hours, hours);
     }
 
     #[test]

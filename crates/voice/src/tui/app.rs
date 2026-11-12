@@ -7,6 +7,7 @@ use super::status;
 use crate::daemon::protocol::DaemonStatus;
 use listen::tui::app as listen_app;
 use say::config::{Overrides, Settings};
+use say::mute::Window;
 use say::settings::{self, Kind, Os, SETTINGS, Setting, Value};
 use say::vocabulary::Vocabulary;
 use say::voices::{self, Voice};
@@ -210,6 +211,10 @@ pub struct App {
     pub voice_row: usize,
     /// Where a number's slider is; saved only on Enter.
     pub slider: f64,
+    /// The quiet hours in their picker, or none; saved only on Enter.
+    pub hours: Option<Window>,
+    /// Whether the picker's cursor is on their end, not their start.
+    pub hours_end: bool,
     pub status: Option<String>,
     source: Option<Source>,
     /// What `/health` last said; polled on every tab, since the "Muted"
@@ -267,6 +272,8 @@ impl App {
             voices,
             voice_row,
             slider: saved.volume,
+            hours: saved.quiet_hours,
+            hours_end: false,
             status,
             source,
             health: status::Health::default(),
@@ -447,12 +454,13 @@ impl App {
         }
     }
 
-    /// The picker's choice: the voice under its cursor, or the number on
-    /// its slider.
+    /// The picker's choice: the voice under its cursor, the number on
+    /// its slider, or the hours in it.
     fn choice(&self) -> Value {
         match self.setting().kind {
             Kind::Voice => Value::Voice(self.voices[self.voice_row]),
             Kind::Number { .. } => Value::Number(self.slider),
+            Kind::Hours => Value::Hours(self.hours),
         }
     }
 
@@ -642,6 +650,10 @@ impl App {
                 vec![]
             }
             (Focus::List, Key::Esc) => vec![Effect::Quit],
+            (Focus::Picker, Key::Backspace) if matches!(self.setting().kind, Kind::Hours) => {
+                self.hours = None;
+                vec![]
+            }
             (_, Key::Backspace) => self.unset(),
             // A preview would play through whatever holds the port.
             (_, Key::Play) if self.health == status::Health::Held => {
@@ -746,11 +758,16 @@ impl App {
         self.point_at(self.setting().of(&self.settings()));
     }
 
-    /// Puts the picker's cursor, or its slider, on `value`.
+    /// Puts the picker's cursor, or its slider, on `value`; hours on
+    /// their start, and where there are none, on a night to start from.
     fn point_at(&mut self, value: Value) {
         match value {
             Value::Voice(voice) => self.voice_row = position(&self.voices, voice),
             Value::Number(n) => self.slider = n,
+            Value::Hours(hours) => {
+                self.hours = hours.or(Some(Window::NIGHT));
+                self.hours_end = false;
+            }
         }
     }
 
@@ -842,9 +859,14 @@ impl App {
         }
     }
 
-    /// Moves the voice cursor with ↑↓, or the slider with ←→ and ↑↓.
+    /// Moves the voice cursor with ↑↓, or the slider with ←→ and ↑↓; of
+    /// hours, ←→ choose the start or the end and ↑↓ move it.
     fn browse(&mut self, key: Key) {
         match (self.setting().kind, key) {
+            (Kind::Hours, Key::Left) => self.hours_end = false,
+            (Kind::Hours, Key::Right) => self.hours_end = true,
+            (Kind::Hours, Key::Up) => self.step_hours(HOURS_STEP),
+            (Kind::Hours, Key::Down) => self.step_hours(-HOURS_STEP),
             (Kind::Voice, Key::Up) => self.voice_row = self.voice_row.saturating_sub(1),
             (Kind::Voice, Key::Down) => {
                 self.voice_row = (self.voice_row + 1).min(self.voices.len() - 1);
@@ -859,6 +881,31 @@ impl App {
         }
     }
 }
+
+impl App {
+    /// Moves the end of the hours under the cursor by `minutes`, and once
+    /// more where it meets the other: hours that start as they end are
+    /// none. With none, a night comes back.
+    fn step_hours(&mut self, minutes: i32) {
+        let Some(mut window) = self.hours else {
+            self.hours = Some(Window::NIGHT);
+            return;
+        };
+        let (moved, other) = if self.hours_end {
+            (&mut window.end, window.start)
+        } else {
+            (&mut window.start, window.end)
+        };
+        *moved = moved.plus(minutes);
+        if *moved == other {
+            *moved = moved.plus(minutes);
+        }
+        self.hours = Some(window);
+    }
+}
+
+/// The minutes ↑ and ↓ move an end of the quiet hours by.
+const HOURS_STEP: i32 = 15;
 
 /// listen's key for one of this screen's, on the You tab: the arrows,
 /// Enter and Esc are the same there, and nothing else does anything, so
@@ -956,9 +1003,79 @@ mod tests {
     }
 
     #[test]
-    fn the_default_tab_lists_voice_and_volume() {
+    fn the_default_tab_lists_voice_volume_and_quiet_hours() {
         let keys: Vec<_> = app().rows().iter().map(|s| s.key).collect();
-        assert_eq!(keys, ["voice", "volume"]);
+        assert_eq!(keys, ["voice", "volume", "quiet_hours"]);
+    }
+
+    /// The quiet hours picker open, over `hours` as the file writes them.
+    fn hours_app(hours: &str) -> App {
+        let saved = Settings {
+            quiet_hours: say::mute::hours(hours).unwrap(),
+            ..Settings::default()
+        };
+        picker_for(saved, "quiet_hours")
+    }
+
+    /// The effect of saving quiet hours as the file writes them.
+    fn hours_written(hours: &str) -> Vec<Effect> {
+        vec![Effect::Write {
+            key: "quiet_hours",
+            value: Value::Hours(say::mute::hours(hours).unwrap()),
+        }]
+    }
+
+    #[test]
+    fn quiet_hours_open_on_what_is_saved_or_from_off_on_a_night() {
+        let mut app = hours_app("off");
+        assert_eq!(app.hours, Some(Window::NIGHT));
+        assert_eq!(app.update(Key::Enter), hours_written("22:00-07:00"));
+        assert_eq!(app.focus, Focus::List);
+
+        let mut app = hours_app("23:00-06:30");
+        assert_eq!(app.hours, say::mute::hours("23:00-06:30").unwrap());
+        assert!(app.update(Key::Enter).is_empty(), "as saved: no write");
+    }
+
+    #[test]
+    fn up_and_down_move_an_end_of_quiet_hours_and_left_and_right_choose_it() {
+        let mut app = hours_app("22:00-07:00");
+        for key in [Key::Up, Key::Down, Key::Down, Key::Right, Key::Down] {
+            assert!(app.update(key).is_empty(), "{key:?}: no write per step");
+        }
+        assert_eq!(app.hours, say::mute::hours("21:45-06:45").unwrap());
+        app.update(Key::Left);
+        app.update(Key::Up);
+        assert_eq!(app.update(Key::Enter), hours_written("22:00-06:45"));
+
+        let mut app = hours_app("23:45-00:15");
+        app.update(Key::Up);
+        assert_eq!(
+            app.hours,
+            say::mute::hours("00:00-00:15").unwrap(),
+            "round midnight"
+        );
+        app.update(Key::Up);
+        assert_eq!(
+            app.hours,
+            say::mute::hours("00:30-00:15").unwrap(),
+            "past the other end: hours that start as they end are none"
+        );
+        app.update(Key::Esc);
+        assert_eq!(app.focus, Focus::List);
+    }
+
+    #[test]
+    fn backspace_turns_quiet_hours_off_and_an_arrow_brings_a_night_back() {
+        let mut app = hours_app("23:00-06:30");
+        assert!(app.update(Key::Backspace).is_empty());
+        assert_eq!(app.hours, None);
+        assert_eq!(app.update(Key::Enter), hours_written("off"));
+
+        let mut app = hours_app("23:00-06:30");
+        app.update(Key::Backspace);
+        app.update(Key::Down);
+        assert_eq!(app.hours, Some(Window::NIGHT));
     }
 
     #[test]
@@ -1673,6 +1790,7 @@ mod tests {
         let saved = Settings {
             voice: voice("paul"),
             volume: 0.5,
+            quiet_hours: None,
         };
         let mut app = project_app(saved, michael());
         assert_eq!(app.update(Key::Play), preview(voice("paul"), 0.5));
@@ -1692,6 +1810,7 @@ mod tests {
         let saved = Settings {
             voice: voice("paul"),
             volume: 0.5,
+            quiet_hours: None,
         };
         let mut app = project_app(saved, michael());
         app.update(Key::Tab);
@@ -1886,6 +2005,7 @@ mod tests {
             muted: false,
             unmute_in_secs: None,
             unmute_at: None,
+            quiet_hours: false,
             agents: names
                 .iter()
                 .map(|&name| status::AgentRow {

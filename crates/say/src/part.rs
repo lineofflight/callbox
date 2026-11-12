@@ -133,11 +133,18 @@ impl Say {
     ) -> Say {
         let shutdown = CancellationToken::new();
         let speech = Arc::new(speech);
+        let projects = Arc::new(projects);
+        speech.quiet_hours(projects.user().quiet_hours);
+        tokio::spawn(keep_quiet_hours(
+            speech.clone(),
+            projects.clone(),
+            shutdown.clone(),
+        ));
         let refresher = agents.spawn_refresher();
         let router = mcp::router(
             speech.clone(),
             agents,
-            Arc::new(projects),
+            projects,
             config,
             startup.clone(),
             shutdown.clone(),
@@ -217,6 +224,24 @@ impl Drop for Say {
         self.shutdown.cancel();
         if let Some(pending) = &self.pending {
             pending.abandon();
+        }
+    }
+}
+
+/// Gives `speech` the quiet hours the user's settings set, once a second
+/// until `shutdown`: so they begin on time, cutting off what is being
+/// said, and a change to them in the file is heard without a restart.
+/// By the wall clock, which a sleep's timer is not on a Mac.
+async fn keep_quiet_hours(
+    speech: Arc<Speech>,
+    projects: Arc<Projects>,
+    shutdown: CancellationToken,
+) {
+    let mut second = tokio::time::interval(Duration::from_secs(1));
+    loop {
+        tokio::select! {
+            () = shutdown.cancelled() => return,
+            _ = second.tick() => speech.quiet_hours(projects.user().quiet_hours),
         }
     }
 }
@@ -349,6 +374,38 @@ mod tests {
             ..Config::default()
         };
         Say::on_with(config, Arc::new(ToneTts), output, Arc::new(store::Silent)).await
+    }
+
+    #[tokio::test]
+    async fn say_is_muted_in_the_quiet_hours_its_settings_set() {
+        let port = free_port();
+        let config = Config {
+            port,
+            quiet_hours: Some(crate::mute::hours_around(std::time::SystemTime::now())),
+            ..Config::default()
+        };
+        let (tts, output) = (Arc::new(ToneTts), Arc::new(NullOutput::new()));
+        let say = Say::on_with(config, tts, output, Arc::new(store::Silent))
+            .await
+            .unwrap();
+        assert!(say.speech().muted() && say.speech().quiet());
+        let Probe::Running(health) = mcp::probe(port).await else {
+            panic!("say does not answer");
+        };
+        assert_eq!(health["muted"], true);
+        assert_eq!(health["quiet_hours"], true);
+        assert!(health["unmute_at"].is_u64(), "{health}");
+        say.speech().unmute();
+        let Probe::Running(health) = mcp::probe(port).await else {
+            panic!("say does not answer");
+        };
+        assert_eq!(health["muted"], false);
+        assert_eq!(health["quiet_hours"], serde_json::Value::Null);
+        say.off().await;
+
+        let say = on(free_port(), Arc::new(NullOutput::new())).await.unwrap();
+        assert!(!say.speech().muted(), "none unless set");
+        say.off().await;
     }
 
     #[tokio::test]

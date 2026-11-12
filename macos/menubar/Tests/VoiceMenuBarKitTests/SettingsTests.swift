@@ -11,6 +11,7 @@ let sampleConfig = """
       {"id": "siwis", "name": "Siwis", "language": "French", "gender": "female"},
       {"id": "me", "name": "me", "language": null, "gender": null}]},
     "volume": {"value": 0.8, "help": "How loud the voice speaks, under your Mac's own volume.", "min": 0.1, "max": 1.0, "step": 0.05},
+    "quiet_hours": {"value": "22:00-07:00", "help": "Hours when agents are muted, every day."},
     "character": {"value": "Upbeat and dry.", "help": "How your agents sound.", "default": "Upbeat and dry.", "max": 500}
   },
   "dictation": {
@@ -55,6 +56,23 @@ let sampleConfig = """
         #expect(volume.stepped(104) == 100)
     }
 
+    /// Quiet hours are a window of the day, in minutes, or none; a voice
+    /// from before them has none to offer.
+    @Test func quietHoursAreAWindowOfTheDayOrOff() throws {
+        let hours = try Config.decode(sampleConfig).speech.quietHours
+        #expect(hours?.hours == QuietHours(start: 22 * 60, end: 7 * 60))
+        #expect(QuietHours.night.written == "22:00-07:00")
+        #expect(QuietHours(start: 9 * 60 + 5, end: 17 * 60 + 30).written == "09:05-17:30")
+        #expect(QuietHours(written: "09:05-17:30") == QuietHours(start: 9 * 60 + 5, end: 17 * 60 + 30))
+        for none in ["off", "", "22:00", "24:00-07:00", "22:60-07:00", "soon-07:00"] {
+            #expect(QuietHours(written: none) == nil, "\(none)")
+        }
+        let off = sampleConfig.replacingOccurrences(of: "22:00-07:00", with: "off")
+        #expect(try Config.decode(off).speech.quietHours?.hours == nil)
+        let older = sampleConfig.replacingOccurrences(of: "\"quiet_hours\"", with: "\"other\"")
+        #expect(try Config.decode(older).speech.quietHours == nil)
+    }
+
     @Test func voicesAreSectionedByLanguageInOrderTheOwnOnesLast() throws {
         let config = try Config.decode(sampleConfig)
         let sections = voiceSections(config.speech.voice.choices)
@@ -68,6 +86,8 @@ let sampleConfig = """
         #expect(Change.speechVolume(0.75).arguments == ["config", "set", "speech.volume", "0.75"])
         #expect(Change.speechVolume(0.8).arguments == ["config", "set", "speech.volume", "0.8"])
         #expect(Change.speechVolume(1).arguments == ["config", "set", "speech.volume", "1.0"])
+        #expect(Change.speechQuietHours(.night).arguments == ["config", "set", "speech.quiet_hours", "22:00-07:00"])
+        #expect(Change.speechQuietHours(nil).arguments == ["config", "set", "speech.quiet_hours", "off"])
         #expect(Change.dictationKey("right-option").arguments == ["config", "set", "dictation.key", "right-option"])
         #expect(Change.dictationLanguage("any").arguments == ["config", "set", "dictation.language", "any"])
         #expect(Change.dictationSounds(false).arguments == ["config", "set", "dictation.sounds", "false"])

@@ -5,6 +5,7 @@
 use crate::config::{
     AGENTS, CHARACTER, MAX_VOLUME, MIN_VOLUME, Overrides, PROJECTS, SPEECH, Settings,
 };
+use crate::mute::{self, Window};
 use crate::voices::{self, Voice};
 use anyhow::{Context, Result, anyhow};
 use std::fmt;
@@ -38,6 +39,8 @@ pub enum Kind {
     Voice,
     /// A number from `min` to `max`, changed on screen by `step`.
     Number { min: f64, max: f64, step: f64 },
+    /// Hours of the day, or none (see `mute::hours`).
+    Hours,
 }
 
 /// A setting's value.
@@ -45,6 +48,7 @@ pub enum Kind {
 pub enum Value {
     Voice(&'static Voice),
     Number(f64),
+    Hours(Option<Window>),
 }
 
 impl fmt::Display for Value {
@@ -52,6 +56,8 @@ impl fmt::Display for Value {
         match self {
             Value::Voice(voice) => f.write_str(voice.id),
             Value::Number(n) => write!(f, "{n:?}"),
+            Value::Hours(Some(window)) => window.fmt(f),
+            Value::Hours(None) => f.write_str(mute::OFF),
         }
     }
 }
@@ -107,8 +113,23 @@ pub static VOLUME: Setting = Setting {
     },
 };
 
+pub static QUIET_HOURS: Setting = Setting {
+    key: "quiet_hours",
+    label: "Quiet hours",
+    help: |_| "Hours when agents are muted, every day.",
+    kind: Kind::Hours,
+    per_project: false,
+    of: |s| Value::Hours(s.quiet_hours),
+    in_file: |file| file.quiet_hours.map(Value::Hours),
+    put: |file, value| {
+        if let Value::Hours(hours) = value {
+            file.quiet_hours = Some(hours);
+        }
+    },
+};
+
 /// Every setting, in screen order.
-pub static SETTINGS: [&Setting; 2] = [&VOICE, &VOLUME];
+pub static SETTINGS: [&Setting; 3] = [&VOICE, &VOLUME, &QUIET_HOURS];
 
 /// The setting `key` names.
 pub fn find(key: &str) -> Option<&'static Setting> {
@@ -155,19 +176,22 @@ impl Setting {
     /// back to. A number out of range is clamped into it.
     pub fn parse(&self, item: &toml::Value, beneath: Value) -> (Option<Value>, Option<String>) {
         let key = self.key;
+        let unexpected = |what: &str| {
+            let found = item.type_str();
+            format!("{key}: expected {what}, found {found}; using {beneath}")
+        };
         match self.kind {
+            Kind::Hours => match item.as_str().map(mute::hours) {
+                Some(Ok(hours)) => (Some(Value::Hours(hours)), None),
+                Some(Err(e)) => (None, Some(format!("{key}: {e}; using {beneath}"))),
+                None => (None, Some(unexpected("a string"))),
+            },
             Kind::Voice => match item.as_str() {
                 Some(id) => match voice(id) {
                     Ok(voice) => (Some(Value::Voice(voice)), None),
                     Err(e) => (None, Some(format!("{e}; using {beneath}"))),
                 },
-                None => (
-                    None,
-                    Some(format!(
-                        "{key}: expected a string, found {}; using {beneath}",
-                        item.type_str()
-                    )),
-                ),
+                None => (None, Some(unexpected("a string"))),
             },
             Kind::Number { min, max, .. } => {
                 match item
@@ -185,13 +209,7 @@ impl Setting {
                             )
                         }
                     },
-                    None => (
-                        None,
-                        Some(format!(
-                            "{key}: expected a number, found {}; using {beneath}",
-                            item.type_str()
-                        )),
-                    ),
+                    None => (None, Some(unexpected("a number"))),
                 }
             }
         }
@@ -223,6 +241,7 @@ fn set(table: &mut dyn TableLike, key: &str, value: Value) {
     let new = match value {
         Value::Voice(voice) => toml_edit::Value::from(voice.id),
         Value::Number(n) => toml_edit::Value::from(rounded(n)),
+        Value::Hours(_) => toml_edit::Value::from(value.to_string()),
     };
     put(table, key, new);
 }
@@ -493,6 +512,28 @@ mod tests {
                 Value::Number(0.5)
             ),
             "[speech]\nvoice = \"charles\"\nvolume = 0.5\n"
+        );
+    }
+
+    #[test]
+    fn quiet_hours_are_written_as_a_window_or_off() {
+        let hours = mute::hours("22:00-7:00").unwrap();
+        assert_eq!(Value::Hours(hours).to_string(), "22:00-07:00");
+        assert_eq!(
+            saved(
+                "[speech]\nvolume = 0.5\n",
+                "quiet_hours",
+                Value::Hours(hours)
+            ),
+            "[speech]\nvolume = 0.5\nquiet_hours = \"22:00-07:00\"\n"
+        );
+        assert_eq!(
+            saved(
+                "[speech]\nquiet_hours = \"22:00-07:00\"\n",
+                "quiet_hours",
+                Value::Hours(None)
+            ),
+            "[speech]\nquiet_hours = \"off\"\n"
         );
     }
 
@@ -858,7 +899,10 @@ mod tests {
     #[test]
     fn only_the_voice_can_be_set_per_project() {
         let scoped: Vec<_> = SETTINGS.iter().map(|s| (s.key, s.per_project)).collect();
-        assert_eq!(scoped, [("voice", true), ("volume", false)]);
+        assert_eq!(
+            scoped,
+            [("voice", true), ("volume", false), ("quiet_hours", false)]
+        );
     }
 
     #[test]

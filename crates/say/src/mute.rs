@@ -1,6 +1,7 @@
 //! Agents' speech muted until unmuted, for a span, or until a time of
-//! day. The user's mute is kept in a file, so voice restarting leaves it
-//! as it was; a hold's lives in memory alone.
+//! day, and through quiet hours, a window of every day. The user's mute
+//! is kept in a file, so voice restarting leaves it as it was; a hold's
+//! lives in memory alone.
 
 use anyhow::{Result, anyhow};
 use serde::{Deserialize, Serialize};
@@ -12,11 +13,32 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const DAY: i64 = 86_400;
 
-#[derive(Default)]
 pub struct Mute {
     state: Mutex<State>,
     /// Where it is kept, if anywhere.
     file: Option<PathBuf>,
+    hours: Mutex<Hours>,
+    /// The zone's offset from UTC at a time, in seconds east.
+    offset: fn(i64) -> i64,
+}
+
+impl Default for Mute {
+    fn default() -> Mute {
+        Mute {
+            state: Mutex::default(),
+            file: None,
+            hours: Mutex::default(),
+            offset: local_offset,
+        }
+    }
+}
+
+/// The quiet hours, none unless the user set them, and whether they
+/// muted when last asked.
+#[derive(Default)]
+struct Hours {
+    window: Option<Window>,
+    on: bool,
 }
 
 /// Wall-clock, not `Instant`: `Instant` is uptime on macOS, so a timed
@@ -32,6 +54,9 @@ enum State {
     Until(SystemTime),
     /// At a time of day, as `voice mute 7:00` names one.
     At(SystemTime),
+    /// Off, and unmuted in quiet hours, which stay off until they end,
+    /// at this time.
+    Unmuted(SystemTime),
 }
 
 impl Mute {
@@ -41,6 +66,7 @@ impl Mute {
         Mute {
             state: Mutex::new(load(&file)),
             file: Some(file),
+            ..Mute::default()
         }
     }
 
@@ -60,8 +86,58 @@ impl Mute {
         self.put(State::At(end));
     }
 
+    /// Unmutes. In quiet hours, agents speak until the next begin.
     pub fn clear(&self) {
-        self.put(State::Off);
+        self.clear_at(SystemTime::now());
+    }
+
+    fn clear_at(&self, now: SystemTime) {
+        self.put(self.window_end(now).map_or(State::Off, State::Unmuted));
+    }
+
+    /// Sets the quiet hours, or none. True when they have begun to mute
+    /// since this was last asked, so that what is being said is cut off
+    /// once.
+    pub fn quiet_hours(&self, window: Option<Window>) -> bool {
+        self.quiet_hours_at(window, SystemTime::now())
+    }
+
+    fn quiet_hours_at(&self, window: Option<Window>, now: SystemTime) -> bool {
+        self.hours().window = window;
+        let on = self.quiet_at(now).is_some();
+        let mut hours = self.hours();
+        let began = on && !hours.on;
+        hours.on = on;
+        began
+    }
+
+    /// Whether quiet hours are what mutes.
+    pub fn quiet(&self) -> bool {
+        self.quiet_at(SystemTime::now()).is_some()
+    }
+
+    /// When quiet hours end, while they are what mutes: not once they
+    /// are unmuted, nor under a mute that outlasts them.
+    fn quiet_at(&self, now: SystemTime) -> Option<SystemTime> {
+        let end = self.window_end(now)?;
+        match *self.state() {
+            State::On => None,
+            State::Until(later) | State::At(later) | State::Unmuted(later) if later >= end => None,
+            _ => Some(end),
+        }
+    }
+
+    /// When the quiet hours `now` is in end, by the clock: read off it,
+    /// not counted from their start, so they end when it reads their end
+    /// however the clocks changed meanwhile.
+    fn window_end(&self, now: SystemTime) -> Option<SystemTime> {
+        let window = self.hours().window?;
+        let at = secs(now);
+        let reads = (at + (self.offset)(at)).rem_euclid(DAY);
+        let end = next_in(window.end, at, self.offset);
+        window
+            .holds(reads)
+            .then(|| UNIX_EPOCH + Duration::from_secs(end.max(0) as u64))
     }
 
     fn put(&self, state: State) {
@@ -77,33 +153,40 @@ impl Mute {
     }
 
     fn is_on_at(&self, now: SystemTime) -> bool {
-        match *self.state() {
-            State::Off => false,
+        let muted = match *self.state() {
+            State::Off | State::Unmuted(_) => false,
             State::On => true,
             State::Until(end) | State::At(end) => now < end,
-        }
+        };
+        muted || self.quiet_at(now).is_some()
     }
 
-    /// How long a timed mute has left; `None` when off, untimed, or
-    /// already past.
+    /// How long a timed mute, or quiet hours, have left; `None` when off,
+    /// untimed, or already past.
     pub fn left(&self) -> Option<Duration> {
         self.left_at(SystemTime::now())
     }
 
     fn left_at(&self, now: SystemTime) -> Option<Duration> {
+        if let Some(end) = self.quiet_at(now) {
+            return end.duration_since(now).ok();
+        }
         match *self.state() {
             State::Until(end) | State::At(end) if now < end => end.duration_since(now).ok(),
             _ => None,
         }
     }
 
-    /// When a mute until a time of day ends; `None` for any other, or one
-    /// already past.
+    /// When a mute until a time of day, or quiet hours, end; `None` for
+    /// any other, or one already past.
     pub fn until(&self) -> Option<SystemTime> {
         self.until_at(SystemTime::now())
     }
 
     fn until_at(&self, now: SystemTime) -> Option<SystemTime> {
+        if let Some(end) = self.quiet_at(now) {
+            return Some(end);
+        }
         match *self.state() {
             State::At(end) if now < end => Some(end),
             _ => None,
@@ -112,6 +195,10 @@ impl Mute {
 
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn hours(&self) -> std::sync::MutexGuard<'_, Hours> {
+        self.hours.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -183,6 +270,16 @@ impl Time {
     fn secs(self) -> i64 {
         i64::from(self.hour * 3600 + self.minute * 60)
     }
+
+    /// The time `minutes` later, or earlier, round the day.
+    pub fn plus(self, minutes: i32) -> Time {
+        let at = (self.hour * 60 + self.minute) as i32 + minutes;
+        let at = at.rem_euclid(24 * 60) as u32;
+        Time {
+            hour: at / 60,
+            minute: at % 60,
+        }
+    }
 }
 
 impl fmt::Display for Time {
@@ -223,6 +320,75 @@ impl Ending {
         }
     }
 }
+
+/// Quiet hours: agents are muted every day from `start` until `end` by
+/// the local clock, over midnight when `end` is the earlier.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Window {
+    pub start: Time,
+    pub end: Time,
+}
+
+impl Window {
+    /// The hours offered before any are set: 22:00 to 07:00.
+    pub const NIGHT: Window = Window {
+        start: Time {
+            hour: 22,
+            minute: 0,
+        },
+        end: Time { hour: 7, minute: 0 },
+    };
+
+    /// Whether a clock reading `reads` seconds into the day is in it.
+    fn holds(self, reads: i64) -> bool {
+        let (start, end) = (self.start.secs(), self.end.secs());
+        if start < end {
+            (start..end).contains(&reads)
+        } else {
+            reads >= start || reads < end
+        }
+    }
+}
+
+impl fmt::Display for Window {
+    /// As the config file writes it: `22:00-07:00`.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}-{}", self.start, self.end)
+    }
+}
+
+/// What the quiet hours setting takes: `off`, or a window of the day,
+/// such as `22:00-07:00`, each end a time as `voice mute` takes one.
+pub fn hours(text: &str) -> Result<Option<Window>, String> {
+    let trimmed = text.trim();
+    if trimmed.eq_ignore_ascii_case(OFF) {
+        return Ok(None);
+    }
+    trimmed
+        .split_once('-')
+        .and_then(|(start, end)| Some((time(start.trim())?, time(end.trim())?)))
+        .filter(|(start, end)| start != end)
+        .map(|(start, end)| Some(Window { start, end }))
+        .ok_or_else(|| format!("{text:?} is neither off nor a window of the day; try 22:00-07:00"))
+}
+
+/// Quiet hours `now` is in the middle of, from an hour ago to an hour
+/// from now by the local clock. For tests.
+pub fn hours_around(now: SystemTime) -> Window {
+    let at = secs(now);
+    let reads = (at + local_offset(at)).rem_euclid(DAY) as u32;
+    let time = |hour| Time {
+        hour: (reads / 3600 + hour) % 24,
+        minute: reads % 3600 / 60,
+    };
+    Window {
+        start: time(23),
+        end: time(1),
+    }
+}
+
+/// No quiet hours, as the config file writes it.
+pub const OFF: &str = "off";
 
 /// How many mutes are remembered.
 const RECENT: usize = 5;
@@ -613,6 +779,185 @@ mod tests {
 
         mute.set_at(Some(Duration::from_secs(60)), now);
         assert_eq!(mute.until_at(now), None, "a span's end is not a time named");
+    }
+
+    const fn window(start: Time, end: Time) -> Window {
+        Window { start, end }
+    }
+
+    /// The time `secs` since 1970.
+    fn at(secs: i64) -> SystemTime {
+        UNIX_EPOCH + Duration::from_secs(secs as u64)
+    }
+
+    /// A mute an hour east of UTC, quiet from 22:00 to 07:00.
+    fn nightly() -> Mute {
+        let mute = Mute {
+            offset: |_| 3600,
+            ..Mute::default()
+        };
+        mute.quiet_hours_at(Some(window(time(22, 0), time(7, 0))), at(0));
+        mute
+    }
+
+    #[test]
+    fn quiet_hours_are_off_or_a_window_of_the_day() {
+        assert_eq!(hours("off"), Ok(None));
+        assert_eq!(hours(" Off "), Ok(None));
+        for (text, start, end, written) in [
+            ("22:00-07:00", time(22, 0), time(7, 0), "22:00-07:00"),
+            ("9:30-17:00", time(9, 30), time(17, 0), "09:30-17:00"),
+            ("10pm - 7am", time(22, 0), time(7, 0), "22:00-07:00"),
+        ] {
+            let read = hours(text).unwrap().unwrap();
+            assert_eq!(read, window(start, end), "{text:?}");
+            assert_eq!(read.to_string(), written);
+        }
+        for text in ["", "22:00", "22:00-", "22:00-22:00", "22-7", "30m-1h", "on"] {
+            assert_eq!(
+                hours(text),
+                Err(format!(
+                    "{text:?} is neither off nor a window of the day; try 22:00-07:00"
+                )),
+            );
+        }
+    }
+
+    #[test]
+    fn a_time_moves_by_minutes_round_the_day() {
+        assert_eq!(time(22, 0).plus(15), time(22, 15));
+        assert_eq!(time(23, 50).plus(15), time(0, 5));
+        assert_eq!(time(0, 0).plus(-15), time(23, 45));
+        assert_eq!(Window::NIGHT.to_string(), "22:00-07:00");
+    }
+
+    #[test]
+    fn quiet_hours_mute_from_their_start_to_their_end_over_midnight() {
+        let mute = nightly();
+        // 21:59 in the zone, then 22:00, 06:59 and 07:00.
+        assert!(!mute.is_on_at(at(utc(2026, 11, 12, 20, 59))));
+        let ten = at(utc(2026, 11, 12, 21, 0));
+        let seven = at(utc(2026, 11, 13, 6, 0));
+        assert!(mute.is_on_at(ten));
+        assert_eq!(mute.quiet_at(ten), Some(seven));
+        assert_eq!(mute.until_at(ten), Some(seven), "the end is a time named");
+        assert_eq!(mute.left_at(ten), Some(Duration::from_secs(9 * 3600)));
+        let nearly = at(utc(2026, 11, 13, 5, 59));
+        assert_eq!(mute.quiet_at(nearly), Some(seven), "after midnight");
+        assert!(!mute.is_on_at(seven));
+        assert_eq!(mute.quiet_at(seven), None);
+        assert_eq!(mute.until_at(seven), None);
+    }
+
+    #[test]
+    fn quiet_hours_within_a_day_and_none_at_all() {
+        let mute = nightly();
+        mute.quiet_hours_at(Some(window(time(13, 0), time(14, 30))), at(0));
+        assert!(!mute.is_on_at(at(utc(2026, 11, 12, 11, 59))));
+        let one = at(utc(2026, 11, 12, 12, 0));
+        assert_eq!(mute.quiet_at(one), Some(at(utc(2026, 11, 12, 13, 30))));
+        assert!(!mute.is_on_at(at(utc(2026, 11, 12, 13, 30))));
+        assert!(!mute.is_on_at(at(utc(2026, 11, 12, 22, 0))));
+
+        mute.quiet_hours_at(None, at(0));
+        assert!(!mute.is_on_at(one), "turned off");
+    }
+
+    #[test]
+    fn unmuting_in_quiet_hours_lets_agents_speak_until_the_next_begin() {
+        let mute = nightly();
+        let eleven = at(utc(2026, 11, 12, 22, 0));
+        assert!(mute.is_on_at(eleven));
+        mute.clear_at(eleven);
+        assert!(!mute.is_on_at(eleven));
+        assert!(!mute.is_on_at(at(utc(2026, 11, 13, 5, 59))));
+        assert_eq!(mute.quiet_at(eleven), None);
+        assert!(!mute.is_on_at(at(utc(2026, 11, 13, 20, 59))));
+        assert!(
+            mute.is_on_at(at(utc(2026, 11, 13, 21, 0))),
+            "the next night"
+        );
+    }
+
+    #[test]
+    fn an_unmute_in_quiet_hours_outlasts_its_process() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("mute.json");
+        let kept = || {
+            let mute = Mute {
+                offset: |_| 3600,
+                ..Mute::kept(file.clone())
+            };
+            mute.quiet_hours_at(Some(window(time(22, 0), time(7, 0))), at(0));
+            mute
+        };
+        let eleven = at(utc(2026, 11, 12, 22, 0));
+        kept().clear_at(eleven);
+        assert!(!kept().is_on_at(eleven));
+        assert!(kept().is_on_at(at(utc(2026, 11, 13, 21, 0))));
+
+        kept().clear_at(at(utc(2026, 11, 13, 12, 0)));
+        assert!(!file.exists(), "outside them, unmuting keeps nothing");
+    }
+
+    #[test]
+    fn a_mute_that_outlasts_quiet_hours_keeps_going_and_a_shorter_one_gives_way() {
+        let mute = nightly();
+        let eleven = at(utc(2026, 11, 12, 22, 0));
+        let seven = at(utc(2026, 11, 13, 6, 0));
+
+        mute.set_at(Some(Duration::from_secs(10 * 3600)), eleven);
+        assert_eq!(mute.quiet_at(eleven), None, "the mute's, not quiet hours'");
+        assert_eq!(mute.left_at(eleven), Some(Duration::from_secs(10 * 3600)));
+        assert!(mute.is_on_at(seven), "past their end");
+
+        mute.set_at(None, eleven);
+        assert_eq!(mute.quiet_at(eleven), None);
+        assert!(mute.is_on_at(seven), "until unmuted");
+
+        mute.set_at(Some(Duration::from_secs(1800)), eleven);
+        assert_eq!(mute.quiet_at(eleven), Some(seven), "it ends inside them");
+        assert!(mute.is_on_at(eleven + Duration::from_secs(3600)));
+        assert_eq!(mute.until_at(eleven), Some(seven));
+
+        mute.set_until(seven + Duration::from_secs(3600));
+        assert_eq!(mute.quiet_at(eleven), None);
+        assert_eq!(
+            mute.until_at(eleven),
+            Some(seven + Duration::from_secs(3600))
+        );
+    }
+
+    #[test]
+    fn quiet_hours_say_once_that_they_have_begun() {
+        let mute = nightly();
+        let hours = Some(window(time(22, 0), time(7, 0)));
+        assert!(!mute.quiet_hours_at(hours, at(utc(2026, 11, 12, 20, 59))));
+        assert!(mute.quiet_hours_at(hours, at(utc(2026, 11, 12, 21, 0))));
+        assert!(!mute.quiet_hours_at(hours, at(utc(2026, 11, 12, 21, 1))));
+        assert!(!mute.quiet_hours_at(hours, at(utc(2026, 11, 13, 6, 0))));
+        assert!(mute.quiet_hours_at(hours, at(utc(2026, 11, 13, 21, 0))));
+        // Set while they would hold already, they begin at once.
+        assert!(!mute.quiet_hours_at(None, at(utc(2026, 11, 13, 21, 1))));
+        assert!(mute.quiet_hours_at(hours, at(utc(2026, 11, 13, 21, 2))));
+    }
+
+    #[test]
+    fn quiet_hours_keep_to_the_clock_as_it_changes() {
+        // Berlin: 03:00 summer time is 02:00 winter time at 01:00 UTC.
+        let mute = Mute {
+            offset: |at| if at < 1_792_890_000 { 7200 } else { 3600 },
+            ..Mute::default()
+        };
+        assert_eq!(utc(2026, 10, 25, 1, 0), 1_792_890_000);
+        mute.quiet_hours_at(Some(window(time(22, 0), time(7, 0))), at(0));
+        let ten = at(utc(2026, 10, 24, 20, 0));
+        assert_eq!(mute.quiet_at(ten), Some(at(utc(2026, 10, 25, 6, 0))));
+        assert!(mute.is_on_at(at(utc(2026, 10, 25, 5, 59))));
+        assert!(
+            !mute.is_on_at(at(utc(2026, 10, 25, 6, 0))),
+            "07:00 as it reads"
+        );
     }
 
     #[test]

@@ -1,8 +1,8 @@
 import Foundation
 
-/// The settings as `voice config get --json` prints them: speech's two and
-/// dictation's six, each with its value, its help line and its choices or
-/// range, so the Settings window offers what `voice config` does. The
+/// The settings as `voice config get --json` prints them: speech's three
+/// and dictation's six, each with its value, its help line and its choices
+/// or range, so the Settings window offers what `voice config` does. The
 /// character agents speak in, which only `voice config set` changes, is
 /// left out.
 public struct Config: Decodable, Equatable {
@@ -13,6 +13,13 @@ public struct Config: Decodable, Equatable {
     public struct Speech: Decodable, Equatable {
         public let voice: VoiceSetting
         public let volume: VolumeSetting
+        /// Nil from a voice older than quiet hours.
+        public let quietHours: HoursSetting?
+
+        private enum CodingKeys: String, CodingKey {
+            case voice, volume
+            case quietHours = "quiet_hours"
+        }
     }
 
     public struct Dictation: Decodable, Equatable {
@@ -64,6 +71,51 @@ public struct VolumeSetting: Decodable, Equatable {
     public let min: Double
     public let max: Double
     public let step: Double
+}
+
+/// The hours of every day agents are muted in, as the file writes them:
+/// `22:00-07:00`, or `off`.
+public struct HoursSetting: Decodable, Equatable {
+    public let value: String
+    public let help: String
+
+    /// The hours, or nil when off.
+    public var hours: QuietHours? {
+        QuietHours(written: value)
+    }
+}
+
+/// Quiet hours: from `start` until `end`, each in minutes into the day,
+/// over midnight when `end` is the earlier.
+public struct QuietHours: Equatable {
+    public var start: Int
+    public var end: Int
+
+    /// What the window offers before any are set: 22:00 to 07:00.
+    public static let night = QuietHours(start: 22 * 60, end: 7 * 60)
+
+    public init(start: Int, end: Int) {
+        self.start = start
+        self.end = end
+    }
+
+    /// The hours `written` as the file writes them; nil for `off`, or
+    /// anything else.
+    public init?(written: String) {
+        let ends = written.split(separator: "-", omittingEmptySubsequences: false).map { end -> Int? in
+            let parts = end.split(separator: ":", omittingEmptySubsequences: false)
+            guard parts.count == 2, let hour = Int(parts[0]), let minute = Int(parts[1]),
+                  (0..<24).contains(hour), (0..<60).contains(minute) else { return nil }
+            return hour * 60 + minute
+        }
+        guard ends.count == 2, let start = ends[0], let end = ends[1] else { return nil }
+        self.init(start: start, end: end)
+    }
+
+    /// As the file writes them: `22:00-07:00`.
+    public var written: String {
+        String(format: "%02d:%02d-%02d:%02d", start / 60, start % 60, end / 60, end % 60)
+    }
 }
 
 /// A setting chosen from a list, each choice by its id and its label.
@@ -129,6 +181,8 @@ public func voiceSections(_ voices: [VoiceChoice]) -> [VoiceSection] {
 public enum Change: Equatable {
     case speechVoice(String)
     case speechVolume(Double)
+    /// Nil turns them off.
+    case speechQuietHours(QuietHours?)
     case dictationKey(String)
     case dictationLanguage(String)
     case dictationSounds(Bool)
@@ -141,6 +195,7 @@ public enum Change: Equatable {
         let (key, value): (String, String) = switch self {
         case .speechVoice(let id): ("speech.voice", id)
         case .speechVolume(let level): ("speech.volume", Change.number(level))
+        case .speechQuietHours(let hours): ("speech.quiet_hours", hours?.written ?? "off")
         case .dictationKey(let key): ("dictation.key", key)
         case .dictationLanguage(let language): ("dictation.language", language)
         case .dictationSounds(let on): ("dictation.sounds", String(on))

@@ -92,16 +92,24 @@ pub fn listen_lines(listen: &PartStatus) -> Vec<String> {
     rows.into_iter().map(|row| format!("  {row}")).collect()
 }
 
-/// "Muted", "Muted, `<n>` left" or "Muted until `<until>`", for `voice
-/// status`, and beside the settings screen's title and in its State row;
-/// `None` when not muted. A mute until a time of day shows the time, as
-/// `clock` reads it; a span, under a minute left in seconds, else rounded
-/// up to whole minutes; a mute with no timer at all, with neither.
-pub fn mute_label(muted: bool, unmute_in_secs: Option<u64>, until: Option<&str>) -> Option<String> {
+/// "Muted", "Muted, `<n>` left", "Muted until `<until>`" or "Quiet hours
+/// until `<until>`", for `voice status`, and beside the settings screen's
+/// title and in its State row; `None` when not muted. A mute until a time
+/// of day shows the time, as `clock` reads it, and so do quiet hours,
+/// named when `quiet`, as they are what mutes; a span, under a minute
+/// left in seconds, else rounded up to whole minutes; a mute with no
+/// timer at all, with neither.
+pub fn mute_label(
+    muted: bool,
+    quiet: bool,
+    unmute_in_secs: Option<u64>,
+    until: Option<&str>,
+) -> Option<String> {
     if !muted {
         return None;
     }
     Some(match (until, unmute_in_secs) {
+        (Some(until), _) if quiet => format!("Quiet hours until {until}"),
         (Some(until), _) => format!("Muted until {until}"),
         (None, None) => "Muted".to_string(),
         (None, Some(secs)) if secs < 60 => format!("Muted, {secs}s left"),
@@ -189,7 +197,8 @@ fn mute_line(health: &Value) -> String {
     let muted = health["muted"].as_bool().unwrap_or(false);
     let unmute_in_secs = health["unmute_in_secs"].as_u64();
     let until = clock(health["unmute_at"].as_u64());
-    mute_label(muted, unmute_in_secs, until.as_deref()).unwrap_or_else(|| "Not muted".into())
+    let quiet = health["quiet_hours"].as_bool().unwrap_or(false);
+    mute_label(muted, quiet, unmute_in_secs, until.as_deref()).unwrap_or_else(|| "Not muted".into())
 }
 
 /// Each connected agent, indented, by name, voice and project directory
@@ -463,17 +472,32 @@ mod tests {
     #[test]
     fn mute_label_until_a_time_names_the_time() {
         assert_eq!(
-            mute_label(true, Some(32_400), Some("07:00")),
+            mute_label(true, false, Some(32_400), Some("07:00")),
             Some("Muted until 07:00".to_string())
         );
-        assert_eq!(mute_label(false, Some(32_400), Some("07:00")), None);
+        assert_eq!(mute_label(false, false, Some(32_400), Some("07:00")), None);
+    }
+
+    #[test]
+    fn mute_label_names_quiet_hours_while_they_are_what_mutes() {
+        assert_eq!(
+            mute_label(true, true, Some(32_400), Some("07:00")),
+            Some("Quiet hours until 07:00".to_string())
+        );
+        assert_eq!(mute_label(false, true, Some(32_400), Some("07:00")), None);
+        let health = serde_json::json!({
+            "muted": true, "quiet_hours": true,
+            "unmute_in_secs": 60, "unmute_at": 1_793_163_600,
+        });
+        let line = mute_line(&health);
+        assert!(line.starts_with("Quiet hours until "), "{line}");
     }
 
     #[test]
     fn mute_label_is_none_unless_muted() {
-        assert_eq!(mute_label(false, None, None), None);
+        assert_eq!(mute_label(false, false, None, None), None);
         assert_eq!(
-            mute_label(false, Some(30), None),
+            mute_label(false, false, Some(30), None),
             None,
             "ignored while not muted"
         );
@@ -481,17 +505,20 @@ mod tests {
 
     #[test]
     fn mute_label_with_no_timer_just_says_muted() {
-        assert_eq!(mute_label(true, None, None), Some("Muted".to_string()));
+        assert_eq!(
+            mute_label(true, false, None, None),
+            Some("Muted".to_string())
+        );
     }
 
     #[test]
     fn mute_label_under_a_minute_is_in_seconds() {
         assert_eq!(
-            mute_label(true, Some(1), None),
+            mute_label(true, false, Some(1), None),
             Some("Muted, 1s left".to_string())
         );
         assert_eq!(
-            mute_label(true, Some(45), None),
+            mute_label(true, false, Some(45), None),
             Some("Muted, 45s left".to_string())
         );
     }
@@ -499,15 +526,15 @@ mod tests {
     #[test]
     fn mute_label_a_minute_or_more_rounds_up_to_whole_minutes() {
         assert_eq!(
-            mute_label(true, Some(60), None),
+            mute_label(true, false, Some(60), None),
             Some("Muted, 1 min left".to_string())
         );
         assert_eq!(
-            mute_label(true, Some(61), None),
+            mute_label(true, false, Some(61), None),
             Some("Muted, 2 min left".to_string())
         );
         assert_eq!(
-            mute_label(true, Some(1500), None),
+            mute_label(true, false, Some(1500), None),
             Some("Muted, 25 min left".to_string())
         );
     }

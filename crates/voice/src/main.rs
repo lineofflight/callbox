@@ -187,7 +187,8 @@ enum HistoryAction {
 enum ConfigAction {
     /// Print a setting's value, or every one's as TOML.
     Get {
-        /// The setting: speech.voice, speech.volume, speech.character,
+        /// The setting: speech.voice, speech.volume, speech.quiet_hours,
+        /// speech.character,
         /// dictation.key, dictation.language, dictation.sounds,
         /// dictation.background.volume, dictation.fix (on a Mac) or
         /// dictation.history.
@@ -200,7 +201,8 @@ enum ConfigAction {
     Set {
         /// The setting, as get takes it.
         key: String,
-        /// Its new value; "" puts the default character back.
+        /// Its new value; "" puts the default character back, and off
+        /// ends the quiet hours, which 22:00-07:00 sets.
         #[arg(allow_hyphen_values = true)]
         value: String,
     },

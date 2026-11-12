@@ -93,7 +93,8 @@ public func dictationSwitch(status: Status?, turning: Bool?) -> DictationSwitch 
 /// answer, and `history`: a line saying what clicking one does, the
 /// dictations, newest first, and Delete All History; `pending`, what
 /// an action still running is doing, such as `muting agents…`; then
-/// mute or unmute, disabled when voice is not running, then Settings and
+/// mute or unmute, under a line saying until when while quiet hours are
+/// what mutes, disabled when voice is not running, then Settings and
 /// Quit. Dictation's switch is on Settings' You tab. The icon never
 /// changes; the menu says the rest.
 public func menuEntries(status: Status?, history: [Dictation], pending: String? = nil) -> [MenuEntry] {
@@ -111,6 +112,9 @@ public func menuEntries(status: Status?, history: [Dictation], pending: String? 
         entries.append(.disabled("Voice is not running"))
     }
     if running, status?.muted == true {
+        if let until = status?.quietUntil {
+            entries.append(.disabled("Quiet hours until \(until)"))
+        }
         entries.append(.unmute)
     } else {
         entries.append(.mute(items: muteItems(recent: status?.recentMutes ?? []), enabled: running))

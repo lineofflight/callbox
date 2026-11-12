@@ -1,7 +1,7 @@
 //! `voice config get` and `voice config set`: the settings the screen
 //! edits, and the character agents speak in, read and written one at a
 //! time, for scripts and the menu bar app. Each goes by its place in the
-//! file: say's three user-wide settings as `speech.<key>`, listen's as
+//! file: say's four user-wide settings as `speech.<key>`, listen's as
 //! `dictation.<key>`, six on a Mac and five where dictations are not
 //! fixed; a project's or an agent's entry is the screen's
 //! alone. A value is written as the screen writes it, keeping the file's
@@ -155,6 +155,7 @@ impl Current {
             Key::Say(setting) => match setting.of(&self.say) {
                 Value::Voice(voice) => voice.id.into(),
                 Value::Number(n) => n.into(),
+                hours @ Value::Hours(_) => hours.to_string().into(),
             },
             Key::Character => self.character.as_deref().unwrap_or(PERSONA).into(),
             Key::Listen(row) => match row {
@@ -181,6 +182,7 @@ impl Current {
                     Kind::Number { min, max, step } => {
                         (None, Some(Range::Fraction { min, max, step }))
                     }
+                    Kind::Hours => (None, None),
                 };
                 Shown {
                     value,
@@ -423,6 +425,9 @@ fn said_value(setting: &Setting, value: &str) -> Result<Value> {
             Ok(n) => setting.number(n).map(Value::Number),
             Err(_) => Err(format!("{}: {value:?} is not a number", setting.key)),
         },
+        Kind::Hours => say::mute::hours(value)
+            .map(Value::Hours)
+            .map_err(|e| format!("{}: {e}", setting.key)),
     };
     parsed.map_err(|e| anyhow!("{SPEECH}.{e}"))
 }
@@ -474,7 +479,7 @@ fn listened(row: Row, value: &str) -> Result<Listened> {
 mod tests {
     use super::*;
     use say::mcp::PERSONA;
-    use say::settings::{VOICE, VOLUME};
+    use say::settings::{QUIET_HOURS, VOICE, VOLUME};
     use serde_json::json;
     use std::path::PathBuf;
 
@@ -533,18 +538,23 @@ mod tests {
     }
 
     #[test]
-    fn the_settings_are_speech_s_three_then_dictation_s() {
-        let mut want = vec!["speech.voice", "speech.volume", "speech.character"];
+    fn the_settings_are_speech_s_four_then_dictation_s() {
+        let mut want = vec![
+            "speech.voice",
+            "speech.volume",
+            "speech.quiet_hours",
+            "speech.character",
+        ];
         want.extend(listen_names());
         assert_eq!(names(), want);
-        assert_eq!(names().len(), if fixes() { 9 } else { 8 });
+        assert_eq!(names().len(), if fixes() { 10 } else { 9 });
     }
 
     #[test]
     fn an_unknown_setting_names_the_settings() {
         let (_dir, path) = file("");
         let why = format!(
-            "no setting \"colour\"; the settings are speech.voice, speech.volume, speech.character, {}",
+            "no setting \"colour\"; the settings are speech.voice, speech.volume, speech.quiet_hours, speech.character, {}",
             listen_names().join(", ")
         );
         for json in [false, true] {
@@ -564,6 +574,7 @@ mod tests {
         for (key, want) in [
             ("speech.voice", "emma\n"),
             ("speech.volume", "0.8\n"),
+            ("speech.quiet_hours", "off\n"),
             ("speech.character", "Calm.\n"),
             ("dictation.key", "f13\n"),
             ("dictation.language", "english\n"),
@@ -590,7 +601,7 @@ mod tests {
         assert_eq!(
             get(&path, None, false),
             format!(
-                "speech.voice = \"charles\"\nspeech.volume = 0.8\nspeech.character = \"{PERSONA}\"\ndictation.key = \"right-command\"\ndictation.language = \"english\"\ndictation.sounds = true\ndictation.background.volume = 50\n{fix}dictation.history = true\n"
+                "speech.voice = \"charles\"\nspeech.volume = 0.8\nspeech.quiet_hours = \"off\"\nspeech.character = \"{PERSONA}\"\ndictation.key = \"right-command\"\ndictation.language = \"english\"\ndictation.sounds = true\ndictation.background.volume = 50\n{fix}dictation.history = true\n"
             )
         );
         assert!(!path.exists(), "reading writes nothing");
@@ -631,7 +642,7 @@ mod tests {
         };
         let mut speech = keys("speech");
         speech.sort();
-        assert_eq!(speech, ["character", "voice", "volume"]);
+        assert_eq!(speech, ["character", "quiet_hours", "voice", "volume"]);
         let mut dictation = keys("dictation");
         dictation.sort();
         let mut want = vec!["background", "history", "key", "language", "sounds"];
@@ -658,6 +669,7 @@ mod tests {
                     "\"speech\"",
                     "\"voice\"",
                     "\"volume\"",
+                    "\"quiet_hours\"",
                     "\"character\"",
                     "\"dictation\"",
                     "\"key\"",
@@ -686,6 +698,10 @@ mod tests {
         assert_eq!(
             json["speech"]["volume"],
             json!({"value": 0.8, "help": VOLUME.help(Os::HERE), "min": 0.1, "max": 1.0, "step": 0.05})
+        );
+        assert_eq!(
+            json["speech"]["quiet_hours"],
+            json!({"value": "off", "help": QUIET_HOURS.help(Os::HERE)})
         );
         assert_eq!(
             json["speech"]["character"],
@@ -766,6 +782,7 @@ mod tests {
         let mut settings = vec![
             ("speech.voice", "emma"),
             ("speech.volume", "0.5"),
+            ("speech.quiet_hours", "22:00-07:00"),
             ("speech.character", "Calm, and brief."),
             ("dictation.key", "right-option"),
             ("dictation.language", "any"),
@@ -784,9 +801,34 @@ mod tests {
         assert_eq!(
             text(&path),
             format!(
-                "# mine\n[speech]\nvoice = \"emma\"  # the voice\nvolume = 0.5\ncharacter = \"Calm, and brief.\"\n\n[dictation]\nkey = \"right-option\"\nlanguage = \"any\"\nsounds = false\nbackground.volume = 20\nhistory = false\n{fix}"
+                "# mine\n[speech]\nvoice = \"emma\"  # the voice\nvolume = 0.5\nquiet_hours = \"22:00-07:00\"\ncharacter = \"Calm, and brief.\"\n\n[dictation]\nkey = \"right-option\"\nlanguage = \"any\"\nsounds = false\nbackground.volume = 20\nhistory = false\n{fix}"
             )
         );
+    }
+
+    #[test]
+    fn quiet_hours_are_set_as_a_window_however_its_times_are_typed_or_off() {
+        let (_dir, path) = file("[speech]\nvolume = 0.5\n");
+        write(&path, "speech.quiet_hours", "10pm-7:00").unwrap();
+        assert_eq!(
+            text(&path),
+            "[speech]\nvolume = 0.5\nquiet_hours = \"22:00-07:00\"\n"
+        );
+        assert_eq!(
+            get_json(&path, "speech.quiet_hours")["value"],
+            "22:00-07:00"
+        );
+        let e = write(&path, "speech.quiet_hours", "night").unwrap_err();
+        assert_eq!(
+            e.to_string(),
+            "speech.quiet_hours: \"night\" is neither off nor a window of the day; try 22:00-07:00"
+        );
+        write(&path, "speech.quiet_hours", "off").unwrap();
+        assert_eq!(
+            text(&path),
+            "[speech]\nvolume = 0.5\nquiet_hours = \"off\"\n"
+        );
+        assert_eq!(get(&path, Some("speech.quiet_hours"), false), "off\n");
     }
 
     #[test]

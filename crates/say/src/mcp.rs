@@ -569,10 +569,15 @@ async fn health(State(state): State<AppState>) -> Response {
     if let Some(left) = state.speech.unmute_in() {
         health["unmute_in_secs"] = (left.as_secs_f64().ceil() as u64).into();
     }
-    // Only for a mute until a time of day, in seconds since 1970.
+    // Only for a mute until a time of day, or quiet hours, in seconds
+    // since 1970.
     if let Some(end) = state.speech.unmute_at() {
         let at = end.duration_since(UNIX_EPOCH).unwrap_or_default();
         health["unmute_at"] = at.as_secs().into();
+    }
+    // Only while quiet hours are what mutes.
+    if state.speech.quiet() {
+        health["quiet_hours"] = true.into();
     }
     state.startup.report(&mut health);
     axum::Json(health).into_response()

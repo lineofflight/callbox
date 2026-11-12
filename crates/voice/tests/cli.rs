@@ -289,7 +289,7 @@ fn config_set_writes_a_setting_that_get_reads_back() {
     assert_eq!(
         run(home.path(), &["config", "get"]).0,
         format!(
-            "speech.voice = \"charles\"\nspeech.volume = 0.5\nspeech.character = \"{}\"\ndictation.key = \"right-option\"\ndictation.language = \"english\"\ndictation.sounds = true\ndictation.background.volume = 20\n{}dictation.history = true\n",
+            "speech.voice = \"charles\"\nspeech.volume = 0.5\nspeech.quiet_hours = \"off\"\nspeech.character = \"{}\"\ndictation.key = \"right-option\"\ndictation.language = \"english\"\ndictation.sounds = true\ndictation.background.volume = 20\n{}dictation.history = true\n",
             say::mcp::PERSONA,
             fix_line()
         )
@@ -328,7 +328,7 @@ fn config_set_refuses_what_a_setting_cannot_take_and_leaves_the_file() {
     assert_eq!(
         stderr,
         format!(
-            "voice: no setting \"colour\"; the settings are speech.voice, speech.volume, speech.character, dictation.key, dictation.language, dictation.sounds, dictation.background.volume, {fix}dictation.history\n"
+            "voice: no setting \"colour\"; the settings are speech.voice, speech.volume, speech.quiet_hours, speech.character, dictation.key, dictation.language, dictation.sounds, dictation.background.volume, {fix}dictation.history\n"
         )
     );
 }
@@ -352,7 +352,10 @@ fn config_get_json_shows_every_setting_and_what_it_can_be() {
         keys.sort();
         keys
     };
-    assert_eq!(keys("speech"), ["character", "voice", "volume"]);
+    assert_eq!(
+        keys("speech"),
+        ["character", "quiet_hours", "voice", "volume"]
+    );
     let mut dictation = vec!["background", "history", "key", "language", "sounds"];
     if !fix_line().is_empty() {
         dictation.insert(1, "fix");

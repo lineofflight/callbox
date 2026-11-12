@@ -12,7 +12,7 @@ use crate::agents::Pid;
 use crate::config::Settings;
 use crate::engine::{Output, Pcm, Tts};
 use crate::language::Language;
-use crate::mute::Mute;
+use crate::mute::{Mute, Window};
 use crate::store::{self, Recorder, ReplyKey};
 use crate::tts::sentences::pieces;
 use crate::voices::Voice;
@@ -335,6 +335,16 @@ impl Speech {
         self.mute.clear();
     }
 
+    /// Sets the quiet hours, in which agent speech is muted every day,
+    /// or none. As they begin, stops what is playing and drops what is
+    /// queued, as `mute` does. `unmute` in them lets agents speak until
+    /// the next begin.
+    pub fn quiet_hours(&self, window: Option<Window>) {
+        if self.mute.quiet_hours(window) {
+            self.interrupt();
+        }
+    }
+
     /// Mutes agent speech as `mute` does until the `Held` is dropped, or
     /// for `span` at most, should it never be; the user's own mute, and
     /// `unmute`, leave it alone.
@@ -358,17 +368,24 @@ impl Speech {
         }
     }
 
-    /// Whether agent speech is muted, by the user or a `Held`.
+    /// Whether agent speech is muted, by the user, quiet hours or a
+    /// `Held`.
     pub fn muted(&self) -> bool {
         self.mute.is_on() || self.held.is_on()
     }
 
-    /// How long a timed mute has left.
+    /// Whether quiet hours are what mutes agent speech, rather than a
+    /// mute of the user's that outlasts them.
+    pub fn quiet(&self) -> bool {
+        self.mute.quiet()
+    }
+
+    /// How long a timed mute, or quiet hours, have left.
     pub fn unmute_in(&self) -> Option<Duration> {
         self.mute.left()
     }
 
-    /// When a mute until a time of day ends.
+    /// When a mute until a time of day, or quiet hours, end.
     pub fn unmute_at(&self) -> Option<SystemTime> {
         self.mute.until()
     }
@@ -954,6 +971,37 @@ mod tests {
         wait_until("the queue to clear", || !s.speaking());
         let first = vec![sentence(1)];
         assert_eq!(output.played(), first, "the rest never played");
+    }
+
+    #[test]
+    fn quiet_hours_mute_as_they_begin_and_unmute_lets_agents_speak() {
+        let (s, output) = speech(Duration::from_millis(500));
+        s.quiet_hours(None);
+        assert!(!s.muted());
+        for text in ["a", "bb", "ccc"] {
+            say(&s, text).unwrap();
+        }
+        wait_until("the first utterance", || !output.played().is_empty());
+        let hours = crate::mute::hours_around(SystemTime::now());
+        s.quiet_hours(Some(hours));
+        assert!(s.muted() && s.quiet());
+        assert!(s.unmute_at().is_some(), "their end is a time of day");
+        wait_until("the queue to clear", || !s.speaking());
+        assert_eq!(output.played(), vec![sentence(1)], "cut off as a mute cuts");
+
+        s.unmute();
+        assert!(!s.muted() && !s.quiet());
+        s.quiet_hours(Some(hours));
+        assert!(!s.muted(), "unmuted until the next begin");
+
+        s.mute(None);
+        assert!(
+            s.muted() && !s.quiet(),
+            "the user's mute, which outlasts them"
+        );
+        s.unmute();
+        s.quiet_hours(None);
+        assert!(!s.muted());
     }
 
     #[test]

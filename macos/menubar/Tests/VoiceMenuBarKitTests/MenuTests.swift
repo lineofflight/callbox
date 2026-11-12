@@ -2,8 +2,8 @@ import Testing
 @testable import VoiceMenuBarKit
 
 @Suite struct MenuTests {
-    func status(running: Bool = true, muted: Bool = false, dictation: DictationState = .on, recent: [MuteChoice] = []) -> Status {
-        Status(running: running, muted: muted, dictation: dictation, recentMutes: recent)
+    func status(running: Bool = true, muted: Bool = false, dictation: DictationState = .on, recent: [MuteChoice] = [], quietUntil: String? = nil) -> Status {
+        Status(running: running, muted: muted, dictation: dictation, recentMutes: recent, quietUntil: quietUntil)
     }
 
     let plain = muteItems(recent: [])
@@ -50,6 +50,11 @@ import Testing
     @Test func mutedOffersUnmute() {
         let entries = menuEntries(status: status(muted: true), history: [])
         #expect(entries[0] == .unmute)
+    }
+
+    @Test func quietHoursSayUntilWhenAboveUnmute() {
+        let entries = menuEntries(status: status(muted: true, quietUntil: "07:00"), history: [])
+        #expect(entries.prefix(2) == [.disabled("Quiet hours until 07:00"), .unmute])
     }
 
     @Test func notRunningDisablesMuteAndSaysSo() {

@@ -172,7 +172,7 @@ fn wanted(app: &App, file: &str) -> u16 {
     let rows = match (app.focus, app.setting().kind) {
         (Focus::List | Focus::Tabs | Focus::Agents, _) => SETTINGS.len(),
         (Focus::Picker, Kind::Voice) => 2 + voice_rows(app).0.len(),
-        (Focus::Picker, Kind::Number { .. }) => 2 + 1,
+        (Focus::Picker, Kind::Number { .. } | Kind::Hours) => 2 + 1,
         (Focus::SubTabs, _) => unreachable!("Focus::SubTabs only occurs on the Stats tab"),
     };
     rows as u16
@@ -247,7 +247,12 @@ fn title_mute(app: &App) -> Option<String> {
 /// `info`'s mute in words, as `voice status` puts it.
 fn mute_label(info: &status::Info) -> Option<String> {
     let until = crate::status::clock(info.unmute_at);
-    crate::status::mute_label(info.muted, info.unmute_in_secs, until.as_deref())
+    crate::status::mute_label(
+        info.muted,
+        info.quiet_hours,
+        info.unmute_in_secs,
+        until.as_deref(),
+    )
 }
 
 /// Each of `tabs` by name, padded by a space, the `current` one lit or,
@@ -377,7 +382,35 @@ fn picker(frame: &mut Frame, app: &App, area: Rect) {
     match setting.kind {
         Kind::Voice => voice_list(frame, app, choices),
         Kind::Number { min, max, .. } => number(frame, app, setting, choices, min, max),
+        Kind::Hours => hours(frame, app, choices),
     }
+}
+
+/// The quiet hours in their picker, the end under the cursor blue; `off`
+/// with none.
+fn hours(frame: &mut Frame, app: &App, area: Rect) {
+    let line = match app.hours {
+        None => Line::from(say::mute::OFF),
+        Some(window) => {
+            let lit = |end: bool| {
+                if app.hours_end == end {
+                    CURRENT
+                } else {
+                    Style::new()
+                }
+            };
+            Line::from(vec![
+                Span::styled(window.start.to_string(), lit(false)),
+                Span::raw(" to "),
+                Span::styled(window.end.to_string(), lit(true)),
+            ])
+        }
+    };
+    // In line with the voice headings, past the cursor's room.
+    let [_, area] =
+        Layout::horizontal([Constraint::Length(CURSOR.len() as u16), Constraint::Min(0)])
+            .areas(area);
+    frame.render_widget(Paragraph::new(line), area);
 }
 
 /// The voices under their languages, and the user's own under
@@ -536,6 +569,19 @@ fn key_hints(app: &App) -> Line<'static> {
         ),
         (Focus::Picker, Kind::Number { .. }) => (
             vec![("←/→", "adjust"), ("Enter/Space", "save"), ("p", "play")],
+            ("Esc", "cancel"),
+        ),
+        (Focus::Picker, Kind::Hours) if app.hours.is_none() => (
+            vec![("↑/↓", "turn on"), ("Enter/Space", "save")],
+            ("Esc", "cancel"),
+        ),
+        (Focus::Picker, Kind::Hours) => (
+            vec![
+                ("↑/↓", "adjust"),
+                ("←/→", "switch"),
+                ("⌫", "turn off"),
+                ("Enter/Space", "save"),
+            ],
             ("Esc", "cancel"),
         ),
         (Focus::SubTabs, _) => unreachable!("Focus::SubTabs is handled above"),
@@ -1305,10 +1351,11 @@ mod tests {
             rows[1]
         );
         assert_eq!(
-            rows[2..10],
+            rows[2..11],
             [
                 "",
-                "  > Voice    default (Charles)",
+                "  > Voice         default (Charles)",
+                "",
                 "",
                 "",
                 "  The voice that speaks agents' replies, in every language.",
@@ -1316,9 +1363,9 @@ mod tests {
                 "",
                 "  Enter/Space to change · ↑ to tabs · p to play · ⌫ to reset · Esc to close",
             ],
-            "no volume row, but its room kept"
+            "no volume or quiet hours row, but their room kept"
         );
-        assert!(rows[10..].iter().all(String::is_empty), "{rows:#?}");
+        assert!(rows[11..].iter().all(String::is_empty), "{rows:#?}");
         assert!(modifiers_of(&app, "voice").contains(Modifier::BOLD));
         assert!(modifiers_of(&app, "Config").contains(Modifier::BOLD));
         assert!(modifiers_of(&app, "~/.config/voice/config.toml").contains(Modifier::DIM));
@@ -1338,37 +1385,39 @@ mod tests {
             rows[1]
         );
         assert_eq!(
-            rows[2..9],
+            rows[2..10],
             [
                 "",
-                "  > Voice    Charles",
-                "    Volume   0.8",
+                "  > Voice         Charles",
+                "    Volume        0.8",
+                "    Quiet hours   off",
                 "",
                 "  The voice that speaks agents' replies, in every language.",
                 "",
                 "  Enter/Space to change · ↑ to tabs · p to play · Esc to close",
             ]
         );
-        assert!(rows[9..].iter().all(String::is_empty), "{rows:#?}");
+        assert!(rows[10..].iter().all(String::is_empty), "{rows:#?}");
     }
 
     #[test]
     fn a_short_terminal_drops_blank_rows_before_content() {
-        let rows = screen(&app(), 100, 4);
+        let rows = screen(&app(), 100, 5);
         for (row, text) in rows.iter().zip([
             "Config",
-            "  > Voice    Charles",
-            "    Volume   0.8",
+            "  > Voice         Charles",
+            "    Volume        0.8",
+            "    Quiet hours   off",
             "  Enter/Space to change",
         ]) {
             assert!(row.starts_with(text), "{text:?} in {rows:#?}");
         }
-        let rows = screen(&app(), 100, 3);
+        let rows = screen(&app(), 100, 4);
         assert!(
             rows[0].starts_with("  > Voice"),
             "the list first: {rows:#?}"
         );
-        assert!(rows[2].starts_with("  Enter/Space to change"), "{rows:#?}");
+        assert!(rows[3].starts_with("  Enter/Space to change"), "{rows:#?}");
 
         // The picker keeps its title and five voices.
         let app = pressed(project_tab(michael()), &[Key::Enter]);
@@ -1391,17 +1440,17 @@ mod tests {
         assert_eq!(volume, voice + 1);
         assert_eq!(
             rows[voice].trim_end(),
-            "  > Voice    Charles",
+            "  > Voice         Charles",
             "the name alone"
         );
-        assert_eq!(rows[volume].trim_end(), "    Volume   0.8");
+        assert_eq!(rows[volume].trim_end(), "    Volume        0.8");
         assert_eq!(
             column(&rows[voice], "Charles"),
             column(&rows[volume], "0.8"),
             "values line up"
         );
         let help = row_with(&rows, "  The voice that speaks agents' replies");
-        assert_eq!(help, volume + 2, "the help follows the list");
+        assert_eq!(help, volume + 3, "the help follows the list");
         row_with(&rows, "~/.config/voice/config.toml");
         row_with(&rows, "Esc to close");
         for gone in ["charles", "English", "voice config", "│", "┌"] {
@@ -1590,13 +1639,50 @@ mod tests {
             None,
         );
         let rows = screen(&app, 100, 20);
-        row_with(&rows, "Volume   0.55");
+        row_with(&rows, "Volume        0.55");
         let rows = screen(&pressed(app, &[Key::Down, Key::Enter]), 100, 20);
         let title = row_with(&rows, "  Volume");
         assert_eq!(rows[title].trim(), "Volume");
         assert!(rows[title + 2].contains("0.55"), "{rows:?}");
         assert!(!rows.iter().any(|r| r.contains("Voice")), "no list");
         assert!(!rows.iter().any(|r| r.contains('…')), "no range: {rows:?}");
+    }
+
+    #[test]
+    fn quiet_hours_show_in_the_list_and_their_picker() {
+        let rows = screen(&app(), 100, 20);
+        row_with(&rows, "Quiet hours   off");
+        let night = Settings {
+            quiet_hours: say::mute::hours("22:00-07:00").unwrap(),
+            ..Settings::default()
+        };
+        let app = App::new(night, None, None);
+        let rows = screen(&app, 100, 20);
+        row_with(&rows, "Quiet hours   22:00-07:00");
+
+        let mut app = pressed(app, &[Key::Down, Key::Down, Key::Enter]);
+        let rows = screen(&app, 100, 20);
+        let title = row_with(&rows, "  Quiet hours");
+        assert_eq!(rows[title].trim(), "Quiet hours");
+        assert_eq!(rows[title + 2].trim(), "22:00 to 07:00");
+        let lit = |app: &App, time: &str| cell(app, " to ", time).fg == Color::Blue;
+        assert!(lit(&app, "22:00") && !lit(&app, "07:00"), "on the start");
+        assert_eq!(
+            hints(&app),
+            "↑/↓ to adjust · ←/→ to switch · ⌫ to turn off · Enter/Space to save · Esc to cancel"
+        );
+        app.update(Key::Right);
+        assert!(!lit(&app, "22:00") && lit(&app, "07:00"), "on the end");
+        app.update(Key::Up);
+        let rows = screen(&app, 100, 20);
+        assert_eq!(rows[title + 2].trim(), "22:00 to 07:15", "unsaved");
+        app.update(Key::Backspace);
+        let rows = screen(&app, 100, 20);
+        assert_eq!(rows[title + 2].trim(), "off");
+        assert_eq!(
+            hints(&app),
+            "↑/↓ to turn on · Enter/Space to save · Esc to cancel"
+        );
     }
 
     #[test]
@@ -1687,7 +1773,7 @@ mod tests {
     fn project_rows_its_entry_leaves_out_read_default() {
         let app = project_tab(Overrides::default());
         let rows = screen(&app, 100, 30);
-        row_with(&rows, "Voice    default (Charles)");
+        row_with(&rows, "Voice         default (Charles)");
         let under = cell(&app, "> Voice", "default (Charles)");
         assert_eq!(under.fg, Color::Blue, "under the cursor");
         assert!(under.modifier.contains(Modifier::DIM), "and still dim");
@@ -1696,7 +1782,7 @@ mod tests {
         let rows = screen(&app, 100, 30);
         assert_eq!(
             rows[row_with(&rows, "> Voice")].trim_end(),
-            "  > Voice    Michael"
+            "  > Voice         Michael"
         );
         assert!(!modifiers_of(&app, "Michael").contains(Modifier::DIM));
         for gone in ["(overridden)", "michael", "English"] {
@@ -1707,8 +1793,8 @@ mod tests {
     #[test]
     fn the_default_tab_shows_the_default_settings_beside_a_project() {
         let rows = screen(&project_app(michael()), 100, 30);
-        row_with(&rows, "Voice    Charles");
-        row_with(&rows, "Volume   0.8");
+        row_with(&rows, "Voice         Charles");
+        row_with(&rows, "Volume        0.8");
         for gone in ["default (", "(overridden)", "Only for agents", "English"] {
             assert!(!rows.iter().any(|r| r.contains(gone)), "{gone}");
         }
@@ -1802,7 +1888,7 @@ mod tests {
         let rows = screen(&project_tab(michael()), 100, 30);
         assert!(!rows.iter().any(|r| r.contains("Volume")), "{rows:#?}");
         let rows = screen(&project_app(michael()), 100, 30);
-        row_with(&rows, "Volume   0.8");
+        row_with(&rows, "Volume        0.8");
     }
 
     #[test]
@@ -2003,6 +2089,7 @@ mod tests {
             muted,
             unmute_in_secs,
             unmute_at: None,
+            quiet_hours: false,
             agents: vec![],
         })
     }
@@ -2421,6 +2508,7 @@ mod tests {
             muted: false,
             unmute_in_secs: None,
             unmute_at: None,
+            quiet_hours: false,
             agents: vec![
                 status::AgentRow {
                     name: "claude-code".into(),
@@ -2949,6 +3037,7 @@ mod tests {
             muted: false,
             unmute_in_secs: None,
             unmute_at: None,
+            quiet_hours: false,
             agents: names
                 .iter()
                 .map(|&name| status::AgentRow {

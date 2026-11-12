@@ -82,7 +82,7 @@ public final class Client {
 
     /// `voice status --json`, or nil when it did not answer as JSON.
     public func status() -> Status? {
-        read(["status", "--json"], Status.decode)
+        read(["status", "--json"]) { try Status.decode($0) }
     }
 
     /// `voice history --json`, or none when it did not answer as JSON.

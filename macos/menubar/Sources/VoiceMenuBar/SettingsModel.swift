@@ -1,5 +1,6 @@
 import AppKit
 import ServiceManagement
+import SwiftUI
 import UniformTypeIdentifiers
 import VoiceMenuBarKit
 
@@ -18,6 +19,10 @@ final class SettingsModel: ObservableObject {
     @Published private(set) var config: Config?
     @Published var voice = ""
     @Published var volume = 0.8
+    /// Whether agents are muted in quiet hours, and the hours, kept while
+    /// they are off.
+    @Published var quiet = false
+    @Published var quietHours = QuietHours.night
     @Published var key = ""
     @Published var language = ""
     @Published var sounds = true
@@ -39,6 +44,8 @@ final class SettingsModel: ObservableObject {
     private let queue = DispatchQueue(label: "ht.lineofflig.voice.menubar.settings")
     /// The volume as last written, so the same again writes nothing.
     private var savedVolume = 0.8
+    /// The quiet hours as last written, nil for off.
+    private var savedQuietHours: QuietHours?
     /// The same for the volume while you dictate.
     private var savedLevel = 50
     /// Writes waiting for the typing or sliding to stop, by setting.
@@ -82,6 +89,9 @@ final class SettingsModel: ObservableObject {
         voice = config.speech.voice.value
         volume = config.speech.volume.value
         savedVolume = volume
+        savedQuietHours = config.speech.quietHours?.hours
+        quiet = savedQuietHours != nil
+        quietHours = savedQuietHours ?? .night
         key = config.dictation.key.value
         language = config.dictation.language.value
         sounds = config.dictation.sounds.value
@@ -137,6 +147,35 @@ final class SettingsModel: ObservableObject {
         let level = steppedVolume
         guard level != savedVolume else { return }
         change(.speechVolume(level)) { self.savedVolume = level }
+    }
+
+    /// Quiet hours turned on or off, or a time of theirs changed; written
+    /// 0.6 s after the last change, as a time is stepped through.
+    func quietHoursChanged() {
+        later("quiet") { [weak self] in self?.saveQuietHours() }
+    }
+
+    private func saveQuietHours() {
+        let hours = quiet ? quietHours : nil
+        guard hours != savedQuietHours else { return }
+        change(.speechQuietHours(hours)) { self.savedQuietHours = hours }
+    }
+
+    /// A time of the quiet hours, their start or their end, as a date
+    /// picker shows it and changes it.
+    func quietTime(_ time: WritableKeyPath<QuietHours, Int>) -> Binding<Date> {
+        Binding(
+            get: {
+                let minutes = self.quietHours[keyPath: time]
+                let day = Calendar.current.startOfDay(for: Date())
+                return Calendar.current.date(bySettingHour: minutes / 60, minute: minutes % 60, second: 0, of: day) ?? day
+            },
+            set: {
+                let picked = Calendar.current.dateComponents([.hour, .minute], from: $0)
+                self.quietHours[keyPath: time] = (picked.hour ?? 0) * 60 + (picked.minute ?? 0)
+                self.quietHoursChanged()
+            }
+        )
     }
 
     /// The volume while you dictate, as slid or stepped by a key;

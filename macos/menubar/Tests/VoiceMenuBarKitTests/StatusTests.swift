@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import VoiceMenuBarKit
 
@@ -45,6 +46,19 @@ import Testing
             MuteChoice(title: "Until 18:30", argument: "18:30"),
         ])
         #expect(try Status.decode(running).recentMutes == [])
+    }
+
+    /// While quiet hours are what mutes, when they end, as the clock
+    /// reads it; not for a mute of the user's own.
+    @Test func quietHoursSayWhenTheyEnd() throws {
+        let json = #"{"daemon": null, "speech": {"muted": true, "quiet_hours": true, "unmute_in_secs": 60, "unmute_at": 1793163600}}"#
+        let utc = try #require(TimeZone(identifier: "UTC"))
+        let berlin = try #require(TimeZone(identifier: "Europe/Berlin"))
+        #expect(try Status.decode(json, zone: utc).quietUntil == "05:00")
+        #expect(try Status.decode(json, zone: berlin).quietUntil == "06:00")
+        let own = #"{"daemon": null, "speech": {"muted": true, "unmute_at": 1793163600}}"#
+        #expect(try Status.decode(own, zone: utc).quietUntil == nil)
+        #expect(try Status.decode(running).quietUntil == nil)
     }
 
     @Test func whatIsNotJsonIsAnError() {
