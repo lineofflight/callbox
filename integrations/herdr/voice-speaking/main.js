@@ -1,11 +1,11 @@
 // Who voice hears or speaks for, in a small box to park over the sidebar: dim
 // flat bars while nobody does; "Dictating", with red bars, while you dictate; an
-// agent's icon and name, with dancing bars, while it speaks. A click on the agent
-// shows it; a press elsewhere drags the box. It reads `voice status --json`, as
+// agent's icon and space, with dancing bars, and its title under them, while it
+// speaks. A click on the agent shows it; a press elsewhere drags the box. It reads `voice status --json`, as
 // voice's menu bar app does.
 
 import { View, div, image, svg } from "gpui-kit";
-import { h_flex } from "gpui-base";
+import { h_flex, v_flex } from "gpui-base";
 import { agents, terminals, exec, hc, run, theme, props, checking, openOverlay, closeOverlay } from "herdr";
 
 // The window it lives in: kept, so it comes back on each start where it was dropped.
@@ -20,16 +20,16 @@ const BARS = [520, 380, 610, 450, 340];
 // glyph or spinner and the separator after it, and Codex's "[ ! ] " mark.
 const clean = (s) => (s ?? "").replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "").replace(/^\[ [!.] \] /, "").trim();
 
-// The agent as the agents list names it: its space, then its tab where someone
-// named it, else its title where that says more than the program's name.
+// The agent as the agents list names it, in two lines: its space, and under it
+// its tab where someone named it, else its title where that says more than the
+// program's name.
 function label(a) {
   const title = clean(a.title);
   const path = /^[~/]|^[A-Za-z]:\\/.test((a.title ?? "").replace(/^[^\p{L}\p{N}~/]+/u, ""));
   const telling = title && title !== a.address && title !== a.program?.name && title.toLowerCase() !== a.program?.key && !path && !title.includes("@");
   const more = !/^\d+$/.test(a.tab_name ?? "") ? a.tab_name : telling ? title : null;
-  const parts = [a.space_name, more].filter(Boolean);
-  if (parts[0] === parts[1]) parts.pop();
-  return parts.join(" · ") || a.program?.name || a.address;
+  const space = a.space_name || more || a.program?.name || a.address;
+  return [space, more && more !== space ? more : null];
 }
 
 // The agent's icon from the app's program table: a one-color glyph or a picture.
@@ -149,35 +149,34 @@ export default class VoiceSpeaking extends View {
     const t = theme();
     const s = this.shown;
     const a = s?.address ? agents().find((x) => x.address === s.address) : null;
-    const box = h_flex()
+    // One height whatever it shows, so the window never jumps.
+    const box = v_flex()
       .id("voice-speaking")
       .w(180)
-      .h(36)
+      .h(44)
       .px(10)
-      .gap(8)
-      .items_center()
+      .gap(1)
+      .justify_center()
       .bg(t.chrome)
       .border(1)
       .border_color(t.border)
       .rounded(8)
       .text_size(12.5);
-    if (s?.you) return box.child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child("Dictating")).child(bars(t.ansi1, true));
-    if (!a && !s?.name) return box.justify_center().child(bars(t.dim, false));
+    const row = () => h_flex().h(16).gap(7).items_center();
+    if (s?.you) return box.child(row().child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child("Dictating")).child(bars(t.ansi1, true)));
+    if (!a && !s?.name) return box.child(row().justify_center().child(bars(t.dim, false)));
     const pic = a ? icon(a.program, 14, t.foreground) : null;
-    const who = h_flex()
-      .id("voice-speaking-agent")
-      .flex_1()
-      .min_w(0)
-      .h_full()
-      .gap(7)
-      .items_center()
-      .when(Boolean(pic), (el) => el.child(pic))
-      .child(div().min_w(0).truncate().text_color(a ? t.foreground : t.muted).child(a ? label(a) : [s.name, s.project].filter(Boolean).join(" · ")))
-      // Pressed, the agent is a button, not a handle to drag the box by.
-      .when(Boolean(a), (el) => el
-        .cursor_pointer()
-        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-        .on_click(() => run("pane.focus", { pane: a.pane })));
-    return box.child(who).child(bars(t.accent, true));
+    const [name, more] = a ? label(a) : [s.name, s.project];
+    // Pressed, the agent is a button, not a handle to drag the box by.
+    const button = (el) => (a
+      ? el.cursor_pointer().on_mouse_down("left", (_e, cx) => cx.stop_propagation()).on_click(() => run("pane.focus", { pane: a.pane }))
+      : el);
+    return box
+      .child(row()
+        .child(button(h_flex().id("voice-speaking-agent").flex_1().min_w(0).gap(7).items_center()
+          .when(Boolean(pic), (el) => el.child(pic))
+          .child(div().min_w(0).truncate().text_color(a ? t.foreground : t.muted).child(name))))
+        .child(bars(t.accent, true)))
+      .when(Boolean(more), (el) => el.child(button(div().id("voice-speaking-title").min_w(0).pl(pic ? 21 : 0).truncate().text_size(11).text_color(t.muted).child(more))));
   }
 }
