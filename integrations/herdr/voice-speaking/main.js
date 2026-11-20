@@ -177,6 +177,6 @@ export default class VoiceSpeaking extends View {
           .when(Boolean(pic), (el) => el.child(pic))
           .child(div().min_w(0).truncate().text_color(a ? t.foreground : t.muted).child(name))))
         .child(bars(t.accent, true)))
-      .when(Boolean(more), (el) => el.child(button(div().id("voice-speaking-title").min_w(0).pl(pic ? 21 : 0).truncate().text_size(11).text_color(t.muted).child(more))));
+      .when(Boolean(more), (el) => el.child(button(div().id("voice-speaking-title").min_w(0).pl(pic ? 21 : 0).truncate().text_size(11).text_color(t.dim).child(more))));
   }
 }
