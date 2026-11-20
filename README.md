@@ -2,10 +2,10 @@
 
 Voice in, voice out, for your agents. It all runs on your computer.
 
-Your agents tell you out loud what they're doing: a sentence or two
-when they start on something, and again when they're done, so you can
-look away while they work. You hear the gist. The reply itself stays on
-screen, in full, and is never read out.
+Your agents tell you out loud what they're doing: a few words when
+they start on something, and a sentence or two when they're done, so
+you can look away while they work. You hear the gist. The reply itself
+stays on screen, in full, and is never read out.
 
 You talk back. Hold a key, or tap it, and speak: your words are typed
 as you go into whatever has focus, usually the agent's prompt. It never
@@ -420,14 +420,15 @@ support, and Pi then ignores this entry.
 For any other client that drops the instructions, `voice prompt` prints
 them.
 
-The instructions ask the agent to speak first in every turn, a sentence
-or two, and once more at the end when it began by saying what it would
-do. It speaks in your language when voice speaks it and in English
-otherwise (see [Other languages](#other-languages)), in one character
-whatever the voice: by default upbeat and dry at once, every problem
-fixable and every win celebrated. You can write your
-own (see [Configuration](#configuration)). Models drift now and then,
-and nothing enforces it.
+The instructions ask the agent to speak first in every turn: a sentence
+or two when it knows the answer, a few words when it is about to work,
+and then once more at the end, with what it came to. It speaks in your
+language when voice speaks it and in English otherwise (see
+[Other languages](#other-languages)), in one character whatever the
+voice: by default upbeat and dry at once, every problem fixable and
+every win celebrated. You can write your own (see
+[Configuration](#configuration)). Models drift now and then, and
+nothing enforces it.
 
 Not yet: Cursor, and the ChatGPT desktop app, which does not speak.
 
