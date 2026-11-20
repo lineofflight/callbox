@@ -20,6 +20,12 @@
 //! logs only that a dictation started and stopped. `voice clone` has it
 //! record the client, whose samples go back the same way, with the
 //! Microphone voice holds; it logs only that it recorded, and how long.
+//!
+//! `voice now` asks what voice is doing: dictating, and whose speech is
+//! heard. Its parts tell the daemon when that may have changed, speech's
+//! line or gate and a dictation starting or stopping, and the daemon
+//! reads them again, numbers a change and answers each client waiting
+//! for one; a client that goes away meanwhile is let go at once.
 
 pub mod parts;
 pub mod protocol;
@@ -27,6 +33,7 @@ pub mod protocol;
 use crate::hear::{self, SocketOutput};
 use crate::part::Part;
 use crate::status::pronoun;
+use common::Changed;
 use common::ipc::{self, Connection};
 use listen::audio::{Capturer, Recorded};
 use listen::grants::{Granter, Grants, Microphone, Needs};
@@ -34,8 +41,8 @@ use listen::keys::KeyEvent;
 use listen::part::Listen;
 use parts::Parts;
 use protocol::{
-    DaemonStatus, Grant, PartState, PartStatus, RECORD_RATE, RECORD_SECONDS, Request, Verb, error,
-    refused,
+    DaemonStatus, Grant, Now, PartState, PartStatus, RECORD_RATE, RECORD_SECONDS, Request, Verb,
+    WAIT, error, refused,
 };
 use say::part::{Say, State};
 use say::speech::{Deferred, Speech};
@@ -45,7 +52,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
-use tokio::sync::mpsc;
+use tokio::sync::{Notify, mpsc};
 use tracing::{info, warn};
 
 /// How often the daemon looks for a part that ended on its own, and at
@@ -113,6 +120,8 @@ enum Message {
     },
     /// The client of dictation `id` said `stop`, or went away.
     ClientDone(u64),
+    /// The client waiting for a change as `id` went away.
+    Unwaited(u64),
 }
 
 enum SayPart {
@@ -144,6 +153,29 @@ enum ListenPart {
         why: String,
         config: listen::config::Config,
     },
+}
+
+/// A client waiting, since `since`, for what voice is doing to change.
+/// Dropped, answered or not, it wakes the watch on the client, which lets
+/// go of its handle, and so the connection closes.
+struct Waiting {
+    id: u64,
+    since: Instant,
+    client: Box<dyn Connection>,
+}
+
+impl Waiting {
+    fn answer(mut self, line: &str) {
+        if let Err(e) = writeln!(self.client, "{line}") {
+            tracing::debug!("socket client: {e}");
+        }
+    }
+}
+
+impl Drop for Waiting {
+    fn drop(&mut self) {
+        let _ = self.client.close_read();
+    }
 }
 
 /// A recording for `voice clone`, on a thread of its own; `stop` ends it
@@ -390,6 +422,14 @@ struct Daemon {
     capturer: Arc<dyn Capturer>,
     /// The last recording for `voice clone`, running or done.
     recording: Option<Recorder>,
+    /// What voice is doing, as last read, numbered by its changes.
+    now: Now,
+    /// The clients waiting for it to change.
+    waiting: Vec<Waiting>,
+    /// Numbers each client that waits, so its going away is told apart.
+    waiters: u64,
+    /// Woken when a part tells of a change.
+    stirred: Arc<Notify>,
 }
 
 impl Daemon {
@@ -427,6 +467,10 @@ impl Daemon {
             restarting: false,
             capturer: Arc::from(capturer),
             recording: None,
+            now: Now::default(),
+            waiting: Vec::new(),
+            waiters: 0,
+            stirred: Arc::new(Notify::new()),
         };
         daemon.read_config();
         daemon
@@ -440,6 +484,7 @@ impl Daemon {
         let mut recheck = tokio::time::interval(RECHECK);
         let stopped = stopped();
         tokio::pin!(stopped);
+        let stirred = self.stirred.clone();
         loop {
             if self.stopping || self.restarting {
                 return Ok(());
@@ -448,16 +493,21 @@ impl Daemon {
             if let Some(ended) = forced.as_ref().and_then(forced_outcome) {
                 return ended;
             }
+            // After whatever woke the loop: a part telling of a change, or
+            // the daemon turning one on or off.
+            self.refresh();
             tokio::select! {
                 () = &mut stopped => return Ok(()),
                 message = received.recv() => match message {
                     Some(Message::Client { line, connection }) => self.answer(&line, connection).await,
                     Some(Message::Loaded { generation, listen }) => self.loaded(generation, listen).await,
                     Some(Message::ClientDone(id)) => self.client_done(id),
+                    Some(Message::Unwaited(id)) => self.unwaited(id),
                     None => return Ok(()),
                 },
                 _ = tick.tick() => self.tick().await,
                 _ = recheck.tick() => self.recheck(),
+                () = stirred.notified() => {}
             }
         }
     }
@@ -482,7 +532,15 @@ impl Daemon {
 
     async fn answer(&mut self, line: &str, mut connection: Box<dyn Connection>) {
         self.check_parts().await;
-        let reply = match Request::parse(line) {
+        let request = Request::parse(line);
+        if let Some(Request::Now(after)) = request {
+            self.refresh();
+            if after == Some(self.now.n) {
+                self.wait(connection);
+                return;
+            }
+        }
+        let reply = match request {
             Some(request) => self.reply(request, connection.as_ref()).await,
             None => refused(line),
         };
@@ -518,7 +576,98 @@ impl Daemon {
             Request::Hear => self.hear(connection),
             Request::Grant(which) => grant(self.granter.as_ref(), which),
             Request::Record => self.record(connection),
+            Request::Now(_) => self.now_line(),
         }
+    }
+
+    /// What voice is doing, as `now` answers it: one line of JSON.
+    fn now_line(&self) -> String {
+        serde_json::to_string(&self.now).unwrap_or_else(|e| error(&format!("now: {e}")))
+    }
+
+    /// What voice is doing as its parts say now, numbered as last read:
+    /// listen recording, and say's speech, with no part on, nothing.
+    fn doing(&self) -> Now {
+        let dictating =
+            matches!(&self.listen, ListenPart::On { listen, .. } if listen.status().recording);
+        let speech = self
+            .hush
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        Now {
+            n: self.now.n,
+            dictating,
+            speaking: speech.as_ref().is_some_and(|speech| speech.speaking()),
+            speaker: speech.and_then(|speech| speech.speaker()),
+        }
+    }
+
+    /// Reads the parts again: a change is numbered, and each client
+    /// waiting for one is answered.
+    fn refresh(&mut self) {
+        let doing = self.doing();
+        if doing == self.now {
+            return;
+        }
+        self.now = Now {
+            n: self.now.n + 1,
+            ..doing
+        };
+        let line = self.now_line();
+        for waiting in std::mem::take(&mut self.waiting) {
+            waiting.answer(&line);
+        }
+    }
+
+    /// The client on `connection` waits for a change, watched from a
+    /// thread of its own for going away.
+    fn wait(&mut self, mut connection: Box<dyn Connection>) {
+        let watched = match connection.try_clone() {
+            Ok(watched) => watched,
+            Err(e) => {
+                let _ = writeln!(connection, "{}", error(&format!("cannot wait: {e}")));
+                return;
+            }
+        };
+        self.waiters += 1;
+        let id = self.waiters;
+        // Handled after this client is in line: the loop takes one message
+        // at a time.
+        let messages = self.messages.clone();
+        hear::watch(watched, id, move |id| {
+            let _ = messages.blocking_send(Message::Unwaited(id));
+        });
+        self.waiting.push(Waiting {
+            id,
+            since: Instant::now(),
+            client: connection,
+        });
+    }
+
+    /// The client waiting as `id` went away: it is let go, if it still
+    /// waits.
+    fn unwaited(&mut self, id: u64) {
+        self.waiting.retain(|waiting| waiting.id != id);
+    }
+
+    /// The clients that have waited `WAIT` by `at` are answered, with what
+    /// voice is doing unchanged.
+    fn expire(&mut self, at: Instant) {
+        let (done, waiting) = std::mem::take(&mut self.waiting)
+            .into_iter()
+            .partition(|waiting: &Waiting| at.duration_since(waiting.since) >= WAIT);
+        self.waiting = waiting;
+        let line = self.now_line();
+        for waiting in done {
+            waiting.answer(&line);
+        }
+    }
+
+    /// What a part tells to wake the loop, which then reads it again.
+    fn changed(&self) -> Changed {
+        let stirred = self.stirred.clone();
+        Changed::new(move || stirred.notify_one())
     }
 
     /// Saves listen as on or off when that changes the choice, but not in
@@ -537,7 +686,7 @@ impl Daemon {
     /// the server. One that cannot start, its port held, is kept as
     /// failed.
     async fn say_on(&mut self) {
-        match Say::on(say::config::Config::load()).await {
+        match Say::on(say::config::Config::load(), self.changed()).await {
             Ok(say) => {
                 *self.hush.lock().unwrap_or_else(PoisonError::into_inner) = Some(say.speech());
                 self.say = SayPart::On(say);
@@ -658,10 +807,10 @@ impl Daemon {
         let doing = Arc::new(Mutex::new(if present { LOADING } else { FETCHING }));
         let (loading, said) = (config.clone(), doing.clone());
         let (options, hush) = (self.options.clone(), hush_for(self.hush.clone()));
-        let messages = self.messages.clone();
+        let (messages, changed) = (self.messages.clone(), self.changed());
         tokio::task::spawn_blocking(move || {
             let loaded = panic::catch_unwind(AssertUnwindSafe(|| {
-                load(loading, &options, &models, hush, &said)
+                load(loading, &options, &models, hush, changed, &said)
             }))
             .unwrap_or_else(|_| Err(anyhow::anyhow!("dictation panicked while starting")));
             let _ = messages.blocking_send(Message::Loaded {
@@ -853,10 +1002,12 @@ impl Daemon {
         }
     }
 
-    /// Every 2 s: a part that ended on its own, and listen's settings.
+    /// Every 2 s: a part that ended on its own, listen's settings, and
+    /// the clients that have waited long enough.
     async fn tick(&mut self) {
         self.check_parts().await;
         self.read_config();
+        self.expire(Instant::now());
         if self.reload_wanted() {
             info!("dictation's settings changed; starting dictation again");
             self.listen_off().await;
@@ -999,13 +1150,15 @@ fn part(state: PartState, detail: Option<String>) -> PartStatus {
     }
 }
 
-/// listen, its model fetched first if it is missing, as `doing` says.
-/// Blocks for seconds, minutes for a fetch.
+/// listen, its model fetched first if it is missing, as `doing` says,
+/// telling `changed` as each dictation starts and stops. Blocks for
+/// seconds, minutes for a fetch.
 fn load(
     config: listen::config::Config,
     options: &listen::part::Options,
     models: &Path,
     hush: impl Fn() -> Box<dyn listen::session::Hush> + Send + 'static,
+    changed: Changed,
     doing: &Mutex<&'static str>,
 ) -> anyhow::Result<Listen> {
     fetched(models, &config)?;
@@ -1014,7 +1167,7 @@ fn load(
         vocabulary: common::paths::vocabulary_file(),
         history: common::paths::history_file(),
     };
-    Listen::on(config, options, models, files, hush)
+    Listen::on(config, options, models, files, hush, changed)
 }
 
 /// What `config` hears with, fetched if it is missing, by one load at a
@@ -1131,6 +1284,10 @@ mod tests {
             restarting: false,
             capturer: Arc::new(Tone::default()),
             recording: None,
+            now: Now::default(),
+            waiting: Vec::new(),
+            waiters: 0,
+            stirred: Arc::new(Notify::new()),
         }
     }
 
@@ -1387,6 +1544,7 @@ mod tests {
             files,
             false,
             || Box::new(()),
+            common::Changed::default(),
         )
         .unwrap();
         listen
@@ -2042,6 +2200,199 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert!(!speech.speaking(), "still speaking 1 s after the hush");
+    }
+
+    /// What `client` was sent, as text.
+    fn sent(client: &Kept) -> String {
+        String::from_utf8(client.bytes()).unwrap()
+    }
+
+    /// Waits up to 2 s for the daemon to let go of every handle to
+    /// `client`, the watch on it included.
+    fn let_go(client: &Kept) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !client.closed() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        client.closed()
+    }
+
+    /// claude, speaking in `d`'s say, which plays on until interrupted.
+    fn claude_speaks(d: &mut Daemon) -> say::speech::Speaker {
+        speaking(d);
+        let speech = d.hush.lock().unwrap().clone().unwrap();
+        let claude = say::speech::Speaker {
+            pid: 7,
+            name: "claude".into(),
+            project: Some("~/code/voice".into()),
+        };
+        speech
+            .speak_for(
+                "claude",
+                Some(claude.clone()),
+                "one two three",
+                Language::English,
+                Settings::default(),
+            )
+            .unwrap();
+        claude
+    }
+
+    #[test]
+    fn now_says_at_once_what_voice_is_doing() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let mut d = daemon(ListenPart::Off, Grants::BOTH, true);
+        let client = Kept::default();
+        runtime.block_on(d.answer("now", Box::new(client.clone())));
+        assert_eq!(
+            sent(&client),
+            "{\"n\":0,\"dictating\":false,\"speaking\":false,\"speaker\":null}\n"
+        );
+        let claude = claude_speaks(&mut d);
+        let client = Kept::default();
+        runtime.block_on(d.answer("now", Box::new(client.clone())));
+        let now: Now = serde_json::from_str(&sent(&client)).unwrap();
+        assert_eq!(
+            now,
+            Now {
+                n: 1,
+                dictating: false,
+                speaking: true,
+                speaker: Some(claude),
+            }
+        );
+    }
+
+    /// A client asking after the change voice is at waits for the next,
+    /// and is answered then, and let go; one asking after an earlier
+    /// change, or one this daemon never made, is answered at once.
+    #[test]
+    fn now_after_the_last_change_waits_for_the_next() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let mut d = daemon(ListenPart::Off, Grants::BOTH, true);
+        let waiting = Kept::default();
+        runtime.block_on(d.answer("now after 0", Box::new(waiting.clone())));
+        assert_eq!(sent(&waiting), "", "nothing has changed");
+        d.refresh();
+        assert_eq!(sent(&waiting), "", "still nothing");
+
+        claude_speaks(&mut d);
+        d.refresh();
+        let now: Now = serde_json::from_str(&sent(&waiting)).unwrap();
+        assert_eq!((now.n, now.speaking), (1, true));
+        assert!(let_go(&waiting));
+        assert!(d.waiting.is_empty());
+
+        for after in ["0", "99"] {
+            let client = Kept::default();
+            let line = format!("now after {after}");
+            runtime.block_on(d.answer(&line, Box::new(client.clone())));
+            let now: Now = serde_json::from_str(&sent(&client)).unwrap();
+            assert_eq!(now.n, 1, "{line}");
+        }
+    }
+
+    /// A dictation recording reads as dictating, and while it holds
+    /// speech, nobody speaks.
+    #[test]
+    fn a_dictation_reads_as_dictating() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = listen::config::Config {
+            sounds: false,
+            history: false,
+            ..listen::config::Config::default()
+        };
+        let files = listen::session::Files {
+            vocabulary: dir.path().join("vocabulary.txt"),
+            history: dir.path().join("history.txt"),
+        };
+        let listen = Listen::on_with(
+            config.clone(),
+            Box::new(Deaf),
+            Box::new(Tone::default()),
+            Box::new(SocketOutput(Box::new(Nowhere))),
+            files,
+            false,
+            || Box::new(()),
+            common::Changed::default(),
+        )
+        .unwrap();
+        listen
+            .hear(Box::new(SocketOutput(Box::new(Nowhere))))
+            .unwrap();
+        let mut d = daemon(ListenPart::On { listen, config }, Grants::BOTH, true);
+        d.refresh();
+        assert_eq!(
+            d.now,
+            Now {
+                n: 1,
+                dictating: true,
+                ..Now::default()
+            }
+        );
+        if let ListenPart::On { listen, .. } = std::mem::replace(&mut d.listen, ListenPart::Off) {
+            listen.off();
+        }
+        d.refresh();
+        assert_eq!(
+            d.now,
+            Now {
+                n: 2,
+                ..Now::default()
+            }
+        );
+    }
+
+    /// A waiting client that goes away is let go at once, and never
+    /// answered.
+    #[test]
+    fn a_waiting_client_that_goes_away_is_let_go() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let (messages, mut received) = mpsc::channel(16);
+        let mut d = daemon(ListenPart::Off, Grants::BOTH, true);
+        d.messages = messages;
+        // Reads nothing but its end: gone as soon as it is watched.
+        let gone = Kept::default();
+        runtime.block_on(d.answer("now after 0", Box::new(gone.clone())));
+        assert_eq!(d.waiting.len(), 1);
+        let Some(Message::Unwaited(id)) = received.blocking_recv() else {
+            panic!("the watch never said the client went");
+        };
+        d.unwaited(id);
+        assert!(d.waiting.is_empty());
+        assert!(let_go(&gone));
+        assert_eq!(sent(&gone), "");
+    }
+
+    /// A client waits `WAIT` at most, then is answered with what voice is
+    /// doing all the same, under the same number.
+    #[test]
+    fn a_client_waits_for_a_change_no_longer_than_wait() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let mut d = daemon(ListenPart::Off, Grants::BOTH, true);
+        let waiting = Kept::default();
+        runtime.block_on(d.answer("now after 0", Box::new(waiting.clone())));
+        d.expire(Instant::now() + WAIT - Duration::from_secs(1));
+        assert_eq!(sent(&waiting), "");
+        d.expire(Instant::now() + WAIT);
+        assert_eq!(
+            sent(&waiting),
+            "{\"n\":0,\"dictating\":false,\"speaking\":false,\"speaker\":null}\n"
+        );
+        assert!(d.waiting.is_empty());
+        assert!(let_go(&waiting));
+    }
+
+    /// A part telling of a change wakes the daemon's loop.
+    #[test]
+    fn a_part_telling_of_a_change_wakes_the_loop() {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let d = daemon(ListenPart::Off, Grants::BOTH, true);
+        d.changed().tell();
+        let woken = runtime.block_on(async {
+            tokio::time::timeout(Duration::from_secs(1), d.stirred.notified()).await
+        });
+        assert!(woken.is_ok());
     }
 
     #[test]

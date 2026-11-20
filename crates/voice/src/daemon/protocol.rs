@@ -1,6 +1,8 @@
 //! What is asked and answered over the daemon's socket: one line a
 //! request, one line a reply (`ok`, `stopped`, `not running`, `stopping`
-//! or `error: …`), but for `status`, whose reply is one line of JSON, and
+//! or `error: …`), but for `status` and `now`, whose reply is one line of
+//! JSON, `now after <n>`, whose reply waits until what voice is doing has
+//! changed since change `n`, or `WAIT` has passed, and
 //! `hear`, whose `ok` is followed by the words as they are heard, then
 //! the close. Its client may write `stop`, which ends the dictation as a
 //! tap would; going away does the same. `record`'s `ok` is followed by
@@ -11,6 +13,7 @@
 use clap::ValueEnum;
 use listen::grants::Grants;
 use listen::keys::KeyEvent;
+pub use say::speech::Speaker;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
 use std::time::Duration;
@@ -81,6 +84,9 @@ pub enum Request {
     /// A recording for `voice clone`, whose samples come back to the
     /// client.
     Record,
+    /// What voice is doing: at once, or once it has changed since the
+    /// change numbered.
+    Now(Option<u64>),
 }
 
 impl Request {
@@ -96,11 +102,16 @@ impl Request {
             Request::Grant(Grant::Microphone) => "grant microphone".into(),
             Request::Grant(Grant::Accessibility) => "grant accessibility".into(),
             Request::Record => "record".into(),
+            Request::Now(None) => "now".into(),
+            Request::Now(Some(n)) => format!("now after {n}"),
         }
     }
 
     /// The request `line` asks, if it is one.
     pub fn parse(line: &str) -> Option<Request> {
+        if let Some(n) = line.strip_prefix("now after ") {
+            return n.parse().ok().map(|n| Request::Now(Some(n)));
+        }
         let verbs = Verb::value_variants().iter().copied();
         [
             Request::Status,
@@ -111,6 +122,7 @@ impl Request {
             Request::Grant(Grant::Microphone),
             Request::Grant(Grant::Accessibility),
             Request::Record,
+            Request::Now(None),
         ]
         .into_iter()
         .chain(verbs.map(Request::Key))
@@ -208,6 +220,41 @@ impl PartState {
     }
 }
 
+/// The longest `now after <n>` waits for a change: then it answers with
+/// what voice is doing all the same, its `n` as it was, so a client that
+/// loops asks again, and one run by a program with a time limit, such as
+/// a Herdr mod's 10 minutes, ends within it.
+pub const WAIT: Duration = Duration::from_secs(300);
+
+/// What voice is doing, as `now` answers. `n` counts the changes to the
+/// rest since the daemon started. `dictating` is listen's `recording`,
+/// `speaking` anything queued or playing, and `speaker` the agent whose
+/// reply is heard: none for `/say`, nor while a dictation holds speech.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Now {
+    pub n: u64,
+    pub dictating: bool,
+    pub speaking: bool,
+    pub speaker: Option<Speaker>,
+}
+
+impl Now {
+    /// What `voice now` prints: a dictation first, as what agents say
+    /// waits for it, then the agent speaking.
+    pub fn words(&self) -> String {
+        match (self.dictating, self.speaking, &self.speaker) {
+            (true, true, _) => "dictating, speech waiting".into(),
+            (true, false, _) => "dictating".into(),
+            (false, _, Some(speaker)) => match &speaker.project {
+                Some(project) => format!("speaking: {} in {project}", speaker.name),
+                None => format!("speaking: {}", speaker.name),
+            },
+            (false, true, None) => "speaking".into(),
+            (false, false, None) => "idle".into(),
+        }
+    }
+}
+
 /// The running daemon's status; `None` when nothing answers on `socket`
 /// or what answers is no daemon's status.
 pub fn status(socket: &Path) -> Option<DaemonStatus> {
@@ -222,10 +269,12 @@ pub fn ask(socket: &Path, request: &Request) -> anyhow::Result<String> {
 
 /// How long the daemon may take over `request`: an off waits for listen
 /// to stop, up to 5 s, and either may wait behind say stopping, up to
-/// 12 s; the rest are at once.
+/// 12 s; a `now after` up to `WAIT`, and the daemon's tick to notice; the
+/// rest are at once.
 fn reply_within(request: &Request) -> Duration {
     match request {
         Request::Off | Request::Stop => Duration::from_secs(20),
+        Request::Now(Some(_)) => WAIT + Duration::from_secs(10),
         _ => common::ipc::TIMEOUT,
     }
 }
@@ -249,6 +298,8 @@ mod tests {
             Request::Grant(Grant::Microphone),
             Request::Grant(Grant::Accessibility),
             Request::Record,
+            Request::Now(None),
+            Request::Now(Some(43)),
         ];
         let lines: Vec<String> = all.iter().map(Request::line).collect();
         assert_eq!(
@@ -265,7 +316,9 @@ mod tests {
                 "hear",
                 "grant microphone",
                 "grant accessibility",
-                "record"
+                "record",
+                "now",
+                "now after 43"
             ]
         );
         for request in all {
@@ -280,6 +333,10 @@ mod tests {
             "on",
             "grant",
             "record now",
+            "now after",
+            "now after x",
+            "now after -1",
+            "now 43",
         ] {
             assert_eq!(Request::parse(line), None, "{line:?}");
         }
@@ -315,6 +372,71 @@ mod tests {
         assert_eq!(reply_within(&Request::Stop), Duration::from_secs(20));
         assert_eq!(reply_within(&Request::Status), Duration::from_secs(2));
         assert_eq!(reply_within(&Request::On), common::ipc::TIMEOUT);
+    }
+
+    /// A `now after` waits for the change, which may be a while.
+    #[test]
+    fn a_now_that_waits_is_waited_for_past_its_longest_wait() {
+        assert_eq!(reply_within(&Request::Now(None)), common::ipc::TIMEOUT);
+        assert!(reply_within(&Request::Now(Some(3))) > WAIT);
+    }
+
+    #[test]
+    fn now_is_one_small_line_of_json() {
+        let now = Now {
+            n: 43,
+            dictating: false,
+            speaking: true,
+            speaker: Some(Speaker {
+                pid: 22192,
+                name: "claude".into(),
+                project: Some("/path".into()),
+            }),
+        };
+        let line = serde_json::to_string(&now).unwrap();
+        assert_eq!(
+            line,
+            r#"{"n":43,"dictating":false,"speaking":true,"speaker":{"pid":22192,"name":"claude","project":"/path"}}"#
+        );
+        assert_eq!(serde_json::from_str::<Now>(&line).unwrap(), now);
+        let idle = serde_json::to_string(&Now::default()).unwrap();
+        assert_eq!(
+            idle,
+            r#"{"n":0,"dictating":false,"speaking":false,"speaker":null}"#
+        );
+    }
+
+    /// What `voice now` prints: a dictation first, as what agents say
+    /// waits for it; then the agent speaking, by name and project.
+    #[test]
+    fn now_reads_as_plain_words() {
+        let claude = |project: Option<&str>| Speaker {
+            pid: 1,
+            name: "claude".into(),
+            project: project.map(str::to_string),
+        };
+        let now = |dictating, speaking, speaker| Now {
+            n: 1,
+            dictating,
+            speaking,
+            speaker,
+        };
+        assert_eq!(now(false, false, None).words(), "idle");
+        assert_eq!(now(true, false, None).words(), "dictating");
+        assert_eq!(now(true, true, None).words(), "dictating, speech waiting");
+        assert_eq!(
+            now(false, true, Some(claude(Some("~/code/voice")))).words(),
+            "speaking: claude in ~/code/voice"
+        );
+        assert_eq!(
+            now(false, true, Some(claude(None))).words(),
+            "speaking: claude"
+        );
+        assert_eq!(now(false, true, None).words(), "speaking");
+        assert_eq!(
+            now(true, true, Some(claude(None))).words(),
+            "dictating, speech waiting"
+        );
     }
 
     #[test]

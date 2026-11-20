@@ -193,6 +193,7 @@ none running, `voice start` says how to start it:
     voice stop                  stop voice, and no longer start it at login
     voice dictation on|off      turn dictation on or off, now and at every login
     voice status [--json]       show voice and each part: speech's agents and dictation's key
+    voice now [--json]          show what voice is doing now: dictating, or which agent speaks
     voice config                change settings
     voice config get [KEY]      print a setting, or every one; --json with the choices
     voice config set KEY VALUE  change a setting
@@ -235,6 +236,22 @@ own status, with each part's state, dictation's rows and, on a Mac, the
 grants; and speech's raw `/health` response. Each is `null` when it
 doesn't answer, and speech is `null` too when another service holds its
 port.
+
+`voice now` prints what voice is doing in a few words: `idle`,
+`dictating`, `speaking: claude in ~/code/voice` while an agent's reply
+plays, or `speaking` for `voice say`. While you dictate, an agent's reply
+waits for you, and it reads `dictating, speech waiting`.
+
+`voice now --json` prints it as one line:
+
+    {"n":43,"dictating":false,"speaking":true,"speaker":{"pid":22192,"name":"claude","project":"~/code/voice"}}
+
+`n` counts the changes since voice started, and `speaker` is `null`
+while no agent's reply is heard. `voice now --json --after 43` waits
+until something has changed since change 43, then prints it, or at
+once if it already has. With no change in 5 minutes it prints it as it
+stands, so a script or a panel can loop on it instead of asking `voice
+status` over and over.
 
 `voice dictation off` turns dictation off and lets go of its model, the
 key and the microphone, while speech runs on. voice remembers which, so

@@ -38,7 +38,7 @@ use crate::tail::{self, Tail};
 use crate::text::TextFilter;
 use crate::trigger::{Action, Input, Trigger};
 use crate::vocabulary::Vocabulary;
-use common::Os;
+use common::{Changed, Os};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
@@ -176,6 +176,8 @@ pub struct Session {
     play: Player,
     /// The start sound plays before the microphone opens, not after.
     sound_first: bool,
+    /// Told as `recording` changes.
+    changed: Changed,
 }
 
 /// A dictation typed, kept for `JOINS` in case the next goes on with its
@@ -266,6 +268,7 @@ impl Session {
             last: None,
             play: Arc::new(sound),
             sound_first: sound_first(Os::HERE),
+            changed: Changed::default(),
         }
     }
 
@@ -274,6 +277,12 @@ impl Session {
     /// is heard again whole and fixed (`fix`).
     pub fn watching(mut self, touched: Arc<AtomicU64>) -> Session {
         self.touched = Some(touched);
+        self
+    }
+
+    /// Tell `changed` each time a dictation starts recording or stops.
+    pub fn telling(mut self, changed: Changed) -> Session {
+        self.changed = changed;
         self
     }
 
@@ -460,9 +469,14 @@ impl Session {
             || self.current.as_ref().is_some_and(|d| d.client.is_some())
     }
 
+    /// Whether a dictation holds Esc, and so records, as `voice status`
+    /// and `voice now` read it; a change is told.
     fn publish(&self, recording: bool) {
-        self.recording.store(recording, Ordering::SeqCst);
+        let was = self.recording.swap(recording, Ordering::SeqCst);
         self.status.lock().unwrap().recording = recording;
+        if was != recording {
+            self.changed.tell();
+        }
     }
 
     /// The press is a dictation: hush say, held since the key went down,

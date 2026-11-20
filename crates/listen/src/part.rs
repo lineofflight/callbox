@@ -11,6 +11,7 @@ use crate::keys::{self, KeyEvent, Listener};
 use crate::output::{self, Capture, Output};
 use crate::session::{Event, Files, Hush, Refusal, Session, Status};
 use anyhow::{Context, Result, anyhow, bail};
+use common::Changed;
 use std::any::Any;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
@@ -54,13 +55,15 @@ impl Listen {
     /// caller runs it off its async threads, with the offline encoder
     /// where `config` fixes dictations; then opens the microphone or
     /// `options.input`, the keyboard or `options.output`, and is on. With
-    /// `config.history` off, the dictations kept are forgotten.
+    /// `config.history` off, the dictations kept are forgotten. `changed`
+    /// is told as each dictation starts and stops.
     pub fn on(
         config: Config,
         options: &Options,
         models: &Path,
         files: Files,
         hush: impl Fn() -> Box<dyn Hush> + Send + 'static,
+        changed: Changed,
     ) -> Result<Listen> {
         let started = Instant::now();
         let mut engine = engine::load(config.language, models, config.fixes())?;
@@ -91,11 +94,14 @@ impl Listen {
             tracing::warn!("could not forget the dictations kept: {e:#}");
         }
         let watch_key = !options.no_keys;
-        Listen::on_with(config, engine, capturer, output, files, watch_key, hush)
+        Listen::on_with(
+            config, engine, capturer, output, files, watch_key, hush, changed,
+        )
     }
 
     /// As `on`, with what it would load and open given, and the key
     /// watched only with `watch_key`.
+    #[allow(clippy::too_many_arguments)]
     pub fn on_with(
         config: Config,
         engine: Box<dyn Recognizer>,
@@ -104,6 +110,7 @@ impl Listen {
         files: Files,
         watch_key: bool,
         hush: impl Fn() -> Box<dyn Hush> + Send + 'static,
+        changed: Changed,
     ) -> Result<Listen> {
         let status = Arc::new(Mutex::new(Status {
             engine: engine.name().to_string(),
@@ -134,7 +141,8 @@ impl Listen {
             recording.clone(),
             status.clone(),
         )
-        .hushing(hush);
+        .hushing(hush)
+        .telling(changed.clone());
         // Fixed only where every key and click that may move the text is
         // seen.
         if tap.is_some() {
@@ -151,9 +159,14 @@ impl Listen {
                     Ok(()) => "dictation stopped".to_string(),
                     Err(panic) => {
                         // Esc is the apps' again.
-                        recording.store(false, Ordering::SeqCst);
-                        let mut status = shared.lock().unwrap_or_else(PoisonError::into_inner);
-                        status.recording = false;
+                        let was = recording.swap(false, Ordering::SeqCst);
+                        shared
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner)
+                            .recording = false;
+                        if was {
+                            changed.tell();
+                        }
                         format!("dictation panicked: {}", message(&*panic))
                     }
                 };
@@ -314,6 +327,7 @@ mod tests {
             files,
             false,
             || Box::new(()),
+            Changed::default(),
         )
         .unwrap()
     }
@@ -347,6 +361,47 @@ mod tests {
         let started = Instant::now();
         listen.off();
         assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    /// A dictation starting and stopping is told, for `voice now`, and
+    /// nothing else is.
+    #[test]
+    fn a_dictation_starting_and_stopping_is_told() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = Config {
+            sounds: false,
+            history: false,
+            ..Config::default()
+        };
+        let files = Files {
+            vocabulary: dir.path().join("vocabulary.txt"),
+            history: dir.path().join("history.txt"),
+        };
+        let told = Arc::new(AtomicU64::new(0));
+        let count = told.clone();
+        let changed = common::Changed::new(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+        });
+        let listen = Listen::on_with(
+            config,
+            Box::new(Script(vec!["Hello "])),
+            Box::new(Silence),
+            Box::new(Typed::default()),
+            files,
+            false,
+            || Box::new(()),
+            changed,
+        )
+        .unwrap();
+        let told = || told.load(Ordering::SeqCst);
+        listen.key(KeyEvent::Down).unwrap();
+        assert!(within_2s(|| listen.status().recording && told() == 1));
+        std::thread::sleep(HOLD);
+        listen.key(KeyEvent::Up).unwrap();
+        assert!(within_2s(|| !listen.status().recording && told() == 2));
+        assert!(within_2s(|| listen.status().dictations == 1));
+        listen.off();
+        assert_eq!(told(), 2);
     }
 
     #[test]
@@ -415,6 +470,7 @@ mod tests {
             files,
             false,
             || Box::new(()),
+            Changed::default(),
         )
         .unwrap();
         let e = listen.hear(Box::new(Typed::default())).unwrap_err();

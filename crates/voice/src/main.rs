@@ -52,6 +52,16 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
+    /// Show what voice is doing now: dictating, or which agent speaks.
+    Now {
+        /// Print it as one line of JSON, numbering the change it is at.
+        #[arg(long)]
+        json: bool,
+        /// Wait until it has changed since change N, as --json numbers
+        /// them, or for 5 minutes at most.
+        #[arg(long, value_name = "N")]
+        after: Option<u64>,
+    },
     /// Change settings on a screen, or one at a time with get and set.
     Config {
         #[command(subcommand)]
@@ -588,6 +598,24 @@ fn copy(number: usize) -> anyhow::Result<()> {
 }
 
 /// `verb` to dictation's key in the running daemon; quiet unless refused.
+/// What voice is doing, in words, or with `json` as one line of JSON;
+/// with `after`, once it has changed since change `after`, or `WAIT` has
+/// passed.
+fn now(json: bool, after: Option<u64>) -> anyhow::Result<()> {
+    let reply = protocol::ask(&common::paths::socket(), &Request::Now(after))?;
+    anyhow::ensure!(
+        !reply.is_empty(),
+        "voice closed the connection without answering"
+    );
+    let now: protocol::Now = serde_json::from_str(&protocol::outcome(&reply)?)?;
+    if json {
+        out!("{}", serde_json::to_string(&now)?);
+    } else {
+        out!("{}", now.words());
+    }
+    Ok(())
+}
+
 fn key(verb: Verb) -> anyhow::Result<()> {
     let reply = protocol::ask(&common::paths::socket(), &Request::Key(verb))?;
     protocol::outcome(&reply)?;
@@ -754,6 +782,7 @@ fn dispatch(command: Command) -> anyhow::Result<()> {
         #[cfg(windows)]
         Command::Supervise => noted(service::supervise(), true),
         Command::Status { json } => runtime.block_on(status(&Config::load(), json)),
+        Command::Now { json, after } => now(json, after),
         Command::Hush => runtime.block_on(hush(&Config::load())),
         Command::Mute { ending } => runtime.block_on(mute(&Config::load(), ending)),
         Command::Unmute => runtime.block_on(unmute(&Config::load())),

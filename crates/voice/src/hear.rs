@@ -45,7 +45,8 @@ impl Drop for SocketOutput {
 
 /// Watches the client of dictation `id` from a thread of its own: its
 /// `stop`, its going away, or the dictation's end calls `done(id)`, once,
-/// and the watch ends.
+/// and the watch ends. The daemon watches a client waiting for `voice
+/// now` the same way, for its going away.
 pub fn watch(connection: Box<dyn Connection>, id: u64, done: impl Fn(u64) + Send + 'static) {
     let watching = std::thread::Builder::new()
         .name("voice-hear".into())

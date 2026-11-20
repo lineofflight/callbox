@@ -12,7 +12,7 @@ use crate::agents::{AgentHosts, Pid};
 use crate::config::{Config, Overrides};
 use crate::language::Language;
 use crate::project::{Effective, Projects};
-use crate::speech::{InvalidText, Speech};
+use crate::speech::{self, InvalidText, Speech};
 use crate::vocabulary::Vocabulary;
 use axum::Router;
 use axum::body::Body;
@@ -217,10 +217,17 @@ impl Speaker {
         // somehow called off a connection `track_agents` never saw.
         let name = pid.and_then(|pid| self.agents.name(pid));
         let agent = name.clone().unwrap_or_else(|| "unknown".to_string());
-        let settings = effective(&self.projects, pid, name).await.settings;
+        let Effective {
+            settings, project, ..
+        } = effective(&self.projects, pid, name).await;
+        let speaker = pid.map(|pid| speech::Speaker {
+            pid,
+            name: agent.clone(),
+            project,
+        });
         match self
             .speech
-            .speak_for(&agent, pid, &text, language(code.as_deref()), settings)
+            .speak_for(&agent, speaker, &text, language(code.as_deref()), settings)
         {
             Ok(()) => Ok(queued()),
             Err(e) if e.downcast_ref::<InvalidText>().is_some() => {
@@ -516,7 +523,7 @@ pub fn starting(health: &serde_json::Value) -> Option<String> {
 /// config`, and this is how that shows up.
 async fn health(State(state): State<AppState>) -> Response {
     let (known, projects) = (state.agents.agents(), state.projects.clone());
-    let speaker = state.speech.speaker();
+    let speaker = state.speech.speaker().map(|speaker| speaker.pid);
     // Stats the config file and looks up working directories, so off the
     // async threads.
     let agents: Vec<_> = tokio::task::spawn_blocking(move || {

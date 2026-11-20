@@ -514,7 +514,12 @@ async fn health_says_which_agent_is_speaking() {
     assert_eq!(health(port).await["agents"][0]["speaking"], false);
 
     client.call_tool(call("hello".into())).await.unwrap();
-    assert_eq!(health(port).await["agents"][0]["speaking"], true);
+    let agent = &health(port).await["agents"][0];
+    assert_eq!(agent["speaking"], true);
+    let speaker = speech.speaker().expect("the agent speaks");
+    assert_eq!(speaker.pid, agent["pid"], "named as health names it");
+    assert_eq!(speaker.name, agent["name"]);
+    assert_eq!(speaker.project.as_deref(), agent["project"].as_str());
     wait_until_quiet(&speech).await;
     assert_eq!(health(port).await["agents"][0]["speaking"], false);
 

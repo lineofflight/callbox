@@ -18,6 +18,7 @@ use crate::store::{self, Recorder, ReplyKey};
 use crate::tts::sentences::pieces;
 use crate::voices::Voice;
 use anyhow::{Result, anyhow, bail};
+use common::Changed;
 use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
@@ -38,6 +39,15 @@ impl std::fmt::Display for InvalidText {
 }
 
 impl std::error::Error for InvalidText {}
+
+/// Who says an utterance: the agent's process, and its name and the
+/// directory of its project entry, if any, as `/health` lists them.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Speaker {
+    pub pid: Pid,
+    pub name: String,
+    pub project: Option<String>,
+}
 
 /// A queued utterance. `since` is the output generation when it was
 /// accepted; any interrupt after that discards it. `done` is its place in
@@ -91,6 +101,8 @@ pub struct Speech {
     recorder: Arc<dyn Recorder>,
     /// Where every agent reply is also written out, if anywhere.
     log: Option<Transcript>,
+    /// Told when the line or the gate changes.
+    changed: Changed,
 }
 
 /// Agents' speech kept muted by `Speech::hold`: dropped, it speaks again.
@@ -106,11 +118,13 @@ impl Drop for Held {
 pub struct Deferred {
     gate: Arc<Gate>,
     until: Instant,
+    changed: Changed,
 }
 
 impl Drop for Deferred {
     fn drop(&mut self) {
         self.gate.open(self.until);
+        self.changed.tell();
     }
 }
 
@@ -186,6 +200,7 @@ impl Speech {
             gate,
             recorder,
             log: None,
+            changed: Changed::default(),
         }
     }
 
@@ -193,6 +208,21 @@ impl Speech {
     pub fn logging(self, log: Transcript) -> Self {
         Self {
             log: Some(log),
+            ..self
+        }
+    }
+
+    /// As it was, telling `changed` each time a place in line is taken
+    /// or given up, and as the gate closes and opens: what `speaking` and
+    /// `speaker` answer may then differ. Before anything is said.
+    pub fn telling(self, changed: Changed) -> Self {
+        let line = Arc::new(Line {
+            changed: changed.clone(),
+            ..Line::default()
+        });
+        Self {
+            line,
+            changed,
             ..self
         }
     }
@@ -228,7 +258,7 @@ impl Speech {
         language: Language,
         settings: Settings,
         agent: Option<String>,
-        speaker: Option<Pid>,
+        speaker: Option<Speaker>,
     ) -> Result<()> {
         // Refused with the reason, where it would be queued and never
         // heard.
@@ -253,6 +283,7 @@ impl Speech {
         });
         // In line and queued in one step, so the line keeps the queue's
         // order when two agents speak at once.
+        let pid = speaker.as_ref().map(|speaker| speaker.pid);
         let refused = {
             let mut places = self.line.places();
             let done = Claim::new(&self.line, &mut places, speaker);
@@ -263,13 +294,14 @@ impl Speech {
                 since,
                 done,
                 reply,
-                speaker,
+                speaker: pid,
             };
             // Fails only once the workers are gone. The utterance comes
             // back with the error, dropped once the line is let go, and
             // no longer counts as speaking.
             self.queue.send(utterance).err()
         };
+        self.changed.tell();
         if refused.is_some() {
             bail!("speech worker stopped");
         }
@@ -281,14 +313,15 @@ impl Speech {
         !self.line.places().is_empty()
     }
 
-    /// Whose reply is being synthesised or played: the agent's process.
-    /// `None` when nothing is, for `/say`, and while a `Deferred` keeps
-    /// what is said waiting for a dictation, when it is not heard.
-    pub fn speaker(&self) -> Option<Pid> {
+    /// Whose reply is being synthesised or played. `None` when nothing
+    /// is, for `/say`, and while a `Deferred` keeps what is said waiting
+    /// for a dictation, when it is not heard.
+    pub fn speaker(&self) -> Option<Speaker> {
         if self.gate.closed() {
             return None;
         }
-        self.line.places().front().and_then(|place| place.speaker)
+        let places = self.line.places();
+        places.front().and_then(|place| place.speaker.clone())
     }
 
     /// Queues `text`, written in `language`, to be spoken with
@@ -301,13 +334,13 @@ impl Speech {
 
     /// Queues `text` as `agent`'s reply, to be spoken with `settings`,
     /// recorded once it is known how long it played, and logged first if
-    /// there is a log. `pid` is the agent's process, which tells two
+    /// there is a log. `speaker` is the agent's process, which tells two
     /// sessions of one agent apart, so a reply that follows another's
-    /// waits a beat longer.
+    /// waits a beat longer, with what `speaker()` names it by.
     pub fn speak_for(
         &self,
         agent: &str,
-        pid: Option<Pid>,
+        speaker: Option<Speaker>,
         text: &str,
         language: Language,
         settings: Settings,
@@ -316,7 +349,7 @@ impl Speech {
         if let Some(log) = &self.log {
             log.write(agent, &text, language);
         }
-        self.enqueue(text, language, settings, Some(agent.to_string()), pid)
+        self.enqueue(text, language, settings, Some(agent.to_string()), speaker)
     }
 
     /// Speaks `text` in place of whatever is playing or queued. Text that
@@ -380,9 +413,11 @@ impl Speech {
     /// and the `Deferred` holds. Nothing is muted.
     pub fn defer(&self, span: Duration) -> Deferred {
         let until = self.gate.close(span);
+        self.changed.tell();
         Deferred {
             gate: self.gate.clone(),
             until,
+            changed: self.changed.clone(),
         }
     }
 
@@ -751,6 +786,8 @@ impl Gate {
 struct Line {
     places: Mutex<VecDeque<Place>>,
     next: AtomicU64,
+    /// Told once a place is given up; one taken, `enqueue` tells.
+    changed: Changed,
 }
 
 impl Line {
@@ -762,7 +799,7 @@ impl Line {
 /// An utterance's place in line: which it is and who says it.
 struct Place {
     id: u64,
-    speaker: Option<Pid>,
+    speaker: Option<Speaker>,
 }
 
 /// One utterance's place in line, given up when dropped.
@@ -774,7 +811,7 @@ struct Claim {
 impl Claim {
     /// The last place in `line`, whose `places` the caller holds, for
     /// what `speaker` says.
-    fn new(line: &Arc<Line>, places: &mut VecDeque<Place>, speaker: Option<Pid>) -> Self {
+    fn new(line: &Arc<Line>, places: &mut VecDeque<Place>, speaker: Option<Speaker>) -> Self {
         let id = line.next.fetch_add(1, Ordering::Relaxed);
         places.push_back(Place { id, speaker });
         Self {
@@ -790,6 +827,8 @@ impl Drop for Claim {
         if let Some(i) = places.iter().position(|place| place.id == self.id) {
             places.remove(i);
         }
+        drop(places);
+        self.line.changed.tell();
     }
 }
 
@@ -1761,8 +1800,13 @@ mod tests {
     /// Queues `text` as the reply of the agent `pid`, every one of them
     /// named "claude", as two sessions of Claude Code are.
     fn say_as(speech: &Speech, pid: Pid, text: &str) {
+        let claude = Speaker {
+            pid,
+            name: "claude".into(),
+            project: None,
+        };
         speech
-            .speak_for("claude", Some(pid), text, ENGLISH, Settings::default())
+            .speak_for("claude", Some(claude), text, ENGLISH, Settings::default())
             .unwrap();
     }
 
@@ -1898,7 +1942,7 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(2);
         let mut heard = Vec::new();
         loop {
-            let now = speech.speaker();
+            let now = speech.speaker().map(|speaker| speaker.pid);
             if now.is_none() && !speech.speaking() {
                 return heard;
             }
@@ -1921,6 +1965,46 @@ mod tests {
         drop(deferred);
         assert_eq!(speakers(&s), [Some(1), Some(2)], "the one queued waits");
         assert_eq!(s.speaker(), None);
+    }
+
+    #[test]
+    fn the_speaker_is_named_with_its_project_as_health_lists_it() {
+        let (s, _output) = speech(Duration::from_millis(200));
+        let claude = Speaker {
+            pid: 7,
+            name: "claude".into(),
+            project: Some("~/code/voice".into()),
+        };
+        s.speak_for(
+            "claude",
+            Some(claude.clone()),
+            "Hello.",
+            ENGLISH,
+            Settings::default(),
+        )
+        .unwrap();
+        assert_eq!(s.speaker(), Some(claude));
+    }
+
+    /// Each place taken or given up in line, and the gate closing and
+    /// opening, is told, for `voice now`.
+    #[test]
+    fn a_change_to_the_line_or_the_gate_is_told() {
+        let told = Arc::new(AtomicU64::new(0));
+        let count = told.clone();
+        let (s, _output) = speech(Duration::from_millis(30));
+        let s = s.telling(common::Changed::new(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+        }));
+        let told = || told.load(Ordering::SeqCst);
+        let deferred = s.defer(Duration::from_secs(60));
+        assert_eq!(told(), 1, "closed");
+        say_as(&s, 1, "One.");
+        assert_eq!(told(), 2, "in line");
+        drop(deferred);
+        assert_eq!(told(), 3, "open");
+        wait_until("its place to be given up", || told() == 4);
+        assert!(!s.speaking());
     }
 
     #[test]

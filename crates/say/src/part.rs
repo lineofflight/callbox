@@ -15,6 +15,7 @@ use crate::speech::Speech;
 use crate::store::{self, Recorder};
 use crate::tts::pocket::Pocket;
 use crate::{db, models};
+use common::Changed;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 use tokio::net::TcpListener;
@@ -64,8 +65,9 @@ impl Say {
     /// session, and what it says plays once they have loaded. A voice the
     /// user clones meanwhile is found the first time it is asked for, and
     /// a mute the user set before voice last stopped holds until it ends.
+    /// `changed` is told whenever what is being said may have changed.
     /// Fails when say or another service holds the port.
-    pub async fn on(config: Config) -> anyhow::Result<Say> {
+    pub async fn on(config: Config, changed: Changed) -> anyhow::Result<Say> {
         let listener = claim(config.port).await?;
         crate::voices::rescan_with(|| {
             crate::voices::scan(&common::paths::voices_dir());
@@ -82,7 +84,8 @@ impl Say {
             config.voice,
             store::spawn(db::path()),
         )
-        .keeping_mute(crate::mute::file());
+        .keeping_mute(crate::mute::file())
+        .telling(changed);
         let mut say = Say::serving(&config, listener, speech, agents, projects, startup.clone());
         info!(
             "speech serving at {}/mcp while the models load",

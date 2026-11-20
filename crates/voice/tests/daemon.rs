@@ -277,6 +277,40 @@ fn the_daemon_runs_with_say_failed_when_its_port_is_held() {
     assert!(!paths.config.exists(), "no config");
 }
 
+/// `voice now` says what voice is doing: with speech failed and
+/// dictation off, nothing, at change 0. `--after` the change it is at
+/// waits for the next, and a client killed meanwhile leaves voice
+/// answering; after any other, it answers at once.
+#[test]
+fn now_says_what_voice_is_doing_and_waits_for_it_to_change() {
+    let home = tempfile::tempdir().unwrap();
+    let port = held_port();
+    let daemon = Daemon::start(home.path(), port, &[]);
+    let words = daemon.cli(&["now"]);
+    assert!(words.ok, "{}", words.stderr);
+    assert_eq!(words.stdout, "idle\n");
+    let json = daemon.cli(&["now", "--json"]);
+    assert!(json.ok, "{}", json.stderr);
+    assert_eq!(
+        json.stdout,
+        "{\"n\":0,\"dictating\":false,\"speaking\":false,\"speaker\":null}\n"
+    );
+    let ahead = daemon.cli(&["now", "--json", "--after", "5"]);
+    assert_eq!(ahead.stdout, json.stdout, "answered at once");
+
+    let mut waiting = voice(home.path(), port)
+        .args(["now", "--json", "--after", "0"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    sleep(Duration::from_millis(500));
+    assert!(waiting.try_wait().unwrap().is_none(), "nothing has changed");
+    waiting.kill().unwrap();
+    waiting.wait().unwrap();
+    assert_eq!(daemon.cli(&["now"]).stdout, "idle\n");
+}
+
 /// say is on whenever voice runs: the daemon says how to silence it, or
 /// stop voice, and saves nothing.
 #[test]

@@ -801,3 +801,19 @@ async fn commands_reach_the_daemon_past_a_proxy_in_the_environment() {
     assert!(ok, "{stderr}");
     assert_eq!(stdout, "voice stopped\n");
 }
+
+/// `voice now` with no daemon on the socket under its empty home says
+/// voice is not running, as the other commands do, and fails.
+#[test]
+fn now_says_voice_is_not_running() {
+    let home = tempfile::tempdir().unwrap();
+    for args in [&["now"][..], &["now", "--json", "--after", "3"]] {
+        let (stdout, stderr, code) = run(home.path(), args);
+        assert_eq!(stdout, "", "{args:?}");
+        assert!(
+            stderr.starts_with("voice: voice is not running; `voice start` starts it"),
+            "{args:?}: {stderr}"
+        );
+        assert_eq!(code, Some(1), "{args:?}");
+    }
+}

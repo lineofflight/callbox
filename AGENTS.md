@@ -154,7 +154,9 @@ to change it.
 
 What say, listen and voice share, in `crates/common/src/`.
 
-- `lib.rs`: `Os`, and say's port: `VOICE_PORT`, else 8642.
+- `lib.rs`: `Os`, say's port: `VOICE_PORT`, else 8642, and `Changed`,
+  how say and listen tell the daemon that what voice is doing may have
+  changed, for `voice now`.
 - `paths.rs`: where every file lives on each system, from `HOME` and the
   XDG variables, and the daemon's socket.
 - `ipc.rs`: the socket itself, a Unix socket or on Windows a localhost
@@ -247,7 +249,8 @@ PSST's speech, in `crates/say/`.
   status --json` lists for the menu bar.
 - `src/speech.rs`: the queue an utterance waits in, synthesized and
   played a sentence at a time, what interrupts it, and the gate it
-  waits at while a dictation lasts.
+  waits at while a dictation lasts; who is heard, by the name and
+  project `/health` gives, told as the line or the gate changes.
 - `src/store.rs`: what is recorded of each reply, never its text, for
   the Stats tab. `src/db.rs` keeps the schema a PSST that dictated
   shared the file with.
@@ -353,9 +356,12 @@ The one binary, in `crates/voice/`.
   socket, runs say for as long as it runs, turns listen on and off,
   holds listen back until its grants are there, starts itself again
   once for Accessibility, starts listen again when its settings
-  change, and records a client for `voice clone` with its own
-  Microphone grant. `parts.rs` is `parts.toml`, whether listen is on;
-  `protocol.rs` what is asked and answered over the socket.
+  change, records a client for `voice clone` with its own
+  Microphone grant, and answers `voice now`: at once, or for a client
+  waiting on a change once one comes, which say and listen tell it of,
+  or after 5 minutes, and a client gone meanwhile is let go at once.
+  `parts.rs` is `parts.toml`, whether listen is on; `protocol.rs` what
+  is asked and answered over the socket.
 - `src/service/`: `voice start`, `voice stop` and `voice dictation`,
   clients of the daemon: `macos.rs` registers its one launchd job,
   `windows.rs` its one Task Scheduler task and the supervisor that
@@ -430,9 +436,10 @@ The one binary, in `crates/voice/`.
 - `integrations/agy/`: the Antigravity plugin, the one agent that needs
   files; every other agent's setup is a few lines in the README.
 - `integrations/herdr/voice-speaking/`: a Herdr mod, a small kept window
-  that shows which agent voice speaks for, read from `voice status
-  --json`'s `speaking` on each agent and matched to Herdr's agents by
-  process id; `herdr-app check` on the folder checks it.
+  that shows when you dictate and which agent voice speaks for, waiting
+  on `voice now --json --after <n>` and matching its `speaker` to
+  Herdr's agents by process id; `herdr-app check` on the folder checks
+  it.
 - `evals/cases/`: the eval of how well an agent follows the speak
   instructions, the persona included.
 

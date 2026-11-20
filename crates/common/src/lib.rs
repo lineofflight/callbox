@@ -51,9 +51,32 @@ pub fn port_from(value: Option<&str>) -> u16 {
         .unwrap_or(DEFAULT_PORT)
 }
 
+/// Tells the daemon that what voice is doing may have changed: speech's
+/// line or its gate, a dictation starting or ending, so `voice now` hears
+/// of it at once. It reads the parts again and counts a change only where
+/// they differ, so telling too often costs nothing. Nobody is told by
+/// default, as in tests and a part run alone.
+#[derive(Clone, Default)]
+pub struct Changed(Option<std::sync::Arc<dyn Fn() + Send + Sync>>);
+
+impl Changed {
+    /// Calls `tell` at each change; it must return at once.
+    pub fn new(tell: impl Fn() + Send + Sync + 'static) -> Changed {
+        Changed(Some(std::sync::Arc::new(tell)))
+    }
+
+    pub fn tell(&self) {
+        if let Some(tell) = &self.0 {
+            tell();
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[test]
     fn voice_port_moves_the_port() {
@@ -63,5 +86,18 @@ mod tests {
         for bad in ["", "0", "x", "abc", "70000"] {
             assert_eq!(port_from(Some(bad)), 8642, "{bad:?}");
         }
+    }
+
+    #[test]
+    fn a_change_is_told_to_whoever_listens_and_to_nobody_by_default() {
+        Changed::default().tell();
+        let told = Arc::new(AtomicUsize::new(0));
+        let count = told.clone();
+        let changed = Changed::new(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+        });
+        changed.clone().tell();
+        changed.tell();
+        assert_eq!(told.load(Ordering::SeqCst), 2);
     }
 }
