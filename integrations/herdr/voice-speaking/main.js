@@ -1,7 +1,8 @@
-// Which agent voice is speaking for, in a small box to park over the sidebar: dim
-// flat bars while nobody speaks; the agent's icon and name, with dancing bars,
-// while one does. A click on the agent shows it; a press elsewhere drags the box.
-// It reads `voice status --json`, as voice's menu bar app does.
+// Who voice hears or speaks for, in a small box to park over the sidebar: dim
+// flat bars while nobody does; "Dictating", with red bars, while you dictate; an
+// agent's icon and name, with dancing bars, while it speaks. A click on the agent
+// shows it; a press elsewhere drags the box. It reads `voice status --json`, as
+// voice's menu bar app does.
 
 import { View, div, image, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
@@ -9,11 +10,9 @@ import { agents, terminals, exec, hc, run, theme, props, checking, openOverlay, 
 
 // The window it lives in: kept, so it comes back on each start where it was dropped.
 const WINDOW = { mod: "voice-speaking", kind: "window", key: "voice-speaking", keep: true, frame: "none", props: { kept: true } };
-// How often voice is asked while it may be speaking for an agent here: while one
-// works, for a while after one changes status, and while voice says it speaks.
+// How often voice is asked: a dictation starts at any time, so always.
 const POLL = 500;
-const AFTER = 15000;
-// Each bar's period while an agent speaks, so they dance out of step. Decoration:
+// Each bar's period while someone speaks, so they dance out of step. Decoration:
 // they don't follow the audio.
 const BARS = [520, 380, 610, 450, 340];
 
@@ -39,15 +38,16 @@ function icon(p, size, color) {
   return p.tint ? svg(p.icon).size(size).flex_none().text_color(color) : image(p.icon).w(size).h(size).flex_none();
 }
 
-function bars(t, speaking) {
+// The bars in `color`: flat while nobody speaks, dancing while someone does.
+function bars(color, dancing) {
   return h_flex()
     .h(16)
     .gap(2)
     .flex_none()
     .items_center()
     .children(BARS.map((period, i) => {
-      const bar = div().id(`bar-${i}`).w(3).h(3).rounded(1.5).bg(speaking ? t.accent : t.dim);
-      return speaking ? bar.loop("height", { from: 3, to: i % 2 ? 11 : 15, period }) : bar;
+      const bar = div().id(`bar-${i}`).w(3).h(3).rounded(1.5).bg(color);
+      return dancing ? bar.loop("height", { from: 3, to: i % 2 ? 11 : 15, period }) : bar;
     }));
 }
 
@@ -67,12 +67,12 @@ async function lookup(address) {
   }
 }
 
-// Speech's part of `voice status --json`; null when voice is missing, isn't
-// running or answers anything else.
-async function speech() {
+// What `voice status --json` says; null when voice is missing, isn't running or
+// answers anything else.
+async function status() {
   try {
     const out = await exec("voice", ["status", "--json"], { timeout: 2000 });
-    return JSON.parse(out.stdout)?.speech ?? null;
+    return JSON.parse(out.stdout);
   } catch {
     return null;
   }
@@ -80,14 +80,10 @@ async function speech() {
 
 export default class VoiceSpeaking extends View {
   init(_props, cx) {
-    // Who speaks: { address } of an agent here, or { name, project } as voice
-    // names one elsewhere; null for nobody.
+    // Who is heard: { you } while you dictate, { address } of an agent here, or
+    // { name, project } as voice names one elsewhere; null for nobody.
     this.shown = null;
     this.key = "null";
-    this.speaking = false;
-    this.working = false;
-    this.statuses = new Map();
-    this.changedAt = 0;
     // Each agent terminal's processes, from herdr-core, and the speakers they
     // were last looked up for.
     this.pids = new Map();
@@ -106,27 +102,17 @@ export default class VoiceSpeaking extends View {
     cx.spawn(async (cx) => {
       for (;;) {
         await cx.sleep(POLL);
-        if (this.speaking || this.working || Date.now() - this.changedAt < AFTER) await this.ask(cx);
+        await this.ask(cx);
       }
     });
   }
 
-  // Notes whether an agent here works, and when one last changed status.
-  notice() {
-    if (checking()) return;
-    const now = new Map(agents().map((a) => [a.address, a.status]));
-    for (const [address, status] of now) {
-      if (this.statuses.get(address) !== status) this.changedAt = Date.now();
-    }
-    this.statuses = now;
-    this.working = [...now.values()].includes("working");
-  }
-
   async ask(cx) {
-    const s = await speech();
-    this.speaking = s?.speaking === true;
-    const v = (Array.isArray(s?.agents) ? s.agents : []).find((a) => a?.speaking === true);
-    const next = v ? await this.place(v) : null;
+    const s = await status();
+    const said = s?.speech?.agents;
+    const v = (Array.isArray(said) ? said : []).find((a) => a?.speaking === true);
+    // A dictation comes first: what agents say waits for it.
+    const next = s?.daemon?.dictation?.recording === true ? { you: true } : v ? await this.place(v) : null;
     const key = JSON.stringify(next);
     if (key === this.key) return;
     this.key = key;
@@ -159,7 +145,6 @@ export default class VoiceSpeaking extends View {
   }
 
   render(cx) {
-    this.notice();
     if (this.launcher) return div();
     const t = theme();
     const s = this.shown;
@@ -176,7 +161,8 @@ export default class VoiceSpeaking extends View {
       .border_color(t.border)
       .rounded(8)
       .text_size(12.5);
-    if (!a && !s?.name) return box.justify_center().child(bars(t, false));
+    if (s?.you) return box.child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child("Dictating")).child(bars(t.ansi1, true));
+    if (!a && !s?.name) return box.justify_center().child(bars(t.dim, false));
     const pic = a ? icon(a.program, 14, t.foreground) : null;
     const who = h_flex()
       .id("voice-speaking-agent")
@@ -192,6 +178,6 @@ export default class VoiceSpeaking extends View {
         .cursor_pointer()
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .on_click(() => run("pane.focus", { pane: a.pane })));
-    return box.child(who).child(bars(t, true));
+    return box.child(who).child(bars(t.accent, true));
   }
 }
