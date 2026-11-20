@@ -1,8 +1,10 @@
 // Who voice hears or speaks for, in a small box to park over the sidebar: three
 // dim dots while nobody does; "Dictating", with a red mark, while you dictate; an
-// agent's icon, space and title, with the mark moving, while it speaks. A click
-// on the agent shows it; a press elsewhere drags the box. It waits on `voice now
-// --json --after <n>`, which answers as soon as what voice is doing changes.
+// agent's icon, space and title, with the mark moving, while it speaks. An agent
+// is found by the label it gives itself, its terminal's address, as one on
+// another machine does, else by its process. A click on the agent shows it; a
+// press elsewhere drags the box. It waits on `voice now --json --after <n>`, which
+// answers as soon as what voice is doing changes.
 
 import { View, div, image, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
@@ -73,8 +75,9 @@ async function lookup(address) {
 }
 
 // What `voice now --json` says, once it has changed since change `n` where there
-// is one: { n, dictating, speaking, speaker }. Null when voice is missing, isn't
-// running or answers anything else.
+// is one: { n, dictating, speaking, speaker }, the speaker { pid, name, project }
+// and its `label` where it gives one. Null when voice is missing, isn't running or
+// answers anything else.
 async function now(n) {
   try {
     const args = n === null ? ["now", "--json"] : ["now", "--json", "--after", String(n)];
@@ -88,8 +91,9 @@ async function now(n) {
 
 export default class VoiceSpeaking extends View {
   init(_props, cx) {
-    // Who is heard: { you } while you dictate, { address } of an agent here, or
-    // { name, project } as voice names one elsewhere; null for nobody.
+    // Who is heard: { you } while you dictate, { address } of an agent Herdr
+    // shows, here or on another machine, or { name, project } as voice names one
+    // it doesn't; null for nobody.
     this.shown = null;
     this.key = "null";
     // The change voice last said it was at; null until it says, and once it
@@ -139,10 +143,19 @@ export default class VoiceSpeaking extends View {
   }
 
   async place(v) {
-    const address = typeof v.pid === "number" ? await this.find(v.pid) : null;
+    const labelled = typeof v.label === "string" ? this.labelled(v.label) : null;
+    const address = labelled ?? (typeof v.pid === "number" ? await this.find(v.pid) : null);
     if (address) return { address };
     const project = typeof v.project === "string" ? v.project.split(/[\\/]/).filter(Boolean).pop() : null;
     return { name: String(v.name ?? "agent"), project: project ?? null };
+  }
+
+  // The agent whose address is `label`, as rig/t3, else the one whose address
+  // ends with it after a slash, as rig/t3 for t3.
+  labelled(label) {
+    const all = agents();
+    const hit = all.find((a) => a.address === label) ?? all.find((a) => a.address.endsWith(`/${label}`));
+    return hit?.address ?? null;
   }
 
   // The agent here whose terminal runs `pid`, by its own process or the one in
