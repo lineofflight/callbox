@@ -1,8 +1,8 @@
 // Who voice hears or speaks for, in a small box to park over the sidebar: three
 // dim dots while nobody does; "Dictating", with a red mark, while you dictate; an
 // agent's icon, space and title, with the mark moving, while it speaks. A click
-// on the agent shows it; a press elsewhere drags the box. It reads `voice status --json`, as
-// voice's menu bar app does.
+// on the agent shows it; a press elsewhere drags the box. It waits on `voice now
+// --json --after <n>`, which answers as soon as what voice is doing changes.
 
 import { View, div, image, svg } from "gpui-kit";
 import { h_flex } from "gpui-base";
@@ -10,8 +10,12 @@ import { agents, terminals, exec, hc, run, theme, props, checking, openOverlay, 
 
 // The window it lives in: kept, so it comes back on each start where it was dropped.
 const WINDOW = { mod: "voice-speaking", kind: "window", key: "voice-speaking", keep: true, frame: "none", props: { kept: true } };
-// How often voice is asked: a dictation starts at any time, so always.
-const POLL = 500;
+// How long Herdr lets `voice now` wait, its most: voice answers within 5 minutes,
+// changed or not.
+const WAIT = 600000;
+// How soon voice is asked again when it is missing, isn't running or is too old
+// to know `now`.
+const RETRY = 5000;
 // The mark of something being heard, the size of Herdr's own spinner: three bars,
 // each with its own period so they move out of step. They don't follow the audio.
 const BARS = [520, 380, 610];
@@ -68,12 +72,15 @@ async function lookup(address) {
   }
 }
 
-// What `voice status --json` says; null when voice is missing, isn't running or
-// answers anything else.
-async function status() {
+// What `voice now --json` says, once it has changed since change `n` where there
+// is one: { n, dictating, speaking, speaker }. Null when voice is missing, isn't
+// running or answers anything else.
+async function now(n) {
   try {
-    const out = await exec("voice", ["status", "--json"], { timeout: 2000 });
-    return JSON.parse(out.stdout);
+    const args = n === null ? ["now", "--json"] : ["now", "--json", "--after", String(n)];
+    const out = await exec("voice", args, { timeout: WAIT });
+    const v = out.code === 0 ? JSON.parse(out.stdout) : null;
+    return typeof v?.n === "number" ? v : null;
   } catch {
     return null;
   }
@@ -85,6 +92,9 @@ export default class VoiceSpeaking extends View {
     // { name, project } as voice names one elsewhere; null for nobody.
     this.shown = null;
     this.key = "null";
+    // The change voice last said it was at; null until it says, and once it
+    // stops answering.
+    this.n = null;
     // Each agent terminal's processes, from herdr-core, and the speakers they
     // were last looked up for.
     this.pids = new Map();
@@ -100,25 +110,32 @@ export default class VoiceSpeaking extends View {
       });
       return;
     }
+    // The agents here looked up now, ahead of the first to speak.
+    cx.spawn(async () => this.lookAll(false));
     cx.spawn(async (cx) => {
       for (;;) {
-        await cx.sleep(POLL);
-        await this.ask(cx);
+        if (!(await this.ask(cx))) await cx.sleep(RETRY);
       }
     });
   }
 
+  // Waits for voice to say what it is doing, after the change it last said, and
+  // shows it; false when it didn't say.
   async ask(cx) {
-    const s = await status();
-    const said = s?.speech?.agents;
-    const v = (Array.isArray(said) ? said : []).find((a) => a?.speaking === true);
+    const v = await now(this.n);
+    this.n = v?.n ?? null;
     // A dictation comes first: what agents say waits for it.
-    const next = s?.daemon?.dictation?.recording === true ? { you: true } : v ? await this.place(v) : null;
+    const next = v?.dictating === true ? { you: true } : v?.speaker ? await this.place(v.speaker) : null;
     const key = JSON.stringify(next);
-    if (key === this.key) return;
-    this.key = key;
-    this.shown = next;
-    cx.notify();
+    if (key !== this.key) {
+      this.key = key;
+      this.shown = next;
+      cx.notify();
+    }
+    // Any agent come since, looked up before it speaks: a change meanwhile is
+    // still told, at once, by the next wait.
+    await this.lookAll(false);
+    return v !== null;
   }
 
   async place(v) {
@@ -129,8 +146,8 @@ export default class VoiceSpeaking extends View {
   }
 
   // The agent here whose terminal runs `pid`, by its own process or the one in
-  // front of it. Where terminals() lacks them, herdr-core is asked, again for
-  // every agent the first time a speaker matches none.
+  // front of it. Where terminals() lacks them, herdr-core was asked ahead, and is
+  // asked again for every agent the first time a speaker matches none.
   async find(pid) {
     const here = agents().filter((a) => !a.address.includes("/"));
     const records = new Map(terminals().map((t) => [t.address, t]));
@@ -138,11 +155,18 @@ export default class VoiceSpeaking extends View {
     let hit = here.find(runs);
     if (hit || this.looked.has(pid)) return hit?.address ?? null;
     this.looked.add(pid);
-    for (const a of here) {
-      if (!pids(records.get(a.address))) this.pids.set(a.address, await lookup(a.address));
-    }
+    await this.lookAll(true);
     hit = here.find(runs);
     return hit?.address ?? null;
+  }
+
+  // Asks herdr-core, all at once, for the processes of each agent here whose
+  // terminal record lacks them: those not asked yet, or with `again` all of them.
+  async lookAll(again) {
+    const records = new Map(terminals().map((t) => [t.address, t]));
+    const asked = agents().filter((a) => !a.address.includes("/") && !pids(records.get(a.address)) && (again || !this.pids.has(a.address)));
+    const found = await Promise.all(asked.map((a) => lookup(a.address)));
+    asked.forEach((a, i) => this.pids.set(a.address, found[i]));
   }
 
   render(cx) {
