@@ -1,7 +1,7 @@
-// Who voice hears or speaks for, in a small box to park over the sidebar: dim
-// flat bars while nobody does; "Dictating", with red bars, while you dictate; an
-// agent's icon, space and title, with dancing bars, while it speaks. A click on
-// the agent shows it; a press elsewhere drags the box. It reads `voice status --json`, as
+// Who voice hears or speaks for, in a small box to park over the sidebar: three
+// dim dots while nobody does; "Dictating", with a red mark, while you dictate; an
+// agent's icon, space and title, with the mark moving, while it speaks. A click
+// on the agent shows it; a press elsewhere drags the box. It reads `voice status --json`, as
 // voice's menu bar app does.
 
 import { View, div, image, svg } from "gpui-kit";
@@ -12,9 +12,9 @@ import { agents, terminals, exec, hc, run, theme, props, checking, openOverlay, 
 const WINDOW = { mod: "voice-speaking", kind: "window", key: "voice-speaking", keep: true, frame: "none", props: { kept: true } };
 // How often voice is asked: a dictation starts at any time, so always.
 const POLL = 500;
-// Each bar's period while someone speaks, so they dance out of step. Decoration:
-// they don't follow the audio.
-const BARS = [520, 380, 610, 450, 340];
+// The mark of something being heard, the size of Herdr's own spinner: three bars,
+// each with its own period so they move out of step. They don't follow the audio.
+const BARS = [520, 380, 610];
 
 // Drops what an agent puts before its title, as the agents list does: a status
 // glyph or spinner and the separator after it, and Codex's "[ ! ] " mark.
@@ -37,16 +37,18 @@ function icon(p, size, color) {
   return p.tint ? svg(p.icon).size(size).flex_none().text_color(color) : image(p.icon).w(size).h(size).flex_none();
 }
 
-// The bars in `color`: flat while nobody speaks, dancing while someone does.
-function bars(color, dancing) {
+// The mark in `color`: three dots while nobody is heard, moving bars while
+// someone is.
+function bars(color, moving) {
   return h_flex()
-    .h(16)
+    .size(12)
     .gap(2)
     .flex_none()
     .items_center()
+    .justify_center()
     .children(BARS.map((period, i) => {
-      const bar = div().id(`bar-${i}`).w(3).h(3).rounded(1.5).bg(color);
-      return dancing ? bar.loop("height", { from: 3, to: i % 2 ? 11 : 15, period }) : bar;
+      const bar = div().id(`bar-${i}`).w(2).h(2).rounded(1).bg(color);
+      return moving ? bar.loop("height", { from: 3, to: i === 1 ? 12 : 9, period }) : bar;
     }));
 }
 
@@ -169,13 +171,14 @@ export default class VoiceSpeaking extends View {
       .flex_1()
       .min_w(0)
       .h_full()
-      .gap(5)
+      .gap(8)
       .items_center()
-      .when(Boolean(pic), (el) => el.child(div().mr(2).child(pic)))
-      // On one line, as the agents list has it: the space first, then the title,
-      // smaller and dimmer, in what room is left.
-      .child(div().min_w(0).max_w(more ? 80 : 200).truncate().text_color(a ? t.foreground : t.muted).child(name))
-      .when(Boolean(more), (el) => el.child(div().flex_1().min_w(0).truncate().text_size(11).text_color(t.dim).child(`\u00b7 ${more}`)))
+      .when(Boolean(pic), (el) => el.child(pic))
+      // As a row of the spaces list: the space on the left, kept whole where it
+      // can be, and on the right, smaller and dimmer, the title in what is left.
+      .child(div().flex_none().max_w(92).truncate().text_size(13).text_color(a ? t.foreground : t.muted).child(name))
+      .child(h_flex().flex_1().min_w(0).justify_end().text_size(11.5).text_color(t.dim)
+        .when(Boolean(more), (el) => el.child(div().min_w(0).truncate().child(more))))
       // Pressed, the agent is a button, not a handle to drag the box by.
       .when(Boolean(a), (el) => el
         .cursor_pointer()
