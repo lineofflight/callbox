@@ -501,7 +501,10 @@ pub fn starting(health: &serde_json::Value) -> Option<String> {
 
 /// The daemon's state. `voice` is the user's; each agent lists its own
 /// voice and the directory of the project entry it comes from, as the
-/// config file writes it, if any.
+/// config file writes it, if any, and `speaking`, true for the one whose
+/// reply is being synthesised or played, through all its sentences, and
+/// for no other: not one whose reply waits behind it, nor any while a
+/// dictation keeps speech waiting or for `/say`.
 /// `state` is `speaking` while anything is queued or playing, else `idle`.
 /// `vocabulary_terms` counts the user's vocabulary, and
 /// `vocabulary_pronunciations` its terms that say how they are pronounced,
@@ -513,6 +516,7 @@ pub fn starting(health: &serde_json::Value) -> Option<String> {
 /// config`, and this is how that shows up.
 async fn health(State(state): State<AppState>) -> Response {
     let (known, projects) = (state.agents.agents(), state.projects.clone());
+    let speaker = state.speech.speaker();
     // Stats the config file and looks up working directories, so off the
     // async threads.
     let agents: Vec<_> = tokio::task::spawn_blocking(move || {
@@ -533,6 +537,7 @@ async fn health(State(state): State<AppState>) -> Response {
                     "voice": settings.voice.id,
                     "voice_source": voice_source.code(),
                     "project": project,
+                    "speaking": speaker == Some(a.pid),
                 })
             })
             .collect()

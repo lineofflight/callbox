@@ -503,6 +503,25 @@ async fn a_connecting_client_registers_as_an_agent() {
     shutdown.cancel();
 }
 
+/// The test process is the agent: speaking while its reply plays, and
+/// no longer once it has.
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+#[tokio::test]
+async fn health_says_which_agent_is_speaking() {
+    let (port, shutdown, speech) = start_with(Arc::new(SlowOutput)).await;
+    let transport = StreamableHttpClientTransport::from_uri(format!("http://127.0.0.1:{port}/mcp"));
+    let client = ().serve(transport).await.unwrap();
+    assert_eq!(health(port).await["agents"][0]["speaking"], false);
+
+    client.call_tool(call("hello".into())).await.unwrap();
+    assert_eq!(health(port).await["agents"][0]["speaking"], true);
+    wait_until_quiet(&speech).await;
+    assert_eq!(health(port).await["agents"][0]["speaking"], false);
+
+    client.cancel().await.unwrap();
+    shutdown.cancel();
+}
+
 /// A browser sends no Origin with an image load or a navigation, so a GET
 /// passes as a native client's. It must not make its sender an agent: only
 /// a POST does, which a page cannot send without an Origin.

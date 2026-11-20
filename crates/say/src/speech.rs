@@ -6,7 +6,8 @@
 //! stitched clips; another agent's reply straight after waits a longer
 //! one, so a new speaker is heard as one. Each utterance carries its
 //! language and the voice of the agent that asked for it; every language
-//! is spoken in that voice.
+//! is spoken in that voice. They wait in line, so the first in it is the
+//! one being said, and its agent the one speaking.
 
 use crate::agents::Pid;
 use crate::config::Settings;
@@ -17,9 +18,10 @@ use crate::store::{self, Recorder, ReplyKey};
 use crate::tts::sentences::pieces;
 use crate::voices::Voice;
 use anyhow::{Result, anyhow, bail};
+use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
@@ -38,9 +40,8 @@ impl std::fmt::Display for InvalidText {
 impl std::error::Error for InvalidText {}
 
 /// A queued utterance. `since` is the output generation when it was
-/// accepted; any interrupt after that discards it. `done` is its place
-/// among those queued or playing, given up when the utterance is dropped,
-/// however that happens.
+/// accepted; any interrupt after that discards it. `done` is its place in
+/// line, given up when the utterance is dropped, however that happens.
 struct Utterance {
     text: String,
     language: Language,
@@ -73,8 +74,8 @@ enum Synthesised {
 }
 
 pub struct Speech {
-    /// Utterances queued or playing.
-    pending: Arc<AtomicUsize>,
+    /// Utterances queued or playing, in the order they are said.
+    line: Arc<Line>,
     output: Arc<dyn Output>,
     queue: Sender<Utterance>,
     max_chars: usize,
@@ -176,7 +177,7 @@ impl Speech {
         let waiting = gate.clone();
         spawn("say-play", move || play(synthesised, out, rec, &waiting));
         Self {
-            pending: Arc::default(),
+            line: Arc::default(),
             output,
             queue,
             max_chars,
@@ -235,7 +236,6 @@ impl Speech {
         // Captured before it counts as speaking, so an interrupt at any
         // point from here on discards this utterance.
         let since = self.output.generation();
-        let done = Claim::new(&self.pending);
         let reply = agent.map(|agent| {
             let key = store::next_reply_key();
             let characters = text.chars().count() as u32;
@@ -251,18 +251,26 @@ impl Speech {
             );
             key
         });
-        let utterance = Utterance {
-            text,
-            language,
-            settings,
-            since,
-            done,
-            reply,
-            speaker,
+        // In line and queued in one step, so the line keeps the queue's
+        // order when two agents speak at once.
+        let refused = {
+            let mut places = self.line.places();
+            let done = Claim::new(&self.line, &mut places, speaker);
+            let utterance = Utterance {
+                text,
+                language,
+                settings,
+                since,
+                done,
+                reply,
+                speaker,
+            };
+            // Fails only once the workers are gone. The utterance comes
+            // back with the error, dropped once the line is let go, and
+            // no longer counts as speaking.
+            self.queue.send(utterance).err()
         };
-        // Fails only once the workers are gone. The utterance is dropped with
-        // the error, and no longer counts as speaking.
-        if self.queue.send(utterance).is_err() {
+        if refused.is_some() {
             bail!("speech worker stopped");
         }
         Ok(())
@@ -270,7 +278,17 @@ impl Speech {
 
     /// Whether anything is queued or playing.
     pub fn speaking(&self) -> bool {
-        self.pending.load(Ordering::SeqCst) > 0
+        !self.line.places().is_empty()
+    }
+
+    /// Whose reply is being synthesised or played: the agent's process.
+    /// `None` when nothing is, for `/say`, and while a `Deferred` keeps
+    /// what is said waiting for a dictation, when it is not heard.
+    pub fn speaker(&self) -> Option<Pid> {
+        if self.gate.closed() {
+            return None;
+        }
+        self.line.places().front().and_then(|place| place.speaker)
     }
 
     /// Queues `text`, written in `language`, to be spoken with
@@ -678,6 +696,12 @@ impl Gate {
         until
     }
 
+    /// Whether a `Deferred` holds it closed.
+    fn closed(&self) -> bool {
+        let now = Instant::now();
+        self.until().iter().any(|&until| until > now)
+    }
+
     /// Lets go of the `close` that returned `until`.
     fn open(&self, until: Instant) {
         let mut held = self.until();
@@ -721,20 +745,51 @@ impl Gate {
     }
 }
 
-/// One utterance's place among those queued or playing, given up when
-/// dropped.
-struct Claim(Arc<AtomicUsize>);
+/// Utterances queued or playing, each by its `Claim`, in the order they
+/// are said: the first is the one being synthesised or played.
+#[derive(Default)]
+struct Line {
+    places: Mutex<VecDeque<Place>>,
+    next: AtomicU64,
+}
+
+impl Line {
+    fn places(&self) -> MutexGuard<'_, VecDeque<Place>> {
+        self.places.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// An utterance's place in line: which it is and who says it.
+struct Place {
+    id: u64,
+    speaker: Option<Pid>,
+}
+
+/// One utterance's place in line, given up when dropped.
+struct Claim {
+    line: Arc<Line>,
+    id: u64,
+}
 
 impl Claim {
-    fn new(pending: &Arc<AtomicUsize>) -> Self {
-        pending.fetch_add(1, Ordering::SeqCst);
-        Self(pending.clone())
+    /// The last place in `line`, whose `places` the caller holds, for
+    /// what `speaker` says.
+    fn new(line: &Arc<Line>, places: &mut VecDeque<Place>, speaker: Option<Pid>) -> Self {
+        let id = line.next.fetch_add(1, Ordering::Relaxed);
+        places.push_back(Place { id, speaker });
+        Self {
+            line: line.clone(),
+            id,
+        }
     }
 }
 
 impl Drop for Claim {
     fn drop(&mut self) {
-        self.0.fetch_sub(1, Ordering::SeqCst);
+        let mut places = self.line.places();
+        if let Some(i) = places.iter().position(|place| place.id == self.id) {
+            places.remove(i);
+        }
     }
 }
 
@@ -1835,6 +1890,46 @@ mod tests {
         output.interrupt();
         wait_until("the queue to clear", || !s.speaking());
         assert!(interrupted.elapsed() < Duration::from_millis(100));
+    }
+
+    /// Whose reply is heard, each change of it in turn, until nothing is
+    /// queued or playing.
+    fn speakers(speech: &Speech) -> Vec<Option<Pid>> {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut heard = Vec::new();
+        loop {
+            let now = speech.speaker();
+            if now.is_none() && !speech.speaking() {
+                return heard;
+            }
+            assert!(Instant::now() < deadline, "timed out waiting for speech");
+            if heard.last() != Some(&now) {
+                heard.push(now);
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn the_agent_whose_reply_plays_speaks_through_all_its_sentences() {
+        let (s, _output) = speech(Duration::from_millis(30));
+        let deferred = s.defer(Duration::from_secs(60));
+        say_as(&s, 1, "One. Two. Three.");
+        say_as(&s, 2, "Four.");
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(s.speaker(), None, "held for a dictation, nothing is heard");
+        drop(deferred);
+        assert_eq!(speakers(&s), [Some(1), Some(2)], "the one queued waits");
+        assert_eq!(s.speaker(), None);
+    }
+
+    #[test]
+    fn a_preview_is_no_agent_s() {
+        let (s, output) = speech(Duration::from_millis(200));
+        say(&s, "hello").unwrap();
+        wait_until("playback", || !output.played().is_empty());
+        assert!(s.speaking());
+        assert_eq!(s.speaker(), None);
     }
 
     #[test]

@@ -429,6 +429,10 @@ The one binary, in `crates/voice/`.
   THIRD_PARTY_NOTICES.md.
 - `integrations/agy/`: the Antigravity plugin, the one agent that needs
   files; every other agent's setup is a few lines in the README.
+- `integrations/herdr/voice-speaking/`: a Herdr mod, a small kept window
+  that shows which agent voice speaks for, read from `voice status
+  --json`'s `speaking` on each agent and matched to Herdr's agents by
+  process id; `herdr-app check` on the folder checks it.
 - `evals/cases/`: the eval of how well an agent follows the speak
   instructions, the persona included.
 

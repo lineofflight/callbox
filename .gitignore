@@ -4,3 +4,5 @@
 .DS_Store
 /.worktrees
 /macos/menubar/.build
+/integrations/herdr/*/gpui-kit.d.ts
+/integrations/herdr/*/jsconfig.json
