@@ -2225,6 +2225,7 @@ mod tests {
             pid: 7,
             name: "claude".into(),
             project: Some("~/code/voice".into()),
+            label: None,
         };
         speech
             .speak_for(

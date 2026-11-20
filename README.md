@@ -247,7 +247,10 @@ waits for you, and it reads `dictating, speech waiting`.
     {"n":43,"dictating":false,"speaking":true,"speaker":{"pid":22192,"name":"claude","project":"~/code/voice"}}
 
 `n` counts the changes since voice started, and `speaker` is `null`
-while no agent's reply is heard. `voice now --json --after 43` waits
+while no agent's reply is heard. An agent that names itself (see
+[Agents on other machines](#agents-on-other-machines)) carries its
+`label` too, `"label":"rig/t3"`, and reads `speaking: claude-code
+(rig/t3)`. `voice now --json --after 43` waits
 until something has changed since change 43, then prints it, or at
 once if it already has. With no change in 5 minutes it prints it as it
 stands, so a script or a panel can loop on it instead of asking `voice
@@ -467,12 +470,39 @@ host:
     Host workbox
         RemoteForward 8642 127.0.0.1:8642
 
-There are 2 cautions. On a shared machine, anyone who can reach its
+voice sees your `ssh` process, not the agents behind it. To tell them
+apart, have each name itself with an `X-Voice-Agent` header, any short
+text that tells your agents apart. voice then lists each by its own
+client's name and that label, as in `claude-code (rig/t3) — Charles`,
+and gives each its own turn. Claude Code fills in variables in a
+header as each session starts, so in Herdr, where `HC_TERMINAL_ID` names
+each terminal, register it on that machine with:
+
+    claude mcp add -s user --transport http voice http://127.0.0.1:8642/mcp --header 'X-Voice-Agent: rig/${HC_TERMINAL_ID}'
+
+The single quotes leave `${HC_TERMINAL_ID}` for Claude Code to fill in.
+Pi does the same:
+
+    pi mcp add voice --url http://127.0.0.1:8642/mcp --exposure direct --header 'X-Voice-Agent=rig/${HC_TERMINAL_ID}'
+
+Codex takes a header's whole value from a variable, so its label is the
+bare terminal id. Its entry in `~/.codex/config.toml` then reads:
+
+    [mcp_servers.voice]
+    url = "http://127.0.0.1:8642/mcp"
+    env_http_headers = { "X-Voice-Agent" = "HC_TERMINAL_ID" }
+
+Antigravity's plugin sends headers as written, so its agents can't
+label themselves one by one. Herdr's voice mod finds a labelled agent
+by its terminal's address, `rig/t3`, or else by one ending in `/t3`.
+
+An agent with no label is listed as before: `voice status` may show it
+as `ssh`, and its project's voice follows the directory you ran `ssh`
+from. One with a label there has no project.
+
+One caution: on a shared machine, anyone who can reach its
 `localhost:8642` can use your voice while the session is open: make it
-speak, mute it or stop it, and read what `voice status` shows. And
-voice sees your `ssh` process, not the agent behind it: `voice status`
-may list it as `ssh`, and a project's voice follows the directory you
-ran `ssh` from.
+speak, mute it or stop it, and read what `voice status` shows.
 
 ### Commands
 

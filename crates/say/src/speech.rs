@@ -9,7 +9,7 @@
 //! is spoken in that voice. They wait in line, so the first in it is the
 //! one being said, and its agent the one speaking.
 
-use crate::agents::Pid;
+use crate::agents::{Id, Pid};
 use crate::config::Settings;
 use crate::engine::{Output, Pcm, Tts};
 use crate::language::Language;
@@ -40,13 +40,25 @@ impl std::fmt::Display for InvalidText {
 
 impl std::error::Error for InvalidText {}
 
-/// Who says an utterance: the agent's process, and its name and the
-/// directory of its project entry, if any, as `/health` lists them.
+/// Who says an utterance: the agent's process, and its name, the
+/// directory of its project entry, if any, and the label it gives itself,
+/// if any, as `/health` lists them.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Speaker {
     pub pid: Pid,
     pub name: String,
     pub project: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+}
+
+impl Speaker {
+    pub fn id(&self) -> Id {
+        Id {
+            pid: self.pid,
+            label: self.label.clone(),
+        }
+    }
 }
 
 /// A queued utterance. `since` is the output generation when it was
@@ -61,8 +73,8 @@ struct Utterance {
     /// The reply this utterance was queued as, for `store`; `None` for
     /// `/say`, which is the user's own preview and is never recorded.
     reply: Option<ReplyKey>,
-    /// Who says it: the agent's process, `None` for `/say`.
-    speaker: Option<Pid>,
+    /// Who says it: the agent, `None` for `/say`.
+    speaker: Option<Id>,
 }
 
 /// What the synthesiser hands the player, in order.
@@ -71,7 +83,7 @@ enum Synthesised {
     Piece {
         pcm: Pcm,
         since: u64,
-        speaker: Option<Pid>,
+        speaker: Option<Id>,
     },
     /// The end of an utterance, which counts as speaking until all of it
     /// has played.
@@ -79,7 +91,7 @@ enum Synthesised {
         since: u64,
         done: Claim,
         reply: Option<ReplyKey>,
-        speaker: Option<Pid>,
+        speaker: Option<Id>,
     },
 }
 
@@ -283,7 +295,7 @@ impl Speech {
         });
         // In line and queued in one step, so the line keeps the queue's
         // order when two agents speak at once.
-        let pid = speaker.as_ref().map(|speaker| speaker.pid);
+        let id = speaker.as_ref().map(Speaker::id);
         let refused = {
             let mut places = self.line.places();
             let done = Claim::new(&self.line, &mut places, speaker);
@@ -294,7 +306,7 @@ impl Speech {
                 since,
                 done,
                 reply,
-                speaker: pid,
+                speaker: id,
             };
             // Fails only once the workers are gone. The utterance comes
             // back with the error, dropped once the line is let go, and
@@ -334,9 +346,9 @@ impl Speech {
 
     /// Queues `text` as `agent`'s reply, to be spoken with `settings`,
     /// recorded once it is known how long it played, and logged first if
-    /// there is a log. `speaker` is the agent's process, which tells two
-    /// sessions of one agent apart, so a reply that follows another's
-    /// waits a beat longer, with what `speaker()` names it by.
+    /// there is a log. `speaker` is the agent, whose process and label
+    /// tell two of one name apart, so a reply that follows another's waits
+    /// a beat longer, with what `speaker()` names it by.
     pub fn speak_for(
         &self,
         agent: &str,
@@ -518,7 +530,7 @@ fn synthesise(
             let piece = Synthesised::Piece {
                 pcm,
                 since,
-                speaker,
+                speaker: speaker.clone(),
             };
             if ready.send(piece).is_err() {
                 return;
@@ -562,7 +574,7 @@ fn play(
             } => {
                 gate.wait(|| output.generation() != since);
                 if started.is_none() {
-                    let pause = turn(last.as_ref(), since, speaker);
+                    let pause = turn(last.as_ref(), since, speaker.as_ref());
                     // Before the piece, in one run, so it waits as long
                     // on any output and an interrupt drops it with it.
                     let lead = silence(pause, pcm.rate);
@@ -681,7 +693,7 @@ pub fn shaped(pcm: Pcm, pause: Duration, volume: f64) -> Pcm {
 
 /// The utterance that last played to its end.
 struct Ended {
-    speaker: Option<Pid>,
+    speaker: Option<Id>,
     /// The output generation it was queued in.
     since: u64,
     at: Instant,
@@ -693,9 +705,9 @@ struct Ended {
 /// utterance and the time since it ended. None after the same speaker,
 /// after an interrupt or when nothing played before it, and none once
 /// that gap has passed in silence.
-fn turn(last: Option<&Ended>, since: u64, speaker: Option<Pid>) -> Duration {
+fn turn(last: Option<&Ended>, since: u64, speaker: Option<&Id>) -> Duration {
     match last {
-        Some(last) if last.since == since && last.speaker != speaker => {
+        Some(last) if last.since == since && last.speaker.as_ref() != speaker => {
             SPEAKER_PAUSE.saturating_sub(SENTENCE_PAUSE + last.at.elapsed())
         }
         _ => Duration::ZERO,
@@ -1800,10 +1812,16 @@ mod tests {
     /// Queues `text` as the reply of the agent `pid`, every one of them
     /// named "claude", as two sessions of Claude Code are.
     fn say_as(speech: &Speech, pid: Pid, text: &str) {
+        say_labelled(speech, pid, None, text);
+    }
+
+    /// As `say_as`, for the agent of `pid` that gives itself `label`.
+    fn say_labelled(speech: &Speech, pid: Pid, label: Option<&str>, text: &str) {
         let claude = Speaker {
             pid,
             name: "claude".into(),
             project: None,
+            label: label.map(str::to_string),
         };
         speech
             .speak_for("claude", Some(claude), text, ENGLISH, Settings::default())
@@ -1853,6 +1871,22 @@ mod tests {
         );
         let second = &alone("Two.")[0];
         assert_eq!(&runs[1][runs[1].len() - second.len()..], &second[..]);
+    }
+
+    /// Two agents on another machine, both reaching say through one
+    /// `ssh`, are two speakers when they label themselves apart.
+    #[test]
+    fn agents_of_one_process_are_told_apart_by_their_labels() {
+        let output = Arc::new(Kept::default());
+        let s = Speech::new(Arc::new(ToneTts), output.clone(), 600, default_voice());
+        let deferred = s.defer(Duration::from_secs(60));
+        say_labelled(&s, 70, Some("rig/t3"), "One.");
+        say_labelled(&s, 70, Some("rig/t3"), "Two.");
+        say_labelled(&s, 70, Some("rig/t4"), "Three.");
+        drop(deferred);
+        let runs = runs(&s, &output);
+        assert_eq!(runs[1], alone("Two.")[0], "the same agent");
+        assert!(lead(&runs[2]) > Duration::from_millis(300), "a new speaker");
     }
 
     #[test]
@@ -1974,6 +2008,7 @@ mod tests {
             pid: 7,
             name: "claude".into(),
             project: Some("~/code/voice".into()),
+            label: Some("t3".into()),
         };
         s.speak_for(
             "claude",

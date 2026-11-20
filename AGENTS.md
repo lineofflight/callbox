@@ -237,6 +237,8 @@ PSST's speech, in `crates/say/`.
   synthesized one at a time.
 - `src/mcp.rs`: the `say` tool, its instructions, which Pi reads in
   `say`'s description or from the `guide` tool, and the HTTP endpoints.
+  `track_agents` reads an agent's `X-Voice-Agent` header, its label, on
+  every request, the protocol without sessions included.
   The instructions carry `PERSONA`, or the user's `character` in its
   place, read as each session starts.
 - `src/mute.rs`: the user's mute, for a span, until a time of day or
@@ -249,12 +251,15 @@ PSST's speech, in `crates/say/`.
   status --json` lists for the menu bar.
 - `src/speech.rs`: the queue an utterance waits in, synthesized and
   played a sentence at a time, what interrupts it, and the gate it
-  waits at while a dictation lasts; who is heard, by the name and
-  project `/health` gives, told as the line or the gate changes.
+  waits at while a dictation lasts; who is heard, by the name, project
+  and label `/health` gives, told as the line or the gate changes.
 - `src/store.rs`: what is recorded of each reply, never its text, for
   the Stats tab. `src/db.rs` keeps the schema a PSST that dictated
   shared the file with.
-- `src/agents/`: the agents connected and the apps hosting them.
+- `src/agents/`: the agents connected and the apps hosting them. A
+  process is one agent, but one that labels itself is one of its own,
+  named by its MCP client: every agent on another machine comes through
+  the one `ssh`, and one labelled there has no project.
 - `src/models.rs`: what `voice models` lists, and the download that
   fetches a pack or a voice into the cache, resumed when cut off and
   verified against its pin.
@@ -438,8 +443,8 @@ The one binary, in `crates/voice/`.
 - `integrations/herdr/voice-speaking/`: a Herdr mod, a small kept window
   that shows when you dictate and which agent voice speaks for, waiting
   on `voice now --json --after <n>` and matching its `speaker` to
-  Herdr's agents by process id; `herdr-app check` on the folder checks
-  it.
+  Herdr's agents by its label, a terminal's address or the end of one,
+  else by process id; `herdr-app check` on the folder checks it.
 - `evals/cases/`: the eval of how well an agent follows the speak
   instructions, the persona included.
 

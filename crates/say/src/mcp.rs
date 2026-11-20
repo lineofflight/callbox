@@ -6,9 +6,10 @@
 //! Each agent speaks in its effective voice: its project's settings over
 //! the user's; every agent gets the same instructions. `say` and `/say`
 //! take the language of their text, English unless they name another say
-//! speaks.
+//! speaks. An agent may name itself with an `X-Voice-Agent` header on
+//! each request, which tells it apart from others of its process.
 
-use crate::agents::{AgentHosts, Pid};
+use crate::agents::{AgentHosts, Id, Pid};
 use crate::config::{Config, Overrides};
 use crate::language::Language;
 use crate::project::{Effective, Projects};
@@ -19,7 +20,7 @@ use axum::body::Body;
 use axum::extract::connect_info::{ConnectInfo, Connected};
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Query, Request, State};
-use axum::http::{Method, StatusCode, header};
+use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
@@ -129,14 +130,29 @@ fn language(code: Option<&str>) -> Language {
         })
 }
 
-/// The process behind a request's connection, attached by `track_agents`.
-#[derive(Clone, Copy, Debug)]
-struct AgentPid(Pid);
+/// The agent behind a request, attached by `track_agents`: the process
+/// behind its connection, and the label it gives itself.
+#[derive(Clone, Debug)]
+struct AgentId(Id);
 
 /// The agent that sent the MCP request carrying `extensions`, if known.
-fn agent_pid(extensions: &Extensions) -> Option<Pid> {
+fn agent_id(extensions: &Extensions) -> Option<Id> {
     let parts = extensions.get::<axum::http::request::Parts>()?;
-    parts.extensions.get::<AgentPid>().map(|&AgentPid(pid)| pid)
+    parts
+        .extensions
+        .get::<AgentId>()
+        .map(|AgentId(id)| id.clone())
+}
+
+/// The most of a label kept, in characters.
+const LABEL_MAX: usize = 64;
+
+/// The label an agent gives itself in its requests' `X-Voice-Agent`
+/// header: any short text, trimmed and cut to `LABEL_MAX` characters;
+/// `None` for none.
+fn label(headers: &HeaderMap) -> Option<String> {
+    let text = headers.get("x-voice-agent")?.to_str().ok()?.trim();
+    (!text.is_empty()).then(|| text.chars().take(LABEL_MAX).collect())
 }
 
 /// What `pid`, named `agent` if known, speaks with, looked up off the
@@ -211,19 +227,26 @@ impl Speaker {
             // keeps calling `say`, but nothing is synthesised or played.
             return Ok(queued());
         }
-        let pid = agent_pid(&extensions);
+        let id = agent_id(&extensions);
         // Named as `/health` would: the MCP client name, else the
         // command's, else its process name. Unknown only if `say` is
         // somehow called off a connection `track_agents` never saw.
-        let name = pid.and_then(|pid| self.agents.name(pid));
+        let known = id.clone().and_then(|id| self.agents.agent(id));
+        let name = known.as_ref().map(|a| a.name.clone());
         let agent = name.clone().unwrap_or_else(|| "unknown".to_string());
+        // Of one elsewhere, its process here says nothing of where it works.
+        let here = id
+            .as_ref()
+            .map(|id| id.pid)
+            .filter(|_| !known.as_ref().is_some_and(|a| a.elsewhere));
         let Effective {
             settings, project, ..
-        } = effective(&self.projects, pid, name).await;
-        let speaker = pid.map(|pid| speech::Speaker {
+        } = effective(&self.projects, here, name).await;
+        let speaker = id.map(|Id { pid, label }| speech::Speaker {
             pid,
             name: agent.clone(),
             project,
+            label,
         });
         match self
             .speech
@@ -270,8 +293,8 @@ impl ServerHandler for Speaker {
         context: RequestContext<RoleServer>,
     ) -> Result<InitializeResult, McpError> {
         context.peer.set_peer_info(request.clone());
-        let pid = agent_pid(&context.extensions);
-        let name = pid.and_then(|pid| self.agents.name(pid));
+        let id = agent_id(&context.extensions);
+        let name = id.and_then(|id| self.agents.name(id));
         let mut result = self.negotiate_initialize(&request)?;
         result.instructions = Some(if name.as_deref() == Some(PI) {
             PI_POINTER.to_string()
@@ -289,8 +312,8 @@ impl ServerHandler for Speaker {
         _request: Option<PaginatedRequestParams>,
         context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, McpError> {
-        let pid = agent_pid(&context.extensions);
-        let name = pid.and_then(|pid| self.agents.name(pid));
+        let id = agent_id(&context.extensions);
+        let name = id.and_then(|id| self.agents.name(id));
         let pi = name.as_deref() == Some(PI);
         let mut tools = self.tool_router.list_all();
         tools.retain(|tool| pi || tool.name != "guide");
@@ -508,7 +531,8 @@ pub fn starting(health: &serde_json::Value) -> Option<String> {
 
 /// The daemon's state. `voice` is the user's; each agent lists its own
 /// voice and the directory of the project entry it comes from, as the
-/// config file writes it, if any, and `speaking`, true for the one whose
+/// config file writes it, if any; the `label` it gives itself, if any; and
+/// `speaking`, true for the one whose
 /// reply is being synthesised or played, through all its sentences, and
 /// for no other: not one whose reply waits behind it, nor any while a
 /// dictation keeps speech waiting or for `/say`.
@@ -523,7 +547,7 @@ pub fn starting(health: &serde_json::Value) -> Option<String> {
 /// config`, and this is how that shows up.
 async fn health(State(state): State<AppState>) -> Response {
     let (known, projects) = (state.agents.agents(), state.projects.clone());
-    let speaker = state.speech.speaker().map(|speaker| speaker.pid);
+    let speaker = state.speech.speaker().map(|speaker| speaker.id());
     // Stats the config file and looks up working directories, so off the
     // async threads.
     let agents: Vec<_> = tokio::task::spawn_blocking(move || {
@@ -535,7 +559,7 @@ async fn health(State(state): State<AppState>) -> Response {
                     project,
                     voice_source,
                     ..
-                } = projects.effective(Some(a.pid), Some(&a.name));
+                } = projects.effective((!a.elsewhere).then_some(a.pid), Some(&a.name));
                 serde_json::json!({
                     "name": a.name,
                     "pid": a.pid,
@@ -544,7 +568,8 @@ async fn health(State(state): State<AppState>) -> Response {
                     "voice": settings.voice.id,
                     "voice_source": voice_source.code(),
                     "project": project,
-                    "speaking": speaker == Some(a.pid),
+                    "label": a.label,
+                    "speaking": speaker.as_ref() == Some(&a.id()),
                 })
             })
             .collect()
@@ -774,7 +799,8 @@ fn gate(pid: Option<Pid>) -> Result<Pid, Box<Response>> {
 /// `pid`), since `voice config` polls `/health` every second. An `/mcp`
 /// connection is additionally traced to that process and registered as
 /// an agent, before the request that first sends `initialize` is
-/// answered.
+/// answered: one of its own for each label its requests give. A labelled
+/// agent is named by its client, so it waits for a request that names it.
 async fn track_agents(State(state): State<AppState>, mut request: Request, next: Next) -> Response {
     let Some(peer) = request
         .extensions()
@@ -806,30 +832,36 @@ async fn track_agents(State(state): State<AppState>, mut request: Request, next:
     if !request.uri().path().starts_with("/mcp") {
         return next.run(request).await;
     }
-    request.extensions_mut().insert(AgentPid(pid));
-    let Some(pid) = Some(pid).filter(|&pid| !state.agents.knows(pid)) else {
-        return next.run(request).await;
+    let id = Id {
+        pid,
+        label: label(request.headers()),
     };
+    request.extensions_mut().insert(AgentId(id.clone()));
     // Only a POST makes an agent. A browser's image load or navigation is a
     // GET with no Origin, which `local_only` cannot tell from a native
     // client's; a page cannot POST without one.
-    if request.method() != Method::POST {
+    if state.agents.knows(id.clone()) || request.method() != Method::POST {
         return next.run(request).await;
     }
-    let Some((request, client)) = client_name(request).await else {
+    let labelled = id.label.is_some();
+    let Some((request, client)) = client_name(request, labelled).await else {
         return (StatusCode::PAYLOAD_TOO_LARGE, "request too large\n").into_response();
     };
+    if labelled && client.is_none() {
+        return next.run(request).await;
+    }
     // Registered before the request runs: the client cannot send another
     // until this one is answered, so `initialize` names the agent.
     let agents = state.agents.clone();
-    let _ = tokio::task::spawn_blocking(move || agents.add(pid, client)).await;
+    let _ = tokio::task::spawn_blocking(move || agents.add(id, client)).await;
     next.run(request).await
 }
 
-/// The MCP client's name when `request` is an `initialize`, and the request
-/// with its body restored; `None` if the body is over 1 MiB. Buffers the
-/// body, which happens only on a new agent's first request.
-async fn client_name(request: Request) -> Option<(Request, Option<String>)> {
+/// The MCP client's name `request` gives, and the request with its body
+/// restored; `None` if the body is over 1 MiB. An `initialize` names it,
+/// and with `meta`, any request of the protocol without sessions, in its
+/// `_meta`. Buffers the body, which happens only until an agent is known.
+async fn client_name(request: Request, meta: bool) -> Option<(Request, Option<String>)> {
     if request.method() != Method::POST {
         return Some((request, None));
     }
@@ -837,11 +869,16 @@ async fn client_name(request: Request) -> Option<(Request, Option<String>)> {
     let bytes = axum::body::to_bytes(body, 1 << 20).await.ok()?;
     let name = serde_json::from_slice::<serde_json::Value>(&bytes)
         .ok()
-        .filter(|v| v["method"] == "initialize")
         .and_then(|v| {
-            v["params"]["clientInfo"]["name"]
-                .as_str()
-                .map(str::to_owned)
+            let params = &v["params"];
+            let name = if v["method"] == "initialize" {
+                &params["clientInfo"]["name"]
+            } else if meta {
+                &params["_meta"]["io.modelcontextprotocol/clientInfo"]["name"]
+            } else {
+                return None;
+            };
+            name.as_str().map(str::to_owned)
         });
     Some((Request::from_parts(parts, Body::from(bytes)), name))
 }
@@ -1140,6 +1177,23 @@ mod tests {
         for gone in ["British", "chose this voice", "Hindi", "Japanese"] {
             assert!(!instructions.contains(gone), "{gone}: {instructions}");
         }
+    }
+
+    #[test]
+    fn a_label_is_short_text_from_its_header() {
+        let label_of = |value: &[u8]| {
+            let mut headers = HeaderMap::new();
+            let value = axum::http::HeaderValue::from_bytes(value).unwrap();
+            headers.insert("X-Voice-Agent", value);
+            label(&headers)
+        };
+        assert_eq!(label_of(b"rig/t3").as_deref(), Some("rig/t3"));
+        assert_eq!(label_of(b"  rig/t3 ").as_deref(), Some("rig/t3"));
+        assert_eq!(label_of(b"   "), None);
+        assert_eq!(label_of(b"caf\xc3\xa9"), None, "not text a header carries");
+        let long = "x".repeat(100);
+        assert_eq!(label_of(long.as_bytes()).unwrap().len(), LABEL_MAX);
+        assert_eq!(label(&HeaderMap::new()), None);
     }
 
     #[test]

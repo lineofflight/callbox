@@ -240,15 +240,21 @@ pub struct Now {
 
 impl Now {
     /// What `voice now` prints: a dictation first, as what agents say
-    /// waits for it, then the agent speaking.
+    /// waits for it, then the agent speaking, with its label and project.
     pub fn words(&self) -> String {
         match (self.dictating, self.speaking, &self.speaker) {
             (true, true, _) => "dictating, speech waiting".into(),
             (true, false, _) => "dictating".into(),
-            (false, _, Some(speaker)) => match &speaker.project {
-                Some(project) => format!("speaking: {} in {project}", speaker.name),
-                None => format!("speaking: {}", speaker.name),
-            },
+            (false, _, Some(speaker)) => {
+                let mut words = format!("speaking: {}", speaker.name);
+                if let Some(label) = &speaker.label {
+                    words += &format!(" ({label})");
+                }
+                if let Some(project) = &speaker.project {
+                    words += &format!(" in {project}");
+                }
+                words
+            }
             (false, true, None) => "speaking".into(),
             (false, false, None) => "idle".into(),
         }
@@ -391,6 +397,7 @@ mod tests {
                 pid: 22192,
                 name: "claude".into(),
                 project: Some("/path".into()),
+                label: None,
             }),
         };
         let line = serde_json::to_string(&now).unwrap();
@@ -399,6 +406,21 @@ mod tests {
             r#"{"n":43,"dictating":false,"speaking":true,"speaker":{"pid":22192,"name":"claude","project":"/path"}}"#
         );
         assert_eq!(serde_json::from_str::<Now>(&line).unwrap(), now);
+        let labelled = Now {
+            speaker: Some(Speaker {
+                pid: 22192,
+                name: "claude-code".into(),
+                project: None,
+                label: Some("rig/t3".into()),
+            }),
+            ..now
+        };
+        let line = serde_json::to_string(&labelled).unwrap();
+        assert_eq!(
+            line,
+            r#"{"n":43,"dictating":false,"speaking":true,"speaker":{"pid":22192,"name":"claude-code","project":null,"label":"rig/t3"}}"#
+        );
+        assert_eq!(serde_json::from_str::<Now>(&line).unwrap(), labelled);
         let idle = serde_json::to_string(&Now::default()).unwrap();
         assert_eq!(
             idle,
@@ -414,6 +436,12 @@ mod tests {
             pid: 1,
             name: "claude".into(),
             project: project.map(str::to_string),
+            label: None,
+        };
+        let labelled = |project: Option<&str>| Speaker {
+            name: "claude-code".into(),
+            label: Some("rig/t3".into()),
+            ..claude(project)
         };
         let now = |dictating, speaking, speaker| Now {
             n: 1,
@@ -433,6 +461,14 @@ mod tests {
             "speaking: claude"
         );
         assert_eq!(now(false, true, None).words(), "speaking");
+        assert_eq!(
+            now(false, true, Some(labelled(None))).words(),
+            "speaking: claude-code (rig/t3)"
+        );
+        assert_eq!(
+            now(false, true, Some(labelled(Some("~/code/voice")))).words(),
+            "speaking: claude-code (rig/t3) in ~/code/voice"
+        );
         assert_eq!(
             now(true, true, Some(claude(None))).words(),
             "dictating, speech waiting"

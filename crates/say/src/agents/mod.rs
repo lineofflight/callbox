@@ -5,6 +5,10 @@
 //! of that server hosts it instead. A refresher drops agents that exit and
 //! follows multiplexer clients as they attach and detach. With no agent
 //! connected, nothing is a host.
+//!
+//! An agent that names itself, with a label on its requests, is an agent
+//! of its own, apart from its process's others: every agent on another
+//! machine reaches say through the one `ssh`.
 
 pub mod os;
 
@@ -126,7 +130,27 @@ pub fn resolve(procs: &Procs, app: impl Fn(Pid) -> Option<String>, agent: Pid) -
     }
 }
 
-/// A connected agent. Only `pid`, `started` and `name` are saved.
+/// Executable names of the processes that only carry other agents'
+/// connections: `ssh`, forwarding say's port from another machine.
+const CARRIERS: [&str; 1] = ["ssh"];
+
+/// Which agent: the process behind its connection, and the label it
+/// gives itself, if any.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Id {
+    pub pid: Pid,
+    pub label: Option<String>,
+}
+
+/// The agent that is its process, unlabelled.
+impl From<Pid> for Id {
+    fn from(pid: Pid) -> Self {
+        Self { pid, label: None }
+    }
+}
+
+/// A connected agent. Only `pid`, `started` and `name` are saved, and only
+/// for an agent with no label, as before labels.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Agent {
     pub pid: Pid,
@@ -134,6 +158,13 @@ pub struct Agent {
     pub started: u64,
     /// MCP client name, else the process name.
     pub name: String,
+    /// What it calls itself, as its requests' `X-Voice-Agent` header says.
+    #[serde(skip)]
+    pub label: Option<String>,
+    /// Labelled and come through one of `CARRIERS`: an agent on another
+    /// machine, whose process here says nothing of where it works.
+    #[serde(skip)]
+    pub elsewhere: bool,
     #[serde(skip)]
     pub hosts: BTreeSet<String>,
     #[serde(skip)]
@@ -141,6 +172,13 @@ pub struct Agent {
 }
 
 impl Agent {
+    pub fn id(&self) -> Id {
+        Id {
+            pid: self.pid,
+            label: self.label.clone(),
+        }
+    }
+
     fn describe(&self) -> String {
         let hosts = if self.hosts.is_empty() {
             "no app".to_string()
@@ -152,10 +190,14 @@ impl Agent {
             .as_ref()
             .map(|m| format!(" via {m}"))
             .unwrap_or_default();
-        format!(
-            "agent {} (pid {}) hosted by {hosts}{via}",
-            self.name, self.pid
-        )
+        let mut pid = format!("pid {}", self.pid);
+        if let Some(label) = &self.label {
+            pid += &format!(", {label}");
+        }
+        if self.elsewhere {
+            pid += ", over ssh";
+        }
+        format!("agent {} ({pid}) hosted by {hosts}{via}", self.name)
     }
 }
 
@@ -187,7 +229,7 @@ pub struct AgentHosts {
 struct Inner {
     system: Box<dyn System>,
     store: Option<PathBuf>,
-    agents: RwLock<BTreeMap<Pid, Agent>>,
+    agents: RwLock<BTreeMap<Id, Agent>>,
     saving: Mutex<()>,
 }
 
@@ -222,14 +264,14 @@ impl AgentHosts {
         }
     }
 
-    fn read(&self) -> RwLockReadGuard<'_, BTreeMap<Pid, Agent>> {
+    fn read(&self) -> RwLockReadGuard<'_, BTreeMap<Id, Agent>> {
         self.inner
             .agents
             .read()
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn write(&self) -> RwLockWriteGuard<'_, BTreeMap<Pid, Agent>> {
+    fn write(&self) -> RwLockWriteGuard<'_, BTreeMap<Id, Agent>> {
         self.inner
             .agents
             .write()
@@ -251,44 +293,60 @@ impl AgentHosts {
         hosts.into_iter().collect()
     }
 
-    /// The connected agent's name for `pid`, if it is one: what
-    /// `/health` reports for it.
-    pub fn name(&self, pid: Pid) -> Option<String> {
-        self.read().get(&pid).map(|a| a.name.clone())
+    /// The connected agent's name, if it is one: what `/health` reports
+    /// for it.
+    pub fn name(&self, id: impl Into<Id>) -> Option<String> {
+        self.read().get(&id.into()).map(|a| a.name.clone())
+    }
+
+    /// The connected agent, if it is one.
+    pub fn agent(&self, id: impl Into<Id>) -> Option<Agent> {
+        self.read().get(&id.into()).cloned()
     }
 
     pub fn agents(&self) -> Vec<Agent> {
         self.read().values().cloned().collect()
     }
 
+    /// Every agent's process, once.
     pub fn pids(&self) -> Vec<Pid> {
-        self.read().keys().copied().collect()
+        let pids: BTreeSet<Pid> = self.read().keys().map(|id| id.pid).collect();
+        pids.into_iter().collect()
     }
 
-    pub fn knows(&self, pid: Pid) -> bool {
-        self.read().contains_key(&pid)
+    pub fn knows(&self, id: impl Into<Id>) -> bool {
+        self.read().contains_key(&id.into())
     }
 
-    /// Register the process behind an MCP connection. `client` is its MCP
-    /// client name, when the request carried one. Blocks on OS calls.
-    pub fn add(&self, pid: Pid, client: Option<String>) {
+    /// Register the agent behind an MCP connection: its process, and the
+    /// label it gives itself, if any. `client` is its MCP client name,
+    /// when the request carried one. Blocks on OS calls.
+    pub fn add(&self, id: impl Into<Id>, client: Option<String>) {
+        let Id { pid, label } = id.into();
         let procs = self.inner.system.processes();
         let Some((proc, started)) = procs.get(&pid).and_then(|p| Some((p, p.started?))) else {
             return;
         };
-        if self.read().get(&pid).is_some_and(|a| a.started == started) {
+        let id = Id {
+            pid,
+            label: label.clone(),
+        };
+        if self.read().get(&id).is_some_and(|a| a.started == started) {
             return;
         }
         let name = client
             .filter(|n| !n.trim().is_empty())
             .or_else(|| self.inner.system.command_name(pid))
             .unwrap_or_else(|| proc.name.clone());
+        let elsewhere = label.is_some() && CARRIERS.contains(&proc.name.as_str());
         let agent = self.resolved(
             &procs,
             Agent {
                 pid,
                 started,
                 name,
+                label,
+                elsewhere,
                 hosts: BTreeSet::new(),
                 via: None,
             },
@@ -321,16 +379,16 @@ impl AgentHosts {
         let mut removed = false;
         for agent in gone {
             if agents
-                .get(&agent.pid)
+                .get(&agent.id())
                 .is_some_and(|a| a.started == agent.started)
             {
-                agents.remove(&agent.pid);
+                agents.remove(&agent.id());
                 tracing::info!("agent {} (pid {}) went away", agent.name, agent.pid);
                 removed = true;
             }
         }
         for agent in moved {
-            if let Some(entry) = agents.get_mut(&agent.pid)
+            if let Some(entry) = agents.get_mut(&agent.id())
                 && entry.started == agent.started
             {
                 tracing::debug!("{}", agent.describe());
@@ -371,19 +429,23 @@ impl AgentHosts {
     }
 
     /// Add agents not yet known, replacing any older process on the same
-    /// pid. Returns whether anything changed.
+    /// pid, and every agent of it. Returns whether anything changed.
     fn insert(&self, new: Vec<Agent>) -> bool {
         let mut agents = self.write();
         let mut changed = false;
         for agent in new {
-            if let Some(old) = agents.get(&agent.pid) {
-                if old.started == agent.started {
-                    continue;
-                }
-                tracing::info!("agent {} (pid {}) went away", old.name, old.pid);
+            let older = |a: &Agent| a.pid == agent.pid && a.started != agent.started;
+            if agents.get(&agent.id()).is_some_and(|a| !older(a)) {
+                continue;
             }
+            agents.retain(|_, a| {
+                if older(a) {
+                    tracing::info!("agent {} (pid {}) went away", a.name, a.pid);
+                }
+                !older(a)
+            });
             tracing::info!("{}", agent.describe());
-            agents.insert(agent.pid, agent);
+            agents.insert(agent.id(), agent);
             changed = true;
         }
         changed
@@ -429,7 +491,12 @@ impl AgentHosts {
                 std::fs::create_dir_all(dir)?;
             }
             let tmp = path.with_extension("json.tmp");
-            std::fs::write(&tmp, serde_json::to_vec_pretty(&self.agents())?)?;
+            let unlabelled: Vec<_> = self
+                .agents()
+                .into_iter()
+                .filter(|a| a.label.is_none())
+                .collect();
+            std::fs::write(&tmp, serde_json::to_vec_pretty(&unlabelled)?)?;
             std::fs::rename(&tmp, path)?;
             Ok(())
         };
@@ -712,6 +779,101 @@ mod tests {
         agents.add(13, Some("claude".into()));
         assert_eq!(agents.name(13), Some("claude".into()));
         assert_eq!(agents.name(999), None);
+    }
+
+    /// Ghostty's zsh (12) runs `ssh` (70), which forwards say's port from
+    /// another machine.
+    fn with_ssh(fake: &Fake) {
+        fake.edit(|p| {
+            p.insert(70, proc(12, "ssh"));
+        });
+    }
+
+    fn labelled(pid: Pid, label: &str) -> Id {
+        Id {
+            pid,
+            label: Some(label.into()),
+        }
+    }
+
+    /// Each agent listed: its process, label, name and whether it is
+    /// elsewhere.
+    fn listed(agents: &AgentHosts) -> Vec<(Pid, Option<String>, String, bool)> {
+        agents
+            .agents()
+            .into_iter()
+            .map(|a| (a.pid, a.label, a.name, a.elsewhere))
+            .collect()
+    }
+
+    #[test]
+    fn a_label_makes_an_agent_of_its_own() {
+        let fake = Fake::new();
+        with_ssh(&fake);
+        let agents = AgentHosts::new(fake);
+        agents.add(70, None);
+        agents.add(labelled(70, "rig/t3"), Some("claude-code".into()));
+        agents.add(labelled(70, "rig/t4"), Some("agy".into()));
+        agents.add(labelled(70, "rig/t3"), Some("again".into()));
+        agents.add(labelled(13, "t1"), Some("claude-code".into()));
+        let label = |l: &str| Some(l.to_string());
+        assert_eq!(
+            listed(&agents),
+            [
+                (13, label("t1"), "claude-code".into(), false),
+                (70, None, "ssh".into(), false),
+                (70, label("rig/t3"), "claude-code".into(), true),
+                (70, label("rig/t4"), "agy".into(), true),
+            ],
+            "through ssh, a labelled agent is elsewhere; without a label, as before"
+        );
+        assert_eq!(agents.name(labelled(70, "rig/t4")), Some("agy".into()));
+        assert_eq!(agents.name(70), Some("ssh".into()));
+        assert!(agents.knows(labelled(70, "rig/t3")));
+        assert!(!agents.knows(labelled(70, "rig/t9")));
+        assert_eq!(agents.pids(), [13, 70]);
+        assert_eq!(agents.hosts(), [GHOSTTY]);
+    }
+
+    #[test]
+    fn labelled_agents_go_with_their_process() {
+        let fake = Fake::new();
+        with_ssh(&fake);
+        let agents = AgentHosts::new(fake.clone());
+        agents.add(labelled(70, "rig/t3"), Some("claude-code".into()));
+        agents.add(labelled(70, "rig/t4"), Some("agy".into()));
+        agents.add(13, None);
+        fake.edit(|p| {
+            p.remove(&70);
+        });
+        agents.refresh();
+        assert_eq!(agents.pids(), [13]);
+    }
+
+    #[test]
+    fn labelled_agents_are_not_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = dir.path().join("agents.json");
+        let fake = Fake::new();
+        with_ssh(&fake);
+        let before = AgentHosts::build(fake.clone(), Some(store.clone()));
+        before.add(13, Some("claude-code".into()));
+        before.add(labelled(70, "rig/t3"), Some("claude-code".into()));
+        let after = AgentHosts::build(fake, Some(store));
+        after.load();
+        assert_eq!(listed(&after), [(13, None, "claude-code".into(), false)]);
+    }
+
+    #[test]
+    fn describe_names_the_label_and_where_it_is() {
+        let fake = Fake::new();
+        with_ssh(&fake);
+        let agents = AgentHosts::new(fake);
+        agents.add(labelled(70, "rig/t3"), Some("claude-code".into()));
+        assert_eq!(
+            agents.agents()[0].describe(),
+            "agent claude-code (pid 70, rig/t3, over ssh) hosted by com.mitchellh.ghostty"
+        );
     }
 
     #[test]

@@ -201,8 +201,9 @@ fn mute_line(health: &Value) -> String {
     mute_label(muted, quiet, unmute_in_secs, until.as_deref()).unwrap_or_else(|| "Not muted".into())
 }
 
-/// Each connected agent, indented, by name, voice and project directory
-/// if any; "none connected" alone when there are none.
+/// Each connected agent, indented, by name and the label it gives itself,
+/// if any, voice and project directory if any; "none connected" alone
+/// when there are none.
 fn agent_lines(health: &Value) -> Vec<String> {
     let agents = health["agents"].as_array().cloned().unwrap_or_default();
     if agents.is_empty() {
@@ -211,7 +212,10 @@ fn agent_lines(health: &Value) -> Vec<String> {
     agents
         .iter()
         .map(|a| {
-            let name = a["name"].as_str().unwrap_or("?");
+            let mut name = a["name"].as_str().unwrap_or("?").to_string();
+            if let Some(label) = a["label"].as_str() {
+                name += &format!(" ({label})");
+            }
             let voice_id = a["voice"].as_str().unwrap_or("?");
             let voice = say::voices::find(voice_id)
                 .map(|v| v.name.to_string())
@@ -446,6 +450,7 @@ mod tests {
             "agents": [
                 {"name": "claude-code", "voice": "michael", "project": "~/code/psst"},
                 {"name": "codex", "voice": "charles"},
+                {"name": "claude-code", "voice": "charles", "project": null, "label": "rig/t3"},
             ],
         });
         let daemon = running(part(PartState::On, None), PartStatus::default());
@@ -457,6 +462,7 @@ mod tests {
              \x20\x20Agents:\n\
              \x20\x20\x20\x20claude-code — Michael in ~/code/psst\n\
              \x20\x20\x20\x20codex — Charles\n\
+             \x20\x20\x20\x20claude-code (rig/t3) — Charles\n\
              \x20\x20Config: none\n\
              dictation: off"
         );

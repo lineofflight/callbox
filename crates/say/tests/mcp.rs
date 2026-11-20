@@ -3,6 +3,7 @@ use rmcp::model::{
     CallToolRequestParams, ClientCapabilities, Implementation, InitializeRequestParams,
 };
 use rmcp::transport::StreamableHttpClientTransport;
+use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig;
 use say::agents::Pid;
 use say::config::Config;
 use say::engine::{NullOutput, Output, Pending, ToneTts, Tts};
@@ -524,6 +525,153 @@ async fn health_says_which_agent_is_speaking() {
     assert_eq!(health(port).await["agents"][0]["speaking"], false);
 
     client.cancel().await.unwrap();
+    shutdown.cancel();
+}
+
+/// A client whose requests carry `X-Voice-Agent: <label>`, as an agent
+/// set up to name itself sends them.
+fn labelled(port: u16, label: &str) -> StreamableHttpClientTransportConfig {
+    use reqwest::header::{HeaderName, HeaderValue};
+    let mut config =
+        StreamableHttpClientTransportConfig::with_uri(format!("http://127.0.0.1:{port}/mcp"));
+    config.custom_headers = [(
+        HeaderName::from_static("x-voice-agent"),
+        HeaderValue::from_str(label).unwrap(),
+    )]
+    .into();
+    config
+}
+
+/// Each agent `/health` lists, by label and name, labels sorted after
+/// none.
+async fn labels(port: u16) -> Vec<(serde_json::Value, serde_json::Value)> {
+    let agents = health(port).await["agents"].as_array().unwrap().clone();
+    agents
+        .into_iter()
+        .map(|a| (a["label"].clone(), a["name"].clone()))
+        .collect()
+}
+
+/// The test process is three agents: one with no label, and two that
+/// label themselves, as two agents on another machine do through one
+/// `ssh`. Each labelled one is named by its client, and speaks as itself.
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+#[tokio::test]
+async fn a_label_makes_an_agent_of_its_own() {
+    let (port, shutdown, speech) = start_with(Arc::new(SlowOutput)).await;
+    let plain = StreamableHttpClientTransport::from_uri(format!("http://127.0.0.1:{port}/mcp"));
+    let plain = ().serve(plain).await.unwrap();
+    let claude = client_named("claude-code")
+        .serve(StreamableHttpClientTransport::from_config(labelled(
+            port, "rig/t3",
+        )))
+        .await
+        .unwrap();
+    let agy = client_named("agy")
+        .serve(StreamableHttpClientTransport::from_config(labelled(
+            port, "rig/t4",
+        )))
+        .await
+        .unwrap();
+    use serde_json::json;
+    assert_eq!(
+        labels(port).await,
+        [
+            (json!(null), json!("rmcp")),
+            (json!("rig/t3"), json!("claude-code")),
+            (json!("rig/t4"), json!("agy")),
+        ]
+    );
+
+    agy.call_tool(call("hello".into())).await.unwrap();
+    let speaker = speech.speaker().expect("the agent speaks");
+    assert_eq!(speaker.name, "agy");
+    assert_eq!(speaker.label.as_deref(), Some("rig/t4"));
+    let agents = health(port).await["agents"].clone();
+    let speaking: Vec<_> = agents
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a["speaking"].as_bool().unwrap())
+        .collect();
+    assert_eq!(speaking, [false, false, true], "only the one that speaks");
+    wait_until_quiet(&speech).await;
+
+    plain.cancel().await.unwrap();
+    for client in [claude, agy] {
+        client.cancel().await.unwrap();
+    }
+    shutdown.cancel();
+}
+
+/// One request of 2026-07-28's protocol, which has no `initialize` and no
+/// session: each request names its client in `_meta`, as Claude Code's do.
+fn stateless(
+    port: u16,
+    label: Option<&str>,
+    method: &str,
+    params: serde_json::Value,
+) -> reqwest::RequestBuilder {
+    let mut params = params;
+    params["_meta"] = serde_json::json!({
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientInfo": { "name": "claude-code", "version": "2.1" },
+        "io.modelcontextprotocol/clientCapabilities": {},
+    });
+    let mut request = reqwest::Client::new()
+        .post(format!("http://127.0.0.1:{port}/mcp"))
+        .header("accept", "application/json, text/event-stream")
+        .header("mcp-method", method)
+        .header("mcp-protocol-version", "2026-07-28")
+        .json(
+            &serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params }),
+        );
+    if let Some(label) = label {
+        request = request.header("x-voice-agent", label);
+    }
+    if method == "tools/call" {
+        request = request.header("mcp-name", params["name"].as_str().unwrap());
+    }
+    request
+}
+
+/// In the protocol without sessions the label comes with every request,
+/// and the client's name in its `_meta`. With no label, an agent is named
+/// as before.
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+#[tokio::test]
+async fn a_label_is_read_without_a_session() {
+    let (port, shutdown, speech) = start_with(Arc::new(SlowOutput)).await;
+    let discover = stateless(
+        port,
+        Some("rig/t3"),
+        "server/discover",
+        serde_json::json!({}),
+    );
+    assert!(discover.send().await.unwrap().status().is_success());
+    let plain = stateless(port, None, "server/discover", serde_json::json!({}));
+    assert!(plain.send().await.unwrap().status().is_success());
+    let agents = labels(port).await;
+    assert_eq!(agents.len(), 2);
+    assert_ne!(
+        agents[0].1, "claude-code",
+        "named by its command, as before"
+    );
+    assert_eq!(
+        agents[1],
+        (
+            serde_json::json!("rig/t3"),
+            serde_json::json!("claude-code")
+        )
+    );
+
+    let say = serde_json::json!({ "name": "say", "arguments": { "text": "hello" } });
+    let said = stateless(port, Some("rig/t3"), "tools/call", say);
+    assert!(said.send().await.unwrap().status().is_success());
+    let speaker = speech.speaker().expect("the agent speaks");
+    assert_eq!(speaker.name, "claude-code");
+    assert_eq!(speaker.label.as_deref(), Some("rig/t3"));
+    wait_until_quiet(&speech).await;
     shutdown.cancel();
 }
 
