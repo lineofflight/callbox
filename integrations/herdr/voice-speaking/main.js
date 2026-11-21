@@ -1,6 +1,6 @@
 // Who voice hears or speaks for, in a small box to park over the sidebar: a dim
 // mark while nobody does; "Dictating", over the agent you dictate to, with a red
-// mark turning, while you dictate; "Speaking", over the agent's icon, space and
+// mark pulsing, while you dictate; "Speaking", over the agent's icon, space and
 // title, while it speaks. An agent is found by the label it gives itself, its
 // terminal's address, as one on another machine does, else by its process. A
 // click on the agent shows it; a press elsewhere drags the box. It waits on `voice now --json --after <n>`, which
@@ -18,11 +18,13 @@ const WAIT = 600000;
 // How soon voice is asked again when it is missing, isn't running or is too old
 // to know `now`.
 const RETRY = 5000;
-// The mark of something being heard, a sibling of Herdr's own spinner: sound
-// spreading from a point, two arcs and a dot in a ring, turned once every TURN ms.
-// It doesn't follow the audio.
-const MARK = "mods/voice-speaking/sound.svg";
-const TURN = 1400;
+// The mark of something being heard, drawn as Herdr's own icons are: a round
+// speaker from the front, its rim, its cone and the cap in the middle, each a
+// picture of its own so the rim and the cone can pulse, one out of step with the
+// other. It doesn't follow the audio.
+const SPEAKER = ["rim", "cone", "cap"].map((part) => `mods/voice-speaking/speaker-${part}.svg`);
+const PULSE = 900;
+const FAINT = 0.3;
 
 // Drops what an agent puts before its title, as the agents list does: a status
 // glyph or spinner and the separator after it, and Codex's "[ ! ] " mark.
@@ -45,10 +47,17 @@ function icon(p, size, color) {
   return p.tint ? svg(p.icon).size(size).flex_none().text_color(color) : image(p.icon).w(size).h(size).flex_none();
 }
 
-// The mark in `color`: still while nobody is heard, turning while someone is.
+// The mark in `color`: still while nobody is heard, pulsing while someone is,
+// the cone bright as the rim fades and back.
 function mark(color, moving) {
-  const m = svg(MARK).size(16).flex_none().text_color(color);
-  return moving ? m.spin(TURN) : m;
+  const [rim, cone, cap] = SPEAKER.map((file, i) => svg(file).id(`speaker-${i}`).absolute().top(0).left(0).size(16).text_color(color));
+  return div()
+    .relative()
+    .size(16)
+    .flex_none()
+    .child(moving ? rim.loop("opacity", { from: FAINT, to: 1, period: PULSE }) : rim)
+    .child(moving ? cone.loop("opacity", { from: 1, to: FAINT, period: PULSE }) : cone)
+    .child(cap);
 }
 
 // The line under what voice is doing: whose it is, as a row of the spaces list,
