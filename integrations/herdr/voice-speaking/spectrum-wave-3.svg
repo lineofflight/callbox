@@ -1,40 +1,40 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke-linecap="round">
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
   <defs>
-    <radialGradient id="g0-1870" gradientUnits="userSpaceOnUse" cx="12" cy="12" r="6.650"><stop offset="0.932" stop-color="#38e0ff" stop-opacity="0.9"/><stop offset="0.995" stop-color="#38e0ff" stop-opacity="0.4"/><stop offset="1" stop-color="#38e0ff" stop-opacity="0"/></radialGradient>
-    <radialGradient id="g0-1920" gradientUnits="userSpaceOnUse" cx="12" cy="12" r="6.922"><stop offset="0.896" stop-color="#38cfff" stop-opacity="0.9"/><stop offset="0.972" stop-color="#38cfff" stop-opacity="0.4"/><stop offset="1" stop-color="#38cfff" stop-opacity="0"/></radialGradient>
-    <radialGradient id="g0-1970" gradientUnits="userSpaceOnUse" cx="12" cy="12" r="7.457"><stop offset="0.831" stop-color="#38beff" stop-opacity="0.9"/><stop offset="0.931" stop-color="#38beff" stop-opacity="0.4"/><stop offset="1" stop-color="#38beff" stop-opacity="0"/></radialGradient>
-    <radialGradient id="g0-2020" gradientUnits="userSpaceOnUse" cx="12" cy="12" r="8.179"><stop offset="0.758" stop-color="#38aeff" stop-opacity="0.9"/><stop offset="0.884" stop-color="#38aeff" stop-opacity="0.4"/><stop offset="1" stop-color="#38aeff" stop-opacity="0"/></radialGradient>
-    <radialGradient id="g0-2070" gradientUnits="userSpaceOnUse" cx="12" cy="12" r="9.000"><stop offset="0.689" stop-color="#389dff" stop-opacity="0.9"/><stop offset="0.840" stop-color="#389dff" stop-opacity="0.4"/><stop offset="1" stop-color="#389dff" stop-opacity="0"/></radialGradient>
-    <radialGradient id="g0-2120" gradientUnits="userSpaceOnUse" cx="12" cy="12" r="9.821"><stop offset="0.631" stop-color="#388dff" stop-opacity="0.9"/><stop offset="0.803" stop-color="#388dff" stop-opacity="0.4"/><stop offset="1" stop-color="#388dff" stop-opacity="0"/></radialGradient>
-    <radialGradient id="g0-2170" gradientUnits="userSpaceOnUse" cx="12" cy="12" r="10.543"><stop offset="0.588" stop-color="#387cff" stop-opacity="0.9"/><stop offset="0.776" stop-color="#387cff" stop-opacity="0.4"/><stop offset="1" stop-color="#387cff" stop-opacity="0"/></radialGradient>
-    <radialGradient id="g0-2220" gradientUnits="userSpaceOnUse" cx="12" cy="12" r="11.078"><stop offset="0.560" stop-color="#386bff" stop-opacity="0.9"/><stop offset="0.757" stop-color="#386bff" stop-opacity="0.4"/><stop offset="1" stop-color="#386bff" stop-opacity="0"/></radialGradient>
-    <radialGradient id="g0-2270" gradientUnits="userSpaceOnUse" cx="12" cy="12" r="11.364"><stop offset="0.546" stop-color="#385bff" stop-opacity="0.9"/><stop offset="0.748" stop-color="#385bff" stop-opacity="0.4"/><stop offset="1" stop-color="#385bff" stop-opacity="0"/></radialGradient>
-    <radialGradient id="g0-2320" gradientUnits="userSpaceOnUse" cx="12" cy="12" r="11.364"><stop offset="0.546" stop-color="#384aff" stop-opacity="0.9"/><stop offset="0.748" stop-color="#384aff" stop-opacity="0.4"/><stop offset="1" stop-color="#384aff" stop-opacity="0"/></radialGradient>
-    <radialGradient id="g0-2370" gradientUnits="userSpaceOnUse" cx="12" cy="12" r="11.078"><stop offset="0.560" stop-color="#383aff" stop-opacity="0.9"/><stop offset="0.757" stop-color="#383aff" stop-opacity="0.4"/><stop offset="1" stop-color="#383aff" stop-opacity="0"/></radialGradient>
-    <radialGradient id="g0-2420" gradientUnits="userSpaceOnUse" cx="12" cy="12" r="10.543"><stop offset="0.588" stop-color="#4738ff" stop-opacity="0.9"/><stop offset="0.776" stop-color="#4738ff" stop-opacity="0.4"/><stop offset="1" stop-color="#4738ff" stop-opacity="0"/></radialGradient>
-    <radialGradient id="g0-2470" gradientUnits="userSpaceOnUse" cx="12" cy="12" r="9.821"><stop offset="0.631" stop-color="#5838ff" stop-opacity="0.9"/><stop offset="0.803" stop-color="#5838ff" stop-opacity="0.4"/><stop offset="1" stop-color="#5838ff" stop-opacity="0"/></radialGradient>
-    <radialGradient id="g0-2520" gradientUnits="userSpaceOnUse" cx="12" cy="12" r="9.000"><stop offset="0.689" stop-color="#6838ff" stop-opacity="0.9"/><stop offset="0.840" stop-color="#6838ff" stop-opacity="0.4"/><stop offset="1" stop-color="#6838ff" stop-opacity="0"/></radialGradient>
-    <radialGradient id="g0-2570" gradientUnits="userSpaceOnUse" cx="12" cy="12" r="8.179"><stop offset="0.758" stop-color="#7938ff" stop-opacity="0.9"/><stop offset="0.884" stop-color="#7938ff" stop-opacity="0.4"/><stop offset="1" stop-color="#7938ff" stop-opacity="0"/></radialGradient>
-    <radialGradient id="g0-2620" gradientUnits="userSpaceOnUse" cx="12" cy="12" r="7.457"><stop offset="0.831" stop-color="#8938ff" stop-opacity="0.9"/><stop offset="0.931" stop-color="#8938ff" stop-opacity="0.4"/><stop offset="1" stop-color="#8938ff" stop-opacity="0"/></radialGradient>
-    <radialGradient id="g0-2670" gradientUnits="userSpaceOnUse" cx="12" cy="12" r="6.922"><stop offset="0.896" stop-color="#9a38ff" stop-opacity="0.9"/><stop offset="0.972" stop-color="#9a38ff" stop-opacity="0.4"/><stop offset="1" stop-color="#9a38ff" stop-opacity="0"/></radialGradient>
-    <radialGradient id="g0-2720" gradientUnits="userSpaceOnUse" cx="12" cy="12" r="6.650"><stop offset="0.932" stop-color="#aa38ff" stop-opacity="0.9"/><stop offset="0.995" stop-color="#aa38ff" stop-opacity="0.4"/><stop offset="1" stop-color="#aa38ff" stop-opacity="0"/></radialGradient>
+    <radialGradient id="g0-1870" gradientUnits="userSpaceOnUse" cx="12" cy="12" r="7.480"><stop offset="0.993" stop-color="#38e0ff" stop-opacity="0.9"/><stop offset="0.996" stop-color="#38e0ff" stop-opacity="0.4"/><stop offset="1" stop-color="#38e0ff" stop-opacity="0"/></radialGradient>
+    <radialGradient id="g0-1920" gradientUnits="userSpaceOnUse" cx="12" cy="12" r="7.773"><stop offset="0.972" stop-color="#38cfff" stop-opacity="0.9"/><stop offset="0.983" stop-color="#38cfff" stop-opacity="0.4"/><stop offset="1" stop-color="#38cfff" stop-opacity="0"/></radialGradient>
+    <radialGradient id="g0-1970" gradientUnits="userSpaceOnUse" cx="12" cy="12" r="8.240"><stop offset="0.931" stop-color="#38beff" stop-opacity="0.9"/><stop offset="0.958" stop-color="#38beff" stop-opacity="0.4"/><stop offset="1" stop-color="#38beff" stop-opacity="0"/></radialGradient>
+    <radialGradient id="g0-2020" gradientUnits="userSpaceOnUse" cx="12" cy="12" r="8.804"><stop offset="0.880" stop-color="#38aeff" stop-opacity="0.9"/><stop offset="0.928" stop-color="#38aeff" stop-opacity="0.4"/><stop offset="1" stop-color="#38aeff" stop-opacity="0"/></radialGradient>
+    <radialGradient id="g0-2070" gradientUnits="userSpaceOnUse" cx="12" cy="12" r="9.403"><stop offset="0.830" stop-color="#389dff" stop-opacity="0.9"/><stop offset="0.898" stop-color="#389dff" stop-opacity="0.4"/><stop offset="1" stop-color="#389dff" stop-opacity="0"/></radialGradient>
+    <radialGradient id="g0-2120" gradientUnits="userSpaceOnUse" cx="12" cy="12" r="9.967"><stop offset="0.785" stop-color="#388dff" stop-opacity="0.9"/><stop offset="0.871" stop-color="#388dff" stop-opacity="0.4"/><stop offset="1" stop-color="#388dff" stop-opacity="0"/></radialGradient>
+    <radialGradient id="g0-2170" gradientUnits="userSpaceOnUse" cx="12" cy="12" r="10.428"><stop offset="0.748" stop-color="#387cff" stop-opacity="0.9"/><stop offset="0.849" stop-color="#387cff" stop-opacity="0.4"/><stop offset="1" stop-color="#387cff" stop-opacity="0"/></radialGradient>
+    <radialGradient id="g0-2220" gradientUnits="userSpaceOnUse" cx="12" cy="12" r="10.728"><stop offset="0.722" stop-color="#386bff" stop-opacity="0.9"/><stop offset="0.833" stop-color="#386bff" stop-opacity="0.4"/><stop offset="1" stop-color="#386bff" stop-opacity="0"/></radialGradient>
+    <radialGradient id="g0-2270" gradientUnits="userSpaceOnUse" cx="12" cy="12" r="10.827"><stop offset="0.707" stop-color="#385bff" stop-opacity="0.9"/><stop offset="0.824" stop-color="#385bff" stop-opacity="0.4"/><stop offset="1" stop-color="#385bff" stop-opacity="0"/></radialGradient>
+    <radialGradient id="g0-2320" gradientUnits="userSpaceOnUse" cx="12" cy="12" r="10.707"><stop offset="0.703" stop-color="#384aff" stop-opacity="0.9"/><stop offset="0.822" stop-color="#384aff" stop-opacity="0.4"/><stop offset="1" stop-color="#384aff" stop-opacity="0"/></radialGradient>
+    <radialGradient id="g0-2370" gradientUnits="userSpaceOnUse" cx="12" cy="12" r="10.373"><stop offset="0.712" stop-color="#383aff" stop-opacity="0.9"/><stop offset="0.827" stop-color="#383aff" stop-opacity="0.4"/><stop offset="1" stop-color="#383aff" stop-opacity="0"/></radialGradient>
+    <radialGradient id="g0-2420" gradientUnits="userSpaceOnUse" cx="12" cy="12" r="9.856"><stop offset="0.733" stop-color="#4738ff" stop-opacity="0.9"/><stop offset="0.840" stop-color="#4738ff" stop-opacity="0.4"/><stop offset="1" stop-color="#4738ff" stop-opacity="0"/></radialGradient>
+    <radialGradient id="g0-2470" gradientUnits="userSpaceOnUse" cx="12" cy="12" r="9.206"><stop offset="0.767" stop-color="#5838ff" stop-opacity="0.9"/><stop offset="0.860" stop-color="#5838ff" stop-opacity="0.4"/><stop offset="1" stop-color="#5838ff" stop-opacity="0"/></radialGradient>
+    <radialGradient id="g0-2520" gradientUnits="userSpaceOnUse" cx="12" cy="12" r="8.492"><stop offset="0.812" stop-color="#6838ff" stop-opacity="0.9"/><stop offset="0.887" stop-color="#6838ff" stop-opacity="0.4"/><stop offset="1" stop-color="#6838ff" stop-opacity="0"/></radialGradient>
+    <radialGradient id="g0-2570" gradientUnits="userSpaceOnUse" cx="12" cy="12" r="7.787"><stop offset="0.865" stop-color="#7938ff" stop-opacity="0.9"/><stop offset="0.919" stop-color="#7938ff" stop-opacity="0.4"/><stop offset="1" stop-color="#7938ff" stop-opacity="0"/></radialGradient>
+    <radialGradient id="g0-2620" gradientUnits="userSpaceOnUse" cx="12" cy="12" r="7.166"><stop offset="0.920" stop-color="#8938ff" stop-opacity="0.9"/><stop offset="0.952" stop-color="#8938ff" stop-opacity="0.4"/><stop offset="1" stop-color="#8938ff" stop-opacity="0"/></radialGradient>
+    <radialGradient id="g0-2670" gradientUnits="userSpaceOnUse" cx="12" cy="12" r="6.694"><stop offset="0.968" stop-color="#9a38ff" stop-opacity="0.9"/><stop offset="0.981" stop-color="#9a38ff" stop-opacity="0.4"/><stop offset="1" stop-color="#9a38ff" stop-opacity="0"/></radialGradient>
+    <radialGradient id="g0-2720" gradientUnits="userSpaceOnUse" cx="12" cy="12" r="6.446"><stop offset="0.992" stop-color="#aa38ff" stop-opacity="0.9"/><stop offset="0.995" stop-color="#aa38ff" stop-opacity="0.4"/><stop offset="1" stop-color="#aa38ff" stop-opacity="0"/></radialGradient>
   </defs>
-  <path d="M11.309 18.161L10.648 18.051L10.521 18.618L11.259 18.609z" fill="url(#g0-1870)"/>
-  <path d="M10.775 18.078L10.125 17.910L9.815 18.889L10.673 18.580z" fill="url(#g0-1920)"/>
-  <path d="M10.249 17.948L9.617 17.724L8.969 19.282L9.996 18.810z" fill="url(#g0-1970)"/>
-  <path d="M9.738 17.773L9.128 17.494L7.977 19.695L9.185 19.182z" fill="url(#g0-2020)"/>
-  <path d="M9.243 17.553L8.660 17.223L6.873 20.016L8.227 19.600z" fill="url(#g0-2070)"/>
-  <path d="M8.770 17.292L8.217 16.912L5.724 20.149L7.146 19.953z" fill="url(#g0-2120)"/>
-  <path d="M8.321 16.990L7.803 16.564L4.621 20.025L5.999 20.139z" fill="url(#g0-2170)"/>
-  <path d="M7.900 16.651L7.422 16.181L3.665 19.611L4.876 20.080z" fill="url(#g0-2220)"/>
-  <path d="M7.510 16.276L7.075 15.766L2.945 18.923L3.876 19.737z" fill="url(#g0-2270)"/>
-  <path d="M7.155 15.868L6.765 15.322L2.528 18.011L3.092 19.111z" fill="url(#g0-2320)"/>
-  <path d="M6.836 15.431L6.496 14.853L2.436 16.957L2.598 18.246z" fill="url(#g0-2370)"/>
-  <path d="M6.557 14.968L6.268 14.363L2.651 15.853L2.429 17.218z" fill="url(#g0-2420)"/>
-  <path d="M6.319 14.482L6.084 13.854L3.109 14.786L2.574 16.118z" fill="url(#g0-2470)"/>
-  <path d="M6.124 13.978L5.945 13.331L3.713 13.822L2.982 15.035z" fill="url(#g0-2520)"/>
-  <path d="M5.974 13.458L5.852 12.799L4.350 12.994L3.561 14.042z" fill="url(#g0-2570)"/>
-  <path d="M5.870 12.927L5.805 12.260L4.908 12.297L4.201 13.180z" fill="url(#g0-2620)"/>
-  <path d="M5.812 12.389L5.806 11.719L5.295 11.696L4.787 12.454z" fill="url(#g0-2670)"/>
-  <path d="M5.802 11.849L5.854 11.180L5.408 11.120L5.221 11.834z" fill="url(#g0-2720)"/>
+  <path d="M11.323 18.038L10.638 18.093L10.335 19.449L11.176 19.347z" fill="url(#g0-1870)"/>
+  <path d="M10.772 18.089L10.073 18.075L9.567 19.671L10.507 19.407z" fill="url(#g0-1920)"/>
+  <path d="M10.209 18.085L9.506 17.992L8.702 19.923L9.759 19.613z" fill="url(#g0-1970)"/>
+  <path d="M9.641 18.018L8.948 17.838L7.749 20.132L8.918 19.864z" fill="url(#g0-2020)"/>
+  <path d="M9.080 17.882L8.413 17.609L6.741 20.223L7.984 20.089z" fill="url(#g0-2070)"/>
+  <path d="M8.538 17.671L7.913 17.307L5.735 20.136L6.985 20.215z" fill="url(#g0-2120)"/>
+  <path d="M8.029 17.386L7.463 16.934L4.801 19.829L5.972 20.176z" fill="url(#g0-2170)"/>
+  <path d="M7.566 17.030L7.073 16.499L4.014 19.293L5.014 19.924z" fill="url(#g0-2220)"/>
+  <path d="M7.161 16.608L6.754 16.011L3.437 18.547L4.185 19.442z" fill="url(#g0-2270)"/>
+  <path d="M6.824 16.132L6.512 15.483L3.114 17.639L3.553 18.743z" fill="url(#g0-2320)"/>
+  <path d="M6.563 15.613L6.347 14.930L3.059 16.635L3.168 17.868z" fill="url(#g0-2370)"/>
+  <path d="M6.379 15.064L6.259 14.366L3.250 15.607L3.048 16.881z" fill="url(#g0-2420)"/>
+  <path d="M6.273 14.502L6.242 13.805L3.635 14.621L3.184 15.852z" fill="url(#g0-2470)"/>
+  <path d="M6.240 13.939L6.286 13.256L4.139 13.728L3.528 14.851z" fill="url(#g0-2520)"/>
+  <path d="M6.270 13.386L6.381 12.730L4.674 12.951L4.012 13.933z" fill="url(#g0-2570)"/>
+  <path d="M6.354 12.854L6.514 12.230L5.154 12.287L4.548 13.127z" fill="url(#g0-2620)"/>
+  <path d="M6.479 12.347L6.672 11.758L5.508 11.705L5.048 12.437z" fill="url(#g0-2670)"/>
+  <path d="M6.632 11.869L6.844 11.312L5.644 11.152L5.437 11.840z" fill="url(#g0-2720)"/>
 </svg>

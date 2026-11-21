@@ -18,11 +18,11 @@ const WAIT = 600000;
 // How soon voice is asked again when it is missing, isn't running or is too old
 // to know `now`.
 const RETRY = 5000;
-// The mark of something being heard: a thin ring in the colors of the spectrum,
-// alone and dimmed while nobody is heard. While someone is, waves stand out from
-// it, soft glows as an aurora's, five layers of them that swell and fade at
-// paces of their own, so they rarely line up the same way twice in a row. It
-// doesn't follow the audio.
+// The mark of something being heard: a thick ring in the colors of the spectrum,
+// uneven as something grown, alone and dimmed while nobody is heard. While
+// someone is, waves stand out from it, soft glows as an aurora's, five layers of
+// them that swell and fade at paces of their own, so they rarely line up the
+// same way twice in a row. It doesn't follow the audio.
 const RING = "mods/voice-speaking/spectrum-ring.svg";
 // How long each layer of waves takes to swell and fade.
 const WAVES = [1700, 2300, 2900, 3700, 4300];
