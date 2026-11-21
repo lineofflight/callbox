@@ -48,14 +48,17 @@ function icon(p, size, color) {
 // The mark in `color`: three dots while nobody is heard, moving bars while
 // someone is.
 function mark(color, moving) {
+  // A dot is 3 across, so it shows; a bar 1.
+  const d = moving ? 1 : 3;
   return h_flex()
-    .size(12)
+    .w(4 + 3 * d)
+    .h(12)
     .gap(2)
     .flex_none()
     .items_center()
     .justify_center()
     .children(BARS.map((period, i) => {
-      const bar = div().id(`bar-${i}`).w(1).h(1).rounded(0.5).bg(color);
+      const bar = div().id(`bar-${i}`).w(d).h(d).rounded(d / 2).bg(color);
       return moving ? bar.loop("height", { from: 3, to: i === 1 ? 12 : 9, period }) : bar;
     }));
 }
