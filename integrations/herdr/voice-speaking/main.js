@@ -19,12 +19,13 @@ const WAIT = 600000;
 // to know `now`.
 const RETRY = 5000;
 // The mark of something being heard: a thin ring in the colors of the spectrum,
-// alone and dimmed while nobody is heard. While someone is, flares stand out from
-// it, five layers of them that show and fade at paces of their own, so they
-// rarely line up the same way twice in a row. It doesn't follow the audio.
+// alone and dimmed while nobody is heard. While someone is, waves stand out from
+// it, soft glows as an aurora's, five layers of them that swell and fade at
+// paces of their own, so they rarely line up the same way twice in a row. It
+// doesn't follow the audio.
 const RING = "mods/voice-speaking/spectrum-ring.svg";
-// How long each layer of flares takes to show and fade.
-const FLARES = [520, 760, 940, 1230, 1610];
+// How long each layer of waves takes to swell and fade.
+const WAVES = [1700, 2300, 2900, 3700, 4300];
 const BOX = 24;
 // How strongly the ring shows while nobody is heard.
 const QUIET = 0.55;
@@ -50,17 +51,17 @@ function icon(p, size, color) {
   return p.tint ? svg(p.icon).size(size).flex_none().text_color(color) : image(p.icon).w(size).h(size).flex_none();
 }
 
-// The mark: the ring alone, dimmed, while nobody is heard; with its flares
-// while someone is.
+// The mark: the ring alone, dimmed, while nobody is heard; with its waves while
+// someone is.
 function mark(moving) {
   const layer = (file) => image(file).absolute().top(0).left(0).w(BOX).h(BOX);
   const box = div().relative().size(BOX).flex_none();
   if (!moving) return box.opacity(QUIET).child(layer(RING));
   return box
-    .child(layer(RING))
-    .children(FLARES.map((beat, i) => layer(`mods/voice-speaking/spectrum-flare-${i + 1}.svg`)
-      .id(`flare-${i}`)
-      .loop("opacity", { from: 0, to: 1, period: beat, easing: "ease-in" })));
+    .children(WAVES.map((beat, i) => layer(`mods/voice-speaking/spectrum-wave-${i + 1}.svg`)
+      .id(`wave-${i}`)
+      .loop("opacity", { from: i % 2 ? 1 : 0.05, to: i % 2 ? 0.05 : 1, period: beat })))
+    .child(layer(RING));
 }
 
 // The line under what voice is doing: whose it is, as a row of the spaces list,
