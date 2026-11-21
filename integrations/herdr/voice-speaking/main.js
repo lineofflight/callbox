@@ -55,7 +55,7 @@ function mark(color, moving) {
     .items_center()
     .justify_center()
     .children(BARS.map((period, i) => {
-      const bar = div().id(`bar-${i}`).w(1.5).h(1.5).rounded(0.75).bg(color);
+      const bar = div().id(`bar-${i}`).w(1).h(1).rounded(0.5).bg(color);
       return moving ? bar.loop("height", { from: 3, to: i === 1 ? 12 : 9, period }) : bar;
     }));
 }
