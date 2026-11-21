@@ -441,8 +441,8 @@ For any other client that drops the instructions, `voice prompt` prints
 them.
 
 The instructions ask the agent to speak first in every turn: a sentence
-or two when it knows the answer, a few words when it is about to work,
-and then once more at the end, with what it came to. It speaks in your
+or two when it knows the answer, one short sentence when it is about to
+work, and then once more at the end, with what it came to. It speaks in your
 language when voice speaks it and in English otherwise (see
 [Other languages](#other-languages)), in one character whatever the
 voice: by default upbeat and dry at once, every problem fixable and
