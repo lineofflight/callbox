@@ -1,10 +1,11 @@
-// Who voice hears or speaks for, in a small box to park over the sidebar: a dim
-// mark while nobody does; "Dictating", over the agent you dictate to, with the
-// mark moving, while you dictate; "Speaking", over the agent's icon, space and
-// title, while it speaks. An agent is found by the label it gives itself, its
-// terminal's address, as one on another machine does, else by its process. A
-// click on the agent shows it; a press elsewhere drags the box. It waits on `voice now --json --after <n>`, which
-// answers as soon as what voice is doing changes.
+// Who voice hears or speaks for, in a small box to park over the sidebar: three
+// dim dots while nobody does; "Dictating", over the agent you dictate to, with
+// red bars moving, while you dictate; "Speaking", over the agent's icon, space
+// and title, while it speaks. An agent is found by the label it gives itself,
+// its terminal's address, as one on another machine does, else by its process.
+// A click on the agent shows it; a press elsewhere drags the box. It waits on
+// `voice now --json --after <n>`, which answers as soon as what voice is doing
+// changes.
 
 import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
@@ -18,17 +19,10 @@ const WAIT = 600000;
 // How soon voice is asked again when it is missing, isn't running or is too old
 // to know `now`.
 const RETRY = 5000;
-// The mark of something being heard: a thick ring in the colors of the spectrum,
-// uneven as something grown, alone and dimmed while nobody is heard. While
-// someone is, waves stand out from it, soft glows as an aurora's, five layers of
-// them that swell and fade at paces of their own, so they rarely line up the
-// same way twice in a row. It doesn't follow the audio.
-const RING = "mods/voice-speaking/spectrum-ring.svg";
-// How long each layer of waves takes to swell and fade.
-const WAVES = [1700, 2300, 2900, 3700, 4300];
-const BOX = 24;
-// How strongly the ring shows while nobody is heard.
-const QUIET = 0.55;
+// The mark of something being heard, the size of Herdr's own spinner: three thin
+// bars, each with its own period so they move out of step. They don't follow the
+// audio.
+const BARS = [520, 380, 610];
 
 // Drops what an agent puts before its title, as the agents list does: a status
 // glyph or spinner and the separator after it, and Codex's "[ ! ] " mark.
@@ -51,17 +45,19 @@ function icon(p, size, color) {
   return p.tint ? svg(p.icon).size(size).flex_none().text_color(color) : image(p.icon).w(size).h(size).flex_none();
 }
 
-// The mark: the ring alone, dimmed, while nobody is heard; with its waves while
+// The mark in `color`: three dots while nobody is heard, moving bars while
 // someone is.
-function mark(moving) {
-  const layer = (file) => image(file).absolute().top(0).left(0).w(BOX).h(BOX);
-  const box = div().relative().size(BOX).flex_none();
-  if (!moving) return box.opacity(QUIET).child(layer(RING));
-  return box
-    .children(WAVES.map((beat, i) => layer(`mods/voice-speaking/spectrum-wave-${i + 1}.svg`)
-      .id(`wave-${i}`)
-      .loop("opacity", { from: i % 2 ? 1 : 0.05, to: i % 2 ? 0.05 : 1, period: beat })))
-    .child(layer(RING));
+function mark(color, moving) {
+  return h_flex()
+    .size(12)
+    .gap(2)
+    .flex_none()
+    .items_center()
+    .justify_center()
+    .children(BARS.map((period, i) => {
+      const bar = div().id(`bar-${i}`).w(1.5).h(1.5).rounded(0.75).bg(color);
+      return moving ? bar.loop("height", { from: 3, to: i === 1 ? 12 : 9, period }) : bar;
+    }));
 }
 
 // The line under what voice is doing: whose it is, as a row of the spaces list,
@@ -246,9 +242,9 @@ export default class VoiceSpeaking extends View {
       const under = s.waiting
         ? div().truncate().text_size(11.5).line_height("14px").text_color(t.muted).child("Speech waiting")
         : to ? who(t, icon(to.program, 12, t.muted), ...label(to)) : null;
-      return box.child(lines("Dictating", under)).child(mark(true));
+      return box.child(lines("Dictating", under)).child(mark(t.ansi1, true));
     }
-    if (!a && !s?.name) return box.justify_center().child(mark(false));
+    if (!a && !s?.name) return box.justify_center().child(mark(t.dim, false));
     const pic = icon(a ? a.program : this.program(s.name), 12, t.muted);
     const [name, more] = a ? label(a) : [s.name, s.project];
     const under = who(t, pic, name, more)
@@ -258,6 +254,6 @@ export default class VoiceSpeaking extends View {
         .cursor_pointer()
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .on_click(() => run("pane.focus", { pane: a.pane })));
-    return box.child(lines("Speaking", under)).child(mark(true));
+    return box.child(lines("Speaking", under)).child(mark(t.accent, true));
   }
 }
