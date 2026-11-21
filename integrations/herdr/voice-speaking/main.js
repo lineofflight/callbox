@@ -18,12 +18,20 @@ const WAIT = 600000;
 // How soon voice is asked again when it is missing, isn't running or is too old
 // to know `now`.
 const RETRY = 5000;
-// The mark of something being heard: a round speaker from the front, a picture
-// with its own shading, and over it, in the color of what is heard, a ring around
-// it and a tint on its cone, which pulse one out of step with the other. It
-// doesn't follow the audio.
-const [SPEAKER, CONE, RING] = ["speaker", "speaker-cone", "speaker-ring"].map((file) => `mods/voice-speaking/${file}.svg`);
-const PULSE = 900;
+// The mark of something being heard: a round speaker from the front, in pictures
+// with their own shading. Its frame and surround stay still; the cone and the
+// dome on it move as the one piece they are, out and back, seen from the front as
+// a little larger. In the color of what is heard, a ring around it
+// and a tint on the cone. It doesn't follow the audio.
+const [FRAME, PISTON, CONE, RING] = ["frame", "piston", "cone", "ring"].map((part) => `mods/voice-speaking/speaker-${part}.svg`);
+// The speaker, in a box with room for the ring, and the cone in it, at rest.
+const BOX = 22;
+const SPEAKER = 16;
+const REST = (SPEAKER * 2) / 3;
+// A kick, as a bass note gives one: the cone at rest most of the time, out by
+// KICK at its edge and back again once every BEAT ms.
+const KICK = 0.5;
+const BEAT = 1240;
 
 // Drops what an agent puts before its title, as the agents list does: a status
 // glyph or spinner and the separator after it, and Codex's "[ ! ] " mark.
@@ -46,18 +54,26 @@ function icon(p, size, color) {
   return p.tint ? svg(p.icon).size(size).flex_none().text_color(color) : image(p.icon).w(size).h(size).flex_none();
 }
 
-// The mark: the speaker alone, dimmed, while nobody is heard; while someone is,
-// ringed and tinted in `color`, pulsing.
+// The mark: the speaker alone, dimmed and still, while nobody is heard; while
+// someone is, ringed and tinted in `color`, its cone moving.
 function mark(color, moving) {
-  const speaker = image(SPEAKER).absolute().top(3).left(3).w(16).h(16);
-  const box = div().relative().size(22).flex_none();
-  if (!moving) return box.child(speaker.opacity(0.55));
-  const ring = svg(RING).id("speaker-ring").absolute().top(0).left(0).size(22).text_color(color);
-  const cone = svg(CONE).id("speaker-cone").absolute().top(3).left(3).size(16).text_color(color);
+  const edge = (BOX - SPEAKER) / 2;
+  const frame = image(FRAME).absolute().top(edge).left(edge).w(SPEAKER).h(SPEAKER);
+  const at = (BOX - REST) / 2;
+  const piston = div().id("speaker-piston").absolute().top(at).left(at).w(REST).h(REST)
+    .child(image(PISTON).absolute().top(0).left(0).size_full());
+  const box = div().relative().size(BOX).flex_none();
+  if (!moving) return box.opacity(0.55).child(frame).child(piston);
+  const kick = (rest, by) => ({ from: rest, to: rest + by, period: BEAT, easing: "ease-in" });
   return box
-    .child(ring.loop("opacity", { from: 0.25, to: 1, period: PULSE }))
-    .child(speaker)
-    .child(cone.loop("opacity", { from: 0.6, to: 0.15, period: PULSE }));
+    .child(svg(RING).absolute().top(0).left(0).size(BOX).text_color(color))
+    .child(frame)
+    .child(piston
+      .child(svg(CONE).absolute().top(0).left(0).size_full().text_color(color).opacity(0.4))
+      .loop("width", kick(REST, 2 * KICK))
+      .loop("height", kick(REST, 2 * KICK))
+      .loop("left", kick(at, -KICK))
+      .loop("top", kick(at, -KICK)));
 }
 
 // The line under what voice is doing: whose it is, as a row of the spaces list,
