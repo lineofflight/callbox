@@ -259,7 +259,8 @@ PSST's speech, in `crates/say/`.
 - `src/agents/`: the agents connected and the apps hosting them. A
   process is one agent, but one that labels itself is one of its own,
   named by its MCP client: every agent on another machine comes through
-  the one `ssh`, and one labelled there has no project.
+  the one `ssh`, and one labelled there has no project and is listed
+  only while a request carried its label in the last 10 minutes.
 - `src/models.rs`: what `voice models` lists, and the download that
   fetches a pack or a voice into the cache, resumed when cut off and
   verified against its pin.

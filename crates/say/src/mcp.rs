@@ -529,7 +529,8 @@ pub fn starting(health: &serde_json::Value) -> Option<String> {
     ))
 }
 
-/// The daemon's state. `voice` is the user's; each agent lists its own
+/// The daemon's state. `voice` is the user's; `agents` are those
+/// `AgentHosts::listed` gives, and each lists its own
 /// voice and the directory of the project entry it comes from, as the
 /// config file writes it, if any; the `label` it gives itself, if any; and
 /// `speaking`, true for the one whose
@@ -546,7 +547,7 @@ pub fn starting(health: &serde_json::Value) -> Option<String> {
 /// differs between the shell that launched it and the one running `voice
 /// config`, and this is how that shows up.
 async fn health(State(state): State<AppState>) -> Response {
-    let (known, projects) = (state.agents.agents(), state.projects.clone());
+    let (known, projects) = (state.agents.listed(), state.projects.clone());
     let speaker = state.speech.speaker().map(|speaker| speaker.id());
     // Stats the config file and looks up working directories, so off the
     // async threads.
@@ -837,6 +838,11 @@ async fn track_agents(State(state): State<AppState>, mut request: Request, next:
         label: label(request.headers()),
     };
     request.extensions_mut().insert(AgentId(id.clone()));
+    // Heard from: an agent on another machine is listed while it is. A
+    // request with no label takes no write lock.
+    if id.label.is_some() {
+        state.agents.heard(id.clone());
+    }
     // Only a POST makes an agent. A browser's image load or navigation is a
     // GET with no Origin, which `local_only` cannot tell from a native
     // client's; a page cannot POST without one.

@@ -70,12 +70,34 @@ async fn serve_projects(
     config: Config,
     projects: Projects,
 ) -> (u16, CancellationToken, Arc<Speech>) {
+    let agents = say::agents::AgentHosts::default();
+    serve_tracking(output, tts, config, projects, agents).await
+}
+
+/// Serves the default config on a free port with `agents` as its
+/// registry, for a test to look into.
+async fn serve_agents(agents: say::agents::AgentHosts) -> (u16, CancellationToken) {
+    let config = Config::default();
+    let projects = Projects::new(&config, None, |_| None);
+    let output = Arc::new(NullOutput::new());
+    let (port, shutdown, _speech) =
+        serve_tracking(output, Arc::new(ToneTts), config, projects, agents).await;
+    (port, shutdown)
+}
+
+/// As `serve_projects`, with `agents` as the registry.
+async fn serve_tracking(
+    output: Arc<dyn Output>,
+    tts: Arc<dyn Tts>,
+    config: Config,
+    projects: Projects,
+    agents: say::agents::AgentHosts,
+) -> (u16, CancellationToken, Arc<Speech>) {
     let listener = mcp::bind(0).await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let config = Config { port, ..config };
     let speech = Arc::new(Speech::new(tts, output, 600, config.voice));
     let shutdown = CancellationToken::new();
-    let agents = say::agents::AgentHosts::default();
     let projects = Arc::new(projects);
     let router = mcp::router(
         speech.clone(),
@@ -672,6 +694,33 @@ async fn a_label_is_read_without_a_session() {
     assert_eq!(speaker.name, "claude-code");
     assert_eq!(speaker.label.as_deref(), Some("rig/t3"));
     wait_until_quiet(&speech).await;
+    shutdown.cancel();
+}
+
+/// A request that carries a known agent's label is voice hearing from it,
+/// which keeps an agent on another machine listed.
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+#[tokio::test]
+async fn a_labelled_request_marks_its_agent_heard() {
+    let agents = say::agents::AgentHosts::default();
+    let (port, shutdown) = serve_agents(agents.clone()).await;
+    let discover = || {
+        stateless(
+            port,
+            Some("rig/t3"),
+            "server/discover",
+            serde_json::json!({}),
+        )
+    };
+    assert!(discover().send().await.unwrap().status().is_success());
+    let id = say::agents::Id {
+        pid: Pid::try_from(std::process::id()).unwrap(),
+        label: Some("rig/t3".into()),
+    };
+    let first = agents.agent(id.clone()).expect("registered").heard;
+    assert!(discover().send().await.unwrap().status().is_success());
+    let again = agents.agent(id).expect("still known").heard;
+    assert!(again > first, "heard from again");
     shutdown.cancel();
 }
 

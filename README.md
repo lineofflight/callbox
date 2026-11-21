@@ -500,6 +500,10 @@ An agent with no label is listed as before: `voice status` may show it
 as `ssh`, and its project's voice follows the directory you ran `ssh`
 from. One with a label there has no project.
 
+voice can't tell when a labelled agent there ends, so `voice status`
+lists it while voice has heard from it in the last 10 minutes, and again
+as soon as it next speaks.
+
 One caution: on a shared machine, anyone who can reach its
 `localhost:8642` can use your voice while the session is open: make it
 speak, mute it or stop it, and read what `voice status` shows.

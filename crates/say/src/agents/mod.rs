@@ -8,7 +8,8 @@
 //!
 //! An agent that names itself, with a label on its requests, is an agent
 //! of its own, apart from its process's others: every agent on another
-//! machine reaches say through the one `ssh`.
+//! machine reaches say through the one `ssh`. Its process says nothing of
+//! when it ends, so it is listed only while voice hears from it.
 
 pub mod os;
 
@@ -17,7 +18,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub type Pid = i32;
 
@@ -134,6 +135,10 @@ pub fn resolve(procs: &Procs, app: impl Fn(Pid) -> Option<String>, agent: Pid) -
 /// connections: `ssh`, forwarding say's port from another machine.
 const CARRIERS: [&str; 1] = ["ssh"];
 
+/// How long an agent on another machine stays listed after a request
+/// last carried its label.
+pub const LISTED_FOR: Duration = Duration::from_secs(10 * 60);
+
 /// Which agent: the process behind its connection, and the label it
 /// gives itself, if any.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -169,6 +174,9 @@ pub struct Agent {
     pub hosts: BTreeSet<String>,
     #[serde(skip)]
     pub via: Option<String>,
+    /// When a request last carried its label, or it was added.
+    #[serde(skip, default = "Instant::now")]
+    pub heard: Instant,
 }
 
 impl Agent {
@@ -304,8 +312,35 @@ impl AgentHosts {
         self.read().get(&id.into()).cloned()
     }
 
+    /// Every agent, listed or not.
     pub fn agents(&self) -> Vec<Agent> {
         self.read().values().cloned().collect()
+    }
+
+    /// The agents `/health` lists: every one but an agent on another
+    /// machine not heard from in `LISTED_FOR`, which is kept, still known
+    /// and named, and listed again once it is.
+    pub fn listed(&self) -> Vec<Agent> {
+        self.listed_at(Instant::now())
+    }
+
+    fn listed_at(&self, now: Instant) -> Vec<Agent> {
+        self.read()
+            .values()
+            .filter(|a| !a.elsewhere || now.saturating_duration_since(a.heard) < LISTED_FOR)
+            .cloned()
+            .collect()
+    }
+
+    /// A request carried this agent's label: voice heard from it.
+    pub fn heard(&self, id: impl Into<Id>) {
+        self.heard_at(id, Instant::now());
+    }
+
+    fn heard_at(&self, id: impl Into<Id>, now: Instant) {
+        if let Some(agent) = self.write().get_mut(&id.into()) {
+            agent.heard = now;
+        }
     }
 
     /// Every agent's process, once.
@@ -349,6 +384,7 @@ impl AgentHosts {
                 elsewhere,
                 hosts: BTreeSet::new(),
                 via: None,
+                heard: Instant::now(),
             },
         );
         if self.insert(vec![agent]) {
@@ -392,7 +428,7 @@ impl AgentHosts {
                 && entry.started == agent.started
             {
                 tracing::debug!("{}", agent.describe());
-                *entry = agent;
+                (entry.hosts, entry.via) = (agent.hosts, agent.via);
             }
         }
         drop(agents);
@@ -874,6 +910,80 @@ mod tests {
             agents.agents()[0].describe(),
             "agent claude-code (pid 70, rig/t3, over ssh) hosted by com.mitchellh.ghostty"
         );
+    }
+
+    /// Each agent listed as of `now`, by process and label.
+    fn shown(agents: &AgentHosts, now: Instant) -> Vec<(Pid, Option<String>)> {
+        agents
+            .listed_at(now)
+            .into_iter()
+            .map(|a| (a.pid, a.label))
+            .collect()
+    }
+
+    #[test]
+    fn an_agent_elsewhere_is_listed_while_heard_from() {
+        let fake = Fake::new();
+        with_ssh(&fake);
+        let agents = AgentHosts::new(fake);
+        agents.add(70, None);
+        agents.add(labelled(70, "rig/t3"), Some("claude-code".into()));
+        agents.add(labelled(13, "t1"), Some("claude-code".into()));
+        agents.add(13, None);
+        let now = Instant::now();
+        let label = |l: &str| Some(l.to_string());
+        let all = [
+            (13, None),
+            (13, label("t1")),
+            (70, None),
+            (70, label("rig/t3")),
+        ];
+        assert_eq!(
+            shown(&agents, now + LISTED_FOR - Duration::from_secs(1)),
+            all
+        );
+
+        let quiet = now + LISTED_FOR;
+        assert_eq!(
+            shown(&agents, quiet),
+            [(13, None), (13, label("t1")), (70, None)],
+            "only the one elsewhere goes quiet; a local one is its process"
+        );
+        assert_eq!(agents.agents().len(), 4, "kept, not forgotten");
+        assert_eq!(agents.hosts(), [GHOSTTY]);
+        let unlisted = agents.agent(labelled(70, "rig/t3")).expect("still known");
+        assert_eq!(unlisted.name, "claude-code", "speaks under its name");
+        assert_eq!(unlisted.label, label("rig/t3"));
+
+        agents.heard_at(labelled(70, "rig/t3"), quiet);
+        assert_eq!(
+            shown(&agents, quiet + Duration::from_secs(1)),
+            all,
+            "listed again once heard from"
+        );
+    }
+
+    #[test]
+    fn hearing_from_an_unknown_agent_adds_nothing() {
+        let fake = Fake::new();
+        with_ssh(&fake);
+        let agents = AgentHosts::new(fake);
+        agents.heard(labelled(70, "rig/t3"));
+        assert!(agents.agents().is_empty());
+    }
+
+    #[test]
+    fn an_unlisted_agent_still_goes_with_its_process() {
+        let fake = Fake::new();
+        with_ssh(&fake);
+        let agents = AgentHosts::new(fake.clone());
+        agents.add(labelled(70, "rig/t3"), Some("claude-code".into()));
+        assert!(agents.listed_at(Instant::now() + LISTED_FOR).is_empty());
+        fake.edit(|p| {
+            p.remove(&70);
+        });
+        agents.refresh();
+        assert!(!agents.knows(labelled(70, "rig/t3")));
     }
 
     #[test]
