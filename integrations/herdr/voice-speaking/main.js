@@ -31,8 +31,8 @@ const SPEAKER = 20;
 const REST = SPEAKER * 0.8;
 // A kick, as a bass note gives one: the cone at rest most of the time, out by
 // KICK at its edge and back again once every BEAT ms.
-const KICK = 0.45;
-const BEAT = 1240;
+const KICK = 0.9;
+const BEAT = 900;
 // How strongly it shows while nobody is heard and while someone is, and how much
 // of the color the cone takes: little, so it stays the grey thing it is.
 const QUIET = 0.55;
