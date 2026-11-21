@@ -19,18 +19,18 @@ const WAIT = 600000;
 // to know `now`.
 const RETRY = 5000;
 // The mark of something being heard: a round speaker from the front, in pictures
-// with their own shading. Its frame and surround stay still; the cone and the
-// dome on it move as the one piece they are, out and back, seen from the front as
-// a little larger. In the color of what is heard, a ring around it
-// and a tint on the cone. It doesn't follow the audio.
-const [FRAME, PISTON, CONE, RING] = ["frame", "piston", "cone", "ring"].map((part) => `mods/voice-speaking/speaker-${part}.svg`);
-// The speaker, in a box with room for the ring, and the cone in it, at rest.
-const BOX = 22;
-const SPEAKER = 16;
-const REST = (SPEAKER * 2) / 3;
+// with their own shading, lit from the top left: a thin dark surround, and the
+// cone, a hollow, light where it faces the light. Its
+// surround stays still; the cone and the dome on it move as the one piece they
+// are, out and back, seen from the front as a little larger. The cone is tinted
+// in the color of what is heard. It doesn't follow the audio.
+const [FRAME, PISTON, CONE] = ["frame", "piston", "cone"].map((part) => `mods/voice-speaking/speaker-${part}.svg`);
+// The speaker, and the cone in it, at rest.
+const SPEAKER = 20;
+const REST = SPEAKER * 0.8;
 // A kick, as a bass note gives one: the cone at rest most of the time, out by
 // KICK at its edge and back again once every BEAT ms.
-const KICK = 0.5;
+const KICK = 0.45;
 const BEAT = 1240;
 
 // Drops what an agent puts before its title, as the agents list does: a status
@@ -55,21 +55,19 @@ function icon(p, size, color) {
 }
 
 // The mark: the speaker alone, dimmed and still, while nobody is heard; while
-// someone is, ringed and tinted in `color`, its cone moving.
+// someone is, its cone tinted in `color` and moving.
 function mark(color, moving) {
-  const edge = (BOX - SPEAKER) / 2;
-  const frame = image(FRAME).absolute().top(edge).left(edge).w(SPEAKER).h(SPEAKER);
-  const at = (BOX - REST) / 2;
+  const frame = image(FRAME).absolute().top(0).left(0).w(SPEAKER).h(SPEAKER);
+  const at = (SPEAKER - REST) / 2;
   const piston = div().id("speaker-piston").absolute().top(at).left(at).w(REST).h(REST)
     .child(image(PISTON).absolute().top(0).left(0).size_full());
-  const box = div().relative().size(BOX).flex_none();
+  const box = div().relative().size(SPEAKER).flex_none();
   if (!moving) return box.opacity(0.55).child(frame).child(piston);
   const kick = (rest, by) => ({ from: rest, to: rest + by, period: BEAT, easing: "ease-in" });
   return box
-    .child(svg(RING).absolute().top(0).left(0).size(BOX).text_color(color))
     .child(frame)
     .child(piston
-      .child(svg(CONE).absolute().top(0).left(0).size_full().text_color(color).opacity(0.4))
+      .child(svg(CONE).absolute().top(0).left(0).size_full().text_color(color).opacity(0.5))
       .loop("width", kick(REST, 2 * KICK))
       .loop("height", kick(REST, 2 * KICK))
       .loop("left", kick(at, -KICK))
