@@ -18,13 +18,12 @@ const WAIT = 600000;
 // How soon voice is asked again when it is missing, isn't running or is too old
 // to know `now`.
 const RETRY = 5000;
-// The mark of something being heard, drawn as Herdr's own icons are: a round
-// speaker from the front, its rim, its cone and the dome in the middle, each a
-// picture of its own so the rim and the cone can pulse, one out of step with the
-// other. It doesn't follow the audio.
-const SPEAKER = ["rim", "cone", "cap"].map((part) => `mods/voice-speaking/speaker-${part}.svg`);
+// The mark of something being heard: a round speaker from the front, a picture
+// with its own shading, and over it, in the color of what is heard, a ring around
+// it and a tint on its cone, which pulse one out of step with the other. It
+// doesn't follow the audio.
+const [SPEAKER, CONE, RING] = ["speaker", "speaker-cone", "speaker-ring"].map((file) => `mods/voice-speaking/${file}.svg`);
 const PULSE = 900;
-const FAINT = 0.3;
 
 // Drops what an agent puts before its title, as the agents list does: a status
 // glyph or spinner and the separator after it, and Codex's "[ ! ] " mark.
@@ -47,17 +46,18 @@ function icon(p, size, color) {
   return p.tint ? svg(p.icon).size(size).flex_none().text_color(color) : image(p.icon).w(size).h(size).flex_none();
 }
 
-// The mark in `color`: still while nobody is heard, pulsing while someone is,
-// the cone bright as the rim fades and back.
+// The mark: the speaker alone, dimmed, while nobody is heard; while someone is,
+// ringed and tinted in `color`, pulsing.
 function mark(color, moving) {
-  const [rim, cone, cap] = SPEAKER.map((file, i) => svg(file).id(`speaker-${i}`).absolute().top(0).left(0).size(16).text_color(color));
-  return div()
-    .relative()
-    .size(16)
-    .flex_none()
-    .child(moving ? rim.loop("opacity", { from: FAINT, to: 1, period: PULSE }) : rim)
-    .child(moving ? cone.loop("opacity", { from: 1, to: FAINT, period: PULSE }) : cone)
-    .child(cap);
+  const speaker = image(SPEAKER).absolute().top(3).left(3).w(16).h(16);
+  const box = div().relative().size(22).flex_none();
+  if (!moving) return box.child(speaker.opacity(0.55));
+  const ring = svg(RING).id("speaker-ring").absolute().top(0).left(0).size(22).text_color(color);
+  const cone = svg(CONE).id("speaker-cone").absolute().top(3).left(3).size(16).text_color(color);
+  return box
+    .child(ring.loop("opacity", { from: 0.25, to: 1, period: PULSE }))
+    .child(speaker)
+    .child(cone.loop("opacity", { from: 0.6, to: 0.15, period: PULSE }));
 }
 
 // The line under what voice is doing: whose it is, as a row of the spaces list,
