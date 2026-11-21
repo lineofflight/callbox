@@ -1,6 +1,6 @@
 // Who voice hears or speaks for, in a small box to park over the sidebar: a dim
-// mark while nobody does; "Dictating", over the agent you dictate to, with a red
-// mark pulsing, while you dictate; "Speaking", over the agent's icon, space and
+// mark while nobody does; "Dictating", over the agent you dictate to, with the
+// mark moving, while you dictate; "Speaking", over the agent's icon, space and
 // title, while it speaks. An agent is found by the label it gives itself, its
 // terminal's address, as one on another machine does, else by its process. A
 // click on the agent shows it; a press elsewhere drags the box. It waits on `voice now --json --after <n>`, which
@@ -18,26 +18,16 @@ const WAIT = 600000;
 // How soon voice is asked again when it is missing, isn't running or is too old
 // to know `now`.
 const RETRY = 5000;
-// The mark of something being heard: a round speaker in its case, from the
-// front, in pictures with their own shading, lit from the top left: a thin dark
-// surround, and the cone, a hollow, light where it faces the light. The case and
-// the surround stay still; the cone and the dome on it move as the one piece
-// they are, out and back, seen from the front as a little larger. The cone takes
-// a little of the color of what is heard. It doesn't follow the audio.
-const [CASE, FRAME, PISTON, CONE] = ["case", "frame", "piston", "cone"].map((part) => `mods/voice-speaking/speaker-${part}.svg`);
-// The case, the speaker set in it, and the cone in that, at rest.
+// The mark of something being heard: a thin ring in the colors of the spectrum,
+// alone and dimmed while nobody is heard. While someone is, flares stand out from
+// it, five layers of them that show and fade at paces of their own, so they
+// rarely line up the same way twice in a row. It doesn't follow the audio.
+const RING = "mods/voice-speaking/spectrum-ring.svg";
+// How long each layer of flares takes to show and fade.
+const FLARES = [520, 760, 940, 1230, 1610];
 const BOX = 24;
-const SPEAKER = 20;
-const REST = SPEAKER * 0.8;
-// A kick, as a bass note gives one: the cone at rest most of the time, out by
-// KICK at its edge and back again once every BEAT ms.
-const KICK = 0.9;
-const BEAT = 900;
-// How strongly it shows while nobody is heard and while someone is, and how much
-// of the color the cone takes: little, so it stays the grey thing it is.
+// How strongly the ring shows while nobody is heard.
 const QUIET = 0.55;
-const HEARD = 0.8;
-const TINT = 0.3;
 
 // Drops what an agent puts before its title, as the agents list does: a status
 // glyph or spinner and the separator after it, and Codex's "[ ! ] " mark.
@@ -60,29 +50,17 @@ function icon(p, size, color) {
   return p.tint ? svg(p.icon).size(size).flex_none().text_color(color) : image(p.icon).w(size).h(size).flex_none();
 }
 
-// The mark: the speaker alone, dimmed and still, while nobody is heard; while
-// someone is, its cone tinted in `color` and moving.
-function mark(color, moving) {
-  const edge = (BOX - SPEAKER) / 2;
-  const at = (BOX - REST) / 2;
-  const piston = div().id("speaker-piston").absolute().top(at).left(at).w(REST).h(REST)
-    .child(image(PISTON).absolute().top(0).left(0).size_full());
-  const box = div()
-    .relative()
-    .size(BOX)
-    .flex_none()
-    .child(image(CASE).absolute().top(0).left(0).w(BOX).h(BOX))
-    .child(image(FRAME).absolute().top(edge).left(edge).w(SPEAKER).h(SPEAKER));
-  if (!moving) return box.opacity(QUIET).child(piston);
-  const kick = (rest, by) => ({ from: rest, to: rest + by, period: BEAT, easing: "ease-in" });
+// The mark: the ring alone, dimmed, while nobody is heard; with its flares
+// while someone is.
+function mark(moving) {
+  const layer = (file) => image(file).absolute().top(0).left(0).w(BOX).h(BOX);
+  const box = div().relative().size(BOX).flex_none();
+  if (!moving) return box.opacity(QUIET).child(layer(RING));
   return box
-    .opacity(HEARD)
-    .child(piston
-      .child(svg(CONE).absolute().top(0).left(0).size_full().text_color(color).opacity(TINT))
-      .loop("width", kick(REST, 2 * KICK))
-      .loop("height", kick(REST, 2 * KICK))
-      .loop("left", kick(at, -KICK))
-      .loop("top", kick(at, -KICK)));
+    .child(layer(RING))
+    .children(FLARES.map((beat, i) => layer(`mods/voice-speaking/spectrum-flare-${i + 1}.svg`)
+      .id(`flare-${i}`)
+      .loop("opacity", { from: 0, to: 1, period: beat, easing: "ease-in" })));
 }
 
 // The line under what voice is doing: whose it is, as a row of the spaces list,
@@ -267,9 +245,9 @@ export default class VoiceSpeaking extends View {
       const under = s.waiting
         ? div().truncate().text_size(11.5).line_height("14px").text_color(t.muted).child("Speech waiting")
         : to ? who(t, icon(to.program, 12, t.muted), ...label(to)) : null;
-      return box.child(lines("Dictating", under)).child(mark(t.ansi1, true));
+      return box.child(lines("Dictating", under)).child(mark(true));
     }
-    if (!a && !s?.name) return box.justify_center().child(mark(t.dim, false));
+    if (!a && !s?.name) return box.justify_center().child(mark(false));
     const pic = icon(a ? a.program : this.program(s.name), 12, t.muted);
     const [name, more] = a ? label(a) : [s.name, s.project];
     const under = who(t, pic, name, more)
@@ -279,6 +257,6 @@ export default class VoiceSpeaking extends View {
         .cursor_pointer()
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .on_click(() => run("pane.focus", { pane: a.pane })));
-    return box.child(lines("Speaking", under)).child(mark(t.accent, true));
+    return box.child(lines("Speaking", under)).child(mark(true));
   }
 }
