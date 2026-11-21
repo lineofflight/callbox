@@ -22,7 +22,7 @@ const RETRY = 5000;
 // The mark of something being heard, the size of Herdr's own spinner: three thin
 // bars, each with its own period so they move out of step. They don't follow the
 // audio.
-const BARS = [520, 380, 610];
+const BARS = [700, 510, 820];
 
 // Drops what an agent puts before its title, as the agents list does: a status
 // glyph or spinner and the separator after it, and Codex's "[ ! ] " mark.
