@@ -19,7 +19,7 @@ const WAIT = 600000;
 // to know `now`.
 const RETRY = 5000;
 // The mark of something being heard, drawn as Herdr's own icons are: a round
-// speaker from the front, its rim, its cone and the cap in the middle, each a
+// speaker from the front, its rim, its cone and the dome in the middle, each a
 // picture of its own so the rim and the cone can pulse, one out of step with the
 // other. It doesn't follow the audio.
 const SPEAKER = ["rim", "cone", "cap"].map((part) => `mods/voice-speaking/speaker-${part}.svg`);
