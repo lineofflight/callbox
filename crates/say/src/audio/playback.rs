@@ -8,6 +8,7 @@
 use crate::audio::resample::resample;
 use crate::engine::Output;
 use anyhow::{Context, Result, bail};
+use common::level::{self, Level};
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender, TrySendError};
@@ -81,7 +82,8 @@ impl Fault {
 /// and silence when there are none. A chunk queued before an interrupt is
 /// dropped, fading out if it was playing. It neither allocates nor frees:
 /// its channels are bounded, so preallocated, and each chunk it is done
-/// with goes back to the player to free.
+/// with goes back to the player to free. What it plays is heard in
+/// `level`, while a client listens.
 struct Feed {
     chunks: Receiver<Chunk>,
     /// Played chunks, handed back to be freed off the real-time thread.
@@ -94,6 +96,7 @@ struct Feed {
     /// Frames played or dropped, published to `consumed` after each fill.
     count: u64,
     consumed: Arc<AtomicU64>,
+    level: Level,
 }
 
 impl Feed {
@@ -101,6 +104,7 @@ impl Feed {
         chunks: Receiver<Chunk>,
         spent: SyncSender<Chunk>,
         generation: Arc<AtomicU64>,
+        level: Level,
     ) -> (Self, Arc<AtomicU64>) {
         let consumed = Arc::new(AtomicU64::new(0));
         let feed = Self {
@@ -112,6 +116,7 @@ impl Feed {
             generation,
             count: 0,
             consumed: consumed.clone(),
+            level,
         };
         (feed, consumed)
     }
@@ -119,10 +124,16 @@ impl Feed {
     /// Fills `out`, `channels` samples to a frame, each channel alike.
     fn fill(&mut self, out: &mut [f32], channels: usize) {
         let now = self.generation.load(Ordering::SeqCst);
+        let before = self.count;
         for frame in out.chunks_mut(channels.max(1)) {
             frame.fill(self.next(now));
         }
         self.consumed.store(self.count, Ordering::SeqCst);
+        // Only what plays is heard: a stream left open with nothing to
+        // play is quiet.
+        if self.count != before && self.level.listened() {
+            self.level.heard(level::loudest(out, channels));
+        }
     }
 
     fn next(&mut self, now: u64) -> f32 {
@@ -270,6 +281,8 @@ struct Inner {
     /// Whether the device was there when last looked for or opened.
     /// `check` looks again while it was not.
     found: AtomicBool,
+    /// Where what plays is heard.
+    level: Level,
 }
 
 impl Inner {
@@ -356,30 +369,33 @@ pub struct Player {
 }
 
 impl Player {
-    /// A player on the default output device. Without one it starts all
-    /// the same, with a warning: a stream finds its device as it opens,
-    /// so speech plays once there is one.
-    pub fn new() -> Result<Self> {
-        Ok(Self::starting(Box::new(DefaultOutput), IDLE))
+    /// A player on the default output device, what it plays heard in
+    /// `level`. Without one it starts all the same, with a warning: a
+    /// stream finds its device as it opens, so speech plays once there is
+    /// one.
+    pub fn new(level: Level) -> Result<Self> {
+        Ok(Self::starting(Box::new(DefaultOutput), IDLE, level))
     }
 
     /// As `on`, warning if `device` has nothing to open a stream on.
-    fn starting(device: Box<dyn Device>, idle: Duration) -> Self {
-        let player = Self::on(device, idle);
+    fn starting(device: Box<dyn Device>, idle: Duration, level: Level) -> Self {
+        let player = Self::on(device, idle, level);
         if let Err(e) = player.check() {
             tracing::warn!("{e:#}; speech is off until it has");
         }
         player
     }
 
-    /// A player whose streams come from `device` and close after `idle`.
-    fn on(device: Box<dyn Device>, idle: Duration) -> Self {
+    /// A player whose streams come from `device` and close after `idle`,
+    /// what they play heard in `level`.
+    fn on(device: Box<dyn Device>, idle: Duration, level: Level) -> Self {
         let inner = Arc::new(Inner {
             device,
             generation: Arc::default(),
             stream: Mutex::default(),
             idle,
             found: AtomicBool::new(false),
+            level,
         });
         let (touch, touches) = mpsc::channel();
         let closer = inner.clone();
@@ -398,7 +414,8 @@ impl Player {
         close(stream);
         let (chunks, pulled) = mpsc::sync_channel(QUEUE);
         let (handed, spent) = mpsc::sync_channel(QUEUE + 1);
-        let (feed, consumed) = Feed::new(pulled, handed, self.inner.generation.clone());
+        let level = self.inner.level.clone();
+        let (feed, consumed) = Feed::new(pulled, handed, self.inner.generation.clone(), level);
         let fault = Arc::new(Fault::default());
         let opened = self.inner.device.open(feed, fault.clone());
         self.inner.found.store(opened.is_ok(), Ordering::SeqCst);
@@ -494,6 +511,7 @@ impl Output for Player {
 mod tests {
     use super::*;
     use crate::engine::Tts;
+    use common::level::Level;
     use std::sync::atomic::AtomicUsize;
 
     use cpal::ErrorKind;
@@ -591,18 +609,21 @@ mod tests {
         spent: Receiver<Chunk>,
         generation: Arc<AtomicU64>,
         consumed: Arc<AtomicU64>,
+        level: Level,
     }
 
     fn feed() -> (Feed, Fed) {
         let (chunks, pulled) = mpsc::sync_channel(QUEUE);
         let (handed, spent) = mpsc::sync_channel(QUEUE + 1);
         let generation = Arc::new(AtomicU64::new(0));
-        let (feed, consumed) = Feed::new(pulled, handed, generation.clone());
+        let level = Level::default();
+        let (feed, consumed) = Feed::new(pulled, handed, generation.clone(), level.clone());
         let fed = Fed {
             chunks,
             spent,
             generation,
             consumed,
+            level,
         };
         (feed, fed)
     }
@@ -663,6 +684,29 @@ mod tests {
         for (frame, &s) in out.chunks(8).zip(&samples) {
             assert_eq!(frame, [s; 8]);
         }
+    }
+
+    #[test]
+    fn what_plays_is_heard_while_a_client_listens_and_nothing_else_is() {
+        let (mut feed, fed) = feed();
+        let send = |n| {
+            let samples = ramp(0, n);
+            fed.chunks.send(Chunk { since: 0, samples }).unwrap();
+        };
+        send(256);
+        pull(&mut feed, 128, 128);
+        assert_eq!(fed.level.last(), (0, 0.0), "nobody listens");
+        let listening = fed.level.listen();
+        pull(&mut feed, 128, 128);
+        let (count, loudness) = fed.level.last();
+        assert_eq!(count, 1);
+        assert!(loudness > 0.5, "{loudness}");
+        pull(&mut feed, 512, 128);
+        assert_eq!(fed.level.last().0, 1, "nothing to play is not heard");
+        drop(listening);
+        send(128);
+        pull(&mut feed, 128, 128);
+        assert_eq!(fed.level.last().0, 1, "nor speech once nobody listens");
     }
 
     #[test]
@@ -801,7 +845,10 @@ mod tests {
             channels: 2,
             ..Fake::default()
         });
-        (Player::on(Box::new(fake.clone()), idle), fake)
+        (
+            Player::on(Box::new(fake.clone()), idle, Level::default()),
+            fake,
+        )
     }
 
     fn eventually(what: &str, done: impl Fn() -> bool) {
@@ -1053,7 +1100,11 @@ mod tests {
             .with_ansi(false)
             .finish();
         let player = tracing::subscriber::with_default(subscriber, || {
-            Player::starting(Box::new(fake.clone()), Duration::from_secs(5))
+            Player::starting(
+                Box::new(fake.clone()),
+                Duration::from_secs(5),
+                Level::default(),
+            )
         });
         let log = String::from_utf8(captured.0.lock().unwrap().clone()).unwrap();
         (player, log)
@@ -1089,7 +1140,7 @@ mod tests {
     #[test]
     #[ignore = "needs a speaker"]
     fn plays_and_interrupts() {
-        let player = Arc::new(Player::new().unwrap());
+        let player = Arc::new(Player::new(Level::default()).unwrap());
         let tone = crate::engine::ToneTts
             .synthesize("x".repeat(50).as_str(), crate::voices::default_voice())
             .unwrap(); // 1 s

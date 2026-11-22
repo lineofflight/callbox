@@ -1,15 +1,18 @@
 // Who voice hears or speaks for, in a small box to park over the sidebar: three
 // dim dots while nobody does; "Dictating", over the agent you dictate to, with
-// red bars moving, while you dictate; "Speaking", over the agent's icon, space
-// and title, while it speaks. An agent is found by the label it gives itself,
-// its terminal's address, as one on another machine does, else by its process.
-// A click on the agent shows it; a press elsewhere drags the box. It waits on
-// `voice now --json --after <n>`, which answers as soon as what voice is doing
-// changes.
+// red bars, while you dictate; "Speaking", over the agent's icon, space and
+// title, while it speaks. The bars rise and fall with what voice hears, your
+// microphone or the speech, as it sends it over `ws://127.0.0.1:<port>/level`,
+// and move on their own while it can't. An agent is found by the label it gives
+// itself, its terminal's address, as one on another machine does, else by its
+// process. A click on the agent shows it; a press elsewhere drags the box. It
+// waits on `voice now --json --after <n>`, which answers as soon as what voice
+// is doing changes.
 
 import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
 import { agents, terminals, knownAgents, window as app, exec, hc, run, theme, props, checking, openOverlay, closeOverlay } from "herdr";
+import { WebSocket } from "websocket";
 
 // The window it lives in: kept, so it comes back on each start where it was dropped.
 const WINDOW = { mod: "voice-speaking", kind: "window", key: "voice-speaking", keep: true, frame: "none", props: { kept: true } };
@@ -17,12 +20,16 @@ const WINDOW = { mod: "voice-speaking", kind: "window", key: "voice-speaking", k
 // changed or not.
 const WAIT = 600000;
 // How soon voice is asked again when it is missing, isn't running or is too old
-// to know `now`.
+// to know `now` or send the level.
 const RETRY = 5000;
 // The mark of something being heard, the size of Herdr's own spinner: three thin
-// bars, each with its own period so they move out of step. They don't follow the
-// audio.
+// bars. Where voice sends no level, each moves on a period of its own, so they
+// move out of step.
 const BARS = [700, 510, 820];
+// How far each bar goes toward a level as it comes, about 20 times a second: the
+// middle at once, the sides behind it, each by its own share, so the three never
+// move as one block.
+const FOLLOW = [0.45, 1, 0.25];
 
 // Drops what an agent puts before its title, as the agents list does: a status
 // glyph or spinner and the separator after it, and Codex's "[ ! ] " mark.
@@ -45,9 +52,10 @@ function icon(p, size, color) {
   return p.tint ? svg(p.icon).size(size).flex_none().text_color(color) : image(p.icon).w(size).h(size).flex_none();
 }
 
-// The mark in `color`: three dots while nobody is heard, moving bars while
-// someone is.
-function mark(color, moving) {
+// The mark in `color`: three dots while nobody is heard; while someone is, bars
+// as high as `levels` says, 0 to 1 each, or where voice sends none, moving on
+// their own.
+function mark(color, moving, levels) {
   // A dot is 3 across, so it shows; a bar 1.
   const d = moving ? 1 : 3;
   return h_flex()
@@ -58,8 +66,12 @@ function mark(color, moving) {
     .items_center()
     .justify_center()
     .children(BARS.map((period, i) => {
-      const bar = div().id(`bar-${i}`).w(d).h(d).rounded(d / 2).bg(color);
-      return moving ? bar.loop("height", { from: 3, to: i === 1 ? 12 : 9, period }) : bar;
+      const top = i === 1 ? 12 : 9;
+      const bar = div().id(`bar-${i}`).w(d).rounded(d / 2).bg(color);
+      if (!moving) return bar.h(d);
+      // In half points, whole pixels on a Retina screen.
+      if (levels) return bar.h(Math.round((3 + levels[i] * (top - 3)) * 2) / 2);
+      return bar.h(d).loop("height", { from: 3, to: top, period });
     }));
 }
 
@@ -91,6 +103,18 @@ async function lookup(address) {
     return pids(JSON.parse((await hc(["get", address, "--json"])).stdout)) ?? [];
   } catch {
     return [];
+  }
+}
+
+// The port voice's speech answers on, as `voice status --json` says; null when
+// voice isn't running or is too old to say.
+async function port() {
+  try {
+    const out = await exec("voice", ["status", "--json"]);
+    const v = out.code === 0 ? JSON.parse(out.stdout) : null;
+    return typeof v?.speech?.port === "number" ? v.speech.port : null;
+  } catch {
+    return null;
   }
 }
 
@@ -126,6 +150,9 @@ export default class VoiceSpeaking extends View {
     this.looked = new Set();
     // The agents Herdr knows how to draw, for one it doesn't show.
     this.known = [];
+    // How high each bar is, 0 to 1, while voice sends the level; null while it
+    // doesn't, and the bars move on their own.
+    this.levels = null;
     if (checking()) return;
     const p = props() ?? {};
     // mod.open shows the overlay mod.json describes: this reopens as the kept window.
@@ -149,6 +176,39 @@ export default class VoiceSpeaking extends View {
         if (!(await this.ask(cx))) await cx.sleep(RETRY);
       }
     });
+    cx.spawn(async (cx) => {
+      for (;;) {
+        await this.hear(cx);
+        if (this.levels) {
+          this.levels = null;
+          cx.notify();
+        }
+        await cx.sleep(RETRY);
+      }
+    });
+  }
+
+  // Follows the level voice sends, on one connection for as long as it lasts.
+  // It sends only while something is heard, so the box is drawn again only then.
+  async hear(cx) {
+    try {
+      const at = await port();
+      if (at === null) return;
+      const ws = await WebSocket.connect(`ws://127.0.0.1:${at}/level`);
+      this.levels = [0, 0, 0];
+      cx.notify();
+      for (;;) {
+        const message = await ws.read();
+        if (typeof message !== "string") return;
+        const level = JSON.parse(message).level;
+        if (typeof level !== "number") continue;
+        // Nothing heard lowers every bar at once: it may be the last word.
+        this.levels = level === 0 ? [0, 0, 0] : this.levels.map((was, i) => was + (level - was) * FOLLOW[i]);
+        cx.notify();
+      }
+    } catch {
+      // Gone: voice stopped, or is too old to send it.
+    }
   }
 
   // Waits for voice to say what it is doing, after the change it last said, and
@@ -245,7 +305,7 @@ export default class VoiceSpeaking extends View {
       const under = s.waiting
         ? div().truncate().text_size(11.5).line_height("14px").text_color(t.muted).child("Speech waiting")
         : to ? who(t, icon(to.program, 12, t.muted), ...label(to)) : null;
-      return box.child(lines("Dictating", under)).child(mark(t.ansi1, true));
+      return box.child(lines("Dictating", under)).child(mark(t.ansi1, true, this.levels));
     }
     if (!a && !s?.name) return box.justify_center().child(mark(t.dim, false));
     const pic = icon(a ? a.program : this.program(s.name), 12, t.muted);
@@ -257,6 +317,6 @@ export default class VoiceSpeaking extends View {
         .cursor_pointer()
         .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
         .on_click(() => run("pane.focus", { pane: a.pane })));
-    return box.child(lines("Speaking", under)).child(mark(t.accent, true));
+    return box.child(lines("Speaking", under)).child(mark(t.accent, true, this.levels));
   }
 }

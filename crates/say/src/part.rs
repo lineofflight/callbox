@@ -16,6 +16,7 @@ use crate::store::{self, Recorder};
 use crate::tts::pocket::Pocket;
 use crate::{db, models};
 use common::Changed;
+use common::level::Level;
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
 use tokio::net::TcpListener;
@@ -65,16 +66,17 @@ impl Say {
     /// session, and what it says plays once they have loaded. A voice the
     /// user clones meanwhile is found the first time it is asked for, and
     /// a mute the user set before voice last stopped holds until it ends.
-    /// `changed` is told whenever what is being said may have changed.
+    /// `changed` is told whenever what is being said may have changed,
+    /// and what plays is heard in `level`, which `/level` sends.
     /// Fails when say or another service holds the port.
-    pub async fn on(config: Config, changed: Changed) -> anyhow::Result<Say> {
+    pub async fn on(config: Config, changed: Changed, level: Level) -> anyhow::Result<Say> {
         let listener = claim(config.port).await?;
         crate::voices::rescan_with(|| {
             crate::voices::scan(&common::paths::voices_dir());
         });
         let startup = Startup::default();
         let pending = Arc::new(Pending::default());
-        let player: Arc<dyn Output> = Arc::new(Player::new()?);
+        let player: Arc<dyn Output> = Arc::new(Player::new(level.clone())?);
         let agents = AgentHosts::open(models::cache_dir()?.join("agents.json"));
         let projects = Projects::live(&config);
         let speech = Speech::recording(
@@ -86,7 +88,15 @@ impl Say {
         )
         .keeping_mute(crate::mute::file())
         .telling(changed);
-        let mut say = Say::serving(&config, listener, speech, agents, projects, startup.clone());
+        let mut say = Say::serving(
+            &config,
+            listener,
+            speech,
+            agents,
+            projects,
+            startup.clone(),
+            level,
+        );
         info!(
             "speech serving at {}/mcp while the models load",
             config.base_url()
@@ -120,12 +130,14 @@ impl Say {
             AgentHosts::default(),
             projects,
             started,
+            Level::default(),
         );
         info!("speech ready at {}/mcp", config.base_url());
         Ok(say)
     }
 
-    /// Serves `listener` with `speech`, refreshing `agents` meanwhile.
+    /// Serves `listener` with `speech`, refreshing `agents` meanwhile, and
+    /// what `level` hears.
     fn serving(
         config: &Config,
         listener: TcpListener,
@@ -133,6 +145,7 @@ impl Say {
         agents: AgentHosts,
         projects: Projects,
         startup: Startup,
+        level: Level,
     ) -> Say {
         let shutdown = CancellationToken::new();
         let speech = Arc::new(speech);
@@ -150,6 +163,7 @@ impl Say {
             projects,
             config,
             startup.clone(),
+            level,
             shutdown.clone(),
         );
         let failed = Arc::<OnceLock<String>>::default();

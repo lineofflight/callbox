@@ -19,7 +19,7 @@ fn main() -> anyhow::Result<()> {
     let length = Duration::from_secs_f64(arg(3, 3.0));
     for trial in 1..=trials {
         let t0 = Instant::now();
-        let recording = capture::start()?;
+        let recording = capture::start(common::level::Level::default())?;
         let opened = t0.elapsed();
         let mut first_data = None;
         let mut first_nonzero = None;

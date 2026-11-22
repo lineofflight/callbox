@@ -35,6 +35,7 @@ use crate::part::Part;
 use crate::status::pronoun;
 use common::Changed;
 use common::ipc::{self, Connection};
+use common::level::Level;
 use listen::audio::{Capturer, Recorded};
 use listen::grants::{Granter, Grants, Microphone, Needs};
 use listen::keys::KeyEvent;
@@ -430,6 +431,9 @@ struct Daemon {
     waiters: u64,
     /// Woken when a part tells of a change.
     stirred: Arc<Notify>,
+    /// What is heard: the microphone's, which listen notes, and speech's,
+    /// which say notes and sends on `/level`.
+    level: Level,
 }
 
 impl Daemon {
@@ -471,6 +475,7 @@ impl Daemon {
             waiting: Vec::new(),
             waiters: 0,
             stirred: Arc::new(Notify::new()),
+            level: Level::default(),
         };
         daemon.read_config();
         daemon
@@ -686,7 +691,8 @@ impl Daemon {
     /// the server. One that cannot start, its port held, is kept as
     /// failed.
     async fn say_on(&mut self) {
-        match Say::on(say::config::Config::load(), self.changed()).await {
+        let level = self.level.clone();
+        match Say::on(say::config::Config::load(), self.changed(), level).await {
             Ok(say) => {
                 *self.hush.lock().unwrap_or_else(PoisonError::into_inner) = Some(say.speech());
                 self.say = SayPart::On(say);
@@ -808,9 +814,10 @@ impl Daemon {
         let (loading, said) = (config.clone(), doing.clone());
         let (options, hush) = (self.options.clone(), hush_for(self.hush.clone()));
         let (messages, changed) = (self.messages.clone(), self.changed());
+        let level = self.level.clone();
         tokio::task::spawn_blocking(move || {
             let loaded = panic::catch_unwind(AssertUnwindSafe(|| {
-                load(loading, &options, &models, hush, changed, &said)
+                load(loading, &options, &models, hush, changed, level, &said)
             }))
             .unwrap_or_else(|_| Err(anyhow::anyhow!("dictation panicked while starting")));
             let _ = messages.blocking_send(Message::Loaded {
@@ -1151,14 +1158,15 @@ fn part(state: PartState, detail: Option<String>) -> PartStatus {
 }
 
 /// listen, its model fetched first if it is missing, as `doing` says,
-/// telling `changed` as each dictation starts and stops. Blocks for
-/// seconds, minutes for a fetch.
+/// telling `changed` as each dictation starts and stops, and what the
+/// microphone hears to `level`. Blocks for seconds, minutes for a fetch.
 fn load(
     config: listen::config::Config,
     options: &listen::part::Options,
     models: &Path,
     hush: impl Fn() -> Box<dyn listen::session::Hush> + Send + 'static,
     changed: Changed,
+    level: Level,
     doing: &Mutex<&'static str>,
 ) -> anyhow::Result<Listen> {
     fetched(models, &config)?;
@@ -1167,7 +1175,7 @@ fn load(
         vocabulary: common::paths::vocabulary_file(),
         history: common::paths::history_file(),
     };
-    Listen::on(config, options, models, files, hush, changed)
+    Listen::on(config, options, models, files, hush, changed, level)
 }
 
 /// What `config` hears with, fetched if it is missing, by one load at a
@@ -1288,6 +1296,7 @@ mod tests {
             waiting: Vec::new(),
             waiters: 0,
             stirred: Arc::new(Notify::new()),
+            level: Level::default(),
         }
     }
 

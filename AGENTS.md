@@ -157,6 +157,10 @@ What say, listen and voice share, in `crates/common/src/`.
 - `lib.rs`: `Os`, say's port: `VOICE_PORT`, else 8642, and `Changed`,
   how say and listen tell the daemon that what voice is doing may have
   changed, for `voice now`.
+- `level.rs`: how loud what voice hears is now, the microphone's and
+  speech's, noted by their audio callbacks in one atomic, only while a
+  client of say's `/level` listens, and read there as 0 to 1, in
+  decibels from -60 to -15.
 - `paths.rs`: where every file lives on each system, from `HOME` and the
   XDG variables, and the daemon's socket.
 - `ipc.rs`: the socket itself, a Unix socket or on Windows a localhost
@@ -236,7 +240,9 @@ PSST's speech, in `crates/say/`.
 - `src/tts/sentences.rs`: where an utterance breaks into the pieces
   synthesized one at a time.
 - `src/mcp.rs`: the `say` tool, its instructions, which Pi reads in
-  `say`'s description or from the `guide` tool, and the HTTP endpoints.
+  `say`'s description or from the `guide` tool, and the HTTP endpoints,
+  `/level` among them, a WebSocket that sends the level about 20 times a
+  second while something is heard and nothing while nothing is.
   `track_agents` reads an agent's `X-Voice-Agent` header, its label, on
   every request, the protocol without sessions included.
   The instructions carry `PERSONA`, or the user's `character` in its
@@ -445,7 +451,9 @@ The one binary, in `crates/voice/`.
   that shows when you dictate and which agent voice speaks for, waiting
   on `voice now --json --after <n>` and matching its `speaker` to
   Herdr's agents by its label, a terminal's address or the end of one,
-  else by process id; `herdr-app check` on the folder checks it.
+  else by process id; its bars follow `/level`, on the port `voice
+  status --json` gives, and move on their own while it can't be
+  reached; `herdr-app check` on the folder checks it.
 - `evals/cases/`: the eval of how well an agent follows the speak
   instructions, the persona included.
 

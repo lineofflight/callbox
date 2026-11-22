@@ -2,6 +2,7 @@
 //! or at the rate asked.
 
 use anyhow::{Context, Result, bail};
+use common::level::Level;
 use common::resample::StreamResampler;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -43,14 +44,15 @@ impl Errors {
 type CaptureSetup = (cpal::Stream, Arc<Mutex<Vec<f32>>>, u32, usize);
 
 /// Records the default input device at `TARGET_RATE`, as a dictation
-/// hears it.
-pub fn start() -> Result<Recording> {
-    start_at(TARGET_RATE)
+/// hears it, each buffer heard in `level` as it comes, while a client
+/// listens.
+pub fn start(level: Level) -> Result<Recording> {
+    start_at(TARGET_RATE, level)
 }
 
 /// As `start`, resampled to `target` instead: a voice cloned of a 16 kHz
 /// recording would sound dull.
-pub fn start_at(target: u32) -> Result<Recording> {
+pub fn start_at(target: u32, level: Level) -> Result<Recording> {
     let (cmd_tx, cmd_rx) = channel::<Cmd>();
     let (ready_tx, ready_rx) = channel::<Result<()>>();
     std::thread::Builder::new()
@@ -74,14 +76,18 @@ pub fn start_at(target: u32) -> Result<Recording> {
                 let resampler = StreamResampler::new(rate, target)?;
                 // Grows as needed; seeded with one second so the audio
                 // callback rarely reallocates between polls. The callback
-                // only copies the frames: they are mixed down off its
-                // thread, as they are handed over.
+                // only copies the frames, and measures them while a
+                // client listens: they are mixed down off its thread, as
+                // they are handed over.
                 let buffer = Arc::new(Mutex::new(Vec::with_capacity(rate as usize * channels)));
                 let b = buffer.clone();
                 let stream = device.build_input_stream(
                     config,
                     move |data: &[f32], _: &cpal::InputCallbackInfo| {
                         b.lock().unwrap().extend_from_slice(data);
+                        if level.listened() {
+                            level.heard(common::level::loudest(data, channels));
+                        }
                     },
                     move |err| {
                         if reported.first() {
@@ -240,16 +246,20 @@ pub trait Capturer: Send + Sync {
     }
 }
 
-/// The real microphone.
-pub struct Mic;
+/// The real microphone, what it hears heard in `level`: nowhere by
+/// default.
+#[derive(Default)]
+pub struct Mic {
+    pub level: Level,
+}
 
 impl Capturer for Mic {
     fn start(&self) -> Result<Box<dyn Recorded>> {
-        Ok(Box::new(start()?))
+        Ok(Box::new(start(self.level.clone())?))
     }
 
     fn start_at(&self, rate: u32) -> Result<Box<dyn Recorded>> {
-        Ok(Box::new(start_at(rate)?))
+        Ok(Box::new(start_at(rate, self.level.clone())?))
     }
 
     fn lower(&self, to: f32) -> super::Lowered {

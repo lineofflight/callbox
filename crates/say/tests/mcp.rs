@@ -1,3 +1,4 @@
+use common::level::Level;
 use rmcp::ServiceExt;
 use rmcp::model::{
     CallToolRequestParams, ClientCapabilities, Implementation, InitializeRequestParams,
@@ -16,6 +17,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
+use tungstenite::{Error as WsError, Message};
 
 async fn start() -> (u16, CancellationToken) {
     let (port, shutdown, _speech) = start_with(Arc::new(NullOutput::new())).await;
@@ -71,7 +73,7 @@ async fn serve_projects(
     projects: Projects,
 ) -> (u16, CancellationToken, Arc<Speech>) {
     let agents = say::agents::AgentHosts::default();
-    serve_tracking(output, tts, config, projects, agents).await
+    serve_tracking(output, tts, config, projects, agents, Level::default()).await
 }
 
 /// Serves the default config on a free port with `agents` as its
@@ -80,18 +82,40 @@ async fn serve_agents(agents: say::agents::AgentHosts) -> (u16, CancellationToke
     let config = Config::default();
     let projects = Projects::new(&config, None, |_| None);
     let output = Arc::new(NullOutput::new());
-    let (port, shutdown, _speech) =
-        serve_tracking(output, Arc::new(ToneTts), config, projects, agents).await;
+    let (port, shutdown, _speech) = serve_tracking(
+        output,
+        Arc::new(ToneTts),
+        config,
+        projects,
+        agents,
+        Level::default(),
+    )
+    .await;
     (port, shutdown)
 }
 
-/// As `serve_projects`, with `agents` as the registry.
+/// Serves the default config on a free port with `level` as what is
+/// heard, for a test to note sound in.
+async fn serve_level(level: Level) -> (u16, CancellationToken) {
+    let config = Config::default();
+    let projects = Projects::new(&config, None, |_| None);
+    let output = Arc::new(NullOutput::new());
+    let agents = say::agents::AgentHosts::default();
+    let tts = Arc::new(ToneTts);
+    let (port, shutdown, _speech) =
+        serve_tracking(output, tts, config, projects, agents, level).await;
+    (port, shutdown)
+}
+
+/// As `serve_projects`, with `agents` as the registry and `level` as what
+/// is heard.
 async fn serve_tracking(
     output: Arc<dyn Output>,
     tts: Arc<dyn Tts>,
     config: Config,
     projects: Projects,
     agents: say::agents::AgentHosts,
+    level: Level,
 ) -> (u16, CancellationToken, Arc<Speech>) {
     let listener = mcp::bind(0).await.unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -105,6 +129,7 @@ async fn serve_tracking(
         projects,
         &config,
         mcp::Startup::started(),
+        level,
         shutdown.clone(),
     );
     tokio::spawn(mcp::serve(listener, router, shutdown.clone()));
@@ -1389,6 +1414,132 @@ async fn mute_rejects_foreign_origins() {
     shutdown.cancel();
 }
 
+/// The level's WebSocket at `port`, a client of its own that blocks.
+type LevelSocket = tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<std::net::TcpStream>>;
+
+fn level_socket(port: u16) -> LevelSocket {
+    tungstenite::connect(format!("ws://127.0.0.1:{port}/level"))
+        .unwrap()
+        .0
+}
+
+/// The next level sent, 0 to 1, or `None` when none comes within `wait`
+/// or the socket closes.
+fn next_level(socket: &mut LevelSocket, wait: Duration) -> Option<f64> {
+    if let tungstenite::stream::MaybeTlsStream::Plain(tcp) = socket.get_mut() {
+        tcp.set_read_timeout(Some(wait)).unwrap();
+    }
+    let Message::Text(text) = socket.read().ok()? else {
+        return None;
+    };
+    let sent: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(
+        sent.as_object().unwrap().len(),
+        1,
+        "the level alone: {sent}"
+    );
+    sent["level"].as_f64()
+}
+
+/// Waits until `done`, a few seconds at most.
+fn until(what: &str, done: impl Fn() -> bool) {
+    let started = Instant::now();
+    while !done() {
+        assert!(started.elapsed() < Duration::from_secs(5), "never {what}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// Notes a buffer at -33 dB, which reads 0.6, each 10 ms for `span`, as
+/// an audio callback would.
+fn hearing(level: &Level, span: Duration) -> std::thread::JoinHandle<()> {
+    let level = level.clone();
+    std::thread::spawn(move || {
+        let started = Instant::now();
+        while started.elapsed() < span {
+            level.heard(10f32.powf(-3.3));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    })
+}
+
+/// Nothing is sent while nothing is heard. What is, is sent about 20
+/// times a second, and once more as nothing once it ends.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_level_is_sent_while_something_is_heard_and_never_while_nothing_is() {
+    let level = Level::default();
+    let (port, shutdown) = serve_level(level.clone()).await;
+    let mut socket = level_socket(port);
+    until("listened", || level.listened());
+    let quiet = Duration::from_millis(300);
+    assert_eq!(next_level(&mut socket, quiet), None, "quiet");
+
+    let heard = hearing(&level, Duration::from_millis(500));
+    let mut sent = Vec::new();
+    while let Some(level) = next_level(&mut socket, quiet) {
+        sent.push(level);
+    }
+    heard.join().unwrap();
+    let (last, during) = sent.split_last().expect("levels sent");
+    assert_eq!(*last, 0.0, "nothing heard once it ends: {sent:?}");
+    assert!((5..=15).contains(&during.len()), "{sent:?}");
+    assert!(during.iter().all(|&l| l == 0.6), "{sent:?}");
+    assert_eq!(next_level(&mut socket, quiet), None, "quiet again");
+
+    shutdown.cancel();
+    if let tungstenite::stream::MaybeTlsStream::Plain(tcp) = socket.get_mut() {
+        tcp.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    }
+    let closed = socket.read();
+    assert!(
+        matches!(
+            closed,
+            Ok(Message::Close(_)) | Err(WsError::ConnectionClosed | WsError::Protocol(_))
+        ),
+        "let go as say stops: {closed:?}"
+    );
+}
+
+/// A client that goes away is let go, quiet or while something is heard:
+/// nothing is measured for it any more.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_level_client_that_goes_away_is_let_go() {
+    let level = Level::default();
+    let (port, shutdown) = serve_level(level.clone()).await;
+    let socket = level_socket(port);
+    until("listened", || level.listened());
+    drop(socket);
+    until("let go while quiet", || !level.listened());
+
+    let heard = hearing(&level, Duration::from_secs(1));
+    let mut socket = level_socket(port);
+    assert!(next_level(&mut socket, Duration::from_secs(1)).is_some());
+    drop(socket);
+    until("let go while heard", || !level.listened());
+    heard.join().unwrap();
+    shutdown.cancel();
+}
+
+/// A page in a browser can open a WebSocket to any port, carrying its
+/// Origin: refused, as on every route.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_level_refuses_a_page() {
+    use tungstenite::client::IntoClientRequest;
+    let level = Level::default();
+    let (port, shutdown) = serve_level(level.clone()).await;
+    let mut request = format!("ws://127.0.0.1:{port}/level")
+        .into_client_request()
+        .unwrap();
+    let origin = "http://evil.example".parse().unwrap();
+    request.headers_mut().insert("Origin", origin);
+    match tungstenite::connect(request) {
+        Err(WsError::Http(response)) => assert_eq!(response.status(), 403),
+        other => panic!("{other:?}"),
+    }
+    assert!(!level.listened());
+    shutdown.cancel();
+}
+
 #[tokio::test]
 async fn say_refuses_bad_text_voice_and_volume() {
     let (port, shutdown) = start().await;
@@ -1443,6 +1594,7 @@ async fn health_and_loopback_guard() {
     assert_eq!(health["vocabulary_terms"], 0);
     assert_eq!(health["vocabulary_pronunciations"], 0);
     assert_eq!(health["hosts"], serde_json::json!([]), "no agent connected");
+    assert_eq!(health["port"], port, "where the level is too");
 
     let r = client
         .get(format!("{base}/health"))
@@ -1472,8 +1624,9 @@ async fn health_and_loopback_guard() {
 
 /// Every route the loopback guard protects, paired with a method that
 /// reaches its handler rather than a 405 from routing alone.
-const ROUTES: [(&str, &str); 6] = [
+const ROUTES: [(&str, &str); 7] = [
     ("GET", "/health"),
+    ("GET", "/level"),
     ("POST", "/say"),
     ("POST", "/mute"),
     ("POST", "/unmute"),
@@ -1693,6 +1846,7 @@ async fn start_starting() -> Starting {
         projects,
         &config,
         startup.clone(),
+        Level::default(),
         shutdown.clone(),
     );
     tokio::spawn(mcp::serve(listener, router, shutdown.clone()));

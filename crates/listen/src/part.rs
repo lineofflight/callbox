@@ -12,6 +12,7 @@ use crate::output::{self, Capture, Output};
 use crate::session::{Event, Files, Hush, Refusal, Session, Status};
 use anyhow::{Context, Result, anyhow, bail};
 use common::Changed;
+use common::level::Level;
 use std::any::Any;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
@@ -56,7 +57,8 @@ impl Listen {
     /// where `config` fixes dictations; then opens the microphone or
     /// `options.input`, the keyboard or `options.output`, and is on. With
     /// `config.history` off, the dictations kept are forgotten. `changed`
-    /// is told as each dictation starts and stops.
+    /// is told as each dictation starts and stops, and what the microphone
+    /// hears is heard in `level`.
     pub fn on(
         config: Config,
         options: &Options,
@@ -64,6 +66,7 @@ impl Listen {
         files: Files,
         hush: impl Fn() -> Box<dyn Hush> + Send + 'static,
         changed: Changed,
+        level: Level,
     ) -> Result<Listen> {
         let started = Instant::now();
         let mut engine = engine::load(config.language, models, config.fixes())?;
@@ -82,7 +85,7 @@ impl Listen {
 
         let capturer: Box<dyn Capturer> = match &options.input {
             Some(path) => Box::new(File::open(path.clone())?),
-            None => Box::new(Mic),
+            None => Box::new(Mic { level }),
         };
         let output: Box<dyn Output> = match &options.output {
             Some(path) => Box::new(Capture::new(path.clone())),

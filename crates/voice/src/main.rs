@@ -287,6 +287,7 @@ async fn serve_only(config: Config, speak_log: Option<PathBuf>) -> anyhow::Resul
         Arc::new(say::project::Projects::live(&config)),
         &config,
         mcp::Startup::started(),
+        common::level::Level::default(),
         shutdown.clone(),
     );
     info!("speech serving only at {}/mcp", config.base_url());
@@ -760,7 +761,7 @@ fn dispatch(command: Command) -> anyhow::Result<()> {
                 Some(Forced::Listen(listen::part::Options {
                     input: Some(wav), ..
                 })) => Box::new(listen::audio::File::open(wav.clone())?),
-                _ => Box::new(listen::audio::Mic),
+                _ => Box::new(listen::audio::Mic::default()),
             };
             let ended = runtime.block_on(daemon::run(daemon::Options {
                 forced,

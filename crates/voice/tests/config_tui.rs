@@ -431,6 +431,7 @@ fn say_outside_voice() -> (tokio::runtime::Runtime, u16) {
             projects,
             &config,
             say::mcp::Startup::started(),
+            common::level::Level::default(),
             shutdown.clone(),
         );
         tokio::spawn(say::mcp::serve(listener, router, shutdown));

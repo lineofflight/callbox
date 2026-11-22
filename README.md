@@ -256,6 +256,13 @@ once if it already has. With no change in 5 minutes it prints it as it
 stands, so a script or a panel can loop on it instead of asking `voice
 status` over and over.
 
+A panel can follow how loud it is too. `ws://127.0.0.1:8642/level` is a
+WebSocket that sends `{"level":0.42}`, 0 to 1, about 20 times a second
+while you dictate or speech plays, then `{"level":0.00}` once, and
+nothing while voice is quiet. It carries the level alone, never the
+sound. `voice status --json` gives the port as `speech.port`, and
+Herdr's voice mod moves its bars by it.
+
 `voice dictation off` turns dictation off and lets go of its model, the
 key and the microphone, while speech runs on. voice remembers which, so
 dictation stays on or off as you left it through a restart or a reboot.

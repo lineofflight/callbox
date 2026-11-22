@@ -1,8 +1,8 @@
 //! Embedded MCP server: the `say` tool, the dual-channel instructions,
-//! `/health`, `/say`, `/hush`, `/mute`, `/unmute`, `/shutdown`, the loopback-only
-//! guard, the same-user guard, and agent tracking. While the models
-//! download and load, the port answers as `Startup` does, so say is known
-//! to be starting.
+//! `/health`, `/level`, `/say`, `/hush`, `/mute`, `/unmute`, `/shutdown`,
+//! the loopback-only guard, the same-user guard, and agent tracking.
+//! While the models download and load, the port answers as `Startup`
+//! does, so say is known to be starting.
 //! Each agent speaks in its effective voice: its project's settings over
 //! the user's; every agent gets the same instructions. `say` and `/say`
 //! take the language of their text, English unless they name another say
@@ -19,12 +19,14 @@ use axum::Router;
 use axum::body::Body;
 use axum::extract::connect_info::{ConnectInfo, Connected};
 use axum::extract::rejection::JsonRejection;
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Query, Request, State};
 use axum::http::{HeaderMap, Method, StatusCode, header};
 use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::serve::IncomingStream;
+use common::level::Level;
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::*;
@@ -40,6 +42,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::net::TcpListener;
 use tokio::sync::OnceCell;
+use tokio::time::MissedTickBehavior;
 use tokio_util::sync::CancellationToken;
 
 const BEFORE_PERSONA: &str = "Every user turn, typed or dictated, call `say` before anything else; if it must be loaded, load it on its own, not alongside another tool. Speak as a person would: a sentence or two, a few words when they say it all. If you know the answer, give its gist, and if it comes down to a choice of theirs, ask them which, naming the options; if work is needed, say what you will do in one short sentence, ten words at most, not that it is done. Then do the work and write the full reply. If you opened by saying what you will do, speak once more, last, just before the written reply, with what it came to: what you found, how it ended, what failed and why, or the choice they must make, naming the options. Never narrate progress, and never speak more than twice in a turn. Speech accompanies the writing and never reads it out. Say no code, identifiers, file names, paths or URLs, not even read out in words; name things as a person would, even ones the user typed: \"the config file\", \"the retry function\", \"the Rust docs\". If speech fails, carry on in writing. Do not mention the tool.";
@@ -344,6 +347,7 @@ struct AppState {
     projects: Arc<Projects>,
     vocabulary: Vocabulary,
     startup: Startup,
+    level: Level,
     port: u16,
     shutdown: CancellationToken,
 }
@@ -351,13 +355,15 @@ struct AppState {
 /// Serves on `config.port`. `projects` gives each agent its settings over
 /// the user's, which should be `config`'s. `startup` says how far the
 /// models have got while they load behind the server: `/health` reports
-/// it, and `say` is refused while one downloads.
+/// it, and `say` is refused while one downloads. `/level` sends what
+/// `level` hears.
 pub fn router(
     speech: Arc<Speech>,
     agents: AgentHosts,
     projects: Arc<Projects>,
     config: &Config,
     startup: Startup,
+    level: Level,
     shutdown: CancellationToken,
 ) -> Router {
     let service = {
@@ -382,12 +388,14 @@ pub fn router(
         projects,
         vocabulary: config.vocabulary.clone(),
         startup,
+        level,
         port: config.port,
         shutdown,
     };
     // The last layer runs first: rejected requests are never traced.
     Router::new()
         .route("/health", get(health))
+        .route("/level", get(level_socket))
         .route("/say", post(say))
         .route("/hush", post(hush))
         .route("/mute", post(mute))
@@ -545,7 +553,8 @@ pub fn starting(health: &serde_json::Value) -> Option<String> {
 /// daemon watches, `null` when it watches none: `voice config` and the
 /// daemon can end up reading different files when `XDG_CONFIG_HOME`
 /// differs between the shell that launched it and the one running `voice
-/// config`, and this is how that shows up.
+/// config`, and this is how that shows up. `port` is the port say
+/// answers on, for a client to find `/level` at.
 async fn health(State(state): State<AppState>) -> Response {
     let (known, projects) = (state.agents.listed(), state.projects.clone());
     let speaker = state.speech.speaker().map(|speaker| speaker.id());
@@ -602,6 +611,7 @@ async fn health(State(state): State<AppState>) -> Response {
         "config": config,
         "hosts": state.agents.hosts(),
         "agents": agents,
+        "port": state.port,
     });
     // Only for a timed mute, in whole seconds rounded up.
     if let Some(left) = state.speech.unmute_in() {
@@ -619,6 +629,54 @@ async fn health(State(state): State<AppState>) -> Response {
     }
     state.startup.report(&mut health);
     axum::Json(health).into_response()
+}
+
+/// How often the level is sent while something is heard: 20 times a
+/// second.
+const LEVEL_EVERY: Duration = Duration::from_millis(50);
+
+/// What is heard, sent over a WebSocket as `{"level":0.42}`, 0 to 1:
+/// about 20 times a second while something is, once more as 0 once it
+/// ends, and nothing while nothing is. The level alone leaves, never the
+/// sound. Audio is measured only while a client listens, and each is let
+/// go once it goes away or say stops.
+async fn level_socket(State(state): State<AppState>, upgrade: WebSocketUpgrade) -> Response {
+    upgrade.on_upgrade(move |socket| send_level(socket, state.level, state.shutdown))
+}
+
+async fn send_level(mut socket: WebSocket, level: Level, shutdown: CancellationToken) {
+    let _listening = level.listen();
+    let mut tick = tokio::time::interval(LEVEL_EVERY);
+    tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    let (mut seen, _) = level.last();
+    let mut quiet = true;
+    loop {
+        tokio::select! {
+            _ = tick.tick() => {}
+            _ = shutdown.cancelled() => break,
+            // What the client sends is ignored; its going away ends this.
+            received = socket.recv() => match received {
+                Some(Ok(_)) => continue,
+                None | Some(Err(_)) => return,
+            },
+        }
+        let (count, loudness) = level.last();
+        let sent = if count != seen {
+            seen = count;
+            quiet = false;
+            loudness
+        } else if !quiet {
+            quiet = true;
+            0.0
+        } else {
+            continue;
+        };
+        let text = format!("{{\"level\":{sent:.2}}}");
+        if socket.send(Message::Text(text.into())).await.is_err() {
+            return;
+        }
+    }
+    let _ = socket.send(Message::Close(None)).await;
 }
 
 /// A `/say` request: `text` and the language it is in, as `say` takes
