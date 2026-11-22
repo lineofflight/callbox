@@ -363,7 +363,7 @@ fn config_get_json_shows_every_setting_and_what_it_can_be() {
     assert_eq!(keys("dictation"), dictation);
 
     let voices = json["speech"]["voice"]["choices"].as_array().unwrap();
-    assert!(voices.len() >= 29, "{}", voices.len());
+    assert!(voices.len() >= 21, "{}", voices.len());
     assert_eq!(
         voices.last().unwrap(),
         &serde_json::json!({"id": "me", "name": "Me", "language": null, "gender": null})

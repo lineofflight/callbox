@@ -68,7 +68,7 @@ to change it.
   Among them the encoder's, `the_encoder_matches_kyutai_s_latents`, reads
   Mimi's encoder from the cache, where a `voice clone` puts it, and
   Kyutai's latents in `target/emma-clone/reference/`. `cargo test
-  --release -p say --test clone -- --ignored` clones Emma's 10 s prompt
+  --release -p say --test clone -- --ignored` clones the 10 s prompt
   in `target/emma-clone/` with no token and hears it back beside
   Kyutai's state of it, held to within 2 points of it; it needs the
   encoder and English's projection too, English's pack and Parakeet v3.
@@ -195,12 +195,12 @@ PSST's speech, in `crates/say/`.
   with one debug line.
 - `src/language.rs`: the 7 languages say speaks. `Language::ready()` is
   the one switch that offers a language everywhere.
-- `src/voices.rs`: the 29 voices, each one's language, source and license;
-  only Kyutai's CC BY and CC0 voices are in it, and 8 clones of Kokoro's
-  Apache-2.0 voices, Emma among them. Beside them the user's own, a
-  directory each in the data directory's `voices` folder, which `scan`
-  finds from `Config::load`, each reload of the config file and, in the
-  daemon, a `find` that misses (`rescan_with`, which tests never set).
+- `src/voices.rs`: the 21 voices, each one's language, source and
+  license; only Kyutai's CC BY and CC0 voices are in it. Beside them the
+  user's own, a directory each in the data directory's `voices` folder,
+  which `scan` finds from `Config::load`, each reload of the config file
+  and, in the daemon, a `find` that misses (`rescan_with`, which tests
+  never set).
 - `src/tts/pocket/`: Pocket TTS, ported from FluidAudio's
   `PocketTtsSynthesizer`. `mod.rs` runs a chunk frame by frame and
   fetches a pack the first time its language is spoken; `text.rs` makes
@@ -214,11 +214,9 @@ PSST's speech, in `crates/say/`.
   some places, each with the part of speech, or the word before it, that
   means that sense, live as in "go live" among them; the user's
   vocabulary overrides both.
-  `packs.rs` is the one table of which pack each language speaks from,
-  and fetches the 8 Kokoro voices' states from
-  `lineofflight/pocket-tts-kokoro-voices`, which holds every Kokoro
-  voice's; `lineofflight_files.rs` and `onnx_files.rs` pin their files,
-  made by `scripts/pin-models.py`.
+  `packs.rs` is the one table of which pack each language speaks from;
+  `lineofflight_files.rs` and `onnx_files.rs` pin their files, made by
+  `scripts/pin-models.py`.
 - `src/tts/pocket/mimi/`: Mimi's encoder, ported from Kyutai's
   `MimiModel.encode_to_latent` to run once a clone, in f32 on the CPU.
   Beside it, `prompt.rs` makes a recording a prompt (mono, 24 kHz, 5 to

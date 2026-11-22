@@ -3,7 +3,7 @@
 //! `target/pocket-parakeet/`, and links to the packs.
 
 use super::SAMPLE_RATE;
-use super::packs::{KOKORO_DIR, LINEOFFLIGHT_DIR, LINEOFFLIGHT_ONNX_DIR};
+use super::packs::{LINEOFFLIGHT_DIR, LINEOFFLIGHT_ONNX_DIR};
 use crate::language::Language;
 use crate::models::ModelFile;
 use anyhow::{Context, Result};
@@ -76,8 +76,7 @@ pub fn target(dir: &str) -> PathBuf {
 /// voices Kyutai's files the conversion fetched; or, where that tree is
 /// not, from voice's own cache, English's once `voice models speech
 /// --fetch` has fetched it and another language's once voice has spoken
-/// it. Kokoro's voices come from the cache either way, once voice has
-/// spoken in them.
+/// it.
 pub fn linked() -> tempfile::TempDir {
     linked_from(
         &target("pocket-packs"),
@@ -90,9 +89,6 @@ pub fn linked() -> tempfile::TempDir {
 fn linked_from(packs: &Path, cache: &Path) -> tempfile::TempDir {
     let linked = tempfile::tempdir().unwrap();
     let at = |dir: &str| linked.path().join(dir);
-    if cache.join(KOKORO_DIR).is_dir() {
-        link(&cache.join(KOKORO_DIR), &at(KOKORO_DIR));
-    }
     if !packs.is_dir() {
         for dir in [LINEOFFLIGHT_DIR, LINEOFFLIGHT_ONNX_DIR] {
             if cache.join(dir).is_dir() {
@@ -233,21 +229,11 @@ mod tests {
             &format!("{LINEOFFLIGHT_DIR}/v2.1/german/x"),
             "fetched",
         );
-        put(
-            cache.path(),
-            &format!("{KOKORO_DIR}/german/af_heart.safetensors"),
-            "kokoro's",
-        );
         let linked = linked_from(packs.path(), cache.path());
         let linked = linked.path();
         assert_eq!(
             read(linked, &format!("{LINEOFFLIGHT_DIR}/v2.1/german/x")),
             "converted"
-        );
-        assert_eq!(
-            read(linked, &format!("{KOKORO_DIR}/german/af_heart.safetensors")),
-            "kokoro's",
-            "Kokoro's voices are fetched, never converted"
         );
         assert_eq!(
             read(linked, &format!("{LINEOFFLIGHT_ONNX_DIR}/onnx/german/y")),
@@ -293,20 +279,6 @@ mod tests {
         assert!(
             !linked.join(LINEOFFLIGHT_ONNX_DIR).exists(),
             "a directory the cache lacks is not linked"
-        );
-        assert!(!linked.join(KOKORO_DIR).exists());
-        put(
-            &cache,
-            &format!("{KOKORO_DIR}/german/af_heart.safetensors"),
-            "kokoro's",
-        );
-        let linked = linked_from(&packs, &cache);
-        assert_eq!(
-            read(
-                linked.path(),
-                &format!("{KOKORO_DIR}/german/af_heart.safetensors")
-            ),
-            "kokoro's"
         );
         put(
             &cache,

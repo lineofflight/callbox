@@ -5,10 +5,10 @@ let sampleConfig = """
 {
   "file": "~/.config/voice/config.toml",
   "speech": {
-    "voice": {"value": "emma", "help": "The voice that speaks agents' replies, in every language.", "choices": [
+    "voice": {"value": "vera", "help": "The voice that speaks agents' replies, in every language.", "choices": [
       {"id": "alba", "name": "Alba", "language": "English", "gender": "female"},
-      {"id": "emma", "name": "Emma", "language": "English", "gender": "female"},
-      {"id": "siwis", "name": "Siwis", "language": "French", "gender": "female"},
+      {"id": "vera", "name": "Vera", "language": "English", "gender": "female"},
+      {"id": "estelle", "name": "Estelle", "language": "French", "gender": "female"},
       {"id": "me", "name": "me", "language": null, "gender": null}]},
     "volume": {"value": 0.8, "help": "How loud the voice speaks, under your Mac's own volume.", "min": 0.1, "max": 1.0, "step": 0.05},
     "quiet_hours": {"value": "22:00-07:00", "help": "Hours when agents are muted, every day."},
@@ -29,7 +29,7 @@ let sampleConfig = """
     @Test func theSnapshotIsDecoded() throws {
         let config = try Config.decode(sampleConfig)
         #expect(config.file == "~/.config/voice/config.toml")
-        #expect(config.speech.voice.value == "emma")
+        #expect(config.speech.voice.value == "vera")
         #expect(config.speech.voice.choices.count == 4)
         #expect(config.speech.voice.choices[3].language == nil)
         #expect(config.speech.volume.value == 0.8)
@@ -77,12 +77,12 @@ let sampleConfig = """
         let config = try Config.decode(sampleConfig)
         let sections = voiceSections(config.speech.voice.choices)
         #expect(sections.map(\.title) == ["English", "French", "Your voices"])
-        #expect(sections[0].voices.map(\.id) == ["alba", "emma"])
+        #expect(sections[0].voices.map(\.id) == ["alba", "vera"])
         #expect(sections[2].voices.map(\.id) == ["me"])
     }
 
     @Test func eachChangeIsAConfigSetCommand() {
-        #expect(Change.speechVoice("emma").arguments == ["config", "set", "speech.voice", "emma"])
+        #expect(Change.speechVoice("vera").arguments == ["config", "set", "speech.voice", "vera"])
         #expect(Change.speechVolume(0.75).arguments == ["config", "set", "speech.volume", "0.75"])
         #expect(Change.speechVolume(0.8).arguments == ["config", "set", "speech.volume", "0.8"])
         #expect(Change.speechVolume(1).arguments == ["config", "set", "speech.volume", "1.0"])

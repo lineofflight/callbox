@@ -569,10 +569,10 @@ mod tests {
     #[test]
     fn get_prints_a_setting_bare() {
         let (_dir, path) = file(
-            "[speech]\nvoice = \"emma\"\ncharacter = \"Calm.\"\n\n[dictation]\nkey = \"f13\"\nbackground.volume = 0\n",
+            "[speech]\nvoice = \"vera\"\ncharacter = \"Calm.\"\n\n[dictation]\nkey = \"f13\"\nbackground.volume = 0\n",
         );
         for (key, want) in [
-            ("speech.voice", "emma\n"),
+            ("speech.voice", "vera\n"),
             ("speech.volume", "0.8\n"),
             ("speech.quiet_hours", "off\n"),
             ("speech.character", "Calm.\n"),
@@ -687,7 +687,7 @@ mod tests {
         assert_eq!(voice["value"], "charles");
         assert_eq!(voice["help"], VOICE.help(Os::HERE));
         let voices = voice["choices"].as_array().unwrap();
-        assert!(voices.len() >= 29, "{}", voices.len());
+        assert!(voices.len() >= 21, "{}", voices.len());
         assert_eq!(
             voices[0],
             json!({"id": "alba", "name": "Alba", "language": "English", "gender": "female"})
@@ -780,7 +780,7 @@ mod tests {
     fn set_writes_each_setting_where_the_screen_does_keeping_comments() {
         let (_dir, path) = file("# mine\n[speech]\nvoice = \"charles\"  # the voice\n");
         let mut settings = vec![
-            ("speech.voice", "emma"),
+            ("speech.voice", "vera"),
             ("speech.volume", "0.5"),
             ("speech.quiet_hours", "22:00-07:00"),
             ("speech.character", "Calm, and brief."),
@@ -801,7 +801,7 @@ mod tests {
         assert_eq!(
             text(&path),
             format!(
-                "# mine\n[speech]\nvoice = \"emma\"  # the voice\nvolume = 0.5\nquiet_hours = \"22:00-07:00\"\ncharacter = \"Calm, and brief.\"\n\n[dictation]\nkey = \"right-option\"\nlanguage = \"any\"\nsounds = false\nbackground.volume = 20\nhistory = false\n{fix}"
+                "# mine\n[speech]\nvoice = \"vera\"  # the voice\nvolume = 0.5\nquiet_hours = \"22:00-07:00\"\ncharacter = \"Calm, and brief.\"\n\n[dictation]\nkey = \"right-option\"\nlanguage = \"any\"\nsounds = false\nbackground.volume = 20\nhistory = false\n{fix}"
             )
         );
     }
@@ -939,7 +939,7 @@ mod tests {
         // The old names are no settings now.
         let all = names().join(", ");
         for old in ["voice", "listen.key", "listen.fix"] {
-            let e = write(&path, old, "emma").unwrap_err();
+            let e = write(&path, old, "vera").unwrap_err();
             assert_eq!(
                 e.to_string(),
                 format!("no setting {old:?}; the settings are {all}")

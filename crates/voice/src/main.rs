@@ -1380,10 +1380,10 @@ mod tests {
             }) if key == "speech.voice"
         ));
         assert!(matches!(
-            parse(&["voice", "config", "set", "speech.voice", "emma"]),
+            parse(&["voice", "config", "set", "speech.voice", "vera"]),
             Ok(Command::Config {
                 action: Some(ConfigAction::Set { key, value })
-            }) if key == "speech.voice" && value == "emma"
+            }) if key == "speech.voice" && value == "vera"
         ));
         assert!(
             parse(&["voice", "config", "set", "speech.voice"]).is_err(),

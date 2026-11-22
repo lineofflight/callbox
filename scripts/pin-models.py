@@ -43,17 +43,13 @@ The pins of lineofflight's repositories,
 repositories at the revisions voice pins: the files of each pack say
 fetches (a Core ML pack's four models, its tokenizer, embeddings, BOS
 latent and Kyutai's voices, and Mimi's initial state, which the packs
-share; an ONNX bundle's graphs, tokenizer and manifest), Kyutai's states
-of the voices for the models Task 4b-iii converted, and from
-`lineofflight/pocket-tts-kokoro-voices`, a folder a pack of every Kokoro
-voice's state under Kokoro's own name, the states of the 8 voice offers.
-The pack repositories held those 8 too until November 2026, when they
-were removed and each repository's history squashed to one commit,
+share; an ONNX bundle's graphs, tokenizer and manifest), and Kyutai's
+states of the voices for the models Task 4b-iii converted. Each pack
+repository's history was squashed to one commit in November 2026,
 tagged `2026-11`; voice pins that commit.
 
-    kokoro=(bf_emma af_heart af_bella af_nicole ff_siwis em_alex pf_dora if_sara)
     packs=(dutch french english_2026-10 spanish portuguese german italian)
-    coreml=(constants_bin/mimi_init_state) onnx=() states=() ours=()
+    coreml=(constants_bin/mimi_init_state) onnx=() states=()
     for pack in "${packs[@]}"; do
       for model in cond_prefill_ane flowlm_step_ane flow_decoder_fused mimi_decoder; do
         coreml+=("v2.1/$pack/$model.mlmodelc")
@@ -73,9 +69,6 @@ tagged `2026-11`; voice pins that commit.
           flow_lm_flow.onnx mimi_decoder.onnx text_conditioner.onnx; do
         onnx+=("onnx/$pack/$file")
       done
-      for voice in "${kokoro[@]}"; do
-        ours+=("$pack/$voice.safetensors")
-      done
     done
     for model in spanish portuguese german italian; do
       for voice in "${voices[@]}" daan; do
@@ -89,11 +82,9 @@ tagged `2026-11`; voice pins that commit.
         ce39866d523c9267070bfbd6a76f6a9d2ae66be5 "${onnx[@]}" \\
       --table VOICES kyutai/pocket-tts-without-voice-cloning \\
         a7056f505a4a8ca72d8b5fb1440071d6f1a35739 "${states[@]}" \\
-      --table KOKORO lineofflight/pocket-tts-kokoro-voices \\
-        5992e828561afeff628010413d01623615ff5636 "${ours[@]}" \\
       > crates/say/src/tts/pocket/lineofflight_files.rs
 
-The first three tables were hashed from the trees they were uploaded
+The tables were hashed from the trees they were uploaded
 from, `--local`, until those trees were cleared; from the repositories
 they give the same rows.
 """

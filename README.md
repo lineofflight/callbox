@@ -382,7 +382,7 @@ plain and still.
 ## Agents
 
 Your agents speak through voice's MCP server, in Kyutai's Pocket TTS
-and one of 29 voices or one of your own. It asks for no permissions: it
+and one of 21 voices or one of your own. It asks for no permissions: it
 plays audio and answers on a local port, and that is all it does.
 
 On a Mac, Pocket runs through Core ML, its flow on the Neural Engine: a
@@ -551,23 +551,23 @@ settings sit under `[speech]`:
 
 Those are the defaults.
 
-These are the voices, under the language Kyutai, or Kokoro for the 8
-cloned from its voices, lists each in. Every voice speaks every
-language voice speaks (see [Other languages](#other-languages)).
+These are the voices, under the language Kyutai lists each in. Every
+voice speaks every language voice speaks (see
+[Other languages](#other-languages)).
 
 | Language | Female | Male |
 | --- | --- | --- |
-| English | `alba`, `anna`, `azelma`, `bella`, `emma`, `eponine`, `eve`, `fantine`, `heart`, `jane`, `mary`, `nicole`, `vera` | `charles`, `george`, `javert`, `marius`, `michael`, `paul` |
-| French | `estelle`, `siwis` | |
+| English | `alba`, `anna`, `azelma`, `eponine`, `eve`, `fantine`, `jane`, `mary`, `vera` | `charles`, `george`, `javert`, `marius`, `michael`, `paul` |
+| French | `estelle` | |
 | German | | `juergen` |
-| Spanish | `lola` | `alex` |
-| Portuguese | `dora` | `rafael` |
-| Italian | `sara` | `giovanni` |
+| Spanish | `lola` | |
+| Portuguese | | `rafael` |
+| Italian | | `giovanni` |
 | Dutch | | `daan` |
 
 voice reads the file again when it changes, so a change applies from the
 next reply without a restart. A new voice downloads when it first
-speaks, up to 12 MB.
+speaks, up to 8 MB.
 
 `quiet_hours` mutes your agents in the same hours every day, by your
 computer's clock, over midnight when the end is the earlier time:
@@ -752,11 +752,9 @@ On a Mac with all 7 languages' packs fetched, a clone takes about 20 s:
 1 to 2 s to hear the recording, and the rest to load each pack and make
 its state.
 
-Emma is a voice made the same way, with Kyutai's own package, from 20 s
-of Kokoro's output (her Spanish and Portuguese from the first 10 s of
-it). Cloned from those 10 s with `voice clone`, she reads 10 English
-sentences with 0.6% of their words misheard by dictation's Parakeet
-TDT v3, as does Kyutai's state of the same 10 s. voice's encoder makes
+A voice cloned from 10 s of speech reads 10 English sentences with
+0.6% of their words misheard by dictation's Parakeet TDT v3, as does the
+state Kyutai's own package makes of the same 10 s. voice's encoder makes
 the same latents as Kyutai's PyTorch, to within a millionth of their
 level.
 
@@ -1268,22 +1266,11 @@ Swift runs Pocket (Apache-2.0), and as KevinAHM's
 [pocket-tts-onnx](https://huggingface.co/KevinAHM/pocket-tts-onnx) runs
 its bundles (Apache-2.0).
 
-21 of the 29 voices are Kyutai's, and only those under CC BY 4.0 or CC0
+The 21 voices are Kyutai's, and only those under CC BY 4.0 or CC0
 ship: 12 speakers from VCTK, `alba` from Alba MacKenna, `marius` and
 `javert` from Kyutai's voice donations, `estelle` from Unmute, `lola` and
 `giovanni` from Common Voice, and `daan` from CML-TTS. Kyutai states no
 source for `juergen` or `rafael`, which it offers under CC BY 4.0.
-
-The other 8 are clones of [Kokoro](https://huggingface.co/hexgrad/Kokoro-82M)'s
-voices (hexgrad, Apache-2.0), made with Kyutai's model from Kokoro's own
-output: `emma` of `bf_emma`, `heart` of `af_heart`, `bella` of
-`af_bella`, `nicole` of `af_nicole`, `siwis` of `ff_siwis`, `alex` of
-`em_alex`, `dora` of `pf_dora` and `sara` of `if_sara`. Kokoro trained
-`ff_siwis` on the
-[SIWIS French Speech Synthesis Database](https://datashare.ed.ac.uk/handle/10283/2353)
-(CC BY 4.0). Their states are in lineofflight's
-[pocket-tts-kokoro-voices](https://huggingface.co/lineofflight/pocket-tts-kokoro-voices),
-with those of the rest of Kokoro's voices, made the same way.
 
 `voice clone` hears a recording through Mimi's encoder, from Kyutai's
 gated [pocket-tts](https://huggingface.co/kyutai/pocket-tts), which it
@@ -1321,7 +1308,7 @@ itself is MIT-licensed ([LICENSE](LICENSE)).
 
     cargo test --workspace                                      # no hardware or models needed
     cargo test --release -p say --test spanish -- --ignored     # a language's round trip, with the models
-    cargo test --release -p say --test clone -- --ignored       # a clone of Emma, heard beside Kyutai's
+    cargo test --release -p say --test clone -- --ignored       # a clone of a 10 s prompt, heard beside Kyutai's
     cargo test --release -p say --lib tts::pocket -- --ignored --test-threads=1
                                                                 # Pocket's own checks, on the packs in the cache
     cargo test --release -p listen --test coreml -- --ignored   # dictation's recognizer on the test recordings
@@ -1356,8 +1343,8 @@ fetched, another language's once voice has spoken it. The level check,
 makes.
 
 The clone's check, and the encoder's among Pocket's, read Mimi's
-encoder from the cache, where a `voice clone` puts it, and Emma's
-prompts, her first 10 s with Kyutai's own state of it and her 20 s with
-its latents, from `target/emma-clone/`. Neither has a token to fetch with.
+encoder from the cache, where a `voice clone` puts it, and the prompts
+in `target/emma-clone/`, 10 s of speech with Kyutai's own state of it
+and 20 s with its latents. Neither has a token to fetch with.
 
 [AGENTS.md](AGENTS.md) covers how to change voice.

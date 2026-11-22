@@ -9,7 +9,6 @@ they're needed; the app ships only spaCy's small English tagger.
 [Apache-2.0]: https://www.apache.org/licenses/LICENSE-2.0
 [MIT]: https://opensource.org/license/mit
 [VCTK]: https://datashare.ed.ac.uk/handle/10283/3443
-[Kokoro-82M]: https://huggingface.co/hexgrad/Kokoro-82M
 
 ## Models
 
@@ -21,9 +20,8 @@ they're needed; the app ships only spaCy's small English tagger.
 
 ## Voices
 
-21 from Kyutai's [tts-voices](https://huggingface.co/kyutai/tts-voices),
-and 8 cloned from hexgrad's [Kokoro-82M], which are synthetic. A voice
-you make with `voice clone` is your own.
+21 from Kyutai's [tts-voices](https://huggingface.co/kyutai/tts-voices).
+A voice you make with `voice clone` is your own.
 
  - `alba`: Alba MacKenna ([CC BY 4.0])
  - `anna`: [VCTK] p228 ([CC BY 4.0])
@@ -43,8 +41,6 @@ you make with `voice clone` is your own.
  - `lola` and `giovanni`: Common Voice ([CC0])
  - `juergen` and `rafael`: source not stated ([CC BY 4.0])
  - `daan`: CML-TTS ([CC BY 4.0])
- - `emma`, `heart`, `bella`, `nicole`, `alex`, `dora` and `sara`: [Kokoro-82M] ([Apache-2.0])
- - `siwis`: [Kokoro-82M] ([Apache-2.0]), trained on [SIWIS](https://datashare.ed.ac.uk/handle/10283/2353) ([CC BY 4.0])
 
 ## Code
 

@@ -777,6 +777,32 @@ mod tests {
         );
     }
 
+    /// A file written while voice offered the 8 voices cloned from
+    /// Kokoro's may name one anywhere a voice goes: each falls back as an
+    /// id voice never knew does.
+    #[test]
+    fn a_dropped_voice_warns_and_falls_back_wherever_it_is_named() {
+        for id in [
+            "emma", "heart", "bella", "nicole", "siwis", "alex", "dora", "sara",
+        ] {
+            let (c, warnings) = parse(&format!(
+                "[speech]\nvoice = \"{id}\"\n\n[projects.\"~/code/website\"]\nvoice = \"{id}\"\n\n[agents.codex]\nvoice = \"{id}\"\n"
+            ));
+            assert_eq!(c.voice.id, "charles", "{id}");
+            assert_eq!(c.projects[0].overrides.voice, None, "{id}");
+            assert_eq!(c.agents[0].overrides.voice, None, "{id}");
+            let not = format!("\"{id}\" is not a voice (see `voice config`); using charles");
+            assert_eq!(
+                warnings,
+                [
+                    format!("speech.voice: {not}"),
+                    format!("projects.\"~/code/website\".voice: {not}"),
+                    format!("agents.codex.voice: {not}"),
+                ]
+            );
+        }
+    }
+
     #[test]
     fn a_number_out_of_range_is_clamped_with_a_warning() {
         for (text, want) in [

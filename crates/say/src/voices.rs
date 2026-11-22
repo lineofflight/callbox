@@ -1,11 +1,9 @@
 //! Pocket TTS's voices: the 21 of Kyutai's `pocket-tts-without-voice-cloning`
-//! under CC BY 4.0 or CC0, and 8 lineofflight cloned from Kokoro's voices
-//! (Apache-2.0) with Kyutai's voice-cloning model; each a state the model
-//! is put in before it reads (see `tts::pocket`). Every pack has a state
-//! of every voice, so any voice speaks any language say speaks. Each is
-//! listed under the language Kyutai's model card gives it, and nothing is
-//! claimed of its accent; daan, whom the card leaves out, under CML-TTS's
-//! Dutch, and Kokoro's under the language Kokoro speaks them in.
+//! under CC BY 4.0 or CC0, each a state the model is put in before it
+//! reads (see `tts::pocket`). Every pack has a state of every voice, so
+//! any voice speaks any language say speaks. Each is listed under the
+//! language Kyutai's model card gives it, and nothing is claimed of its
+//! accent; daan, whom the card leaves out, under CML-TTS's Dutch.
 //!
 //! Beside them, the user's own: a directory each in the data directory's
 //! `voices` folder (see `common::paths`), found by `scan`, with no
@@ -73,7 +71,7 @@ const fn v(
 }
 
 #[rustfmt::skip]
-pub const VOICES: [Voice; 29] = {
+pub const VOICES: [Voice; 21] = {
     use Gender::*;
     use Language::*;
     [
@@ -98,14 +96,6 @@ pub const VOICES: [Voice; 29] = {
         v("juergen", "Jürgen", German, Male, "Kyutai (source not stated)", "CC BY 4.0 (Kyutai's)"),
         v("daan", "Daan", Dutch, Male, "CML-TTS", "CC BY 4.0"),
         v("rafael", "Rafael", Portuguese, Male, "Kyutai (source not stated)", "CC BY 4.0 (Kyutai's)"),
-        v("emma", "Emma", English, Female, "Kokoro bf_emma (hexgrad)", "Apache-2.0"),
-        v("heart", "Heart", English, Female, "Kokoro af_heart (hexgrad)", "Apache-2.0"),
-        v("bella", "Bella", English, Female, "Kokoro af_bella (hexgrad)", "Apache-2.0"),
-        v("nicole", "Nicole", English, Female, "Kokoro af_nicole (hexgrad)", "Apache-2.0"),
-        v("siwis", "Siwis", French, Female, "Kokoro ff_siwis (hexgrad)", "Apache-2.0"),
-        v("alex", "Alex", Spanish, Male, "Kokoro em_alex (hexgrad)", "Apache-2.0"),
-        v("dora", "Dora", Portuguese, Female, "Kokoro pf_dora (hexgrad)", "Apache-2.0"),
-        v("sara", "Sara", Italian, Female, "Kokoro if_sara (hexgrad)", "Apache-2.0"),
     ]
 };
 
@@ -292,12 +282,7 @@ mod tests {
     fn every_voice_says_where_it_comes_from_and_under_what_licence() {
         for v in &VOICES {
             assert!(!v.origin.is_empty(), "{}", v.id);
-            assert!(
-                v.license.starts_with("CC") || v.license == "Apache-2.0",
-                "{}: {}",
-                v.id,
-                v.license
-            );
+            assert!(v.license.starts_with("CC"), "{}: {}", v.id, v.license);
         }
         let vctk = VOICES.iter().filter(|v| v.origin.starts_with("VCTK p"));
         assert_eq!(vctk.clone().count(), 12);
@@ -325,17 +310,16 @@ mod tests {
         assert_eq!(
             names(Language::English),
             [
-                "Alba", "Anna", "Azelma", "Bella", "Charles", "Emma", "Eponine", "Eve", "Fantine",
-                "George", "Heart", "Jane", "Javert", "Marius", "Mary", "Michael", "Nicole", "Paul",
-                "Vera",
+                "Alba", "Anna", "Azelma", "Charles", "Eponine", "Eve", "Fantine", "George", "Jane",
+                "Javert", "Marius", "Mary", "Michael", "Paul", "Vera",
             ],
             "by name, whatever the gender"
         );
-        assert_eq!(names(Language::French), ["Estelle", "Siwis"]);
+        assert_eq!(names(Language::French), ["Estelle"]);
         assert_eq!(names(Language::German), ["Jürgen"]);
-        assert_eq!(names(Language::Spanish), ["Alex", "Lola"]);
-        assert_eq!(names(Language::Portuguese), ["Dora", "Rafael"]);
-        assert_eq!(names(Language::Italian), ["Giovanni", "Sara"]);
+        assert_eq!(names(Language::Spanish), ["Lola"]);
+        assert_eq!(names(Language::Portuguese), ["Rafael"]);
+        assert_eq!(names(Language::Italian), ["Giovanni"]);
         assert_eq!(names(Language::Dutch), ["Daan"]);
         assert_eq!(ordered[0].id, "alba");
     }
@@ -377,45 +361,18 @@ mod tests {
         );
     }
 
-    /// Clones of Kokoro's voices, each made with Kyutai's voice-cloning
-    /// model from Kokoro's own output, named as Kokoro names it without its
-    /// prefix, and listed under the language Kokoro speaks it in.
+    /// Kyutai's 21 alone: the 8 lineofflight cloned from Kokoro's voices,
+    /// offered until November 2026, are gone, so their ids name none of
+    /// the table's.
     #[test]
-    fn kokoro_s_voices_are_named_and_credited_as_kokoro_gives_them() {
-        use Gender::*;
-        use Language::*;
-        let kokoro = [
-            ("emma", "Emma", English, Female, "bf_emma"),
-            ("heart", "Heart", English, Female, "af_heart"),
-            ("bella", "Bella", English, Female, "af_bella"),
-            ("nicole", "Nicole", English, Female, "af_nicole"),
-            ("siwis", "Siwis", French, Female, "ff_siwis"),
-            ("alex", "Alex", Spanish, Male, "em_alex"),
-            ("dora", "Dora", Portuguese, Female, "pf_dora"),
-            ("sara", "Sara", Italian, Female, "if_sara"),
-        ];
-        for (id, name, language, gender, theirs) in kokoro {
-            let voice = find(id).unwrap();
-            assert_eq!(
-                (
-                    voice.name,
-                    voice.language,
-                    voice.gender,
-                    voice.origin,
-                    voice.license
-                ),
-                (
-                    name,
-                    Some(language),
-                    Some(gender),
-                    format!("Kokoro {theirs} (hexgrad)").as_str(),
-                    "Apache-2.0"
-                )
-            );
+    fn the_voices_are_kyutai_s_21_alone() {
+        assert_eq!(VOICES.len(), 21);
+        for id in [
+            "emma", "heart", "bella", "nicole", "siwis", "alex", "dora", "sara",
+        ] {
+            assert!(find(id).is_none(), "{id}");
+            assert_eq!(valid_id(id), Ok(()), "{id} may name a voice of the user's");
         }
-        let from_kokoro = VOICES.iter().filter(|v| v.origin.starts_with("Kokoro "));
-        assert_eq!(from_kokoro.count(), kokoro.len());
-        assert_eq!(VOICES.len(), 29);
     }
 
     #[test]
