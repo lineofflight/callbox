@@ -6,7 +6,7 @@
 
 use crate::language::Language;
 use crate::tts::tagger;
-use When::{After, Tagged};
+use When::{After, AfterUnless, Tagged};
 
 /// Each word, then what Pocket reads in its place.
 pub const ENGLISH: &[(&str, &str)] = &[
@@ -66,6 +66,13 @@ const SENSES: &[(&str, &str, When)] = &[
     // As in "done and live", which the tagger takes for the verb, and the
     // verb seldom follows "and" in what agents say.
     ("live", "lyive", After(&["and"])),
+    // As in "see it live", which the tagger takes for the verb too: the
+    // verb follows these only after a word such as does, will or let.
+    (
+        "live",
+        "lyive",
+        AfterUnless(&["it", "them", "this"], HELPERS),
+    ),
     // As in tiny, not "a minute", which the tagger takes it for.
     ("minute", "my-newt", After(BE)),
     ("attribute", "at-tribute", Tagged(&["NN", "NNP"])),
@@ -90,6 +97,9 @@ enum When {
     /// Right after one of these words, where a word starting with an
     /// apostrophe ends one, as `'s` ends "it's".
     After(&'static [&'static str]),
+    /// Right after one of the first words, unless that word follows one
+    /// of the second.
+    AfterUnless(&'static [&'static str], &'static [&'static str]),
 }
 
 /// The tags of a verb as these words are written: the base form, as in
@@ -100,6 +110,37 @@ const VERB: &[&str] = &["VB", "VBP"];
 const BE: &[&str] = &[
     "is", "isn't", "are", "aren't", "was", "wasn't", "were", "weren't", "be", "been", "being",
     "'s", "'re",
+];
+
+/// The words a verb's subject or object follows before the verb itself,
+/// as in "does it live there" and "let them live".
+const HELPERS: &[&str] = &[
+    "does",
+    "doesn't",
+    "did",
+    "didn't",
+    "will",
+    "won't",
+    "would",
+    "wouldn't",
+    "can",
+    "can't",
+    "cannot",
+    "could",
+    "couldn't",
+    "should",
+    "shouldn't",
+    "shall",
+    "may",
+    "might",
+    "must",
+    "let",
+    "lets",
+    "letting",
+    "help",
+    "helps",
+    "helping",
+    "that",
 ];
 
 /// A word that may stand between a word of `SENSES` and the one before it
@@ -142,6 +183,14 @@ pub fn senses(text: &str, language: Language, respellings: &[(String, String)]) 
         let Some((_, said, _)) = ours(word).find(|(.., when)| match when {
             Tagged(tags) => tags.contains(&tag),
             After(words) => follows(&text[..at], words),
+            AfterUnless(words, unless) => {
+                let (last, rest) = word_before(&text[..at]);
+                let is = |word: &str, among: &[&str]| {
+                    let word = word.to_ascii_lowercase().replace('\u{2019}', "'");
+                    among.contains(&word.as_str())
+                };
+                is(last, words) && !is(word_before(rest).0, unless)
+            }
         }) else {
             continue;
         };
@@ -278,6 +327,17 @@ mod tests {
                 "Once lyive, the flag can go.",
             ),
             ("It is, live or not.", "It is, lyive or not."),
+            ("Let's see it live.", "Let's see it lyive."),
+            (
+                "Let\u{2019}s see it live in the browser.",
+                "Let's see it lyive in the browser.",
+            ),
+            ("You can watch it live.", "You can watch it lyive."),
+            ("Try it live.", "Try it lyive."),
+            ("Just do it live.", "Just do it lyive."),
+            ("Want to see them live?", "Want to see them lyive?"),
+            ("Let's see this live.", "Let's see this lyive."),
+            ("Shall I show it live?", "Shall I show it lyive?"),
         ] {
             assert_eq!(prepare(text, English, &respellings), said);
         }
@@ -294,6 +354,13 @@ mod tests {
             "The tokens live in memory.",
             "Where they live is up to you.",
             "Both files live side by side.",
+            "Where does it live?",
+            "Does it live in memory?",
+            "Why didn't it live there?",
+            "Where should it live?",
+            "Let it live.",
+            "Let them live there.",
+            "The files that live there stay.",
         ] {
             assert_eq!(prepare(text, English, &respellings), text);
         }
