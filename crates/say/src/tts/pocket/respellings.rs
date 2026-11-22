@@ -6,7 +6,7 @@
 
 use crate::language::Language;
 use crate::tts::tagger;
-use When::{After, AfterUnless, Tagged};
+use When::{After, AfterUnless, BeforeAnd, Starting, Tagged};
 
 /// Each word, then what Pocket reads in its place.
 pub const ENGLISH: &[(&str, &str)] = &[
@@ -73,6 +73,12 @@ const SENSES: &[(&str, &str, When)] = &[
         "lyive",
         AfterUnless(&["it", "them", "this"], HELPERS),
     ),
+    // As in "live and pushed", which the tagger takes for the verb where
+    // nothing comes before it: the verb is joined to another verb in the
+    // present, as in "they live and work there".
+    ("live", "lyive", BeforeAnd(&["VBN", "VBD", "VBG", "JJ"])),
+    // As in "Live on main.", not "Live with it."
+    ("live", "lyive", Starting(&["on", "in"])),
     // As in tiny, not "a minute", which the tagger takes it for.
     ("minute", "my-newt", After(BE)),
     ("attribute", "at-tribute", Tagged(&["NN", "NNP"])),
@@ -100,6 +106,10 @@ enum When {
     /// Right after one of the first words, unless that word follows one
     /// of the second.
     AfterUnless(&'static [&'static str], &'static [&'static str]),
+    /// Right before "and" and a word tagged one of these.
+    BeforeAnd(&'static [&'static str]),
+    /// The first word of a sentence, right before one of these words.
+    Starting(&'static [&'static str]),
 }
 
 /// The tags of a verb as these words are written: the base form, as in
@@ -179,9 +189,18 @@ pub fn senses(text: &str, language: Language, respellings: &[(String, String)]) 
     let tags = tagger::shared().tag(&words.iter().map(|(_, word)| *word).collect::<Vec<_>>());
     let mut out = String::with_capacity(text.len());
     let mut last = 0;
-    for (&(at, word), tag) in words.iter().zip(tags) {
+    let next = |i: usize| words.get(i).map_or("", |(_, word)| *word);
+    for (i, (&(at, word), &tag)) in words.iter().zip(&tags).enumerate() {
         let Some((_, said, _)) = ours(word).find(|(.., when)| match when {
-            Tagged(tags) => tags.contains(&tag),
+            Tagged(among) => among.contains(&tag),
+            BeforeAnd(among) => {
+                next(i + 1).eq_ignore_ascii_case("and")
+                    && tags.get(i + 2).is_some_and(|tag| among.contains(tag))
+            }
+            Starting(words) => {
+                word_before(&text[..at]).0.is_empty()
+                    && words.contains(&next(i + 1).to_ascii_lowercase().as_str())
+            }
             After(words) => follows(&text[..at], words),
             AfterUnless(words, unless) => {
                 let (last, rest) = word_before(&text[..at]);
@@ -327,6 +346,17 @@ mod tests {
                 "Once lyive, the flag can go.",
             ),
             ("It is, live or not.", "It is, lyive or not."),
+            ("Live and pushed.", "Lyive and pushed."),
+            ("Fixed, live and pushed.", "Fixed, lyive and pushed."),
+            (
+                "Everything is merged, live and pushed.",
+                "Everything is merged, lyive and pushed.",
+            ),
+            ("Done: live and installed.", "Done: lyive and installed."),
+            ("Live and working.", "Lyive and working."),
+            ("Now live and pushed.", "Now lyive and pushed."),
+            ("Live on main.", "Lyive on main."),
+            ("Live in production.", "Lyive in production."),
             ("Let's see it live.", "Let's see it lyive."),
             (
                 "Let\u{2019}s see it live in the browser.",
@@ -354,6 +384,10 @@ mod tests {
             "The tokens live in memory.",
             "Where they live is up to you.",
             "Both files live side by side.",
+            "They live and work there.",
+            "Live and let live.",
+            "Live with it for a few days.",
+            "The files live in memory.",
             "Where does it live?",
             "Does it live in memory?",
             "Why didn't it live there?",
