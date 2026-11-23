@@ -3,7 +3,7 @@
 //! language is heard by Parakeet TDT v3 0.6B, which hears 25 languages
 //! and tells them apart itself. It was made to hear a whole recording, so
 //! listen streams it through a window (see `tdt`): each step hears the
-//! 15 s up to the audio just recorded, and a word is typed up to about
+//! 15 s up to the audio just recorded, and a word is given up to about
 //! 2 s after it was said.
 //!
 //! Two backends run each model: Core ML on a Mac, where the encoder runs

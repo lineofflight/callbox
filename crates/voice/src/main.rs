@@ -501,7 +501,7 @@ async fn say_models(config: &Config, fetch: bool) -> anyhow::Result<()> {
 }
 
 /// The model that hears the language set, and the offline encoder where
-/// dictations are fixed: where each is and whether it is whole; with
+/// dictations are heard again: where each is and whether it is whole; with
 /// `fetch`, fetched first.
 fn listen_models(fetch: bool) -> anyhow::Result<()> {
     let dir = common::paths::cache_dir();

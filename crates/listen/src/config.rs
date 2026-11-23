@@ -129,8 +129,8 @@ pub struct Config {
     pub background: Background,
     /// Keep the last few dictations, for `voice history`.
     pub history: bool,
-    /// Hear an English dictation again whole as it ends, and fix what it
-    /// typed (`fix`), where that is offered.
+    /// Hear an English dictation again whole as it ends, and type that
+    /// (`fix`), where that is offered.
     pub fix: bool,
 }
 
@@ -178,13 +178,15 @@ pub const MAX_VOLUME: u32 = 100;
 pub const VOLUME_STEP: u32 = 5;
 
 impl Config {
-    /// Whether this system fixes dictations, as `fixes_on` says for it.
+    /// Whether this system hears dictations again, as `fixes_on` says
+    /// for it.
     pub fn fixes(&self) -> bool {
         self.fixes_on(Os::HERE)
     }
 
-    /// Whether dictations are fixed on `os`: in English alone, as only
-    /// Unified has an encoder that hears them whole, and where `fix`
+    /// Whether dictations are heard again on `os`, and that typed: in
+    /// English alone, as only Unified has an encoder that hears them
+    /// whole, and where `fix`
     /// says it is offered.
     pub fn fixes_on(&self, os: Os) -> bool {
         self.fix && self.language == Language::English && fix::offered(os)
@@ -302,7 +304,7 @@ mod tests {
     }
 
     #[test]
-    fn english_dictations_are_fixed_on_a_mac_unless_turned_off() {
+    fn english_dictations_are_heard_again_on_a_mac_unless_turned_off() {
         let config = Config::default();
         assert!(config.fix);
         assert!(config.fixes_on(Os::Mac));

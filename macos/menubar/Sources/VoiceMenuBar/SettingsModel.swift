@@ -28,7 +28,7 @@ final class SettingsModel: ObservableObject {
     @Published var sounds = true
     /// How loud the Mac's other sound plays while you dictate, as a percentage of your volume, where its slider stands.
     @Published var level = 50.0
-    /// Whether a dictation is heard again as it ends and fixed.
+    /// Whether a dictation is heard again as it ends, and that typed.
     @Published var fix = true
     @Published var history = true
     /// voice's state as last read, for the Dictation switch.

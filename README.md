@@ -7,9 +7,9 @@ they start on something, and a sentence or two when they're done, so
 you can look away while they work. You hear the gist. The reply itself
 stays on screen, in full, and is never read out.
 
-You talk back. Hold a key, or tap it, and speak: your words are typed
-as you go into whatever has focus, usually the agent's prompt. It never
-presses Enter, so you read it over before you send it.
+You talk back. Hold a key, or tap it, and speak: when you stop, your
+words are typed into whatever has focus, usually the agent's prompt. It
+never presses Enter, so you read it over before you send it.
 
 While you talk, your agents fall quiet, and anything they say in the
 meantime waits until you're done.
@@ -901,21 +901,20 @@ language.
 
 ## You
 
-voice types what you say into whatever has focus, as you speak.
+voice types what you say into whatever has focus, once you stop.
 NVIDIA's Parakeet hears you, on your own machine: on a Mac it runs on
 the Neural Engine through Core ML, elsewhere on the CPU through ONNX
 Runtime.
 
 It hears English unless you set `language = "any"` (see
 [Settings](#settings)). English is heard by Parakeet Unified, which was
-made to stream: on clean English it mishears about 2% of words and
-types each one about 1.1 s after you say it.
+made to stream: on clean English it mishears about 2% of words.
 
 Any language is heard by Parakeet TDT v3, which hears 25 European
 languages, English, French, German, Spanish, Swedish and Ukrainian among
 them, and tells them apart itself, so there is no list to pick from. It
 was made to hear whole recordings, so it mishears English a little
-more, about 4% of words, and types it about 2 s behind you.
+more, about 4% of words.
 
 It does nothing else. It doesn't rewrite what you said, format it, or
 read your screen: an agent reads a misheard word in context, and for the
@@ -931,49 +930,44 @@ The key is Right Command unless you set another.
 - Tap it and speak. Tap again to stop, or it stops after 15 seconds of
   silence.
 
-Either way the words are typed as you go: in English about 1.1 seconds
-behind you, in any language about 2, as voice hears each word again
-with what follows it before it types it. The word before a pause
-follows once voice has heard nothing new for a moment, 0.8 seconds in
-English and 1.2 in any language. A long pause doesn't lose the word
-after it: voice hears its first 2.5 seconds and its last 0.3, and skips
-the rest.
+Either way nothing is typed while you speak. Your words are typed
+once, about 0.4 seconds after you stop. A long pause doesn't lose the
+word after it: voice hears its first 2.5 seconds and its last 0.3, and
+skips the rest.
 
 voice hears 0.3 seconds past the stop, and while you're still talking,
 on until you stop, up to 0.8 seconds, so a word you're still finishing
 as you let go isn't cut off. The stop sound still plays at once, and
 voice doesn't take it for you talking.
 
-In English on a Mac, once a dictation of up to 15 seconds ends, voice
-hears it again whole, each word with everything after it in view, which
-mishears about a fifth fewer words. Where words come out different,
-voice puts just those right where they stand, about 0.1 seconds after
-the stop: the cursor steps back past the words after them, which stay
-as typed, and returns to the end.
+In English on a Mac, voice hears a dictation of up to 15 seconds twice:
+as you speak, and again whole once it ends, each word with everything
+after it in view, which mishears about a fifth fewer words. The second
+hearing is what it types, and takes under 0.1 seconds.
 
 A sentence said over 2 presses comes out as 2: the first ends with a
 full stop and the second starts with a capital. So a dictation that
 starts within 10 seconds of the last one is also heard after it, the 2
 as one stretch, if together they fit the 15 seconds. Where the sentence
-runs on, the full stop goes, and the capital too, unless the word is a
-name. Where voice hears 2 sentences, or isn't sure, both stand as typed.
+runs on, voice takes back the first's full stop and types the second
+without its capital, unless the word is a name. Where it hears 2
+sentences, or isn't sure, the second is typed as it is.
 
-It fixes nothing if you pressed another key or clicked since the
-dictation began, or for a join since the one before it began, if
-another window is in front, or if the fix would reach more than 200
-characters back. Elsewhere, punctuation or capitals alone are left as
-typed. `fix = false` under `[dictation]` turns it off.
+It joins nothing if you pressed another key or clicked since the first
+was typed, or if another window is in front. `fix = false` under
+`[dictation]` turns both off, and a dictation is typed as it was heard
+while you spoke.
 
-- Esc cancels: nothing more is typed, and Esc doesn't reach the agent.
+- Esc cancels: nothing is typed, and Esc doesn't reach the agent.
 - Pressed with another key, as in ⌘C, the key is a shortcut: you hear
   the start sound, as the key goes down, but nothing is typed.
 
 With `fn` as the key, set System Settings > Keyboard > "Press 🌐 key to"
 to "Do Nothing", or macOS opens its own picker as well.
 
-If another app comes to the front, or a password field takes the
-keyboard, typing stops. A dictation ends with a space, so the next one
-follows on.
+If another app is in front by the time you stop, or a password field
+has the keyboard, nothing is typed. A dictation ends with a space, so
+the next one follows on.
 
 Pressing the key holds what agents say next, and once the press is a
 dictation rather than a shortcut, it stops what an agent is saying, as
@@ -992,7 +986,7 @@ defaults:
     language = "english"    # or "any", any of 25 languages
     sounds = true           # a soft note as a dictation starts, a lower one as it stops
     background.volume = 50  # the Mac's other sound while you dictate, as a percentage of yours
-    fix = true              # on a Mac, in English: hear a dictation again as it ends, and fix it
+    fix = true              # on a Mac, in English: hear a dictation again as it ends, and type that
     history = true          # keep the last 10 dictations
 
 `background.volume` is how loud the Mac's other sound plays while you
@@ -1022,9 +1016,8 @@ restarts nothing. A bad value is logged and its default used.
 
 ### History
 
-voice keeps your last 10 dictations, every word heard, even those it
-stopped typing because another window came to the front. A dictation
-fixed as it ended is kept as fixed.
+voice keeps your last 10 dictations, as it typed them, and those it
+didn't type because another window was in front.
 
     voice history [--json]   the last 10 dictations, newest first and numbered
     voice history copy [N]   copy the last dictation to the clipboard, or the Nth
@@ -1085,7 +1078,8 @@ dictation on`. In sway:
 voice types through the compositor's virtual keyboard (sway, Hyprland),
 a keyboard of its own with a keymap for each burst, an input method such
 as fcitx5 in between or not; or through X11. Wayland doesn't say which
-app is in front, so typing can't stop when you switch.
+app is in front, so a dictation is typed into whichever is when you
+stop.
 
 Hyprland matches its binds against the modifiers held on any keyboard,
 so a Super still down after Super+D would turn the letters voice types

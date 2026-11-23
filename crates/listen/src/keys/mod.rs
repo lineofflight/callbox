@@ -62,8 +62,8 @@ pub struct Listener {
 /// Start watching `key`. `recording` says whether a dictation is running,
 /// for Esc and other keys; every event goes to `tx` with the moment it
 /// happened. On a Mac, every key and click of the user's but the key is
-/// counted on `touched`, as a dictation is fixed only while there are
-/// none (`crate::fix`); elsewhere nothing is, as none is fixed.
+/// counted on `touched`, as a dictation joins the last only while there
+/// are none (`crate::fix`); elsewhere nothing is, as none is joined.
 pub fn listen(
     key: Key,
     recording: Arc<AtomicBool>,

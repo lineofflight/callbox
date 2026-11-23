@@ -50,9 +50,9 @@ const UNIFIED: Pin = Pin {
 };
 
 /// Parakeet Unified's offline encoder, int8, from the same export: it
-/// hears a whole dictation of up to 15 s at once, to fix what the stream
-/// misheard (`crate::fix`). Fetched only while dictations are fixed; its
-/// weights come last.
+/// hears a whole dictation of up to 15 s at once, which is then what is
+/// typed (`crate::fix`). Fetched only while dictations are heard again;
+/// its weights come last.
 #[cfg(target_os = "macos")]
 #[rustfmt::skip]
 const OFFLINE: Pin = Pin {
@@ -148,15 +148,16 @@ pub fn pin(language: Language) -> &'static Pin {
 }
 
 /// What listen hears with, as `config` has it: the model that hears its
-/// language, and Unified's offline encoder where dictations are fixed.
+/// language, and Unified's offline encoder where dictations are heard
+/// again.
 pub fn pins(config: &Config) -> Vec<&'static Pin> {
     std::iter::once(pin(config.language))
         .chain(offline(config))
         .collect()
 }
 
-/// Unified's offline encoder, where `config` fixes dictations: on a Mac
-/// alone.
+/// Unified's offline encoder, where `config` hears dictations again: on
+/// a Mac alone.
 fn offline(config: &Config) -> Option<&'static Pin> {
     #[cfg(target_os = "macos")]
     return config.fixes().then_some(&OFFLINE);
@@ -344,10 +345,10 @@ mod tests {
         );
     }
 
-    /// English fixed fetches the offline encoder too; any language, or
-    /// fixes off, never does.
+    /// English heard again fetches the offline encoder too; any language,
+    /// or `fix` off, never does.
     #[test]
-    fn the_offline_encoder_is_fetched_only_while_dictations_are_fixed() {
+    fn the_offline_encoder_is_fetched_only_while_dictations_are_heard_again() {
         let fixed = Config::default();
         let off = Config {
             fix: false,
@@ -385,10 +386,10 @@ mod tests {
         assert!(!present(models.path(), &any));
     }
 
-    /// Fixed, English is whole only once the offline encoder is too.
+    /// Heard again, English is whole only once the offline encoder is too.
     #[cfg(target_os = "macos")]
     #[test]
-    fn fixed_english_is_present_once_the_offline_encoder_is() {
+    fn english_heard_again_is_present_once_the_offline_encoder_is() {
         let models = tempfile::tempdir().unwrap();
         let config = Config::default();
         let (dir, marker) = engine::model(Language::English);

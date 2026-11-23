@@ -26,8 +26,8 @@ fn value(app: &App, row: Row) -> String {
 fn hint(app: &App, row: Row) -> &'static str {
     match row {
         Row::Language => match app.language {
-            Language::English => "English only, typed about 1.1 s behind you",
-            Language::Any => "25 languages, typed about 2 s behind you",
+            Language::English => "English only",
+            Language::Any => "any of 25 languages",
         },
         Row::BackgroundVolume => match app.background_volume {
             0 => "the Mac's other sound is muted while you dictate",
@@ -36,7 +36,7 @@ fn hint(app: &App, row: Row) -> &'static str {
         },
         Row::Key if !app.own_key => "bound there to voice key press and release",
         Row::Fix => match app.language {
-            Language::English => "mistakes when you let go, hearing it all again",
+            Language::English => "hears it all again when you let go, and types that",
             Language::Any => "English only",
         },
         Row::Key | Row::Sounds | Row::History => row.help(),
@@ -166,7 +166,7 @@ mod tests {
         for want in [
             "Right Command",
             "Language    English",
-            "English only, typed about 1.1 s behind you",
+            "English only",
             "Sounds",
             "on",
             "Background  50%",

@@ -30,9 +30,9 @@ pub enum Action {
     /// The press was a tap: recording goes on with the key up, until the
     /// next press.
     Latch,
-    /// Stop recording and type the rest.
+    /// Stop recording and type what was said.
     Stop,
-    /// Drop what has not been typed.
+    /// Drop it: nothing is typed.
     Cancel,
 }
 

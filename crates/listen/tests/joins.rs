@@ -1,7 +1,7 @@
 //! A sentence said over two presses of the key: each dictation heard on
 //! its own ends with a full stop and starts with a capital, and the two
-//! heard again as one stretch (`Recognizer::rejoin`) say whether the
-//! sentence runs on. Needs Unified and its offline encoder, so ignored:
+//! heard again as one stretch (`Recognizer::rejoin`), before the second
+//! is typed, say whether the sentence runs on. Needs Unified and its offline encoder, so ignored:
 //! `cargo test --release -p listen --test joins -- --ignored`.
 #![cfg(target_os = "macos")]
 
@@ -20,7 +20,7 @@ const PIECE: usize = SAMPLE_RATE as usize * 80 / 1000;
 
 /// Each pair of recordings, said one after the other, and how the
 /// second should start once they stand as one sentence; `None` for two
-/// sentences, left as typed.
+/// sentences, each typed as it is.
 const PAIRS: [(&str, Option<&str>); 12] = [
     ("installment", Some("but actually")),
     ("daemon", Some("still crashes")),
@@ -75,20 +75,21 @@ fn filtered(heard: &str) -> String {
     filter.push(heard) + &filter.finish()
 }
 
-/// What a dictation of `audio` types, and how it stands once it is
-/// heard again and fixed, as the session does.
+/// What a dictation of `audio` types, as the session does: as it is
+/// heard again whole, or as it streamed if that is nothing.
 fn dictate(engine: &mut dyn Recognizer, audio: &[f32]) -> String {
-    let typed = filtered(&engine::transcribe(engine, audio, PIECE).unwrap());
+    let streamed = filtered(&engine::transcribe(engine, audio, PIECE).unwrap());
     let again = filtered(&engine.reread().unwrap().expect("heard again"));
-    match fix::correction(&typed, &again) {
-        Some(change) => change.apply(&typed),
-        None => typed,
+    if again.trim().is_empty() {
+        streamed
+    } else {
+        again
     }
 }
 
 /// The two presses of `name`, `tail` s of the room after the first's
-/// speech and `lead` s before the second's: as typed, and as they stand
-/// once the join is fixed.
+/// speech and `lead` s before the second's: as each is typed on its own,
+/// and as they stand with the second typed joined.
 fn pair(engine: &mut dyn Recognizer, name: &str, tail: f32, lead: f32) -> (String, String) {
     let first = audio(&format!("joins/{name}-1"));
     let second = audio(&format!("joins/{name}-2"));
@@ -117,7 +118,7 @@ fn presses(
     let heard = filter.push(&heard) + &filter.flush();
     let then = filter.push(&then) + &filter.finish();
     let stands = match fix::join(&before, &after, &heard, &then) {
-        Some(change) => change.apply(&typed),
+        Some(join) => join.apply(&before),
         None => typed.clone(),
     };
     (typed, stands)
@@ -126,7 +127,7 @@ fn presses(
 /// Over 0.7 to 6.8 s of the room between the two, as a quick second
 /// press leaves and a slow one, its pause cut short: no two sentences are
 /// ever joined, and of the 8 said over two presses, 4 ways each, 26 are.
-/// The rest stand as typed: "But actually" is heard as a new sentence
+/// The rest are typed as they are: "But actually" is heard as a new sentence
 /// each time, and twice the first's last word is heard otherwise as one
 /// stretch, so the join is not sure.
 #[test]
@@ -152,7 +153,7 @@ fn a_sentence_said_over_two_presses_is_joined_and_two_sentences_are_not() {
             println!("{name}, {tail} s and {lead} s: {typed:?} -> {stands:?}");
         }
     }
-    println!("{joined} joined, {missed} left as typed, {wrong} sentences joined that are two");
+    println!("{joined} joined, {missed} typed as they are, {wrong} sentences joined that are two");
     assert_eq!(wrong, 0);
     assert!(joined >= 26, "{joined} joined");
 }

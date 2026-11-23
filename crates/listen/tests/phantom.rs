@@ -3,10 +3,11 @@
 //! 0.5 s after the key, as the Studio Display's does, so a press held 0.75
 //! s records its last 0.25 s and the tail: on the room alone Unified often
 //! hears "Okay." or "Yeah.", whatever else sounds in it. Such a press types
-//! nothing, and a word said quietly is still typed. Needs the model, so
+//! nothing, and a word said quietly is still typed; and a sentence is
+//! typed within half a second of the key coming up. Needs the model, so
 //! ignored: `cargo test --release -p listen --test phantom -- --ignored`.
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use common::paths;
 use listen::audio::cue::Cue;
 use listen::audio::{Capturer, Recorded};
@@ -16,7 +17,7 @@ use listen::keys::KeyEvent;
 use listen::output::Output;
 use listen::session::{Event, Files, Session, Status};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicU64};
+use std::sync::atomic::AtomicBool;
 use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -28,19 +29,36 @@ fn samples(ms: usize) -> usize {
     SAMPLE_RATE as usize * ms / 1000
 }
 
+/// When the parts of a press's end came: the key `up`, the recording
+/// `stopped` once its tail was over, the dictation heard `again`, from
+/// when to when, and `typed`.
+#[derive(Clone, Default)]
+struct Marks(Arc<Mutex<Vec<(&'static str, Instant)>>>);
+
+impl Marks {
+    fn mark(&self, what: &'static str, at: Instant) {
+        self.0.lock().unwrap().push((what, at));
+    }
+
+    /// When `what` first came, if it did.
+    fn at(&self, what: &str) -> Option<Instant> {
+        let marks = self.0.lock().unwrap();
+        marks.iter().find(|(name, _)| *name == what).map(|m| m.1)
+    }
+}
+
 /// One recogniser for every press, as it holds the encoders in memory.
 #[derive(Clone)]
-struct Shared(Arc<Mutex<Box<dyn Recognizer>>>);
+struct Shared(Arc<Mutex<Box<dyn Recognizer>>>, Marks);
 
-fn shared() -> Shared {
-    static ENGINE: OnceLock<Shared> = OnceLock::new();
-    ENGINE
-        .get_or_init(|| {
-            let reread = cfg!(target_os = "macos");
-            let engine = engine::load(Language::English, &paths::cache_dir(), reread).unwrap();
-            Shared(Arc::new(Mutex::new(engine)))
-        })
-        .clone()
+fn shared(marks: Marks) -> Shared {
+    static ENGINE: OnceLock<Arc<Mutex<Box<dyn Recognizer>>>> = OnceLock::new();
+    let engine = ENGINE.get_or_init(|| {
+        let reread = cfg!(target_os = "macos");
+        let engine = engine::load(Language::English, &paths::cache_dir(), reread).unwrap();
+        Arc::new(Mutex::new(engine))
+    });
+    Shared(engine.clone(), marks)
 }
 
 impl Shared {
@@ -63,12 +81,15 @@ impl Recognizer for Shared {
         self.with(|e| e.finish())
     }
     fn reread(&mut self) -> Result<Option<String>> {
-        self.with(|e| e.reread())
+        self.1.mark("again", Instant::now());
+        let again = self.with(|e| e.reread());
+        self.1.mark("heard again", Instant::now());
+        again
     }
 }
 
 /// Records `audio` at its pace once open, `OPEN` after it is asked to.
-struct Played(Vec<f32>);
+struct Played(Vec<f32>, Marks);
 
 impl Capturer for Played {
     fn start(&self) -> Result<Box<dyn Recorded>> {
@@ -77,6 +98,7 @@ impl Capturer for Played {
             audio: self.0.clone(),
             started: Instant::now(),
             given: 0,
+            marks: self.1.clone(),
         }))
     }
 }
@@ -85,6 +107,7 @@ struct Playing {
     audio: Vec<f32>,
     started: Instant,
     given: usize,
+    marks: Marks,
 }
 
 impl Playing {
@@ -102,19 +125,19 @@ impl Recorded for Playing {
         Ok(self.due())
     }
     fn stop(mut self: Box<Self>) -> Result<Vec<f32>> {
+        self.marks.mark("stopped", Instant::now());
         Ok(self.due())
     }
     fn cancel(self: Box<Self>) {}
 }
 
-/// A text field: what is typed into it, and the cursor, by characters
-/// back from the end.
+/// A text field: what is typed into it.
 #[derive(Clone, Default)]
-struct Field(Arc<Mutex<(Vec<char>, usize)>>);
+struct Field(Arc<Mutex<String>>, Marks);
 
 impl Field {
     fn text(&self) -> String {
-        self.0.lock().unwrap().0.iter().collect()
+        self.0.lock().unwrap().clone()
     }
 }
 
@@ -126,41 +149,28 @@ impl Output for Field {
         false
     }
     fn type_text(&mut self, text: &str) -> Result<()> {
-        let (field, back) = &mut *self.0.lock().unwrap();
-        let at = field.len() - *back;
-        field.splice(at..at, text.chars());
+        self.0.lock().unwrap().push_str(text);
+        self.1.mark("typed", Instant::now());
         Ok(())
     }
     fn ignores_held_keys(&self) -> bool {
         true
     }
-    fn erases(&self) -> bool {
-        true
-    }
-    fn erase(&mut self, chars: usize) -> Result<()> {
-        let (field, back) = &mut *self.0.lock().unwrap();
-        let at = field.len() - *back;
-        let from = at.checked_sub(chars).context("nothing to erase")?;
-        field.drain(from..at);
-        Ok(())
-    }
-    fn left(&mut self, chars: usize) -> Result<()> {
-        let (field, back) = &mut *self.0.lock().unwrap();
-        anyhow::ensure!(*back + chars <= field.len(), "past the start");
-        *back += chars;
-        Ok(())
-    }
-    fn right(&mut self, chars: usize) -> Result<()> {
-        let (_, back) = &mut *self.0.lock().unwrap();
-        *back = back.checked_sub(chars).context("past the end")?;
-        Ok(())
-    }
 }
 
 /// The key held `held` over `audio`, which the microphone records once
-/// open: what is typed once the dictation has ended, fixed or not.
+/// open: what is typed once the dictation has ended.
 fn press(audio: Vec<f32>, held: Duration) -> String {
-    let field = Field::default();
+    pressed(audio, held).0
+}
+
+/// As `press`, and when the parts of its end came.
+fn pressed(audio: Vec<f32>, held: Duration) -> (String, Marks) {
+    // One press at a time, as they share the recogniser.
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    let marks = Marks::default();
+    let field = Field(Arc::default(), marks.clone());
     let status = Arc::new(Mutex::new(Status::default()));
     let config = Config {
         sounds: false,
@@ -173,28 +183,28 @@ fn press(audio: Vec<f32>, held: Duration) -> String {
             vocabulary: PathBuf::from("/nonexistent/vocabulary.txt"),
             history: PathBuf::from("/nonexistent/history.txt"),
         },
-        Box::new(shared()),
-        Box::new(Played(audio)),
+        Box::new(shared(marks.clone())),
+        Box::new(Played(audio, marks.clone())),
         Box::new(field.clone()),
         Arc::new(AtomicBool::new(false)),
         status.clone(),
-    )
-    .watching(Arc::new(AtomicU64::new(0)));
+    );
     let (tx, rx) = channel();
     let thread = std::thread::spawn(move || session.run(rx));
     let down = Instant::now();
     tx.send(Event::Key(KeyEvent::Down, down)).unwrap();
     std::thread::sleep((down + held).saturating_duration_since(Instant::now()));
     tx.send(Event::Key(KeyEvent::Up, down + held)).unwrap();
+    marks.mark("up", down + held);
     let deadline = Instant::now() + Duration::from_secs(5);
     while status.lock().unwrap().dictations == 0 {
         assert!(Instant::now() < deadline, "the dictation never ended");
         std::thread::sleep(Duration::from_millis(10));
     }
-    // Taken once the dictation has ended, typed and fixed.
+    // Taken once the dictation has ended, and is typed.
     tx.send(Event::Off).unwrap();
     thread.join().unwrap();
-    field.text()
+    (field.text(), marks)
 }
 
 /// Room noise, `n` samples at `db` dBFS: white noise through a one-pole
@@ -322,4 +332,45 @@ fn a_word_said_quietly_is_typed() {
         }
     }
     assert!(wrong.is_empty(), "typed:\n{}", wrong.join("\n"));
+}
+
+/// A sentence of 4.8 s, the key up 0.2 s after it: its words are typed
+/// about 0.4 s after the key, 5 times over, and held to half a second.
+/// The tail is 0.31 s of that; then the stream is heard out, 0.03 s, and
+/// on a Mac the dictation heard again whole, 0.07 s. The keyboard's own
+/// typing, 2 ms each 20 characters, comes after.
+#[test]
+#[ignore = "needs the Unified model"]
+fn a_sentence_is_typed_within_half_a_second_of_the_key() {
+    let speech = engine::read_wav(&fixture("refactor.wav")).unwrap();
+    let said = std::fs::read_to_string(fixture("refactor.txt")).unwrap();
+    let spoken = Duration::from_secs_f64(speech.len() as f64 / f64::from(SAMPLE_RATE));
+    let mut seed = 3;
+    let mut waits = Vec::new();
+    for _ in 0..5 {
+        let mut audio = room(speech.len() + samples(3000), -65.0, &mut seed);
+        mix(&mut audio, &speech, 0, 1.0);
+        let held = OPEN + spoken + Duration::from_millis(200);
+        let (typed, marks) = pressed(audio, held);
+        assert_eq!(words(&typed), words(&said), "{typed:?}");
+        let at = |what| marks.at(what).unwrap_or_else(|| panic!("never {what}"));
+        let ms = |from: Instant, to: Instant| (to - from).as_secs_f64() * 1000.0;
+        let (up, stopped, typed) = (at("up"), at("stopped"), at("typed"));
+        // Heard again on a Mac alone.
+        let (again, heard) = (
+            marks.at("again").unwrap_or(typed),
+            marks.at("heard again").unwrap_or(typed),
+        );
+        println!(
+            "typed {:.0} ms after the key: a tail of {:.0}, the stream heard out in {:.0}, heard again in {:.0}, and {:.0} more",
+            ms(up, typed),
+            ms(up, stopped),
+            ms(stopped, again),
+            ms(again, heard),
+            ms(heard, typed),
+        );
+        waits.push(ms(up, typed));
+    }
+    waits.sort_by(f64::total_cmp);
+    assert!(waits[2] < 500.0, "typed {waits:?} ms after the key");
 }

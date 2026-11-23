@@ -17,7 +17,7 @@ pub struct Status {
 
 /// What `config` hears with, each by name, and whether it is whole: the
 /// model of its language, and Unified's offline encoder where dictations
-/// are fixed.
+/// are heard again.
 pub fn models(config: &Config) -> Vec<(&'static str, bool)> {
     let cache = paths::cache_dir();
     let (sub, marker) = engine::model(config.language);
@@ -29,7 +29,7 @@ pub fn models(config: &Config) -> Vec<(&'static str, bool)> {
     let offline = config.fixes().then(|| {
         let marker = engine::unified::coreml::OFFLINE_MARKER;
         (
-            "Parakeet Unified, offline, for fixes",
+            "Parakeet Unified, offline, to hear again",
             cache.join(sub).join(marker).exists(),
         )
     });

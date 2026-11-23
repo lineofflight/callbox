@@ -54,7 +54,7 @@ pub struct Listen {
 impl Listen {
     /// Loads and warms up the recogniser, which takes seconds, so the
     /// caller runs it off its async threads, with the offline encoder
-    /// where `config` fixes dictations; then opens the microphone or
+    /// where `config` hears dictations again; then opens the microphone or
     /// `options.input`, the keyboard or `options.output`, and is on. With
     /// `config.history` off, the dictations kept are forgotten. `changed`
     /// is told as each dictation starts and stops, and what the microphone
@@ -71,7 +71,8 @@ impl Listen {
         let started = Instant::now();
         let mut engine = engine::load(config.language, models, config.fixes())?;
         // The first pass through a model compiles it; do that now, not on
-        // the first word, nor, for the offline encoder, at the first fix.
+        // the first word, nor, for the offline encoder, as the first
+        // dictation ends.
         engine::transcribe(engine.as_mut(), &vec![0.0; SAMPLE_RATE as usize], 1600)
             .context("warming up the recogniser")?;
         engine
@@ -146,8 +147,8 @@ impl Listen {
         )
         .hushing(hush)
         .telling(changed.clone());
-        // Fixed only where every key and click that may move the text is
-        // seen.
+        // Joined to the last only where every key and click that may move
+        // the cursor is seen.
         if tap.is_some() {
             session = session.watching(touched);
         }

@@ -1,6 +1,6 @@
 //! Typing the words into whatever has focus, as if from the keyboard. The
-//! app in front is noted at each step, so a dictation stops rather than
-//! type into another app you switched to.
+//! app in front is noted as a dictation starts, so it is not typed into
+//! another app you switched to.
 
 use anyhow::Result;
 use std::io::Write;
@@ -40,8 +40,8 @@ pub trait Output: Send {
         false
     }
 
-    /// It can take back what it typed (`erase`) and step the cursor along
-    /// it (`left`, `right`), to fix a dictation.
+    /// It can take back what it typed (`erase`), to join a dictation to
+    /// the one before it.
     fn erases(&self) -> bool {
         false
     }
@@ -50,16 +50,6 @@ pub trait Output: Send {
     /// presses of Delete would, marked as its own as typed text is.
     fn erase(&mut self, _chars: usize) -> Result<()> {
         anyhow::bail!("this output cannot take back what it typed")
-    }
-
-    /// Step the cursor back `chars` characters, as the left arrow would.
-    fn left(&mut self, _chars: usize) -> Result<()> {
-        anyhow::bail!("this output cannot step along what it typed")
-    }
-
-    /// Step the cursor on `chars` characters, as the right arrow would.
-    fn right(&mut self, _chars: usize) -> Result<()> {
-        anyhow::bail!("this output cannot step along what it typed")
     }
 }
 

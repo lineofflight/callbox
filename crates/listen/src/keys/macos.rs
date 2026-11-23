@@ -105,9 +105,9 @@ enum Kind {
 }
 
 /// Whether the user's event may have typed or moved the text cursor, so
-/// a dictation is no longer fixed (`crate::fix`): any key going down but
-/// the dictation key itself, and a click. A modifier alone, a scroll or
-/// a key coming up moves nothing.
+/// a dictation no longer joins the last (`crate::fix`): any key going
+/// down but the dictation key itself, and a click. A modifier alone, a
+/// scroll or a key coming up moves nothing.
 fn touches(watched: Watched, kind: Kind, code: u16) -> bool {
     match kind {
         Kind::Click => true,

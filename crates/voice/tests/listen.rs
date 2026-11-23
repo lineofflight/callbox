@@ -47,8 +47,8 @@ impl Daemon {
             (name == "HOME").then(|| home.path().as_os_str().to_owned())
         });
         std::fs::create_dir_all(&paths.config).unwrap();
-        // Nothing typed into a file is fixed, so the offline encoder is
-        // neither loaded nor, missing, fetched into the real cache.
+        // Heard once, so the offline encoder is neither loaded nor,
+        // missing, fetched into the real cache.
         std::fs::write(
             paths.config.join("config.toml"),
             "[dictation]
@@ -220,27 +220,18 @@ fn wer(truth: &str, heard: &str) -> f32 {
 
 #[test]
 #[ignore = "needs the models"]
-fn a_held_key_types_as_you_speak() {
-    held_key_types_as_you_speak(&Daemon::start("refactor"));
+fn a_held_key_types_once_it_is_let_go() {
+    held_key_types_once_let_go(&Daemon::start("refactor"));
 }
 
-/// The key held over `refactor`: its words come while it is held, and
-/// the rest when it is let go.
-fn held_key_types_as_you_speak(d: &Daemon) {
+/// The key held over `refactor`: nothing is typed while it is held, and
+/// its words once it is let go.
+fn held_key_types_once_let_go(d: &Daemon) {
     assert_eq!(d.cli(&["key", "press"]).trim(), "");
-    sleep(Duration::from_secs(3));
-    let early = d.typed();
-    assert!(
-        words(&early).len() >= 3,
-        "words come while the key is held: {early:?}"
-    );
-    sleep(Duration::from_millis(2500));
+    sleep(Duration::from_millis(5500));
+    assert_eq!(d.typed(), "", "typed while the key is held");
     d.cli(&["key", "release"]);
     let typed = d.typed_when_done();
-    assert!(
-        typed.starts_with(early.trim_end()),
-        "{early:?} then {typed:?}"
-    );
     let error = wer(&reference("refactor"), &typed);
     assert!(error <= 0.1, "word error {error:.2}: {typed:?}");
     assert!(typed.ends_with(' '), "{typed:?}");
@@ -248,40 +239,27 @@ fn held_key_types_as_you_speak(d: &Daemon) {
 
 #[test]
 #[ignore = "needs the models"]
-fn a_tapped_key_types_as_you_speak() {
+fn a_tapped_key_types_once_it_is_tapped_again() {
     let d = Daemon::start("long");
     d.cli(&["key", "toggle"]);
-    sleep(Duration::from_secs(6));
-    let early = d.typed();
-    assert!(
-        words(&early).len() >= 5,
-        "words come while still speaking: {early:?}"
-    );
-    sleep(Duration::from_secs(7));
+    sleep(Duration::from_secs(13));
+    assert_eq!(d.typed(), "", "typed while still speaking");
     d.cli(&["key", "toggle"]);
     let typed = d.typed_when_done();
-    assert!(
-        typed.starts_with(early.trim_end()),
-        "{early:?} then {typed:?}"
-    );
     let error = wer(&reference("long"), &typed);
     assert!(error <= 0.1, "word error {error:.2}: {typed:?}");
 }
 
 #[test]
 #[ignore = "needs the models"]
-fn a_cancelled_dictation_types_no_more() {
+fn a_cancelled_dictation_types_nothing() {
     let d = Daemon::start("refactor");
     d.cli(&["key", "press"]);
     sleep(Duration::from_secs(3));
     d.cli(&["key", "cancel"]);
     d.cli(&["key", "release"]);
     sleep(Duration::from_secs(2));
-    let typed = d.typed();
-    assert!(
-        words(&typed).len() < words(&reference("refactor")).len(),
-        "{typed:?}"
-    );
+    assert_eq!(d.typed(), "");
 }
 
 #[test]
@@ -334,7 +312,7 @@ fn a_client_that_goes_away_ends_its_dictation_and_the_key_still_works() {
         sleep(Duration::from_millis(100));
     }
     assert_eq!(d.typed(), "", "the client's words were typed");
-    held_key_types_as_you_speak(&d);
+    held_key_types_once_let_go(&d);
 }
 
 /// `voice clone`'s recording, of the file the daemon hears in place of

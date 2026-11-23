@@ -517,7 +517,8 @@ mod tests {
         })
     }
 
-    /// Whether this system fixes dictations, and so has `dictation.fix`.
+    /// Whether this system hears dictations again, and so has
+    /// `dictation.fix`.
     fn fixes() -> bool {
         listen::fix::offered(common::Os::HERE)
     }
@@ -722,7 +723,7 @@ mod tests {
             listen["language"],
             json!({
                 "value": "english",
-                "help": "English, typed as you speak, or any of 25 languages, typed about 2 s behind you",
+                "help": "English, or any of 25 languages",
                 "choices": [
                     {"id": "english", "label": "English"},
                     {"id": "any", "label": "Any language"},
@@ -750,7 +751,7 @@ mod tests {
         if fixes() {
             assert_eq!(
                 listen["fix"],
-                json!({"value": true, "help": "English only: as a dictation ends, it is heard again whole and the words it misheard retyped"})
+                json!({"value": true, "help": "English only: as a dictation ends, it is heard again whole, and that is what is typed"})
             );
         }
     }

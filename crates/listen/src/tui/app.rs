@@ -48,7 +48,7 @@ pub fn rows() -> Vec<Row> {
     rows_on(Os::HERE)
 }
 
-/// The rows offered on `os`: Fix only where dictations are fixed.
+/// The rows offered on `os`: Fix only where dictations are heard again.
 pub fn rows_on(os: Os) -> Vec<Row> {
     ALL.into_iter()
         .filter(|&row| row != Row::Fix || fix::offered(os))
@@ -72,15 +72,13 @@ impl Row {
     pub fn help(self) -> &'static str {
         match self {
             Row::Key => "tap or hold to dictate",
-            Row::Language => {
-                "English, typed as you speak, or any of 25 languages, typed about 2 s behind you"
-            }
+            Row::Language => "English, or any of 25 languages",
             Row::Sounds => "a sound as dictation starts and stops",
             Row::BackgroundVolume => {
                 "how loud the Mac's other sound plays while you dictate, as a percentage of your volume"
             }
             Row::Fix => {
-                "English only: as a dictation ends, it is heard again whole and the words it misheard retyped"
+                "English only: as a dictation ends, it is heard again whole, and that is what is typed"
             }
             Row::History => "keeps the last 10 for voice history; off forgets them",
         }
@@ -323,16 +321,16 @@ mod tests {
             help,
             [
                 "tap or hold to dictate",
-                "English, typed as you speak, or any of 25 languages, typed about 2 s behind you",
+                "English, or any of 25 languages",
                 "a sound as dictation starts and stops",
                 "how loud the Mac's other sound plays while you dictate, as a percentage of your volume",
-                "English only: as a dictation ends, it is heard again whole and the words it misheard retyped",
+                "English only: as a dictation ends, it is heard again whole, and that is what is typed",
                 "keeps the last 10 for voice history; off forgets them",
             ]
         );
     }
 
-    /// Fix is offered where dictations are fixed, before History.
+    /// Fix is offered where dictations are heard again, before History.
     #[test]
     fn fix_is_a_row_on_a_mac_alone() {
         assert_eq!(
@@ -354,7 +352,7 @@ mod tests {
 
     #[test]
     #[cfg(target_os = "macos")]
-    fn enter_turns_fixes_off_and_on() {
+    fn enter_turns_fix_off_and_on() {
         let mut a = app();
         assert!(a.fix);
         for _ in 0..4 {

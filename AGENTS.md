@@ -52,7 +52,11 @@ to change it.
   in a grown one, through both (`cargo test --release -p listen --test
   tail -- --ignored`), and `tests/pauses.rs` hears the words after
   long pauses, cut short and whole, through both (`cargo test
-  --release -p listen --test pauses -- --ignored`), and on a Mac
+  --release -p listen --test pauses -- --ignored`), `tests/phantom.rs`
+  presses the key through the whole session over the room alone, a
+  quiet word, and a sentence, typed within half a second of the key
+  (`cargo test --release -p listen --test phantom -- --ignored`), and
+  on a Mac
   `tests/joins.rs` hears pairs of recordings as two presses, one
   sentence over both or two, and holds how many are joined, and that
   two sentences never are (`cargo test --release -p listen --test joins
@@ -287,25 +291,22 @@ dictation's key, in `crates/listen/`.
   second while listen waits for it.
 - `src/session.rs`: a dictation from key to typed text: when it records,
   holds say as the key goes down and hushes it once the press is a
-  dictation, which waits until it ends, types (live, or after the
-  release where a held modifier would reach the keys), stops, recording
-  a tail past the key so the last word is heard whole, fixes what it
-  typed and its join to the last one, whose words it keeps 10 s for
-  that, and what it keeps in history; or, for a client, its words sent
-  back instead of typed.
-- `src/fix.rs`: that fix: an English dictation of up to 15 s heard
-  again whole by Unified's offline encoder as it ends, and the words
-  whose letters differ, through the same text filter, deleted and
-  typed again in place, the cursor stepped back past the words after
-  them by the arrow keys and on to the end again. And the join: a
-  dictation that starts within 10 s of the last, in the same window
-  with no key or click between, is heard after it as one stretch, and
-  where the sentence runs on, the first's full stop and the second's
-  capital go, a name's kept. Never once the Mac's
-  key tap has counted another key or a click since it began, in
-  another window, for a client, or reaching more than 200 characters
-  back. `offered` is the one place that says which systems fix: a Mac
-  alone.
+  dictation, which waits until it ends, stops, recording a tail past
+  the key so the last word is heard whole, and types, once, as that
+  ends: an English dictation of up to 15 s as Unified's offline encoder
+  hears it again whole, through the same text filter, any other as it
+  streamed, where it began, or once the key is up where a held modifier
+  would reach the keys; its join to the last one, whose words it keeps
+  10 s for that, and what it keeps in history; or, for a client, its
+  words sent back as they come, instead of typed.
+- `src/fix.rs`: the join: a dictation that starts within 10 s of the
+  last, in the same window with no key or click since that was typed,
+  is heard after it as one stretch before it is typed, and where the
+  sentence runs on, the first's full stop is taken back, at the cursor,
+  and the second typed without its capital, a name's kept. Never once
+  the Mac's key tap has counted another key or a click, in another
+  window, or for a client. `offered` is the one place that says which
+  systems hear a dictation again: a Mac alone.
 - `src/tail.rs`: that tail, 0.3 s, and while speech runs into its end,
   on until 160 ms without speech, up to 0.8 s; speech by level, and
   never the stop sound, told by its pitch.
@@ -334,12 +335,12 @@ dictation's key, in `crates/listen/`.
   begin one waits until that is settled; only Unified on Core ML feeds
   it, from its joint's top 64 logits.
 - `src/text.rs` and `src/vocabulary.rs`: fillers dropped, words held
-  until whole or until the recogniser pauses, the user's names put
-  right.
+  until whole or, for a client, until the recogniser pauses, the user's
+  names put right.
 - `src/keys/` and `src/output/`: watching the key and typing, per
   system; on a Mac the tap also counts the keys and clicks that could
-  move the text, and the keyboard deletes and steps the cursor, for a
-  fix. `src/history.rs`: the last 10 dictations.
+  move the cursor, and the keyboard deletes, for a join.
+  `src/history.rs`: the last 10 dictations.
 - `src/audio/`: the microphone, on Linux through PulseAudio where its
   server runs, PipeWire's too, since ALSA's 43 ms drops audio that comes
   in bursts, while say plays through ALSA; in `speakers.rs` the Mac's volume,
@@ -352,7 +353,7 @@ dictation's key, in `crates/listen/`.
   it, and `[dictation.background]`, the Mac's other sound while you
   dictate. `src/models.rs`: each language's Parakeet, fetched with
   `curl` and pinned file by file, only the one the language set needs,
-  and Unified's offline encoder while dictations are fixed.
+  and Unified's offline encoder while dictations are heard again.
 - `src/tui/`: listen's tab in `voice config`, You.
 
 ### voice
@@ -392,7 +393,7 @@ The one binary, in `crates/voice/`.
 - `src/settings.rs`: `voice config get` and `set`, say's three user-wide
   settings and the character agents speak in, as `speech.<key>`, and
   listen's six, as `dictation.<key>` (five where dictations are not
-  fixed), without the screen, and the JSON the menu bar app reads.
+  heard again), without the screen, and the JSON the menu bar app reads.
 - `tests/config_tui.rs` drives `voice config` in a real pseudo-terminal;
   `tests/daemon.rs` runs the daemon end to end, and `tests/listen.rs`
   listen; `tests/cli.rs` the commands.
