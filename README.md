@@ -261,7 +261,7 @@ WebSocket that sends `{"level":0.42}`, 0 to 1, about 20 times a second
 while you dictate or speech plays, then `{"level":0.00}` once, and
 nothing while voice is quiet. It carries the level alone, never the
 sound. `voice status --json` gives the port as `speech.port`, and
-Herdr's voice mod moves its bars by it.
+Herdr's voice mod moves its bars by it (see [In Herdr](#in-herdr)).
 
 `voice dictation off` turns dictation off and lets go of its model, the
 key and the microphone, while speech runs on. voice remembers which, so
@@ -348,6 +348,27 @@ It logs that it started, what it ran and what failed, never a
 dictation's words: to the terminal when run from one, else to the
 system log, which `log show --predicate 'process == "VoiceMenuBar"'
 --last 1h` prints.
+
+### In Herdr
+
+voice comes with a mod for Herdr, `voice-speaking`: a small window that
+shows what voice is doing. While you dictate it reads Dictating, over
+the agent your words go to. While an agent speaks it reads Speaking,
+over that agent's icon, space and title. Beside either, 3 bars rise and
+fall with the sound. While voice is quiet it shows 3 dim dots.
+
+From your voice checkout, copy it into Herdr's mods and open it:
+
+    cp -R integrations/herdr/voice-speaking ~/.config/herdr-app/mods/
+    herdr-app do mod.open '{"name":"voice-speaking"}'
+
+Drag it where you want it, over the sidebar for one. Herdr keeps it
+there and brings it back each time it starts. Click the agent in it to
+go to that agent.
+
+It runs `voice now` and `voice status` (see [Running it](#running-it)),
+so it needs `voice` on your `PATH`. Copy the folder again after you
+update voice.
 
 ### Files
 
