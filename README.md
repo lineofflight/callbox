@@ -366,6 +366,9 @@ Drag it where you want it, over the sidebar for one. Herdr keeps it
 there and brings it back each time it starts. Click the agent in it to
 go to that agent.
 
+Herdr keeps the window for the layout it was opened in. In another
+layout, run the second command once more.
+
 It runs `voice now` and `voice status` (see [Running it](#running-it)),
 so it needs `voice` on your `PATH`. Copy the folder again after you
 update voice.
