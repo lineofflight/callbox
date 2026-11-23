@@ -1,6 +1,7 @@
 //! Embedded MCP server: the `say` tool, the dual-channel instructions,
-//! `/health`, `/level`, `/say`, `/hush`, `/mute`, `/unmute`, `/shutdown`,
-//! the loopback-only guard, the same-user guard, and agent tracking.
+//! `/health`, `/level`, `/words`, `/say`, `/hush`, `/mute`, `/unmute`,
+//! `/shutdown`, the loopback-only guard, the same-user guard, the guard
+//! that keeps the words on this machine, and agent tracking.
 //! While the models download and load, the port answers as `Startup`
 //! does, so say is known to be starting.
 //! Each agent speaks in its effective voice: its project's settings over
@@ -26,7 +27,9 @@ use axum::middleware::{self, Next};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::serve::IncomingStream;
+use common::Feeds;
 use common::level::Level;
+use common::words::{Heard, Words};
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::model::*;
@@ -348,6 +351,7 @@ struct AppState {
     vocabulary: Vocabulary,
     startup: Startup,
     level: Level,
+    words: Words,
     port: u16,
     shutdown: CancellationToken,
 }
@@ -355,15 +359,15 @@ struct AppState {
 /// Serves on `config.port`. `projects` gives each agent its settings over
 /// the user's, which should be `config`'s. `startup` says how far the
 /// models have got while they load behind the server: `/health` reports
-/// it, and `say` is refused while one downloads. `/level` sends what
-/// `level` hears.
+/// it, and `say` is refused while one downloads. `/level` and `/words`
+/// send what `feeds` hears.
 pub fn router(
     speech: Arc<Speech>,
     agents: AgentHosts,
     projects: Arc<Projects>,
     config: &Config,
     startup: Startup,
-    level: Level,
+    feeds: Feeds,
     shutdown: CancellationToken,
 ) -> Router {
     let service = {
@@ -388,7 +392,8 @@ pub fn router(
         projects,
         vocabulary: config.vocabulary.clone(),
         startup,
-        level,
+        level: feeds.level,
+        words: feeds.words,
         port: config.port,
         shutdown,
     };
@@ -396,6 +401,7 @@ pub fn router(
     Router::new()
         .route("/health", get(health))
         .route("/level", get(level_socket))
+        .route("/words", get(words_socket))
         .route("/say", post(say))
         .route("/hush", post(hush))
         .route("/mute", post(mute))
@@ -677,6 +683,99 @@ async fn send_level(mut socket: WebSocket, level: Level, shutdown: CancellationT
         }
     }
     let _ = socket.send(Message::Close(None)).await;
+}
+
+/// How often the words are looked at for a change: 10 times a second,
+/// while a dictation's change about once a second.
+const WORDS_EVERY: Duration = Duration::from_millis(100);
+
+/// The words a dictation has heard so far, sent over a WebSocket as
+/// `{"words":"We split the daemon"}`, all of them each time they change
+/// while it records; as it ends, the words it came to, put right where
+/// it was heard again, then `{"words":""}` once. A cancelled one, or one
+/// with no speech, sends that alone, and nothing is sent while none
+/// records. Only a client on this machine reads them (`here`). They are
+/// noted only while a client listens, and never logged.
+async fn words_socket(
+    State(state): State<AppState>,
+    ConnectInfo(peer): ConnectInfo<Peer>,
+    upgrade: WebSocketUpgrade,
+) -> Response {
+    // Looked up as every route's gate let the connection through.
+    let pid = peer.pid.get().copied().flatten();
+    let agents = state.agents.clone();
+    let carrier = tokio::task::spawn_blocking(move || agents.carrier(pid?))
+        .await
+        .unwrap_or_default();
+    if let Err(refused) = here(carrier) {
+        tracing::debug!("refused a client of the words: not one of this machine's");
+        return *refused;
+    }
+    tracing::debug!("a client of the words connected");
+    upgrade.on_upgrade(move |socket| send_words(socket, state.words, state.shutdown))
+}
+
+/// The gate `/words` adds to every route's: what you dictate goes to a
+/// client on this machine alone, and `carrier` says whether its process
+/// carries another machine's connections. Through `ssh`, anyone who can
+/// reach the port it forwards there could read it, so such a client is
+/// refused, as is one whose process can't be named.
+fn here(carrier: Option<bool>) -> Result<(), Box<Response>> {
+    match carrier {
+        Some(false) => Ok(()),
+        _ => Err(Box::new(
+            (StatusCode::FORBIDDEN, "clients on this machine only\n").into_response(),
+        )),
+    }
+}
+
+async fn send_words(mut socket: WebSocket, words: Words, shutdown: CancellationToken) {
+    let _listening = words.listen();
+    let mut tick = tokio::time::interval(WORDS_EVERY);
+    tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    // A dictation that ended before the client came is none of its.
+    let mut seen = words.after(None).filter(|h| h.ended).map(|h| h.n);
+    let mut sent = String::new();
+    loop {
+        tokio::select! {
+            _ = tick.tick() => {}
+            _ = shutdown.cancelled() => break,
+            // What the client sends is ignored; its going away ends this.
+            received = socket.recv() => match received {
+                Some(Ok(_)) => continue,
+                None | Some(Err(_)) => return,
+            },
+        }
+        let Some(heard) = words.after(seen) else {
+            continue;
+        };
+        seen = Some(heard.n);
+        for text in told(&sent, &heard) {
+            let json = serde_json::json!({ "words": text }).to_string();
+            if socket.send(Message::Text(json.into())).await.is_err() {
+                return;
+            }
+        }
+        if heard.ended {
+            sent.clear();
+        } else {
+            sent = heard.text;
+        }
+    }
+    let _ = socket.send(Message::Close(None)).await;
+}
+
+/// What a client last sent `sent` is sent of `heard`: its words, where
+/// they changed, and as a dictation ends, none, once.
+fn told<'a>(sent: &str, heard: &'a Heard) -> Vec<&'a str> {
+    let mut told = Vec::new();
+    if heard.text != sent {
+        told.push(heard.text.as_str());
+    }
+    if heard.ended && told.last().is_none_or(|text| !text.is_empty()) {
+        told.push("");
+    }
+    told
 }
 
 /// A `/say` request: `text` and the language it is in, as `say` takes
@@ -1097,6 +1196,15 @@ mod tests {
     #[test]
     fn a_resolved_peer_pid_passes_the_gate() {
         assert_eq!(gate(Some(4_242)).unwrap(), 4_242);
+    }
+
+    #[test]
+    fn the_words_go_to_a_named_process_that_carries_no_other_machine_s() {
+        assert!(here(Some(false)).is_ok());
+        for refused in [Some(true), None] {
+            let status = here(refused).unwrap_err().status();
+            assert_eq!(status, StatusCode::FORBIDDEN, "{refused:?}");
+        }
     }
 
     #[test]

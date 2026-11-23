@@ -263,6 +263,18 @@ nothing while voice is quiet. It carries the level alone, never the
 sound. `voice status --json` gives the port as `speech.port`, and
 Herdr's voice mod moves its bars by it (see [In Herdr](#in-herdr)).
 
+A panel can show your words as you dictate, too.
+`ws://127.0.0.1:8642/words` sends what voice has heard so far,
+`{"words":"We split the daemon"}`, all of it each time it changes,
+about once a second. As the dictation ends it sends what was typed, put
+right where voice heard it again, then `{"words":""}` once.
+
+A cancelled dictation, or one with no speech, sends `{"words":""}`
+alone, and nothing comes while you don't dictate. It answers a client on
+this machine only, never one through a port `ssh` forwards (see
+[Privacy](#privacy)). Herdr's voice mod shows the last of your words by
+it.
+
 `voice dictation off` turns dictation off and lets go of its model, the
 key and the microphone, while speech runs on. voice remembers which, so
 dictation stays on or off as you left it through a restart or a reboot.
@@ -353,7 +365,8 @@ system log, which `log show --predicate 'process == "VoiceMenuBar"'
 
 voice comes with a mod for Herdr, `voice-speaking`: a small window that
 shows what voice is doing. While you dictate it reads Dictating, over
-the agent your words go to. While an agent speaks it reads Speaking,
+the agent your words go to, and then, as voice hears them, over the last
+of your words. While an agent speaks it reads Speaking,
 over that agent's icon, space and title. Beside either, 3 bars rise and
 fall with the sound. While voice is quiet it shows 3 dim dots.
 
@@ -537,7 +550,9 @@ as soon as it next speaks.
 
 One caution: on a shared machine, anyone who can reach its
 `localhost:8642` can use your voice while the session is open: make it
-speak, mute it or stop it, and read what `voice status` shows.
+speak, mute it or stop it, and read what `voice status` shows. They
+can't read what you dictate: voice sends your words to no connection
+that comes through `ssh`.
 
 ### Commands
 
@@ -1230,6 +1245,13 @@ default; mode 0600, its directory 0700).
 
 voice keeps your last 10 dictations, unless you turn that off (see
 [History](#history)). voice's socket answers only you.
+
+What you dictate goes, as voice hears it, to a panel of your own that
+asks for it on `/words`, as Herdr's mod does (see [Running
+it](#running-it)), and only on this machine: never through a port `ssh`
+forwards, nor to a process voice can't name. voice holds the last of
+your words in memory only while such a panel listens, and keeps them
+nowhere.
 
 Speech's local server only answers your own processes. It binds to
 127.0.0.1 and checks that the process on the other end of each

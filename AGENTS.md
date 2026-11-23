@@ -158,13 +158,18 @@ to change it.
 
 What say, listen and voice share, in `crates/common/src/`.
 
-- `lib.rs`: `Os`, say's port: `VOICE_PORT`, else 8642, and `Changed`,
+- `lib.rs`: `Os`, say's port: `VOICE_PORT`, else 8642, `Changed`,
   how say and listen tell the daemon that what voice is doing may have
-  changed, for `voice now`.
+  changed, for `voice now`, and `Feeds`, the level and the words, which
+  the daemon hands both parts.
 - `level.rs`: how loud what voice hears is now, the microphone's and
   speech's, noted by their audio callbacks in one atomic, only while a
   client of say's `/level` listens, and read there as 0 to 1, in
   decibels from -60 to -15.
+- `words.rs`: what a dictation has heard so far, as it would be typed,
+  and as it ends, what it came to, noted by listen's session only while
+  a client of say's `/words` listens; the last of it alone is held, in
+  memory, and let go with the last client.
 - `paths.rs`: where every file lives on each system, from `HOME` and the
   XDG variables, and the daemon's socket.
 - `ipc.rs`: the socket itself, a Unix socket or on Windows a localhost
@@ -244,7 +249,11 @@ PSST's speech, in `crates/say/`.
 - `src/mcp.rs`: the `say` tool, its instructions, which Pi reads in
   `say`'s description or from the `guide` tool, and the HTTP endpoints,
   `/level` among them, a WebSocket that sends the level about 20 times a
-  second while something is heard and nothing while nothing is.
+  second while something is heard and nothing while nothing is, and
+  `/words`, one that sends a dictation's words each time they change and
+  as it ends, to a client on this machine alone: `here` refuses one whose
+  process carries another machine's connections, `ssh`'s, or can't be
+  named.
   `track_agents` reads an agent's `X-Voice-Agent` header, its label, on
   every request, the protocol without sessions included.
   The instructions carry `PERSONA`, or the user's `character` in its
@@ -269,6 +278,8 @@ PSST's speech, in `crates/say/`.
   named by its MCP client: every agent on another machine comes through
   the one `ssh`, and one labelled there has no project and is listed
   only while a request carried its label in the last 10 minutes.
+  `carrier` says whether a process only carries other machines'
+  connections, as `ssh` and `sshd` do.
 - `src/models.rs`: what `voice models` lists, and the download that
   fetches a pack or a voice into the cache, resumed when cut off and
   verified against its pin.
@@ -298,7 +309,9 @@ dictation's key, in `crates/listen/`.
   where it began, or once the key is up where a held modifier would
   reach the keys; its join to the last one, whose words it keeps
   10 s for that, and what it keeps in history; or, for a client, its
-  words sent back as they come, instead of typed.
+  words sent back as they come, instead of typed. While a client of
+  say's `/words` listens, it notes its words as they come, with what the
+  filter holds, and as it ends.
 - `src/fix.rs`: that fix: an English dictation of up to 15 s heard
   again whole by Unified's offline encoder as it ends, through the same
   text filter, and from the first word whose letters differ to the
@@ -340,8 +353,8 @@ dictation's key, in `crates/listen/`.
   begin one waits until that is settled; only Unified on Core ML feeds
   it, from its joint's top 64 logits.
 - `src/text.rs` and `src/vocabulary.rs`: fillers dropped, words held
-  until whole or, for a client, until the recogniser pauses, the user's
-  names put right.
+  until whole or, for a client, until the recogniser pauses, and shown
+  meanwhile as a pause would type them, the user's names put right.
 - `src/keys/` and `src/output/`: watching the key and typing, per
   system; on a Mac the tap also counts the keys and clicks that could
   move the cursor, and the keyboard deletes, for a join.
@@ -457,7 +470,9 @@ The one binary, in `crates/voice/`.
   Herdr's agents by its label, a terminal's address or the end of one,
   else by process id; its bars follow `/level`, on the port `voice
   status --json` gives, and move on their own while it can't be
-  reached; `herdr-app check` on the folder checks it.
+  reached; under Dictating, the end of your words from `/words`, as
+  many as fit its one line by an estimate of Geist's widths, since a mod
+  can't measure text; `herdr-app check` on the folder checks it.
 - `evals/cases/`: the eval of how well an agent follows the speak
   instructions, the persona included.
 

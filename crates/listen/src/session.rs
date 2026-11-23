@@ -40,6 +40,7 @@ use crate::tail::{self, Tail};
 use crate::text::TextFilter;
 use crate::trigger::{Action, Input, Trigger};
 use crate::vocabulary::Vocabulary;
+use common::words::Words;
 use common::{Changed, Os};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -178,6 +179,8 @@ pub struct Session {
     sound_first: bool,
     /// Told as `recording` changes.
     changed: Changed,
+    /// Where a dictation's words are noted, while a client listens.
+    words: Words,
 }
 
 /// A dictation typed, kept for `JOINS` in case the next goes on with its
@@ -261,6 +264,7 @@ impl Session {
             play: Arc::new(sound),
             sound_first: sound_first(Os::HERE),
             changed: Changed::default(),
+            words: Words::default(),
         }
     }
 
@@ -275,6 +279,13 @@ impl Session {
     /// Tell `changed` each time a dictation starts recording or stops.
     pub fn telling(mut self, changed: Changed) -> Session {
         self.changed = changed;
+        self
+    }
+
+    /// Note in `words`, while a client listens, what each dictation has
+    /// heard so far, and as it ends, what it came to.
+    pub fn showing(mut self, words: Words) -> Session {
+        self.words = words;
         self
     }
 
@@ -589,6 +600,7 @@ impl Session {
             self.announce();
         }
         self.send();
+        self.show();
         let Some(d) = self.current.as_ref() else {
             return;
         };
@@ -720,6 +732,7 @@ impl Session {
                 self.waiting = Some((d.said.clone(), d.front));
             }
         }
+        self.shown(&d.said);
         // Nothing the next could go on from: its audio is let go too.
         if self.last.is_none() {
             self.engine.forget();
@@ -831,6 +844,7 @@ impl Session {
             let cue = self.config.sounds && d.announced && d.stopped.is_none();
             turn_up(d.lowered.take(), cue.then(|| self.play.clone()));
             tracing::info!("dictation cancelled");
+            self.shown("");
             // The next goes on from no sentence.
             self.forget();
         }
@@ -838,6 +852,28 @@ impl Session {
         // what it left waiting goes as this key comes up.
         if !recording {
             self.waiting = None;
+        }
+    }
+
+    /// Note what the dictation has heard so far, as it would be typed,
+    /// with what the filter still holds, for a client of `words` to show:
+    /// while one listens, once it has heard speech.
+    fn show(&self) {
+        let Some(d) = self.current.as_ref() else {
+            return;
+        };
+        if self.words.listened() && d.tail.spoken() {
+            let shown = d.said.clone() + &d.filter.held();
+            self.words.heard(shown.trim(), false);
+        }
+    }
+
+    /// Note that the dictation ended with `said`, what was typed or sent,
+    /// put right where it was heard again: nothing, where it was
+    /// cancelled or heard no speech.
+    fn shown(&self, said: &str) {
+        if self.words.listened() {
+            self.words.heard(said.trim(), true);
         }
     }
 
@@ -948,6 +984,7 @@ pub(crate) mod tests {
     use crate::trigger::HOLD;
     use anyhow::Context;
     use anyhow::Result;
+    use common::words::Words;
     use std::sync::atomic::AtomicUsize;
     use std::sync::mpsc::{Sender, channel};
 
@@ -2520,6 +2557,74 @@ pub(crate) mod tests {
         assert_eq!(typed_now(&typed), "");
         assert_eq!(asked.load(Ordering::SeqCst), 0, "heard again");
         assert!(history::load(&s.files.history).is_empty(), "kept");
+    }
+
+    /// The words `words` holds last, and whether their dictation ended.
+    fn noted(words: &Words) -> (String, bool) {
+        let heard = words.after(None).unwrap();
+        (heard.text, heard.ended)
+    }
+
+    /// While a client listens, a dictation's words are noted as they
+    /// come, with the word the filter holds, and as it ends, as typed.
+    #[test]
+    fn a_dictation_s_words_are_noted_as_they_come_and_as_typed_as_it_ends() {
+        let typed = past_held();
+        let (s, _, _) = twice(vec!["The ", "dem", "on "], " The daemon", &typed);
+        let words = Words::default();
+        let mut s = s.showing(words.clone());
+        let _listening = words.listen();
+        press(&mut s, Duration::from_millis(100));
+        s.tick();
+        assert_eq!(noted(&words), ("The".into(), false));
+        s.tick();
+        assert_eq!(noted(&words), ("The dem".into(), false), "held");
+        s.tick();
+        assert_eq!(noted(&words), ("The demon".into(), false));
+        press(&mut s, Duration::from_millis(50));
+        past_the_tail(&mut s);
+        assert_eq!(typed_now(&typed), "The daemon ");
+        assert_eq!(noted(&words), ("The daemon".into(), true), "as typed");
+    }
+
+    /// With no client, nothing of a dictation is noted.
+    #[test]
+    fn a_dictation_s_words_are_noted_for_nobody() {
+        let typed = past_held();
+        let words = Words::default();
+        let mut s = session(vec!["Hello ", "world "], &typed).showing(words.clone());
+        press(&mut s, Duration::from_millis(100));
+        s.tick();
+        press(&mut s, Duration::from_millis(50));
+        past_the_tail(&mut s);
+        assert_eq!(typed_now(&typed), "Hello world ");
+        assert_eq!(words.after(None), Some(Default::default()));
+    }
+
+    /// A cancelled dictation ends with no words, and one with no speech
+    /// shows none before it does.
+    #[test]
+    fn a_cancelled_dictation_or_one_with_no_speech_ends_with_no_words() {
+        let words = Words::default();
+        let _listening = words.listen();
+        let mut s = session(vec!["Hello ", "world "], &past_held()).showing(words.clone());
+        press(&mut s, Duration::from_millis(100));
+        s.tick();
+        assert_eq!(noted(&words), ("Hello".into(), false));
+        s.key(KeyEvent::Escape, Instant::now());
+        assert_eq!(noted(&words), (String::new(), true), "cancelled");
+
+        let n = words.after(None).unwrap().n;
+        s.capturer = Box::new(Room);
+        s.engine = Box::new(Script(vec!["Okay. ", "Yeah. "]));
+        press(&mut s, Duration::from_millis(100));
+        s.tick();
+        s.tick();
+        assert_eq!(words.after(Some(n)), None, "nothing shown of the room");
+        press(&mut s, Duration::from_millis(50));
+        past_the_tail(&mut s);
+        assert_eq!(noted(&words), (String::new(), true), "no speech");
+        assert!(words.after(Some(n)).is_some(), "an end told");
     }
 
     /// Heard again whole, the second hearing's sentences run together:

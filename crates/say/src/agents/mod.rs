@@ -131,9 +131,11 @@ pub fn resolve(procs: &Procs, app: impl Fn(Pid) -> Option<String>, agent: Pid) -
     }
 }
 
-/// Executable names of the processes that only carry other agents'
-/// connections: `ssh`, forwarding say's port from another machine.
-const CARRIERS: [&str; 1] = ["ssh"];
+/// Executable names of the processes that only carry other machines'
+/// connections: `ssh`, forwarding say's port from another machine
+/// (`ssh -R`), and the server's side of a port forwarded to say from
+/// there (`ssh -L`), as older and newer OpenSSH name it.
+const CARRIERS: [&str; 3] = ["ssh", "sshd", "sshd-session"];
 
 /// How long an agent on another machine stays listed after a request
 /// last carried its label.
@@ -347,6 +349,14 @@ impl AgentHosts {
     pub fn pids(&self) -> Vec<Pid> {
         let pids: BTreeSet<Pid> = self.read().keys().map(|id| id.pid).collect();
         pids.into_iter().collect()
+    }
+
+    /// Whether `pid`'s process only carries other machines' connections,
+    /// as `CARRIERS` names them; `None` where no process is `pid`. Blocks
+    /// on OS calls.
+    pub fn carrier(&self, pid: Pid) -> Option<bool> {
+        let procs = self.inner.system.processes();
+        procs.get(&pid).map(|p| CARRIERS.contains(&p.name.as_str()))
     }
 
     pub fn knows(&self, id: impl Into<Id>) -> bool {
@@ -840,6 +850,20 @@ mod tests {
             .into_iter()
             .map(|a| (a.pid, a.label, a.name, a.elsewhere))
             .collect()
+    }
+
+    #[test]
+    fn ssh_carries_other_machines_connections_and_a_shell_none() {
+        let fake = Fake::new();
+        with_ssh(&fake);
+        fake.edit(|p| {
+            p.insert(71, proc(1, "sshd-session"));
+        });
+        let agents = AgentHosts::new(fake);
+        assert_eq!(agents.carrier(70), Some(true));
+        assert_eq!(agents.carrier(71), Some(true));
+        assert_eq!(agents.carrier(12), Some(false), "zsh");
+        assert_eq!(agents.carrier(4_242), None, "no such process");
     }
 
     #[test]

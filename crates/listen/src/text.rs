@@ -12,6 +12,7 @@ use crate::vocabulary::{Rule, Vocabulary, normalise};
 
 const FILLERS: [&str; 6] = ["um", "uh", "uhm", "erm", "hmm", "mm"];
 
+#[derive(Clone)]
 pub struct TextFilter {
     rules: Vec<Rule>,
     /// The most complete words held back for a replacement still to come.
@@ -33,6 +34,7 @@ pub struct TextFilter {
 }
 
 /// The last word a pause took, should more of it follow.
+#[derive(Clone)]
 enum Tail {
     /// Typed: the rest is typed on after it, as heard.
     Typed,
@@ -76,6 +78,15 @@ impl TextFilter {
     /// with no closing space, and the dictation goes on.
     pub fn flush(&mut self) -> String {
         self.take(true)
+    }
+
+    /// What `flush` would give now, without taking it: the words held,
+    /// for a client to show before they are typed.
+    pub fn held(&self) -> String {
+        if self.pending.trim().is_empty() {
+            return String::new();
+        }
+        self.clone().take(true)
     }
 
     /// The dictation is over: everything left, ending in a space so the next
@@ -277,6 +288,17 @@ mod tests {
             run(&mut f, &["Hello wor", "ld and"]),
             ["Hello", " world", " and "]
         );
+    }
+
+    #[test]
+    fn what_is_held_shows_as_a_pause_would_type_it_and_stays_held() {
+        let mut f = filter("Claude Code: cloud code\n");
+        assert_eq!(f.held(), "");
+        assert_eq!(f.push("Ask um cloud "), "Ask");
+        assert_eq!(f.held(), " cloud", "a pause would type it so");
+        assert_eq!(f.push("code to"), " Claude Code");
+        assert_eq!(f.held(), " to");
+        assert_eq!(f.finish(), " to ", "still held");
     }
 
     #[test]

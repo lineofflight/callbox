@@ -453,7 +453,7 @@ async fn starting_daemon() -> (u16, say::mcp::Startup, CancellationToken) {
         projects,
         &config,
         startup.clone(),
-        common::level::Level::default(),
+        common::Feeds::default(),
         shutdown.clone(),
     );
     tokio::spawn(say::mcp::serve(listener, router, shutdown.clone()));

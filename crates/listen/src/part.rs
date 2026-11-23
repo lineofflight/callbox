@@ -12,7 +12,8 @@ use crate::output::{self, Capture, Output};
 use crate::session::{Event, Files, Hush, Refusal, Session, Status};
 use anyhow::{Context, Result, anyhow, bail};
 use common::Changed;
-use common::level::Level;
+use common::Feeds;
+use common::words::Words;
 use std::any::Any;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
@@ -57,8 +58,9 @@ impl Listen {
     /// where `config` hears dictations again; then opens the microphone or
     /// `options.input`, the keyboard or `options.output`, and is on. With
     /// `config.history` off, the dictations kept are forgotten. `changed`
-    /// is told as each dictation starts and stops, and what the microphone
-    /// hears is heard in `level`.
+    /// is told as each dictation starts and stops, what the microphone
+    /// hears is heard in `feeds`' level, and each dictation's words are
+    /// noted in its words.
     pub fn on(
         config: Config,
         options: &Options,
@@ -66,7 +68,7 @@ impl Listen {
         files: Files,
         hush: impl Fn() -> Box<dyn Hush> + Send + 'static,
         changed: Changed,
-        level: Level,
+        feeds: Feeds,
     ) -> Result<Listen> {
         let started = Instant::now();
         let mut engine = engine::load(config.language, models, config.fixes())?;
@@ -86,7 +88,7 @@ impl Listen {
 
         let capturer: Box<dyn Capturer> = match &options.input {
             Some(path) => Box::new(File::open(path.clone())?),
-            None => Box::new(Mic { level }),
+            None => Box::new(Mic { level: feeds.level }),
         };
         let output: Box<dyn Output> = match &options.output {
             Some(path) => Box::new(Capture::new(path.clone())),
@@ -99,7 +101,15 @@ impl Listen {
         }
         let watch_key = !options.no_keys;
         Listen::on_with(
-            config, engine, capturer, output, files, watch_key, hush, changed,
+            config,
+            engine,
+            capturer,
+            output,
+            files,
+            watch_key,
+            hush,
+            changed,
+            feeds.words,
         )
     }
 
@@ -115,6 +125,7 @@ impl Listen {
         watch_key: bool,
         hush: impl Fn() -> Box<dyn Hush> + Send + 'static,
         changed: Changed,
+        words: Words,
     ) -> Result<Listen> {
         let status = Arc::new(Mutex::new(Status {
             engine: engine.name().to_string(),
@@ -146,7 +157,8 @@ impl Listen {
             status.clone(),
         )
         .hushing(hush)
-        .telling(changed.clone());
+        .telling(changed.clone())
+        .showing(words);
         // Joined to the last only where every key and click that may move
         // the cursor is seen.
         if tap.is_some() {
@@ -332,6 +344,7 @@ mod tests {
             false,
             || Box::new(()),
             Changed::default(),
+            common::words::Words::default(),
         )
         .unwrap()
     }
@@ -395,6 +408,7 @@ mod tests {
             false,
             || Box::new(()),
             changed,
+            common::words::Words::default(),
         )
         .unwrap();
         let told = || told.load(Ordering::SeqCst);
@@ -475,6 +489,7 @@ mod tests {
             false,
             || Box::new(()),
             Changed::default(),
+            common::words::Words::default(),
         )
         .unwrap();
         let e = listen.hear(Box::new(Typed::default())).unwrap_err();

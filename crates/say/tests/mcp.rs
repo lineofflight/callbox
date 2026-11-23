@@ -1,4 +1,6 @@
+use common::Feeds;
 use common::level::Level;
+use common::words::Words;
 use rmcp::ServiceExt;
 use rmcp::model::{
     CallToolRequestParams, ClientCapabilities, Implementation, InitializeRequestParams,
@@ -73,7 +75,7 @@ async fn serve_projects(
     projects: Projects,
 ) -> (u16, CancellationToken, Arc<Speech>) {
     let agents = say::agents::AgentHosts::default();
-    serve_tracking(output, tts, config, projects, agents, Level::default()).await
+    serve_tracking(output, tts, config, projects, agents, Feeds::default()).await
 }
 
 /// Serves the default config on a free port with `agents` as its
@@ -88,26 +90,44 @@ async fn serve_agents(agents: say::agents::AgentHosts) -> (u16, CancellationToke
         config,
         projects,
         agents,
-        Level::default(),
+        Feeds::default(),
     )
     .await;
     (port, shutdown)
 }
 
-/// Serves the default config on a free port with `level` as what is
-/// heard, for a test to note sound in.
-async fn serve_level(level: Level) -> (u16, CancellationToken) {
+/// Serves the default config on a free port with `feeds` as what is
+/// heard and `agents` as the registry, for a test to note sound or words
+/// in.
+async fn serve_feeds(feeds: Feeds, agents: say::agents::AgentHosts) -> (u16, CancellationToken) {
     let config = Config::default();
     let projects = Projects::new(&config, None, |_| None);
     let output = Arc::new(NullOutput::new());
-    let agents = say::agents::AgentHosts::default();
     let tts = Arc::new(ToneTts);
     let (port, shutdown, _speech) =
-        serve_tracking(output, tts, config, projects, agents, level).await;
+        serve_tracking(output, tts, config, projects, agents, feeds).await;
     (port, shutdown)
 }
 
-/// As `serve_projects`, with `agents` as the registry and `level` as what
+/// As `serve_feeds`, with `level` as what is heard.
+async fn serve_level(level: Level) -> (u16, CancellationToken) {
+    let feeds = Feeds {
+        level,
+        ..Feeds::default()
+    };
+    serve_feeds(feeds, say::agents::AgentHosts::default()).await
+}
+
+/// As `serve_feeds`, with `words` as what a dictation hears.
+async fn serve_words(words: Words) -> (u16, CancellationToken) {
+    let feeds = Feeds {
+        words,
+        ..Feeds::default()
+    };
+    serve_feeds(feeds, say::agents::AgentHosts::default()).await
+}
+
+/// As `serve_projects`, with `agents` as the registry and `feeds` as what
 /// is heard.
 async fn serve_tracking(
     output: Arc<dyn Output>,
@@ -115,7 +135,7 @@ async fn serve_tracking(
     config: Config,
     projects: Projects,
     agents: say::agents::AgentHosts,
-    level: Level,
+    feeds: Feeds,
 ) -> (u16, CancellationToken, Arc<Speech>) {
     let listener = mcp::bind(0).await.unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -129,7 +149,7 @@ async fn serve_tracking(
         projects,
         &config,
         mcp::Startup::started(),
-        level,
+        feeds,
         shutdown.clone(),
     );
     tokio::spawn(mcp::serve(listener, router, shutdown.clone()));
@@ -1414,18 +1434,19 @@ async fn mute_rejects_foreign_origins() {
     shutdown.cancel();
 }
 
-/// The level's WebSocket at `port`, a client of its own that blocks.
-type LevelSocket = tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<std::net::TcpStream>>;
+/// One of say's WebSockets, a client of its own that blocks.
+type Socket = tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<std::net::TcpStream>>;
 
-fn level_socket(port: u16) -> LevelSocket {
+/// The level's WebSocket at `port`.
+fn level_socket(port: u16) -> Socket {
     tungstenite::connect(format!("ws://127.0.0.1:{port}/level"))
         .unwrap()
         .0
 }
 
-/// The next level sent, 0 to 1, or `None` when none comes within `wait`
-/// or the socket closes.
-fn next_level(socket: &mut LevelSocket, wait: Duration) -> Option<f64> {
+/// The next message sent on `socket`, one field of JSON, as `key` names
+/// it; `None` when none comes within `wait` or the socket closes.
+fn next(socket: &mut Socket, key: &str, wait: Duration) -> Option<serde_json::Value> {
     if let tungstenite::stream::MaybeTlsStream::Plain(tcp) = socket.get_mut() {
         tcp.set_read_timeout(Some(wait)).unwrap();
     }
@@ -1436,9 +1457,15 @@ fn next_level(socket: &mut LevelSocket, wait: Duration) -> Option<f64> {
     assert_eq!(
         sent.as_object().unwrap().len(),
         1,
-        "the level alone: {sent}"
+        "the {key} alone: {sent}"
     );
-    sent["level"].as_f64()
+    Some(sent[key].clone())
+}
+
+/// The next level sent, 0 to 1, or `None` when none comes within `wait`
+/// or the socket closes.
+fn next_level(socket: &mut Socket, wait: Duration) -> Option<f64> {
+    next(socket, "level", wait)?.as_f64()
 }
 
 /// Waits until `done`, a few seconds at most.
@@ -1523,21 +1550,140 @@ async fn a_level_client_that_goes_away_is_let_go() {
 /// A page in a browser can open a WebSocket to any port, carrying its
 /// Origin: refused, as on every route.
 #[tokio::test(flavor = "multi_thread")]
-async fn the_level_refuses_a_page() {
+async fn the_level_and_the_words_refuse_a_page() {
     use tungstenite::client::IntoClientRequest;
-    let level = Level::default();
-    let (port, shutdown) = serve_level(level.clone()).await;
-    let mut request = format!("ws://127.0.0.1:{port}/level")
-        .into_client_request()
-        .unwrap();
-    let origin = "http://evil.example".parse().unwrap();
-    request.headers_mut().insert("Origin", origin);
-    match tungstenite::connect(request) {
-        Err(WsError::Http(response)) => assert_eq!(response.status(), 403),
-        other => panic!("{other:?}"),
+    let feeds = Feeds::default();
+    let agents = say::agents::AgentHosts::default();
+    let (port, shutdown) = serve_feeds(feeds.clone(), agents).await;
+    for path in ["/level", "/words"] {
+        let mut request = format!("ws://127.0.0.1:{port}{path}")
+            .into_client_request()
+            .unwrap();
+        let origin = "http://evil.example".parse().unwrap();
+        request.headers_mut().insert("Origin", origin);
+        match tungstenite::connect(request) {
+            Err(WsError::Http(response)) => assert_eq!(response.status(), 403, "{path}"),
+            other => panic!("{path}: {other:?}"),
+        }
     }
-    assert!(!level.listened());
+    assert!(!feeds.level.listened());
+    assert!(!feeds.words.listened());
     shutdown.cancel();
+}
+
+/// The words' WebSocket at `port`.
+fn words_socket(port: u16) -> Socket {
+    tungstenite::connect(format!("ws://127.0.0.1:{port}/words"))
+        .unwrap()
+        .0
+}
+
+/// The next words sent, or `None` when none come within `wait` or the
+/// socket closes.
+fn next_words(socket: &mut Socket, wait: Duration) -> Option<String> {
+    Some(next(socket, "words", wait)?.as_str()?.to_string())
+}
+
+/// Nothing is sent while no dictation records. Its words are, all of
+/// them each time they change; as it ends, the words it came to, then
+/// none, once. A cancelled one sends none, once.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_dictation_s_words_are_sent_as_they_change_and_once_more_as_it_ends() {
+    let words = Words::default();
+    let (port, shutdown) = serve_words(words.clone()).await;
+    let mut socket = words_socket(port);
+    until("listened", || words.listened());
+    let quiet = Duration::from_millis(300);
+    let mut next = || next_words(&mut socket, quiet);
+    assert_eq!(next(), None, "quiet");
+
+    words.heard("We split", false);
+    assert_eq!(next().as_deref(), Some("We split"));
+    words.heard("We split", false);
+    words.heard("We split the \"demon\"", false);
+    assert_eq!(next().as_deref(), Some("We split the \"demon\""));
+    words.heard("We split the daemon.", true);
+    assert_eq!(next().as_deref(), Some("We split the daemon."));
+    assert_eq!(next().as_deref(), Some(""));
+    assert_eq!(next(), None, "quiet again");
+
+    words.heard("", true);
+    assert_eq!(next().as_deref(), Some(""), "cancelled");
+    assert_eq!(next(), None);
+    shutdown.cancel();
+}
+
+/// A client that comes during a dictation is sent its words so far; one
+/// that comes after it ended, nothing of it. Gone, it is let go, and once
+/// the last has gone the words are too.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_words_client_hears_only_from_when_it_came_until_it_goes() {
+    let words = Words::default();
+    let (port, shutdown) = serve_words(words.clone()).await;
+    let quiet = Duration::from_millis(300);
+    let first = words.listen();
+    words.heard("We split", false);
+    let mut socket = words_socket(port);
+    assert_eq!(next_words(&mut socket, quiet).as_deref(), Some("We split"));
+    words.heard("We split the daemon.", true);
+    assert_eq!(
+        next_words(&mut socket, quiet).as_deref(),
+        Some("We split the daemon.")
+    );
+    assert_eq!(next_words(&mut socket, quiet).as_deref(), Some(""));
+
+    let mut late = words_socket(port);
+    assert_eq!(next_words(&mut late, quiet), None, "ended before it came");
+    drop((socket, late, first));
+    until("let go", || !words.listened());
+    assert_eq!(words.after(None).unwrap().text, "", "the words let go");
+    shutdown.cancel();
+}
+
+/// A process table that names this process `name`, or knows no process
+/// at all.
+struct Named(Option<&'static str>);
+
+impl say::agents::System for Named {
+    fn processes(&self) -> say::agents::Procs {
+        let me = Pid::try_from(std::process::id()).unwrap();
+        let proc = |name: &str| say::agents::Proc {
+            ppid: 1,
+            name: name.to_string(),
+            started: Some(1),
+        };
+        self.0.iter().map(|name| (me, proc(name))).collect()
+    }
+
+    fn app(&self, _pid: Pid) -> Option<String> {
+        None
+    }
+
+    fn command_name(&self, _pid: Pid) -> Option<String> {
+        None
+    }
+}
+
+/// A connection `ssh` carries may come through a port it forwards from
+/// another machine, where anyone who reaches that port would read what
+/// you dictate: refused, as is one whose process can't be named. The
+/// level takes either, as it always has.
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+#[tokio::test(flavor = "multi_thread")]
+async fn the_words_refuse_a_client_through_ssh_or_unnamed() {
+    for name in [Some("ssh"), None] {
+        let feeds = Feeds::default();
+        let agents = say::agents::AgentHosts::new(Named(name));
+        let (port, shutdown) = serve_feeds(feeds.clone(), agents).await;
+        match tungstenite::connect(format!("ws://127.0.0.1:{port}/words")) {
+            Err(WsError::Http(response)) => assert_eq!(response.status(), 403, "{name:?}"),
+            other => panic!("{name:?}: {other:?}"),
+        }
+        assert!(!feeds.words.listened(), "{name:?}");
+        let _level = level_socket(port);
+        until("the level listened", || feeds.level.listened());
+        shutdown.cancel();
+    }
 }
 
 #[tokio::test]
@@ -1624,9 +1770,10 @@ async fn health_and_loopback_guard() {
 
 /// Every route the loopback guard protects, paired with a method that
 /// reaches its handler rather than a 405 from routing alone.
-const ROUTES: [(&str, &str); 7] = [
+const ROUTES: [(&str, &str); 8] = [
     ("GET", "/health"),
     ("GET", "/level"),
+    ("GET", "/words"),
     ("POST", "/say"),
     ("POST", "/mute"),
     ("POST", "/unmute"),
@@ -1846,7 +1993,7 @@ async fn start_starting() -> Starting {
         projects,
         &config,
         startup.clone(),
-        Level::default(),
+        Feeds::default(),
         shutdown.clone(),
     );
     tokio::spawn(mcp::serve(listener, router, shutdown.clone()));

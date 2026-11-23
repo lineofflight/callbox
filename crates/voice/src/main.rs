@@ -287,7 +287,7 @@ async fn serve_only(config: Config, speak_log: Option<PathBuf>) -> anyhow::Resul
         Arc::new(say::project::Projects::live(&config)),
         &config,
         mcp::Startup::started(),
-        common::level::Level::default(),
+        common::Feeds::default(),
         shutdown.clone(),
     );
     info!("speech serving only at {}/mcp", config.base_url());

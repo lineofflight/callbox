@@ -1,8 +1,8 @@
 //! What say and listen share, and the `voice` binary with them: where the
 //! files live, say's port, the daemon's socket, how loud what is heard
-//! is, resampling, checking a download, the vocabulary file's format and,
-//! on a Mac, the little of Core ML both speak to, or elsewhere the ONNX
-//! Runtime environment.
+//! is and the words a dictation hears, for a panel, resampling, checking
+//! a download, the vocabulary file's format and, on a Mac, the little of
+//! Core ML both speak to, or elsewhere the ONNX Runtime environment.
 
 #[cfg(target_os = "macos")]
 pub mod coreml;
@@ -14,6 +14,7 @@ pub mod paths;
 pub mod resample;
 pub mod verify;
 pub mod vocabulary;
+pub mod words;
 
 /// The systems voice runs on, as a value, so a test can ask for any of
 /// them on any.
@@ -51,6 +52,16 @@ pub fn port_from(value: Option<&str>) -> u16 {
         .and_then(|value| value.trim().parse().ok())
         .filter(|&port| port != 0)
         .unwrap_or(DEFAULT_PORT)
+}
+
+/// What say's WebSockets send a panel of the user's own: how loud what
+/// voice hears or plays is, on `/level`, and a dictation's words, on
+/// `/words`. Each is noted only while a client listens. Cheap to clone;
+/// every clone shares them.
+#[derive(Clone, Default)]
+pub struct Feeds {
+    pub level: level::Level,
+    pub words: words::Words,
 }
 
 /// Tells the daemon that what voice is doing may have changed: speech's

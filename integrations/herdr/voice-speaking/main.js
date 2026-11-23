@@ -1,13 +1,14 @@
 // Who voice hears or speaks for, in a small box to park over the sidebar: three
-// dim dots while nobody does; "Dictating", over the agent you dictate to, with
-// red bars, while you dictate; "Speaking", over the agent's icon, space and
-// title, while it speaks. The bars rise and fall with what voice hears, your
-// microphone or the speech, as it sends it over `ws://127.0.0.1:<port>/level`,
-// and move on their own while it can't. An agent is found by the label it gives
-// itself, its terminal's address, as one on another machine does, else by its
-// process. A click on the agent shows it; a press elsewhere drags the box. It
-// waits on `voice now --json --after <n>`, which answers as soon as what voice
-// is doing changes.
+// dim dots while nobody does; "Dictating", over the agent you dictate to, then
+// the last of your words once voice hears some, with red bars, while you
+// dictate; "Speaking", over the agent's icon, space and title, while it speaks.
+// The bars rise and fall with what voice hears, your microphone or the speech,
+// as it sends it over `ws://127.0.0.1:<port>/level`, and move on their own while
+// it can't; your words come over `/words` beside it. An agent is found by the
+// label it gives itself, its terminal's address, as one on another machine does,
+// else by its process. A click on the agent shows it; a press elsewhere drags the
+// box. It waits on `voice now --json --after <n>`, which answers as soon as what
+// voice is doing changes.
 
 import { View, div, image, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
@@ -20,7 +21,7 @@ const WINDOW = { mod: "voice-speaking", kind: "window", key: "voice-speaking", k
 // changed or not.
 const WAIT = 600000;
 // How soon voice is asked again when it is missing, isn't running or is too old
-// to know `now` or send the level.
+// to know `now` or send the level or the words.
 const RETRY = 5000;
 // The mark of something being heard, the size of Herdr's own spinner: three thin
 // bars. Where voice sends no level, each moves on a period of its own, so they
@@ -30,6 +31,36 @@ const BARS = [700, 510, 820];
 // middle at once, the sides behind it, each by its own share, so the three never
 // move as one block.
 const FOLLOW = [0.45, 1, 0.25];
+// How wide the line under "Dictating" is: the box's 180 pixels, less its border,
+// its padding, the gap and the bars.
+const LINE = 143;
+
+// About how wide a character of that line's 11.5 px text is, in ems, as Herdr's
+// Geist draws it: narrow, middling, wide, capitals and digits, and the rest.
+// Herdr gives a mod no way to measure text, so the words are fitted by this.
+function em(c) {
+  if (/[\sijlI.,;:'!|]/.test(c)) return 0.25;
+  if (/[frt()"-]/.test(c)) return 0.4;
+  if (/[mwMW]/.test(c)) return 0.9;
+  if (/[A-Z0-9]/.test(c)) return 0.67;
+  return 0.57;
+}
+
+const wide = (text) => [...text].reduce((sum, c) => sum + em(c), 0) * 11.5;
+
+// The end of `words` that fits the line, cut at a word: the newest is always
+// there, its start cut short only where it is wider than the line alone.
+function fit(words) {
+  const all = words.split(/\s+/).filter(Boolean);
+  let shown = all.pop() ?? "";
+  let width = wide(shown);
+  while (all.length) {
+    width += wide(`${all[all.length - 1]} `);
+    if (width > LINE) break;
+    shown = `${all.pop()} ${shown}`;
+  }
+  return shown;
+}
 
 // Drops what an agent puts before its title, as the agents list does: a status
 // glyph or spinner and the separator after it, and Codex's "[ ! ] " mark.
@@ -153,6 +184,9 @@ export default class VoiceSpeaking extends View {
     // How high each bar is, 0 to 1, while voice sends the level; null while it
     // doesn't, and the bars move on their own.
     this.levels = null;
+    // The end of your words, as the line shows it, while voice sends them; null
+    // before any, and while it doesn't.
+    this.words = null;
     if (checking()) return;
     const p = props() ?? {};
     // mod.open shows the overlay mod.json describes: this reopens as the kept window.
@@ -186,6 +220,40 @@ export default class VoiceSpeaking extends View {
         await cx.sleep(RETRY);
       }
     });
+    cx.spawn(async (cx) => {
+      for (;;) {
+        await this.read(cx);
+        if (this.words !== null) {
+          this.words = null;
+          cx.notify();
+        }
+        await cx.sleep(RETRY);
+      }
+    });
+  }
+
+  // Follows the words voice sends while you dictate, about once a second, on one
+  // connection for as long as it lasts: the box is drawn again only when what
+  // the line shows changes.
+  async read(cx) {
+    try {
+      const at = await port();
+      if (at === null) return;
+      const ws = await WebSocket.connect(`ws://127.0.0.1:${at}/words`);
+      for (;;) {
+        const message = await ws.read();
+        if (typeof message !== "string") return;
+        const words = JSON.parse(message).words;
+        if (typeof words !== "string") continue;
+        const shown = words.trim() ? fit(words) : null;
+        if (shown !== this.words) {
+          this.words = shown;
+          cx.notify();
+        }
+      }
+    } catch {
+      // Gone: voice stopped, is too old to send them, or refused.
+    }
   }
 
   // Follows the level voice sends, on one connection for as long as it lasts.
@@ -302,9 +370,13 @@ export default class VoiceSpeaking extends View {
     if (s?.you) {
       // The agent in front, while Herdr is: the one the words are typed to.
       const to = app().active ? agents().find((x) => x.focused) : null;
+      const note = (text) => div().text_size(11.5).line_height("14px").text_color(t.muted).child(text);
+      // Your words, once there are any, their newest end in view.
       const under = s.waiting
-        ? div().truncate().text_size(11.5).line_height("14px").text_color(t.muted).child("Speech waiting")
-        : to ? who(t, icon(to.program, 12, t.muted), ...label(to)) : null;
+        ? note("Speech waiting").truncate()
+        : this.words
+          ? note(this.words).overflow_hidden().whitespace_nowrap().text_ellipsis_start()
+          : to ? who(t, icon(to.program, 12, t.muted), ...label(to)) : null;
       return box.child(lines("Dictating", under)).child(mark(t.ansi1, true, this.levels));
     }
     if (!a && !s?.name) return box.justify_center().child(mark(t.dim, false));
