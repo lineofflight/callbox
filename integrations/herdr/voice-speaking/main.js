@@ -371,11 +371,12 @@ export default class VoiceSpeaking extends View {
       // The agent in front, while Herdr is: the one the words are typed to.
       const to = app().active ? agents().find((x) => x.focused) : null;
       const note = (text) => div().text_size(11.5).line_height("14px").text_color(t.muted).child(text);
-      // Your words, once there are any, their newest end in view.
-      const under = s.waiting
-        ? note("Speech waiting").truncate()
-        : this.words
-          ? note(this.words).overflow_hidden().whitespace_nowrap().text_ellipsis_start()
+      // Your words, once there are any, their newest end in view; before them,
+      // that speech waits, or the agent.
+      const under = this.words
+        ? note(this.words).overflow_hidden().whitespace_nowrap().text_ellipsis_start()
+        : s.waiting
+          ? note("Speech waiting").truncate()
           : to ? who(t, icon(to.program, 12, t.muted), ...label(to)) : null;
       return box.child(lines("Dictating", under)).child(mark(t.ansi1, true, this.levels));
     }
