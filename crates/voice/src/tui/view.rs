@@ -2146,7 +2146,7 @@ mod tests {
         if listen::fix::offered(common::Os::HERE) {
             listen.insert(
                 4,
-                "    Fix         on                    hears it all again when you let go, and types that",
+                "    Fix         on                    mistakes when you let go, hearing it all again",
             );
         }
         assert_eq!(rows[3..3 + listen.len()], listen);

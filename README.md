@@ -942,8 +942,10 @@ voice doesn't take it for you talking.
 
 In English on a Mac, voice hears a dictation of up to 15 seconds twice:
 as you speak, and again whole once it ends, each word with everything
-after it in view, which mishears about a fifth fewer words. The second
-hearing is what it types, and takes under 0.1 seconds.
+after it in view, which mishears about a fifth fewer words. The words
+it hears differently the second time are put right before anything is
+typed, which takes under 0.1 seconds. Where only punctuation or
+capitals differ, they stay as first heard.
 
 A sentence said over 2 presses comes out as 2: the first ends with a
 full stop and the second starts with a capital. So a dictation that
@@ -986,7 +988,7 @@ defaults:
     language = "english"    # or "any", any of 25 languages
     sounds = true           # a soft note as a dictation starts, a lower one as it stops
     background.volume = 50  # the Mac's other sound while you dictate, as a percentage of yours
-    fix = true              # on a Mac, in English: hear a dictation again as it ends, and type that
+    fix = true              # on a Mac, in English: hear a dictation again as it ends, and fix it before it is typed
     history = true          # keep the last 10 dictations
 
 `background.volume` is how loud the Mac's other sound plays while you

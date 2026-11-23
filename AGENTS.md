@@ -293,13 +293,18 @@ dictation's key, in `crates/listen/`.
   holds say as the key goes down and hushes it once the press is a
   dictation, which waits until it ends, stops, recording a tail past
   the key so the last word is heard whole, and types, once, as that
-  ends: an English dictation of up to 15 s as Unified's offline encoder
-  hears it again whole, through the same text filter, any other as it
-  streamed, where it began, or once the key is up where a held modifier
-  would reach the keys; its join to the last one, whose words it keeps
+  ends: an English dictation of up to 15 s with the words Unified's
+  offline encoder hears otherwise put right, any other as it streamed,
+  where it began, or once the key is up where a held modifier would
+  reach the keys; its join to the last one, whose words it keeps
   10 s for that, and what it keeps in history; or, for a client, its
   words sent back as they come, instead of typed.
-- `src/fix.rs`: the join: a dictation that starts within 10 s of the
+- `src/fix.rs`: that fix: an English dictation of up to 15 s heard
+  again whole by Unified's offline encoder as it ends, through the same
+  text filter, and from the first word whose letters differ to the
+  last, the second hearing's words in place of the stream's before it
+  is typed, the stream's punctuation and capitals kept elsewhere. And
+  the join: a dictation that starts within 10 s of the
   last, in the same window with no key or click since that was typed,
   is heard after it as one stretch before it is typed, and where the
   sentence runs on, the first's full stop is taken back, at the cursor,

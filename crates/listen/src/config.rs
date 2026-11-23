@@ -129,8 +129,9 @@ pub struct Config {
     pub background: Background,
     /// Keep the last few dictations, for `voice history`.
     pub history: bool,
-    /// Hear an English dictation again whole as it ends, and type that
-    /// (`fix`), where that is offered.
+    /// Hear an English dictation again whole as it ends, and put right
+    /// the words heard otherwise before it is typed (`fix`), where that
+    /// is offered.
     pub fix: bool,
 }
 
@@ -184,7 +185,7 @@ impl Config {
         self.fixes_on(Os::HERE)
     }
 
-    /// Whether dictations are heard again on `os`, and that typed: in
+    /// Whether dictations are heard again on `os`, and put right: in
     /// English alone, as only Unified has an encoder that hears them
     /// whole, and where `fix`
     /// says it is offered.

@@ -50,9 +50,9 @@ const UNIFIED: Pin = Pin {
 };
 
 /// Parakeet Unified's offline encoder, int8, from the same export: it
-/// hears a whole dictation of up to 15 s at once, which is then what is
-/// typed (`crate::fix`). Fetched only while dictations are heard again;
-/// its weights come last.
+/// hears a whole dictation of up to 15 s at once, to put right what the
+/// stream misheard before it is typed (`crate::fix`). Fetched only while
+/// dictations are heard again; its weights come last.
 #[cfg(target_os = "macos")]
 #[rustfmt::skip]
 const OFFLINE: Pin = Pin {

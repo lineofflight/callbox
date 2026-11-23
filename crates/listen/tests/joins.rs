@@ -75,16 +75,12 @@ fn filtered(heard: &str) -> String {
     filter.push(heard) + &filter.finish()
 }
 
-/// What a dictation of `audio` types, as the session does: as it is
-/// heard again whole, or as it streamed if that is nothing.
+/// What a dictation of `audio` types, as the session does: as it
+/// streamed, with the words heard otherwise again whole put right.
 fn dictate(engine: &mut dyn Recognizer, audio: &[f32]) -> String {
     let streamed = filtered(&engine::transcribe(engine, audio, PIECE).unwrap());
     let again = filtered(&engine.reread().unwrap().expect("heard again"));
-    if again.trim().is_empty() {
-        streamed
-    } else {
-        again
-    }
+    fix::corrected(&streamed, &again)
 }
 
 /// The two presses of `name`, `tail` s of the room after the first's

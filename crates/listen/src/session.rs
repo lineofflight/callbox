@@ -9,8 +9,9 @@
 //! nothing.
 //!
 //! As its tail ends, a dictation the recogniser can hear again whole is,
-//! and the second hearing is what is typed; any other is typed as it
-//! streamed. It is typed where it began: not if another window is in
+//! and the words heard otherwise the second time are put right before
+//! it is typed (`fix::corrected`); any other is typed as it streamed. It
+//! is typed where it began: not if another window is in
 //! front by then, or a password field has the keyboard. Where a held
 //! modifier would reach the typed keys and make shortcuts of them (all
 //! but macOS, which types without modifiers), it waits for the key to
@@ -638,7 +639,7 @@ impl Session {
 
     /// End the stopped dictation: the rest of its recording heard, and
     /// its client sent the rest of its words; or, typed, heard again whole
-    /// where it can be, and typed where it began, after the one before it
+    /// where it can be, its words put right, and typed where it began, after the one before it
     /// as one sentence where they are one (`join`), or left for the key
     /// to come up. Typed, it is kept for the next to go on from.
     fn finish(&mut self) {
@@ -695,8 +696,8 @@ impl Session {
                 tracing::info!("the client took no more: {e:#}");
             }
         } else if !d.said.trim().is_empty() {
-            if let Some(again) = self.again(&d.vocabulary) {
-                d.said = again;
+            if let Some(fixed) = self.again(&d.said, &d.vocabulary) {
+                d.said = fixed;
             }
             if self.may_type() {
                 let joined = before.and_then(|before| {
@@ -732,10 +733,11 @@ impl Session {
         self.engine.forget();
     }
 
-    /// The dictation just ended, heard again whole through a filter of
-    /// its own with `vocabulary`; `None` where the recogniser cannot hear
-    /// it so, fails to, or hears nothing.
-    fn again(&mut self, vocabulary: &Vocabulary) -> Option<String> {
+    /// `streamed`, the dictation just ended, with the words heard
+    /// otherwise put right, once it is heard again whole through a filter
+    /// of its own with `vocabulary` (`fix::corrected`); `None` where the
+    /// recogniser cannot hear it so, or fails to.
+    fn again(&mut self, streamed: &str, vocabulary: &Vocabulary) -> Option<String> {
         let started = Instant::now();
         let heard = match self.engine.reread() {
             Ok(heard) => heard?,
@@ -745,9 +747,18 @@ impl Session {
             }
         };
         let mut filter = TextFilter::new(vocabulary);
-        let text = filter.push(&heard) + &filter.finish();
-        tracing::info!("heard again in {} ms", started.elapsed().as_millis());
-        (!text.trim().is_empty()).then_some(text)
+        let again = filter.push(&heard) + &filter.finish();
+        let fixed = fix::corrected(streamed, &again);
+        tracing::info!(
+            "heard again in {} ms: {}",
+            started.elapsed().as_millis(),
+            if fixed == streamed {
+                "nothing to fix"
+            } else {
+                "words put right"
+            }
+        );
+        Some(fixed)
     }
 
     /// How the dictation `text`, which `started` then in `front`, is
@@ -2511,10 +2522,38 @@ pub(crate) mod tests {
         assert!(history::load(&s.files.history).is_empty(), "kept");
     }
 
-    /// Heard again whole, the dictation is typed as heard the second
-    /// time, and nothing is taken back.
+    /// Heard again whole, the second hearing's sentences run together:
+    /// the word it hears otherwise is put right, and the rest is typed
+    /// as it streamed, full stops and capitals too. History keeps that.
     #[test]
-    fn a_dictation_heard_again_is_typed_as_heard_the_second_time() {
+    fn a_dictation_heard_again_keeps_its_stops_as_they_streamed() {
+        let dir = tempfile::tempdir().unwrap();
+        let typed = past_held();
+        let config = Config {
+            sounds: false,
+            ..Config::default()
+        };
+        let (mut s, _, _) = twice_with(
+            vec!["We split the demon ", "in two. One half speaks. "],
+            " We split the daemon in two, one half speaks",
+            &typed,
+            config,
+        );
+        s.files.history = dir.path().join("history.txt");
+        press(&mut s, Duration::from_millis(100));
+        s.tick();
+        s.tick();
+        press(&mut s, Duration::from_millis(50));
+        past_the_tail(&mut s);
+        let fixed = "We split the daemon in two. One half speaks. ";
+        assert_eq!(typed_now(&typed), fixed);
+        assert_eq!(history::load(&s.files.history)[0].text, fixed.trim());
+    }
+
+    /// Heard again whole, the words heard otherwise are put right before
+    /// the dictation is typed, and nothing is taken back.
+    #[test]
+    fn a_dictation_heard_again_is_typed_with_its_words_put_right() {
         let typed = past_held();
         let (mut s, _, asked) = twice(
             vec!["The demon ", "crashes "],
@@ -2640,7 +2679,7 @@ pub(crate) mod tests {
 
     /// History keeps the dictation as typed.
     #[test]
-    fn history_keeps_the_text_as_heard_again() {
+    fn history_keeps_the_text_put_right() {
         let dir = tempfile::tempdir().unwrap();
         let typed = past_held();
         let config = Config {
@@ -2732,10 +2771,10 @@ pub(crate) mod tests {
         assert_eq!(erased(&typed), 0);
     }
 
-    /// The second is typed as heard again, as any dictation is, and
-    /// joined.
+    /// The second's words are put right, as any dictation's are, and it
+    /// is joined.
     #[test]
-    fn the_second_dictation_is_typed_as_heard_again_and_joined() {
+    fn the_second_dictation_is_put_right_and_joined() {
         let typed = past_held();
         let (mut s, _) = watched(&typed);
         dictate(&mut s, "Pay the installment. ", ("", ""));

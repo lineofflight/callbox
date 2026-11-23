@@ -27,7 +27,8 @@ public struct Config: Decodable, Equatable {
         public let language: ChoiceSetting
         public let sounds: BoolSetting
         public let background: Background
-        /// Whether a dictation is heard again as it ends, and that typed.
+        /// Whether a dictation is heard again as it ends, and put right
+        /// before it is typed.
         public let fix: BoolSetting
         public let history: BoolSetting
 

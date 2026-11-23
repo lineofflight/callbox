@@ -29,7 +29,7 @@ pub fn models(config: &Config) -> Vec<(&'static str, bool)> {
     let offline = config.fixes().then(|| {
         let marker = engine::unified::coreml::OFFLINE_MARKER;
         (
-            "Parakeet Unified, offline, to hear again",
+            "Parakeet Unified, offline, for fixes",
             cache.join(sub).join(marker).exists(),
         )
     });

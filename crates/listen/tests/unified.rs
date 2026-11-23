@@ -10,6 +10,10 @@ mod wer;
 use common::paths;
 use listen::config::Language;
 use listen::engine::{self, Recognizer, SAMPLE_RATE};
+#[cfg(target_os = "macos")]
+use listen::fix;
+#[cfg(target_os = "macos")]
+use listen::text::TextFilter;
 use listen::vocabulary::Vocabulary;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, OnceLock};
@@ -229,6 +233,27 @@ fn every_recording_heard_again_whole_is_heard_as_well() {
         assert!(rate <= before, "{name}: {again:?} for {:?}", said(name));
         assert!(took < 0.1, "{name}: {took} s");
     }
+}
+
+/// The 12 s recording is heard again whole with its sentences run
+/// together by commas: put right as a dictation is, where no word
+/// differs, it stands as it streamed, full stops and all.
+#[test]
+#[ignore = "needs the Unified model and its offline encoder"]
+#[cfg(target_os = "macos")]
+fn a_recording_heard_again_keeps_the_stops_it_streamed_with() {
+    let filtered = |heard: &str| {
+        let mut filter = TextFilter::new(&Vocabulary::default());
+        filter.push(heard) + &filter.finish()
+    };
+    let mut engine = engine();
+    let streamed = filtered(&hear(engine.as_mut(), "long", PIECE));
+    let again = filtered(&engine.reread().unwrap().expect("heard again"));
+    for stop in ["halves. One", "me. Keep"] {
+        assert!(streamed.contains(stop), "{streamed:?}");
+        assert!(!again.contains(stop), "{again:?}");
+    }
+    assert_eq!(fix::corrected(&streamed, &again), streamed, "{again:?}");
 }
 
 /// A dictation over the 15 s the offline encoder hears is not heard
