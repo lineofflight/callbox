@@ -52,7 +52,7 @@ private struct WordsMessage: Decodable {
 
 /// The window's size, Spotlight's bar: a pill of one size whatever the
 /// words, so they never pull it about, and its ends round.
-public let hudSize = CGSize(width: 620, height: 78)
+public let hudSize = CGSize(width: 620, height: 88)
 public let hudRadius = hudSize.height / 2
 
 /// How far from the window's sides settled words, at full strength,

@@ -45,8 +45,8 @@ import Testing
     /// Spotlight's bar: a pill of one size whatever the words, its ends
     /// round, the words well inside them.
     @Test func theWindowIsOnePillOfOneSize() {
-        #expect(hudSize == CGSize(width: 620, height: 78))
-        #expect(hudRadius == 39)
+        #expect(hudSize == CGSize(width: 620, height: 88))
+        #expect(hudRadius == 44)
         #expect(hudAcross == 30)
         #expect(hudRoom == 560)
         #expect(hudFade == 16)

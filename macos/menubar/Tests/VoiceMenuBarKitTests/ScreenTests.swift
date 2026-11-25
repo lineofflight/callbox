@@ -31,9 +31,9 @@ import Testing
     /// a little above the middle up and down, as Spotlight's, on whole
     /// points.
     @Test func theDictationWindowSitsAboveTheMiddle() {
-        let size = CGSize(width: 620, height: 78)
-        #expect(hudFrame(size: size, in: laptopVisible) == CGRect(x: 446, y: 526, width: 620, height: 78))
-        #expect(hudFrame(size: size, in: monitorVisible) == CGRect(x: 2482, y: 824, width: 620, height: 78))
+        let size = CGSize(width: 620, height: 88)
+        #expect(hudFrame(size: size, in: laptopVisible) == CGRect(x: 446, y: 516, width: 620, height: 88))
+        #expect(hudFrame(size: size, in: monitorVisible) == CGRect(x: 2482, y: 814, width: 620, height: 88))
     }
 
     @Test func theDictationWindowStaysOffTheEdges() {
