@@ -47,9 +47,9 @@ import Testing
     @Test func theWindowIsOnePillOfOneSize() {
         #expect(hudSize == CGSize(width: 620, height: 78))
         #expect(hudRadius == 39)
-        #expect(hudAcross == 38)
-        #expect(hudRoom == 544)
-        #expect(hudFade == 44)
+        #expect(hudAcross == 30)
+        #expect(hudRoom == 560)
+        #expect(hudFade == 16)
     }
 
     /// The words run on one line, a space between each.
@@ -64,8 +64,8 @@ import Testing
     @Test func theWordsStartLeftThenEndRight() {
         #expect(hudOffset(width: 0) == 0)
         #expect(hudOffset(width: 300) == 0)
-        #expect(hudOffset(width: 544) == 0)
-        #expect(hudOffset(width: 600) == -56)
+        #expect(hudOffset(width: 560) == 0)
+        #expect(hudOffset(width: 600) == -40)
     }
 
     @Test func theWindowShowsUnlessTurnedOff() {

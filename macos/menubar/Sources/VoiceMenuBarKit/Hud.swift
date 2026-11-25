@@ -55,14 +55,16 @@ private struct WordsMessage: Decodable {
 public let hudSize = CGSize(width: 620, height: 78)
 public let hudRadius = hudSize.height / 2
 
-/// How far the words sit from the window's sides, well inside its round
-/// ends, which nothing is drawn in, and how wide they may be there.
-public let hudAcross: CGFloat = 38
+/// How far from the window's sides settled words, at full strength,
+/// start and end, well inside its round ends, and how wide they may be
+/// there.
+public let hudAcross: CGFloat = 30
 public let hudRoom = hudSize.width - 2 * hudAcross
 
-/// How far into the room the oldest words dissolve, once they run off
-/// to the left.
-public let hudFade: CGFloat = 44
+/// How far outside the room, at each end, the words fade: the oldest
+/// dissolve as they run off to the left, the newest come in on the right.
+/// Nothing is drawn beyond it.
+public let hudFade: CGFloat = 16
 
 /// `words` on one line, a space between each.
 public func oneLine(_ words: String) -> String {

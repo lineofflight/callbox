@@ -90,7 +90,7 @@ private final class HudView: NSView {
             view.autoresizingMask = [.width, .height]
             addSubview(view)
         }
-        words.frame = bounds.insetBy(dx: hudAcross, dy: 0)
+        words.frame = bounds.insetBy(dx: hudAcross - hudFade, dy: 0)
     }
 
     required init?(coder: NSCoder) {
@@ -124,10 +124,10 @@ private final class HudView: NSView {
 
 /// The words on one line in the room between the window's round ends:
 /// from the left while they fit, every one whole, else ending at the
-/// right, the oldest running off to the left and dissolving well inside
-/// it, the newest sliding in from the right.
+/// right, the oldest running off to the left and dissolving, the newest
+/// sliding in from the right, both over `hudFade` at the room's ends.
 private final class WordsView: NSView {
-    /// How long new words take to slide in, and the fade to come or go.
+    /// How long new words take to slide in.
     private static let slide: TimeInterval = 0.25
 
     private let fade = CAGradientLayer()
@@ -145,7 +145,7 @@ private final class WordsView: NSView {
     init() {
         super.init(frame: .zero)
         wantsLayer = true
-        fade.colors = Self.fading(false)
+        fade.colors = [NSColor.clear, .black, .black, .clear].map(\.cgColor)
         fade.startPoint = CGPoint(x: 0, y: 0.5)
         fade.endPoint = CGPoint(x: 1, y: 0.5)
         layer?.mask = fade
@@ -153,12 +153,6 @@ private final class WordsView: NSView {
 
     required init?(coder: NSCoder) {
         fatalError("not from a nib")
-    }
-
-    /// The mask's colors: clear at the room's left edge while the words
-    /// run off it, else solid.
-    private static func fading(_ on: Bool) -> [CGColor] {
-        [on ? NSColor.clear : .black, .black, .black].map(\.cgColor)
     }
 
     /// Shows `words`, sliding them to their place from where the last
@@ -178,13 +172,6 @@ private final class WordsView: NSView {
             context.timingFunction = CAMediaTimingFunction(name: .easeOut)
             animator().offset = to
         }
-        // The fade comes as the words first run off, and goes as they fit
-        // again, as smoothly as they slide.
-        CATransaction.begin()
-        CATransaction.setAnimationDuration(duration)
-        CATransaction.setDisableActions(!sliding)
-        fade.colors = Self.fading(to < 0)
-        CATransaction.commit()
     }
 
     override func layout() {
@@ -192,7 +179,8 @@ private final class WordsView: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         fade.frame = bounds
-        fade.locations = [0, NSNumber(value: Double(hudFade / max(bounds.width, 1))), 1]
+        let edge = Double(hudFade / max(bounds.width, 1))
+        fade.locations = [0, NSNumber(value: edge), NSNumber(value: 1 - edge), 1]
         CATransaction.commit()
     }
 
@@ -201,7 +189,7 @@ private final class WordsView: NSView {
         // Capitals in the middle, up and down.
         let baseline = ((bounds.height - HudPanel.font.capHeight) / 2).rounded()
         context.textMatrix = .identity
-        context.textPosition = CGPoint(x: offset, y: baseline)
+        context.textPosition = CGPoint(x: hudFade + offset, y: baseline)
         CTLineDraw(line, context)
     }
 }
