@@ -32,6 +32,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let queue = DispatchQueue(label: "ht.lineofflig.voice.menubar.reads")
     /// Where an action runs, so the reads never wait behind one.
     private let actions = DispatchQueue(label: "ht.lineofflig.voice.menubar.actions")
+    /// The window shown while you dictate, and what shows it.
+    private var hud: Hud?
+    /// The window alone, shown by `--hud-preview`.
+    private var preview: HudPanel?
 
     override init() {
         let appDirectory = Bundle.main.bundleURL.deletingLastPathComponent().path
@@ -58,6 +62,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         log("voice menu bar \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] ?? "") started; voice is \(voicePath ?? "not installed")")
+        // `--hud-preview TEXT [LEVEL]`: the window shown while you
+        // dictate, with TEXT as your words, none for "", and its glow at
+        // LEVEL, 0 to 1, else resting, until the app is quit; nothing else.
+        let arguments = CommandLine.arguments
+        if let at = arguments.firstIndex(of: "--hud-preview") {
+            let panel = HudPanel()
+            panel.show(at + 1 < arguments.count ? arguments[at + 1] : "")
+            panel.level(at + 2 < arguments.count ? Double(arguments[at + 2]) : nil)
+            preview = panel
+            log("showing the dictation window, window \(panel.windowNumber), as a preview until quit")
+            return
+        }
         menu.delegate = self
         menu.autoenablesItems = false
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -68,9 +84,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         rebuild()
         refresh()
         registerAtLogin()
+        if let voicePath {
+            let hud = Hud(voicePath: voicePath, enabled: settings.showHud)
+            settings.onHudSettingChanged = { [weak hud] in hud?.enabled = $0 }
+            hud.start()
+            self.hud = hud
+        }
         if let tab = settingsTab(arguments: CommandLine.arguments) {
             DispatchQueue.main.async { self.showSettings(on: tab) }
         }
+    }
+
+    /// Ends the window's wait on voice, so quitting is at once.
+    func applicationWillTerminate(_ notification: Notification) {
+        hud?.stop()
     }
 
     // MARK: The dropdown

@@ -31,6 +31,16 @@ final class SettingsModel: ObservableObject {
     /// Whether a dictation is heard again as it ends, and put right before it is typed.
     @Published var fix = true
     @Published var history = true
+    /// Whether the window shows while you dictate: the menu bar's own
+    /// setting, in its defaults, as without it there is no window.
+    @Published var showHud = showsHud(UserDefaults.standard.object(forKey: showsHudKey)) {
+        didSet {
+            UserDefaults.standard.set(showHud, forKey: showsHudKey)
+            onHudSettingChanged?(showHud)
+        }
+    }
+    /// Told at once as `showHud` changes.
+    var onHudSettingChanged: ((Bool) -> Void)?
     /// voice's state as last read, for the Dictation switch.
     @Published private(set) var status: Status?
     /// Which way the switch is being turned while `voice dictation on` or

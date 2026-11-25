@@ -25,13 +25,17 @@ public struct Status: Equatable {
     /// When quiet hours end, as the clock reads it, `07:00`, while they
     /// are what mutes; else nil.
     public let quietUntil: String?
+    /// The port speech answers on, where the level and the words are
+    /// sent; nil while it does not answer.
+    public let speechPort: Int?
 
-    public init(running: Bool, muted: Bool, dictation: DictationState, recentMutes: [MuteChoice] = [], quietUntil: String? = nil) {
+    public init(running: Bool, muted: Bool, dictation: DictationState, recentMutes: [MuteChoice] = [], quietUntil: String? = nil, speechPort: Int? = nil) {
         self.running = running
         self.muted = muted
         self.dictation = dictation
         self.recentMutes = recentMutes
         self.quietUntil = quietUntil
+        self.speechPort = speechPort
     }
 
     /// `{"daemon": ..., "speech": ...}`, each null when it does not answer;
@@ -50,7 +54,8 @@ public struct Status: Equatable {
             muted: raw.speech?.muted ?? false,
             dictation: raw.daemon.flatMap { DictationState(rawValue: $0.dictation.state) } ?? .off,
             recentMutes: (raw.recent_mutes ?? []).map { MuteChoice(title: $0.title, argument: $0.when) },
-            quietUntil: quietUntil
+            quietUntil: quietUntil,
+            speechPort: raw.speech?.port
         )
     }
 
@@ -79,5 +84,6 @@ public struct Status: Equatable {
         /// When a mute until a time, or quiet hours, end, in seconds
         /// since 1970.
         let unmute_at: Double?
+        let port: Int?
     }
 }

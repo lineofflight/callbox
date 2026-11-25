@@ -1,124 +1,68 @@
-// Who voice hears or speaks for, in a small box to park over the sidebar: three
-// dim dots while nobody does; "Dictating", over the agent you dictate to, then
-// the last of your words once voice hears some, with red bars, while you
-// dictate; "Speaking", over the agent's icon, space and title, while it speaks.
-// The bars rise and fall with what voice hears, your microphone or the speech,
-// as it sends it over `ws://127.0.0.1:<port>/level`, and move on their own while
-// it can't; your words come over `/words` beside it. An agent is found by the
-// label it gives itself, its terminal's address, as one on another machine does,
-// else by its process. A click on the agent shows it; a press elsewhere drags the
-// box. It waits on `voice now --json --after <n>`, which answers as soon as what
-// voice is doing changes.
+// Which agent voice speaks for, as a card like Herdr's own "finished" toast, in
+// the bottom right corner of Herdr's window, where its notifications show: a
+// dot, "<Program> speaking" over the agent's space and tab. A kept window,
+// empty and 0 by 0, so it takes no room in any layout, waits on `voice now
+// --json --after <n>`, which answers as soon as what voice is doing changes,
+// and opens the card while an agent speaks, but not while you dictate. An agent
+// is found by the label it gives itself, its terminal's address, as one on
+// another machine does, else by its process. A click on the card shows the
+// agent.
 
-import { View, div, image, svg } from "gpui-kit";
+import { View, div } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
-import { agents, terminals, knownAgents, window as app, exec, hc, run, theme, props, checking, openOverlay, closeOverlay } from "herdr";
-import { WebSocket } from "websocket";
+import { agents, terminals, knownAgents, exec, hc, run, theme, settings, props, checking, openOverlay, closeOverlay } from "herdr";
 
-// The window it lives in: kept, so it comes back on each start where it was dropped.
+// The window that waits: kept, so it comes back on each start, and with no
+// frame, so it shows nothing.
 const WINDOW = { mod: "voice-speaking", kind: "window", key: "voice-speaking", keep: true, frame: "none", props: { kept: true } };
+// The card's size inside Herdr's frame, which draws its border, corners and
+// shadow; with the frame, Herdr's toast's, 340 by 72, in the px it's written
+// in; and how far it sits from the window's edges, as the toast does.
+const INSIDE = { width: 340, height: 70 };
+const CARD = { width: 340, height: 72 };
+const INSET = 16;
+// How often the card checks the window's corner while it shows, to follow it as
+// the window is resized or zoomed.
+const FOLLOW_CORNER = 500;
 // How long Herdr lets `voice now` wait, its most: voice answers within 5 minutes,
 // changed or not.
 const WAIT = 600000;
 // How soon voice is asked again when it is missing, isn't running or is too old
-// to know `now` or send the level or the words.
+// to know `now`.
 const RETRY = 5000;
-// The mark of something being heard, the size of Herdr's own spinner: three thin
-// bars. Where voice sends no level, each moves on a period of its own, so they
-// move out of step.
-const BARS = [700, 510, 820];
-// How far each bar goes toward a level as it comes, about 20 times a second: the
-// middle at once, the sides behind it, each by its own share, so the three never
-// move as one block.
-const FOLLOW = [0.45, 1, 0.25];
-// How wide the line under "Dictating" is: the box's 180 pixels, less its border,
-// its padding, the gap and the bars.
-const LINE = 143;
 
-// About how wide a character of that line's 11.5 px text is, in ems, as Herdr's
-// Geist draws it: narrow, middling, wide, capitals and digits, and the rest.
-// Herdr gives a mod no way to measure text, so the words are fitted by this.
-function em(c) {
-  if (/[\sijlI.,;:'!|]/.test(c)) return 0.25;
-  if (/[frt()"-]/.test(c)) return 0.4;
-  if (/[mwMW]/.test(c)) return 0.9;
-  if (/[A-Z0-9]/.test(c)) return 0.67;
-  return 0.57;
-}
+// The windows that wait, by the name each gives the card it opens, for the card
+// to read who speaks from: the copies of a mod share its module.
+const watchers = new Map();
+let watched = 0;
 
-const wide = (text) => [...text].reduce((sum, c) => sum + em(c), 0) * 11.5;
+// A name as voice gives it, as claude-code, as a program's: Claude Code, where
+// Herdr knows no program by it.
+const titled = (name) =>
+  String(name ?? "")
+    .split(/[-_\s]+/)
+    .filter(Boolean)
+    .map((word) => word[0].toUpperCase() + word.slice(1))
+    .join(" ") || "Agent";
 
-// The end of `words` that fits the line, cut at a word: the newest is always
-// there, its start cut short only where it is wider than the line alone.
-function fit(words) {
-  const all = words.split(/\s+/).filter(Boolean);
-  let shown = all.pop() ?? "";
-  let width = wide(shown);
-  while (all.length) {
-    width += wide(`${all[all.length - 1]} `);
-    if (width > LINE) break;
-    shown = `${all.pop()} ${shown}`;
+// Where the card's top left goes for it to sit INSET from the bottom right
+// corner of Herdr's window, in window pixels, as `at` takes them; null where
+// there is no window to measure.
+function corner() {
+  try {
+    const zoom = Number(settings().zoom) || 1;
+    const size = globalThis.window.viewport_size();
+    // The window in the px the card is written in, which zoom scales.
+    const width = size.width / zoom;
+    const height = size.height / zoom;
+    // Kept in the window where it's narrower or lower than the card.
+    return {
+      x: Math.max(0, Math.round((width - CARD.width - INSET) * zoom)),
+      y: Math.max(0, Math.round((height - CARD.height - INSET) * zoom)),
+    };
+  } catch {
+    return null;
   }
-  return shown;
-}
-
-// Drops what an agent puts before its title, as the agents list does: a status
-// glyph or spinner and the separator after it, and Codex's "[ ! ] " mark.
-const clean = (s) => (s ?? "").replace(/^[^\p{L}\p{N}\p{Ps}\p{Pi}]+/u, "").replace(/^\[ [!.] \] /, "").trim();
-
-// The agent as the agents list names it: its space, and its tab where someone
-// named it, else its title where that says more than the program's name.
-function label(a) {
-  const title = clean(a.title);
-  const path = /^[~/]|^[A-Za-z]:\\/.test((a.title ?? "").replace(/^[^\p{L}\p{N}~/]+/u, ""));
-  const telling = title && title !== a.address && title !== a.program?.name && title.toLowerCase() !== a.program?.key && !path && !title.includes("@");
-  const more = !/^\d+$/.test(a.tab_name ?? "") ? a.tab_name : telling ? title : null;
-  const space = a.space_name || more || a.program?.name || a.address;
-  return [space, more && more !== space ? more : null];
-}
-
-// The agent's icon from the app's program table: a one-color glyph or a picture.
-function icon(p, size, color) {
-  if (!p?.icon) return null;
-  return p.tint ? svg(p.icon).size(size).flex_none().text_color(color) : image(p.icon).w(size).h(size).flex_none();
-}
-
-// The mark in `color`: three dots while nobody is heard; while someone is, bars
-// as high as `levels` says, 0 to 1 each, or where voice sends none, moving on
-// their own.
-function mark(color, moving, levels) {
-  // A dot is 3 across, so it shows; a bar 1.
-  const d = moving ? 1 : 3;
-  return h_flex()
-    .w(4 + 3 * d)
-    .h(12)
-    .gap(2)
-    .flex_none()
-    .items_center()
-    .justify_center()
-    .children(BARS.map((period, i) => {
-      const top = i === 1 ? 12 : 9;
-      const bar = div().id(`bar-${i}`).w(d).rounded(d / 2).bg(color);
-      if (!moving) return bar.h(d);
-      // In half points, whole pixels on a Retina screen.
-      if (levels) return bar.h(Math.round((3 + levels[i] * (top - 3)) * 2) / 2);
-      return bar.h(d).loop("height", { from: 3, to: top, period });
-    }));
-}
-
-// The line under what voice is doing: whose it is, as a row of the spaces list,
-// dimmer: an icon, the space kept whole where it can be, and the title in what
-// is left.
-function who(t, pic, name, more) {
-  return h_flex()
-    .min_w(0)
-    .gap(5)
-    .items_center()
-    .text_size(11.5)
-    .line_height("14px")
-    .when(Boolean(pic), (el) => el.child(pic))
-    .child(div().flex_none().max_w(more ? 84 : 140).truncate().text_color(t.muted).child(name))
-    .when(Boolean(more), (el) => el.child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(more)));
 }
 
 // A terminal's own process and the one in front of it, where its record has them.
@@ -137,18 +81,6 @@ async function lookup(address) {
   }
 }
 
-// The port voice's speech answers on, as `voice status --json` says; null when
-// voice isn't running or is too old to say.
-async function port() {
-  try {
-    const out = await exec("voice", ["status", "--json"]);
-    const v = out.code === 0 ? JSON.parse(out.stdout) : null;
-    return typeof v?.speech?.port === "number" ? v.speech.port : null;
-  } catch {
-    return null;
-  }
-}
-
 // What `voice now --json` says, once it has changed since change `n` where there
 // is one: { n, dictating, speaking, speaker }, the speaker { pid, name, project }
 // and its `label` where it gives one. Null when voice is missing, isn't running or
@@ -164,12 +96,13 @@ async function now(n) {
   }
 }
 
+// One mod, three copies: what mod.open opens, which opens the window that waits
+// and goes; that window, empty, which follows voice; and the card it opens.
 export default class VoiceSpeaking extends View {
   init(_props, cx) {
-    // Who is heard: { you, waiting } while you dictate, waiting where an agent's
-    // speech is held until you end, { address } of an agent Herdr
-    // shows, here or on another machine, or { name, project } as voice names one
-    // it doesn't; null for nobody.
+    // Who speaks: { address, name } of an agent Herdr shows, here or on another
+    // machine, or { name, project } as voice names one it doesn't; null for
+    // nobody, and while you dictate.
     this.shown = null;
     this.key = "null";
     // The change voice last said it was at; null until it says, and once it
@@ -179,30 +112,50 @@ export default class VoiceSpeaking extends View {
     // were last looked up for.
     this.pids = new Map();
     this.looked = new Set();
-    // The agents Herdr knows how to draw, for one it doesn't show.
+    // The agents Herdr knows how to start, for the name of one it doesn't show.
     this.known = [];
-    // How high each bar is, 0 to 1, while voice sends the level; null while it
-    // doesn't, and the bars move on their own.
-    this.levels = null;
-    // The end of your words, as the line shows it, while voice sends them; null
-    // before any, and while it doesn't.
-    this.words = null;
+    // The card's overlay while it shows, where it was opened, and the check
+    // that follows the window's corner.
+    this.card = null;
+    this.at = null;
+    this.following = null;
+    // The cards waiting for something to change, to draw it.
+    this.waiting = [];
+    // The window that opened this copy, where it's the card.
+    this.from = null;
     if (checking()) return;
     const p = props() ?? {};
+    if (p.card) {
+      this.from = watchers.get(p.card) ?? null;
+      // Its window gone, as when the mod was reloaded: nothing to show.
+      if (!this.from) {
+        cx.timer.after(0, () => closeOverlay(p.overlay));
+        return;
+      }
+      cx.spawn(async (cx) => {
+        for (;;) {
+          await this.from.next();
+          cx.notify();
+        }
+      });
+      return;
+    }
     // mod.open shows the overlay mod.json describes: this reopens as the kept window.
-    this.launcher = !p.kept;
-    if (this.launcher) {
+    if (!p.kept) {
       cx.timer.after(0, () => {
         const id = openOverlay(WINDOW);
         if (p.overlay && p.overlay !== id) closeOverlay(p.overlay);
       });
       return;
     }
+    this.name = String(++watched);
+    watchers.set(this.name, this);
     // The agents here looked up now, ahead of the first to speak.
     cx.spawn(async () => this.lookAll(false));
     cx.spawn(async () => {
       try {
         this.known = await knownAgents();
+        this.tell();
       } catch {}
     });
     cx.spawn(async (cx) => {
@@ -210,73 +163,55 @@ export default class VoiceSpeaking extends View {
         if (!(await this.ask(cx))) await cx.sleep(RETRY);
       }
     });
-    cx.spawn(async (cx) => {
-      for (;;) {
-        await this.hear(cx);
-        if (this.levels) {
-          this.levels = null;
-          cx.notify();
-        }
-        await cx.sleep(RETRY);
-      }
-    });
-    cx.spawn(async (cx) => {
-      for (;;) {
-        await this.read(cx);
-        if (this.words !== null) {
-          this.words = null;
-          cx.notify();
-        }
-        await cx.sleep(RETRY);
+  }
+
+  // The card goes with the window, so a reload or a layout switch leaves none.
+  async close() {
+    this.hide();
+    if (this.name) watchers.delete(this.name);
+    this.tell();
+  }
+
+  // Wakes each card waiting for a change, to draw it again.
+  tell() {
+    const waiting = this.waiting;
+    this.waiting = [];
+    for (const wake of waiting) wake();
+  }
+
+  // Resolves at the next change.
+  next() {
+    return new Promise((wake) => this.waiting.push(wake));
+  }
+
+  // Opens the card while someone speaks, and has it follow the window's corner;
+  // closes it once nobody does.
+  show(cx) {
+    if (!this.shown) return this.hide();
+    if (this.card) return;
+    this.open();
+    this.following = cx.timer.every(FOLLOW_CORNER, () => {
+      const at = corner();
+      if (at && (at.x !== this.at?.x || at.y !== this.at?.y)) {
+        closeOverlay(this.card);
+        this.open();
       }
     });
   }
 
-  // Follows the words voice sends while you dictate, about once a second, on one
-  // connection for as long as it lasts: the box is drawn again only when what
-  // the line shows changes.
-  async read(cx) {
-    try {
-      const at = await port();
-      if (at === null) return;
-      const ws = await WebSocket.connect(`ws://127.0.0.1:${at}/words`);
-      for (;;) {
-        const message = await ws.read();
-        if (typeof message !== "string") return;
-        const words = JSON.parse(message).words;
-        if (typeof words !== "string") continue;
-        const shown = words.trim() ? fit(words) : null;
-        if (shown !== this.words) {
-          this.words = shown;
-          cx.notify();
-        }
-      }
-    } catch {
-      // Gone: voice stopped, is too old to send them, or refused.
-    }
+  // Opens the card at the corner, or in the middle where the window can't be
+  // measured.
+  open() {
+    this.at = corner();
+    this.card = openOverlay({ mod: "voice-speaking", kind: "window", ...INSIDE, props: { card: this.name }, ...(this.at ? { at: this.at } : {}) });
   }
 
-  // Follows the level voice sends, on one connection for as long as it lasts.
-  // It sends only while something is heard, so the box is drawn again only then.
-  async hear(cx) {
-    try {
-      const at = await port();
-      if (at === null) return;
-      const ws = await WebSocket.connect(`ws://127.0.0.1:${at}/level`);
-      this.levels = [0, 0, 0];
-      cx.notify();
-      for (;;) {
-        const message = await ws.read();
-        if (typeof message !== "string") return;
-        const level = JSON.parse(message).level;
-        if (typeof level !== "number") continue;
-        // Nothing heard lowers every bar at once: it may be the last word.
-        this.levels = level === 0 ? [0, 0, 0] : this.levels.map((was, i) => was + (level - was) * FOLLOW[i]);
-        cx.notify();
-      }
-    } catch {
-      // Gone: voice stopped, or is too old to send it.
-    }
+  hide() {
+    this.following?.cancel();
+    this.following = null;
+    if (this.card) closeOverlay(this.card);
+    this.card = null;
+    this.at = null;
   }
 
   // Waits for voice to say what it is doing, after the change it last said, and
@@ -284,13 +219,15 @@ export default class VoiceSpeaking extends View {
   async ask(cx) {
     const v = await now(this.n);
     this.n = v?.n ?? null;
-    // A dictation comes first: what agents say waits for it.
-    const next = v?.dictating === true ? { you: true, waiting: v.speaking === true } : v?.speaker ? await this.place(v.speaker) : null;
+    // Nobody, while you dictate: what agents say waits for it, and the menu bar
+    // shows the dictation.
+    const next = v?.dictating !== true && v?.speaker ? await this.place(v.speaker) : null;
     const key = JSON.stringify(next);
     if (key !== this.key) {
       this.key = key;
       this.shown = next;
-      cx.notify();
+      this.show(cx);
+      this.tell();
     }
     // Any agent come since, looked up before it speaks: a change meanwhile is
     // still told, at once, by the next wait.
@@ -299,11 +236,12 @@ export default class VoiceSpeaking extends View {
   }
 
   async place(v) {
+    const name = String(v.name ?? "agent");
     const labelled = typeof v.label === "string" ? this.labelled(v.label) : null;
     const address = labelled ?? (typeof v.pid === "number" ? await this.find(v.pid) : null);
-    if (address) return { address };
+    if (address) return { address, name };
     const project = typeof v.project === "string" ? v.project.split(/[\\/]/).filter(Boolean).pop() : null;
-    return { name: String(v.name ?? "agent"), project: project ?? null };
+    return { name, project: project ?? null };
   }
 
   // The agent whose address is `label`, as rig/t3, else the one whose address
@@ -338,58 +276,43 @@ export default class VoiceSpeaking extends View {
     asked.forEach((a, i) => this.pids.set(a.address, found[i]));
   }
 
-  // How Herdr draws the agent voice names `name`, as claude or claude-code,
-  // where it knows one.
+  // The program Herdr starts as `name`, as claude or claude-code, where it
+  // knows one.
   program(name) {
     return this.known.find((p) => name === p.run?.[0] || name === p.key || name.startsWith(`${p.key}-`)) ?? null;
   }
 
   render(cx) {
-    if (this.launcher) return div();
+    // The window that waits, and what mod.open opens, are empty.
+    const w = this.from;
+    const s = w?.shown;
+    if (!s) return div();
+    const a = s.address ? agents().find((x) => x.address === s.address) : null;
     const t = theme();
-    const s = this.shown;
-    const a = s?.address ? agents().find((x) => x.address === s.address) : null;
-    const box = h_flex()
+    // As Herdr's toast names an agent that finished: "Antigravity finished"
+    // over "voice / main".
+    const title = `${a?.program?.name || w.program(s.name)?.name || titled(s.name)} speaking`;
+    const where = a ? [a.space_name, a.tab_name].filter(Boolean).join(" / ") : s.project ?? "";
+    // Herdr's toast, inside the frame Herdr draws around it.
+    return h_flex()
       .id("voice-speaking")
-      .w(180)
-      .h(44)
-      .px(10)
-      .gap(8)
+      .size_full()
+      .px(18)
+      .gap(12)
       .items_center()
-      .bg(t.chrome)
-      .border(1)
-      .border_color(t.border)
-      .rounded(8);
-    // Two lines either way: what voice is doing, and under it whose it is.
-    const lines = (doing, under) => v_flex()
-      .flex_1()
-      .min_w(0)
-      .gap(1)
-      .child(div().truncate().text_size(13).line_height("16px").text_color(t.foreground).child(doing))
-      .when(Boolean(under), (el) => el.child(under));
-    if (s?.you) {
-      // The agent in front, while Herdr is: the one the words are typed to.
-      const to = app().active ? agents().find((x) => x.focused) : null;
-      const note = (text) => div().text_size(11.5).line_height("14px").text_color(t.muted).child(text);
-      // Your words, once there are any, their newest end in view; before them,
-      // that speech waits, or the agent.
-      const under = this.words
-        ? note(this.words).overflow_hidden().whitespace_nowrap().text_ellipsis_start()
-        : s.waiting
-          ? note("Speech waiting").truncate()
-          : to ? who(t, icon(to.program, 12, t.muted), ...label(to)) : null;
-      return box.child(lines("Dictating", under)).child(mark(t.ansi1, true, this.levels));
-    }
-    if (!a && !s?.name) return box.justify_center().child(mark(t.dim, false));
-    const pic = icon(a ? a.program : this.program(s.name), 12, t.muted);
-    const [name, more] = a ? label(a) : [s.name, s.project];
-    const under = who(t, pic, name, more)
-      .id("voice-speaking-agent")
-      // Pressed, the agent is a button, not a handle to drag the box by.
+      .bg(t.popover)
+      // It stays in its corner, as a notification does, and is no handle to
+      // drag the window by.
+      .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
       .when(Boolean(a), (el) => el
         .cursor_pointer()
-        .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
-        .on_click(() => run("pane.focus", { pane: a.pane })));
-    return box.child(lines("Speaking", under)).child(mark(t.accent, true, this.levels));
+        .hover((st) => st.bg(t.hover))
+        .on_click(() => run("pane.focus", { pane: a.pane })))
+      .child(div().size(8).rounded(4).flex_none().bg(t.accent))
+      .child(v_flex()
+        .flex_1()
+        .overflow_hidden()
+        .child(div().truncate().font_semibold().text_size(13).text_color(t.foreground).child(title))
+        .when(Boolean(where), (el) => el.child(div().truncate().text_size(12).text_color(t.muted).child(where))));
   }
 }

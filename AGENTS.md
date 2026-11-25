@@ -424,7 +424,9 @@ The one binary, in `crates/voice/`.
 - `macos/menubar/`: Voice Menu Bar, a Swift package with no dependency,
   wrapped by `scripts/bundle.sh` in its own bundle beside Voice.app, so
   nothing the grants hang on changes. It runs `voice` and reads only its
-  JSON: `status --json`, `history --json`, `config get --json`.
+  JSON: `status --json`, `history --json`, `config get --json`, `now
+  --json`; and, for the window shown while you dictate, `/level` and
+  `/words` on speech's port.
   `Sources/VoiceMenuBarKit/` has no AppKit in it and is what `swift
   test` checks: `Locate.swift`, where `voice` is, and whether the app
   registers itself to start at login; `Status.swift`,
@@ -434,7 +436,11 @@ The one binary, in `crates/voice/`.
   the commands it runs; `About.swift`, what the About tab says and
   links to; `SettingsTab.swift`, the
   window's tabs, General, Agents, You and About, and the flags that
-  open them.
+  open them; `Hud.swift`, the window shown while you dictate: `now`,
+  the level and words messages, its size, the words on one line and
+  where they start, and its setting, which the menu bar keeps in its
+  own defaults;
+  `Screen.swift`, where windows go.
   `Sources/VoiceMenuBar/` is the app: `AppDelegate.swift`, the item, the
   dropdown rebuilt as it opens, its actions and the login item;
   `SettingsView.swift` and `SettingsModel.swift`, the window, whose
@@ -442,7 +448,10 @@ The one binary, in `crates/voice/`.
   expand through a macro plugin the Command Line Tools lack (`plugin
   for module 'SwiftUIMacros' not found`); `Icon.swift`, the template
   image, the app icon's microphone, which `VoiceMenuBar --icon out.png`
-  renders at 4x on a light menu bar and a dark one for a look.
+  renders at 4x on a light menu bar and a dark one for a look;
+  `Hud.swift`, what shows the window while you dictate, on a thread of
+  its own and two WebSockets, and `HudPanel.swift`, the window, which
+  `VoiceMenuBar --hud-preview "some words"` shows until it is quit.
 - `scripts/bundle.sh`, `install.sh`, `uninstall.sh`, `release.sh`: the
   signed app bundle, installed to `~/Applications`, or notarized for a
   release; `packaging/homebrew/voice.rb` is the cask.
@@ -464,15 +473,14 @@ The one binary, in `crates/voice/`.
   THIRD_PARTY_NOTICES.md.
 - `integrations/agy/`: the Antigravity plugin, the one agent that needs
   files; every other agent's setup is a few lines in the README.
-- `integrations/herdr/voice-speaking/`: a Herdr mod, a small kept window
-  that shows when you dictate and which agent voice speaks for, waiting
-  on `voice now --json --after <n>` and matching its `speaker` to
-  Herdr's agents by its label, a terminal's address or the end of one,
-  else by process id; its bars follow `/level`, on the port `voice
-  status --json` gives, and move on their own while it can't be
-  reached; under Dictating, the end of your words from `/words`, as
-  many as fit its one line by an estimate of Geist's widths, since a mod
-  can't measure text; `herdr-app check` on the folder checks it.
+- `integrations/herdr/voice-speaking/`: a Herdr mod, a kept window,
+  empty and 0 by 0, that waits on `voice now --json --after <n>`, matches
+  its `speaker` to Herdr's agents by its label, a terminal's address or
+  the end of one, else by process id, and while one speaks, not while
+  you dictate, opens a card like Herdr's own "finished" toast in the
+  bottom right corner of Herdr's window, where its notifications show:
+  another copy of the mod, which reads who speaks from the window that
+  opened it; `herdr-app check` on the folder checks it.
 - `evals/cases/`: the eval of how well an agent follows the speak
   instructions, the persona included.
 

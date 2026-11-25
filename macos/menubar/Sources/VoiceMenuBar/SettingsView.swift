@@ -187,6 +187,9 @@ struct YouTab: View {
                             set: { model.sounds = $0; model.change(.dictationSounds($0)) }
                         ))
                     }
+                    Row("Window:") {
+                        Toggle("Show on screen while dictating", isOn: $model.showHud)
+                    }
                     Row("History:") {
                         Toggle("Keep the last 10 dictations", isOn: Binding(
                             get: { model.history },

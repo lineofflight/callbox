@@ -21,9 +21,12 @@ public protocol Runner {
 
 /// `voice` at a path, run as a child process, its output collected. No
 /// timeout: `voice dictation on` may fetch a model first, and every call
-/// is made off the main thread.
+/// is made off the main thread. `terminate` ends what runs, as quitting
+/// does.
 public final class Shell: Runner {
     public let path: String
+    private let lock = NSLock()
+    private var running: Set<Process> = []
 
     public init(path: String) {
         self.path = path
@@ -43,6 +46,8 @@ public final class Shell: Runner {
         } catch {
             return Outcome(status: -1, stdout: "", stderr: "cannot run \(path): \(error.localizedDescription)")
         }
+        lock.withLock { _ = running.insert(process) }
+        defer { lock.withLock { _ = running.remove(process) } }
         // Both pipes drained, at once and before the wait, so a long
         // reply on either cannot fill it and stall the child.
         var stderr = Data()
@@ -61,6 +66,11 @@ public final class Shell: Runner {
             stderr: String(decoding: stderr, as: UTF8.self)
         )
     }
+
+    /// Ends every run under way; each returns as it ends.
+    public func terminate() {
+        lock.withLock { running }.forEach { $0.terminate() }
+    }
 }
 
 /// Why a run of `voice` failed.
@@ -71,7 +81,7 @@ public struct VoiceError: Error, Equatable {
 /// voice, as the menu bar talks to it: each command by its arguments,
 /// its output decoded, its failure as the one line `voice` printed.
 public final class Client {
-    private let runner: Runner
+    let runner: Runner
     /// Told why a read failed, since `status` and `history` answer with
     /// nothing then: the app logs it.
     public var failed: (String) -> Void = { _ in }

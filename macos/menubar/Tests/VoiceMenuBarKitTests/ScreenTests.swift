@@ -26,4 +26,19 @@ import Testing
         let window = CGRect(x: 2000, y: 0, width: 440, height: 1200)
         #expect(moved(window, to: laptop, visible: laptopVisible)?.maxY == laptopVisible.maxY)
     }
+
+    /// The window shown while you dictate: in the middle across, its top
+    /// a little above the middle up and down, as Spotlight's, on whole
+    /// points.
+    @Test func theDictationWindowSitsAboveTheMiddle() {
+        let size = CGSize(width: 620, height: 78)
+        #expect(hudFrame(size: size, in: laptopVisible) == CGRect(x: 446, y: 526, width: 620, height: 78))
+        #expect(hudFrame(size: size, in: monitorVisible) == CGRect(x: 2482, y: 824, width: 620, height: 78))
+    }
+
+    @Test func theDictationWindowStaysOffTheEdges() {
+        let tall = hudFrame(size: CGSize(width: 2000, height: 900), in: laptopVisible)
+        #expect(tall.minY == 24)
+        #expect(tall.minX == 24)
+    }
 }

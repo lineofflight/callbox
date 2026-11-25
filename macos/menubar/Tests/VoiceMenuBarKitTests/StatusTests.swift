@@ -61,6 +61,14 @@ import Testing
         #expect(try Status.decode(running).quietUntil == nil)
     }
 
+    /// The port speech answers on, where the level and the words are
+    /// sent; nil while voice is not running.
+    @Test func theSpeechPortIsDecoded() throws {
+        let json = #"{"daemon": null, "speech": {"muted": false, "port": 8642}}"#
+        #expect(try Status.decode(json).speechPort == 8642)
+        #expect(try Status.decode(#"{"daemon": null, "speech": null}"#).speechPort == nil)
+    }
+
     @Test func whatIsNotJsonIsAnError() {
         #expect(throws: (any Error).self) { try Status.decode("voice: speech is not running") }
     }

@@ -260,8 +260,8 @@ A panel can follow how loud it is too. `ws://127.0.0.1:8642/level` is a
 WebSocket that sends `{"level":0.42}`, 0 to 1, about 20 times a second
 while you dictate or speech plays, then `{"level":0.00}` once, and
 nothing while voice is quiet. It carries the level alone, never the
-sound. `voice status --json` gives the port as `speech.port`, and
-Herdr's voice mod moves its bars by it (see [In Herdr](#in-herdr)).
+sound. `voice status --json` gives the port as `speech.port`, and Voice
+Menu Bar's window glows a little brighter by it as you dictate.
 
 A panel can show your words as you dictate, too.
 `ws://127.0.0.1:8642/words` sends what voice has heard so far,
@@ -272,8 +272,8 @@ right where voice heard it again, then `{"words":""}` once.
 A cancelled dictation, or one with no speech, sends `{"words":""}`
 alone, and nothing comes while you don't dictate. It answers a client on
 this machine only, never one through a port `ssh` forwards (see
-[Privacy](#privacy)). Herdr's voice mod shows the last of your words by
-it.
+[Privacy](#privacy)). Voice Menu Bar shows your words by it (see [The
+menu bar](#the-menu-bar)).
 
 `voice dictation off` turns dictation off and lets go of its model, the
 key and the microphone, while speech runs on. voice remembers which, so
@@ -333,6 +333,16 @@ model first when it is missing; a grant dictation still waits for is
 reported under the switch, and `voice dictation on` in a terminal asks
 for it.
 
+While you dictate, Voice Menu Bar shows a bar like Spotlight's, a pill
+of smoked glass just above the middle of the screen you're on, glowing
+softly at its edge, brighter as you speak. Your words run across it on
+one line as voice hears them, the oldest sliding off to the left, and it
+goes as the dictation ends.
+
+Window, on You, turns it off, and the menu bar then stops asking voice
+for your words. It's the menu bar's own setting, not voice's, so `voice
+config` doesn't list it.
+
 Those are the same settings and choices as `voice config`, saved to the
 same `config.toml`, which voice reads again as it changes. Each change
 runs `voice config set` (see [Configuration](#configuration)).
@@ -363,21 +373,19 @@ system log, which `log show --predicate 'process == "VoiceMenuBar"'
 
 ### In Herdr
 
-voice comes with a mod for Herdr, `voice-speaking`: a small window that
-shows what voice is doing. While you dictate it reads Dictating, over
-the agent your words go to, and then, as voice hears them, over the last
-of your words. While an agent speaks it reads Speaking,
-over that agent's icon, space and title. Beside either, 3 bars rise and
-fall with the sound. While voice is quiet it shows 3 dim dots.
+voice comes with a mod for Herdr, `voice-speaking`: a card like Herdr's
+own notifications that shows in the bottom right corner of its window
+while an agent speaks, as in `Claude Code speaking` over `voice / main`,
+the agent's space and tab. While no agent speaks, and while you dictate,
+it shows nothing and takes no room.
 
 From your voice checkout, copy it into Herdr's mods and open it:
 
     cp -R integrations/herdr/voice-speaking ~/.config/herdr-app/mods/
     herdr-app do mod.open '{"name":"voice-speaking"}'
 
-Drag it where you want it, over the sidebar for one. Herdr keeps it
-there and brings it back each time it starts. Click the agent in it to
-go to that agent.
+Herdr brings it back each time it starts. Click the card to go to the
+agent.
 
 Herdr keeps the window for the layout it was opened in. In another
 layout, run the second command once more.
@@ -1247,7 +1255,7 @@ voice keeps your last 10 dictations, unless you turn that off (see
 [History](#history)). voice's socket answers only you.
 
 What you dictate goes, as voice hears it, to a panel of your own that
-asks for it on `/words`, as Herdr's mod does (see [Running
+asks for it on `/words`, as Voice Menu Bar does (see [Running
 it](#running-it)), and only on this machine: never through a port `ssh`
 forwards, nor to a process voice can't name. voice holds the last of
 your words in memory only while such a panel listens, and keeps them
