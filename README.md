@@ -953,7 +953,7 @@ The key is Right Command unless you set another.
 
 - Hold it for half a second or more while you speak, and let go to
   stop.
-- Tap it and speak. Tap again to stop, or it stops after 15 seconds of
+- Tap it and speak. Tap again to stop, or it stops after 2 minutes of
   silence.
 
 Either way nothing is typed while you speak. Your words are typed
@@ -1068,7 +1068,7 @@ long ago that was and the text:
 
 hears you once and prints what you said as you say it, instead of
 typing it. Enter stops it, as a second tap of the key would, and so do
-Ctrl+C and 15 seconds of silence.
+Ctrl+C and 2 minutes of silence.
 
 Nothing is typed anywhere: the words go only to your terminal, over
 voice's socket, and are never logged. Otherwise it is a dictation like

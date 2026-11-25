@@ -51,7 +51,7 @@ use std::time::{Duration, Instant};
 /// How often the recording is read while dictating.
 const POLL: Duration = Duration::from_millis(80);
 /// A tapped dictation stops after this long without speech.
-const QUIET: Duration = Duration::from_secs(15);
+const QUIET: Duration = Duration::from_secs(120);
 /// Any dictation stops after this long.
 pub const LONGEST: Duration = Duration::from_secs(600);
 /// A press is a dictation, not the start of a shortcut, once it has lasted
@@ -1288,6 +1288,25 @@ pub(crate) mod tests {
 
     fn english() -> Duration {
         engine::step(Language::English)
+    }
+
+    /// A tapped dictation waits out a long pause, as for a thought, and
+    /// stops after 2 minutes without a word.
+    #[test]
+    fn a_tapped_dictation_stops_after_2_minutes_of_silence() {
+        let typed = Typed::default();
+        let mut s = session(vec!["Hello world ", "", "", ""], &typed);
+        press(&mut s, Duration::from_millis(100));
+        s.tick();
+        quiet_for(&mut s, Duration::from_secs(119));
+        s.tick();
+        let stopped = |s: &Session| s.current.as_ref().is_some_and(|d| d.stopped.is_some());
+        assert!(!stopped(&s), "stopped within 2 minutes of silence");
+        quiet_for(&mut s, Duration::from_secs(121));
+        s.tick();
+        assert!(stopped(&s), "still on after 2 minutes of silence");
+        past_the_tail(&mut s);
+        assert_eq!(typed_now(&typed), "Hello world ");
     }
 
     /// A client has its words as they come: at a pause, the word held
