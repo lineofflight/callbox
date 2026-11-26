@@ -19,7 +19,7 @@ let sampleConfig = """
     "language": {"value": "english", "help": "which model hears you", "choices": [{"id": "english", "label": "English"}, {"id": "any", "label": "Any language"}]},
     "sounds": {"value": true, "help": "a sound as dictation starts and stops"},
     "background": {"volume": {"value": 30, "help": "how loud the Mac's other sound plays while you dictate, as a percentage of your volume", "min": 0, "max": 100, "step": 5}},
-    "fix": {"value": false, "help": "English only: as a dictation ends, it is heard again whole, and the words heard differently are put right before it is typed"},
+    "fix": {"value": false, "help": "as a dictation ends, it is heard again whole, and the words heard differently are put right before it is typed"},
     "history": {"value": true, "help": "keeps the last 10 for voice history; off forgets them"}
   }
 }
@@ -43,7 +43,7 @@ let sampleConfig = """
         #expect(config.dictation.background.volume.step == 5)
         #expect(config.dictation.history.help.hasPrefix("keeps"))
         #expect(config.dictation.fix.value == false)
-        #expect(config.dictation.fix.help.hasPrefix("English only"))
+        #expect(config.dictation.fix.help.hasPrefix("as a dictation ends"))
     }
 
     /// dictation's background volume slides with no tick marks, as speech's volume does, and is

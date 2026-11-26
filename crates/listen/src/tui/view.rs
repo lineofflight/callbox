@@ -35,10 +35,7 @@ fn hint(app: &App, row: Row) -> &'static str {
             _ => "of your volume, for other sound while you dictate",
         },
         Row::Key if !app.own_key => "bound there to voice key press and release",
-        Row::Fix => match app.language {
-            Language::English => "mistakes when you let go, hearing it all again",
-            Language::Any => "English only",
-        },
+        Row::Fix => "mistakes when you let go, hearing it all again",
         Row::Key | Row::Sounds | Row::History => row.help(),
     }
 }

@@ -1,8 +1,9 @@
 //! A sentence said over two presses of the key: each dictation heard on
 //! its own ends with a full stop and starts with a capital, and the two
 //! heard again as one stretch (`Recognizer::rejoin`), before the second
-//! is typed, say whether the sentence runs on. Needs Unified and its offline encoder, so ignored:
-//! `cargo test --release -p listen --test joins -- --ignored`.
+//! is typed, say whether the sentence runs on. Needs the Mac's model,
+//! Parakeet Ultra, so ignored: `cargo test --release -p listen --test
+//! joins -- --ignored`.
 #![cfg(target_os = "macos")]
 
 use common::paths;
@@ -76,11 +77,16 @@ fn filtered(heard: &str) -> String {
 }
 
 /// What a dictation of `audio` types, as the session does: as it
-/// streamed, with the words heard otherwise again whole put right.
+/// streamed, with the words heard otherwise again whole put right, or as
+/// heard again whole, where that replaces the stream.
 fn dictate(engine: &mut dyn Recognizer, audio: &[f32]) -> String {
     let streamed = filtered(&engine::transcribe(engine, audio, PIECE).unwrap());
     let again = filtered(&engine.reread().unwrap().expect("heard again"));
-    fix::corrected(&streamed, &again)
+    if engine.replaces() && !again.trim().is_empty() {
+        again
+    } else {
+        fix::corrected(&streamed, &again)
+    }
 }
 
 /// The two presses of `name`, `tail` s of the room after the first's
@@ -122,12 +128,14 @@ fn presses(
 
 /// Over 0.7 to 6.8 s of the room between the two, as a quick second
 /// press leaves and a slow one, its pause cut short: no two sentences are
-/// ever joined, and of the 8 said over two presses, 4 ways each, 26 are.
-/// The rest are typed as they are: "But actually" is heard as a new sentence
-/// each time, and twice the first's last word is heard otherwise as one
-/// stretch, so the join is not sure.
+/// ever joined, and of the 8 said over two presses, 4 ways each, 15 are.
+/// The rest are typed as they are: Ultra hears a full stop wherever the
+/// quiet between the two runs to a second or more, so of the 8, 6 are
+/// joined with 0.7 s between and 3 or 4 with more; "But actually" and
+/// "Before we" are heard as new sentences each time. Unified joined 26:
+/// it runs sentences together.
 #[test]
-#[ignore = "needs the Unified model and its offline encoder"]
+#[ignore = "needs the Core ML model"]
 fn a_sentence_said_over_two_presses_is_joined_and_two_sentences_are_not() {
     let inner = engine::load(Language::English, &paths::cache_dir(), true).unwrap();
     let mut engine = Pauses::new(inner);
@@ -151,13 +159,13 @@ fn a_sentence_said_over_two_presses_is_joined_and_two_sentences_are_not() {
     }
     println!("{joined} joined, {missed} typed as they are, {wrong} sentences joined that are two");
     assert_eq!(wrong, 0);
-    assert!(joined >= 26, "{joined} joined");
+    assert!(joined >= 15, "{joined} joined");
 }
 
 /// Listen's other recordings, each a sentence of its own, in every order
 /// of two, though in two voices: none is joined to another.
 #[test]
-#[ignore = "needs the Unified model and its offline encoder"]
+#[ignore = "needs the Core ML model"]
 fn whole_sentences_are_never_joined() {
     const SENTENCES: [&str; 7] = [
         "refactor", "pause", "review", "question", "short", "ghostty", "voiceink",

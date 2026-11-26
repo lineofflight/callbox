@@ -124,9 +124,9 @@ struct AgentsTab: View {
     }
 }
 
-/// Dictation's switch, then the key, the language, fixing mistakes, which
-/// English alone does, the volume while you dictate, the sound and
-/// history, grayed out while the switch is off.
+/// Dictation's switch, then the key, the language, fixing mistakes, the
+/// volume while you dictate, the sound and history, grayed out while the
+/// switch is off.
 struct YouTab: View {
     @ObservedObject var model: SettingsModel
 
@@ -169,7 +169,6 @@ struct YouTab: View {
                             get: { model.fix },
                             set: { model.fix = $0; model.change(.dictationFix($0)) }
                         ))
-                        .disabled(model.language != "english")
                     }
                     Row("Background volume:", help: config.dictation.background.volume.help) {
                         HStack {

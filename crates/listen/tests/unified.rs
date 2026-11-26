@@ -1,14 +1,15 @@
-//! Parakeet Unified, the recogniser for English, on the test recordings:
-//! through Core ML on a Mac and ONNX Runtime elsewhere, in the Linux VM.
-//! They need the model (`voice models dictation --fetch` with `language =
-//! "english"`, the default), so they are ignored: `cargo test --release -p
-//! listen --test unified -- --ignored`. On a Mac the offline encoder,
-//! which hears a dictation again whole, is loaded too, and needed.
+//! Parakeet Unified, the recogniser for English off the Mac, on the test
+//! recordings: through ONNX Runtime in the Linux VM, and through Core ML
+//! on a Mac, where Parakeet Ultra hears dictations now and Unified waits
+//! beside it. They need the model (`scripts/fetch-models.sh`, or `voice
+//! models dictation --fetch` with `language = "english"` off the Mac), so
+//! they are ignored: `cargo test --release -p listen --test unified --
+//! --ignored`. On a Mac the offline encoder, which hears a dictation
+//! again whole, is loaded too, and needed.
 
 mod wer;
 
 use common::paths;
-use listen::config::Language;
 use listen::engine::{self, Recognizer, SAMPLE_RATE};
 #[cfg(target_os = "macos")]
 use listen::fix;
@@ -38,7 +39,7 @@ fn engine() -> MutexGuard<'static, Box<dyn Recognizer>> {
         .get_or_init(|| {
             let reread = cfg!(target_os = "macos");
             let started = Instant::now();
-            let engine = engine::load(Language::English, &paths::cache_dir(), reread).unwrap();
+            let engine = engine::unified::load(&paths::cache_dir(), reread).unwrap();
             println!("loaded in {:.2} s", started.elapsed().as_secs_f32());
             Mutex::new(engine)
         })

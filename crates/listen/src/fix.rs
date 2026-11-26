@@ -1,11 +1,14 @@
 //! A dictation heard twice. As it streams, each word is heard with a
-//! second or so of what follows it; once it ends, English is heard again
-//! whole, every word with all the others in view, by Parakeet Unified's
-//! offline encoder, which mishears about a fifth fewer words, a third
-//! fewer over 4 to 15 s. The words it hears otherwise are put right
-//! before the dictation is typed (`corrected`); a difference of
-//! punctuation or capitals alone changes nothing, as the offline encoder
-//! runs sentences together with commas and drops the last full stop.
+//! second or so of what follows it; once it ends, it is heard again
+//! whole, every word with all the others in view. On a Mac Parakeet
+//! Ultra hears it so, in any language, and that hearing is typed in
+//! place of the stream (`Recognizer::replaces`). Parakeet Unified's
+//! offline encoder, which heard English so before, mishears about a fifth
+//! fewer words than its stream, a third fewer over 4 to 15 s; for a
+//! recogniser like it, the words it hears otherwise are put right before
+//! the dictation is typed (`corrected`), and a difference of punctuation
+//! or capitals alone changes nothing, as the offline encoder runs
+//! sentences together with commas and drops the last full stop.
 //!
 //! A sentence said over two dictations is heard on its own each time: the
 //! first ends with a full stop and the second starts with a capital.
@@ -17,9 +20,9 @@
 use crate::vocabulary::normalise;
 use common::Os;
 
-/// Whether dictations are heard again on `os`: on a Mac, whose Unified
-/// runs on Core ML, which has the offline encoder, and whose key tap sees
-/// every key and click that could move the cursor from where the last
+/// Whether dictations are heard again on `os`: on a Mac, whose Parakeet
+/// Ultra hears a dictation whole as it ends, and whose key tap sees every
+/// key and click that could move the cursor from where the last
 /// dictation ended, for the join.
 pub fn offered(os: Os) -> bool {
     os == Os::Mac

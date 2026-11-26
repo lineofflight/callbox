@@ -1,14 +1,16 @@
-//! The recognisers, one for each language setting. English is heard by
-//! NVIDIA's Parakeet Unified 0.6B, made to stream (see `unified`). Any
-//! language is heard by Parakeet TDT v3 0.6B, which hears 25 languages
-//! and tells them apart itself. It was made to hear a whole recording, so
-//! listen streams it through a window (see `tdt`): each step hears the
-//! 15 s up to the audio just recorded, and a word is given up to about
-//! 2 s after it was said.
+//! The recognisers. On a Mac one hears every language: Parakeet Ultra,
+//! Moondream's post-trained Parakeet TDT v3, through Core ML, the encoder
+//! on the Neural Engine to spare the battery (see `ultra`). Elsewhere,
+//! through ONNX Runtime, one for each language setting: English is heard
+//! by NVIDIA's Parakeet Unified 0.6B, made to stream (see `unified`), and
+//! any language by Parakeet TDT v3 0.6B, which hears 25 languages and
+//! tells them apart itself.
 //!
-//! Two backends run each model: Core ML on a Mac, where the encoder runs
-//! on the Neural Engine to spare the battery, and ONNX Runtime everywhere
-//! else. `coreml` and `onnx` are v3's.
+//! v3, and so Ultra, was made to hear a whole recording, so listen
+//! streams it through a window (see `tdt`): each step hears the 15 s up
+//! to the audio just recorded, and a word is given up to about 2 s after
+//! it was said. `coreml` and `onnx` are v3's backends, and Ultra runs
+//! through `coreml`; Unified's Core ML backend stays beside it, unused.
 
 use crate::config::Language;
 use crate::vocabulary::Vocabulary;
@@ -21,6 +23,8 @@ pub mod bias;
 pub mod coreml;
 pub mod onnx;
 pub mod tdt;
+#[cfg(target_os = "macos")]
+pub mod ultra;
 pub mod unified;
 pub mod window;
 
@@ -72,13 +76,27 @@ pub trait Recognizer: Send {
 
     /// Let go of the dictations kept to be heard again.
     fn forget(&mut self) {}
+
+    /// Whether `reread` replaces the streamed text outright, punctuation
+    /// and capitals included, rather than putting right only the words
+    /// heard otherwise.
+    fn replaces(&self) -> bool {
+        false
+    }
 }
 
 /// How often the recogniser for `language` gives text while speech goes
-/// on: once a step of its window, 0.56 s for Unified and 0.96 s for v3.
-/// Heard through the test recordings, 80 ms at a time, each step gives
-/// some; only a pause leaves one with none.
+/// on: once a step of its window, 0.96 s for v3 and Ultra, which hears
+/// every language on a Mac, and 0.56 s for Unified, which hears English
+/// elsewhere. Heard through the test recordings, 80 ms at a time, each
+/// step gives some; only a pause leaves one with none.
 pub fn step(language: Language) -> Duration {
+    #[cfg(target_os = "macos")]
+    let frames = {
+        let _ = language;
+        CHUNK
+    };
+    #[cfg(not(target_os = "macos"))]
     let frames = match language {
         Language::English => unified::LAYOUT.chunk,
         Language::Any => CHUNK,
@@ -86,31 +104,44 @@ pub fn step(language: Language) -> Duration {
     Duration::from_secs_f64((frames * window::FRAME_SAMPLES) as f64 / SAMPLE_RATE as f64)
 }
 
-/// v3's directory on this system, and the file fetched last.
-#[cfg(target_os = "macos")]
-const V3: (&str, &str) = (coreml::DIR, "Encoder.mlmodelc/weights/weight.bin");
-#[cfg(not(target_os = "macos"))]
-const V3: (&str, &str) = (onnx::DIR, "encoder-model.int8.onnx");
-
 /// The directory, under the models directory, of the model that hears
 /// `language` on this system, and a file in it that is there only once
-/// the download is whole.
+/// the download is whole: on a Mac Ultra's, whatever the language.
 pub fn model(language: Language) -> (&'static str, &'static str) {
+    #[cfg(target_os = "macos")]
+    {
+        let _ = language;
+        ultra::MODEL
+    }
+    #[cfg(not(target_os = "macos"))]
     match language {
         Language::English => unified::MODEL,
-        Language::Any => V3,
+        Language::Any => (onnx::DIR, "encoder-model.int8.onnx"),
     }
 }
 
-/// Load the recogniser for `language` on this system: Core ML on a Mac,
-/// where nothing else is tried, and ONNX Runtime elsewhere. With
-/// `reread`, Unified on Core ML loads its offline encoder too, which
-/// hears a dictation again whole (`Recognizer::reread`); nothing else
-/// has one.
+/// Load the recogniser for `language` on this system: Ultra on Core ML on
+/// a Mac, where nothing else is tried, whatever the language; Unified or
+/// v3 on ONNX Runtime elsewhere. With `reread`, Ultra keeps each
+/// dictation to hear it again whole (`Recognizer::reread`); nothing else
+/// does.
 pub fn load(language: Language, models: &Path, reread: bool) -> Result<Box<dyn Recognizer>> {
-    if language == Language::English {
-        return unified::load(models, reread);
+    #[cfg(target_os = "macos")]
+    {
+        let _ = language;
+        Ok(Box::new(ultra::load(models, reread)?))
     }
+    #[cfg(not(target_os = "macos"))]
+    match language {
+        Language::English => unified::load(models, reread),
+        Language::Any => v3(models),
+    }
+}
+
+/// Parakeet TDT v3 on this system, streamed, whatever the language set:
+/// what hears say's speech back in its round trips, whose error rates
+/// were measured through it.
+pub fn v3(models: &Path) -> Result<Box<dyn Recognizer>> {
     let layout = window::Layout::v3(CHUNK, HOLDBACK);
     #[cfg(target_os = "macos")]
     return Ok(Box::new(coreml::load(models, layout)?));
@@ -153,5 +184,19 @@ pub fn read_wav(path: &Path) -> Result<Vec<f32>> {
         Ok(mono)
     } else {
         crate::audio::resample(&mono, spec.sample_rate, SAMPLE_RATE)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// On a Mac Ultra hears every language, a step each 0.96 s; elsewhere
+    /// Unified hears English sooner.
+    #[test]
+    fn each_language_gives_text_once_a_step_of_its_recogniser() {
+        let ms = |language| step(language).as_millis();
+        let english = if cfg!(target_os = "macos") { 960 } else { 560 };
+        assert_eq!((ms(Language::English), ms(Language::Any)), (english, 960));
     }
 }

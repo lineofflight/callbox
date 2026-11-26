@@ -78,7 +78,7 @@ impl Row {
                 "how loud the Mac's other sound plays while you dictate, as a percentage of your volume"
             }
             Row::Fix => {
-                "English only: as a dictation ends, it is heard again whole, and the words heard differently are put right before it is typed"
+                "as a dictation ends, it is heard again whole, and the words heard differently are put right before it is typed"
             }
             Row::History => "keeps the last 10 for voice history; off forgets them",
         }
@@ -324,7 +324,7 @@ mod tests {
                 "English, or any of 25 languages",
                 "a sound as dictation starts and stops",
                 "how loud the Mac's other sound plays while you dictate, as a percentage of your volume",
-                "English only: as a dictation ends, it is heard again whole, and the words heard differently are put right before it is typed",
+                "as a dictation ends, it is heard again whole, and the words heard differently are put right before it is typed",
                 "keeps the last 10 for voice history; off forgets them",
             ]
         );

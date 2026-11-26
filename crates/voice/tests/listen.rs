@@ -16,7 +16,8 @@ use std::time::{Duration, Instant};
 
 /// listen's models, as the real cache names them; whichever are there
 /// are linked into a daemon's home.
-const MODELS: [&str; 4] = [
+const MODELS: [&str; 5] = [
+    "parakeet-ultra-coreml",
     "parakeet-unified-en-0.6b-coreml",
     "parakeet-unified-en-0.6b-onnx",
     "parakeet-tdt-0.6b-v3-coreml",
@@ -282,7 +283,11 @@ fn the_vocabulary_is_read_at_each_dictation() {
 #[ignore = "needs the models"]
 fn voice_transcribe_prints_a_fixture_s_words_and_types_nothing() {
     let d = Daemon::start("short");
-    let heard = d.transcribe().ended_within(Duration::from_secs(40));
+    let client = d.transcribe();
+    // A tap of the key stops it, as the quiet would only after 2 minutes.
+    sleep(Duration::from_secs(3));
+    d.cli(&["key", "toggle"]);
+    let heard = client.ended_within(Duration::from_secs(40));
     let printed = String::from_utf8_lossy(&heard.stdout).to_lowercase();
     assert!(
         heard.status.success(),

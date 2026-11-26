@@ -182,6 +182,10 @@ impl Recognizer for Pauses {
     fn forget(&mut self) {
         self.inner.forget();
     }
+
+    fn replaces(&self) -> bool {
+        self.inner.replaces()
+    }
 }
 
 #[cfg(test)]
@@ -220,6 +224,31 @@ mod tests {
         let mut pauses = Pauses::new(Box::new(ear.clone()));
         pauses.bias(&Vocabulary::default());
         assert_eq!(*ear.1.lock().unwrap(), 1);
+    }
+
+    /// Hears as `Ear`, and its second hearing replaces the stream.
+    struct Whole(Ear);
+
+    impl Recognizer for Whole {
+        fn name(&self) -> &'static str {
+            "whole"
+        }
+        fn reset(&mut self) {}
+        fn push(&mut self, samples: &[f32]) -> Result<String> {
+            self.0.push(samples)
+        }
+        fn finish(&mut self) -> Result<String> {
+            self.0.finish()
+        }
+        fn replaces(&self) -> bool {
+            true
+        }
+    }
+
+    #[test]
+    fn the_second_hearing_replaces_the_stream_as_the_recogniser_s_does() {
+        assert!(!Pauses::new(Box::new(Ear::default())).replaces());
+        assert!(Pauses::new(Box::new(Whole(Ear::default()))).replaces());
     }
 
     /// What the recogniser is given of `audio`, pushed `piece` at a time.

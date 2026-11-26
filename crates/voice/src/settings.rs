@@ -751,7 +751,7 @@ mod tests {
         if fixes() {
             assert_eq!(
                 listen["fix"],
-                json!({"value": true, "help": "English only: as a dictation ends, it is heard again whole, and the words heard differently are put right before it is typed"})
+                json!({"value": true, "help": "as a dictation ends, it is heard again whole, and the words heard differently are put right before it is typed"})
             );
         }
     }

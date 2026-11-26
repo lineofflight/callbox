@@ -88,10 +88,11 @@ impl Key {
     }
 }
 
-/// What listen hears, and so which model hears it: English, through
-/// Parakeet Unified, which was made to stream; or any of the 25 languages
-/// Parakeet TDT v3 tells apart itself, which hears English a little worse
-/// and later. v3 cannot be told a language, so there is no list.
+/// What listen hears, and off the Mac which model hears it: English,
+/// through Parakeet Unified, which was made to stream; or any of the 25
+/// languages Parakeet TDT v3 tells apart itself, which hears English a
+/// little worse and later. On a Mac Parakeet Ultra hears both. Neither v3
+/// nor Ultra can be told a language, so there is no list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Language {
@@ -129,9 +130,8 @@ pub struct Config {
     pub background: Background,
     /// Keep the last few dictations, for `voice history`.
     pub history: bool,
-    /// Hear an English dictation again whole as it ends, and put right
-    /// the words heard otherwise before it is typed (`fix`), where that
-    /// is offered.
+    /// Hear a dictation again whole as it ends, and put right the words
+    /// heard otherwise before it is typed (`fix`), where that is offered.
     pub fix: bool,
 }
 
@@ -185,12 +185,11 @@ impl Config {
         self.fixes_on(Os::HERE)
     }
 
-    /// Whether dictations are heard again on `os`, and put right: in
-    /// English alone, as only Unified has an encoder that hears them
-    /// whole, and where `fix`
-    /// says it is offered.
+    /// Whether dictations are heard again on `os`, and put right: where
+    /// `fix` says it is offered, a Mac, whose Parakeet Ultra hears every
+    /// language whole.
     pub fn fixes_on(&self, os: Os) -> bool {
-        self.fix && self.language == Language::English && fix::offered(os)
+        self.fix && fix::offered(os)
     }
 
     /// Parse `text`, keeping each valid setting and naming each bad one.
@@ -304,18 +303,20 @@ mod tests {
         assert!(!config.fix);
     }
 
+    /// Parakeet Ultra hears every language on a Mac, so any is heard
+    /// again there, as English is.
     #[test]
-    fn english_dictations_are_heard_again_on_a_mac_unless_turned_off() {
-        let config = Config::default();
-        assert!(config.fix);
-        assert!(config.fixes_on(Os::Mac));
-        assert!(!config.fixes_on(Os::Linux));
-        assert!(!config.fixes_on(Os::Windows));
-        let any = Config {
-            language: Language::Any,
-            ..Config::default()
-        };
-        assert!(!any.fixes_on(Os::Mac), "v3 has no encoder for it");
+    fn dictations_are_heard_again_on_a_mac_unless_turned_off() {
+        for language in Language::ALL {
+            let config = Config {
+                language,
+                ..Config::default()
+            };
+            assert!(config.fix);
+            assert!(config.fixes_on(Os::Mac), "{language:?}");
+            assert!(!config.fixes_on(Os::Linux), "{language:?}");
+            assert!(!config.fixes_on(Os::Windows), "{language:?}");
+        }
         let off = Config::parse("[dictation]\nfix = false\n").0;
         assert!(!off.fixes_on(Os::Mac));
     }

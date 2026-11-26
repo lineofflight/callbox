@@ -1,0 +1,258 @@
+//! Parakeet Ultra through Core ML, the recogniser on a Mac, on the test
+//! recordings: as it streams, and heard again whole as a dictation ends.
+//! They need the model (`voice models dictation --fetch`), so they are
+//! ignored: `cargo test --release -p listen --test ultra -- --ignored`.
+#![cfg(target_os = "macos")]
+
+mod wer;
+
+use common::paths;
+use listen::engine::ultra::{self, Ultra};
+use listen::engine::{self, Recognizer, SAMPLE_RATE};
+use listen::vocabulary::Vocabulary;
+use std::path::PathBuf;
+use std::sync::{Mutex, MutexGuard, OnceLock};
+use std::time::Instant;
+use wer::wer;
+
+const FIXTURES: [&str; 6] = ["short", "refactor", "pause", "question", "review", "long"];
+/// Names said by a macOS voice (`say -o`), which Parakeet writes as
+/// "Ghosty" and "voice inc" until the vocabulary names them.
+const NAMED: [(&str, &str); 2] = [("ghostty", "Ghostty"), ("voiceink", "VoiceInk")];
+/// A list like one a user keeps, none of it said in `FIXTURES`.
+const LIST: &str = "Herdr: herder, hurder\nGhostty\nKokoro\nVoiceInk: voice ink\nHyprland\nOmarchy\nFluidAudio\nTailscale\nKyutai\nMoshi, Mimi\nAntigravity\nNeovim\nratatui\nTokio\nSerde\nLima\nlaunchd\nParakeet\nSuperwhisper\nZellij\nNushell\nWaybar\nCodex\n";
+/// 80 ms, as the microphone delivers it.
+const PIECE: usize = SAMPLE_RATE as usize * 80 / 1000;
+
+/// One recogniser for every test, as each holds the encoder in memory,
+/// keeping each dictation to hear it again.
+fn engine() -> MutexGuard<'static, Ultra> {
+    static ENGINE: OnceLock<Mutex<Ultra>> = OnceLock::new();
+    ENGINE
+        .get_or_init(|| {
+            let started = Instant::now();
+            let engine = ultra::load(&paths::cache_dir(), true).unwrap();
+            println!("loaded in {:.2} s", started.elapsed().as_secs_f32());
+            Mutex::new(engine)
+        })
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+}
+
+fn fixture(name: &str) -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("tests/fixtures/{name}"))
+}
+
+fn audio(name: &str) -> Vec<f32> {
+    engine::read_wav(&fixture(&format!("{name}.wav"))).unwrap()
+}
+
+fn said(name: &str) -> String {
+    std::fs::read_to_string(fixture(&format!("{name}.txt"))).unwrap()
+}
+
+fn hear(engine: &mut Ultra, name: &str) -> String {
+    engine::transcribe(engine, &audio(name), PIECE).unwrap()
+}
+
+/// The recordings twice over, half a second apart: 69 s, and what is said
+/// in it.
+fn minute() -> (Vec<f32>, String) {
+    let gap = vec![0.0; SAMPLE_RATE as usize / 2];
+    let (mut samples, mut texts) = (Vec::new(), Vec::new());
+    for name in FIXTURES.iter().chain(&FIXTURES) {
+        samples.extend(audio(name));
+        samples.extend(&gap);
+        texts.push(said(name).trim().to_string());
+    }
+    (samples, texts.join(" "))
+}
+
+/// Each recording as it streams, and heard again whole as it ends, which
+/// is what is typed: both within a tenth, and the second hearing ready
+/// the moment it is asked for, as the dictation's end heard it already.
+#[test]
+#[ignore = "needs the Core ML model"]
+fn every_recording_is_heard_within_ten_percent_as_it_streams_and_again() {
+    let mut engine = engine();
+    engine.bias(&Vocabulary::default());
+    for name in FIXTURES {
+        let started = Instant::now();
+        let streamed = hear(&mut engine, name);
+        let took = started.elapsed().as_secs_f32();
+        let asked = Instant::now();
+        let again = engine.reread().unwrap().expect("heard again");
+        let waited = asked.elapsed().as_secs_f64() * 1000.0;
+        let seconds = audio(name).len() as f32 / SAMPLE_RATE as f32;
+        let (rate, before) = (wer(&said(name), &again), wer(&said(name), &streamed));
+        println!(
+            "{name}: {:.1}% (streamed {:.1}%), {:.0}x real time, again in {waited:.2} ms, {again:?}",
+            100.0 * rate,
+            100.0 * before,
+            seconds / took
+        );
+        assert!(before <= 0.10, "{name}: {streamed:?} for {:?}", said(name));
+        assert!(rate <= 0.10, "{name}: {again:?} for {:?}", said(name));
+        assert!(waited < 10.0, "{name}: {waited} ms");
+    }
+}
+
+#[test]
+#[ignore = "needs the Core ML model"]
+fn the_size_of_the_pieces_does_not_change_the_text() {
+    let mut engine = engine();
+    for name in FIXTURES {
+        let at = |engine: &mut Ultra, piece: usize| {
+            let streamed = engine::transcribe(engine, &audio(name), piece).unwrap();
+            (streamed, engine.reread().unwrap())
+        };
+        let small = at(&mut engine, PIECE);
+        assert_eq!(small, at(&mut engine, SAMPLE_RATE as usize), "{name}");
+        assert_eq!(small, at(&mut engine, 1_000), "{name}");
+    }
+}
+
+/// Over 15 s, a dictation is heard again whole in pieces, each cut where
+/// it is quietest.
+#[test]
+#[ignore = "needs the Core ML model"]
+fn a_minute_is_heard_again_in_pieces() {
+    let (samples, text) = minute();
+    let mut engine = engine();
+    let streamed = engine::transcribe(&mut *engine, &samples, PIECE).unwrap();
+    let started = Instant::now();
+    let again = engine.reread().unwrap().expect("heard again");
+    let took = started.elapsed().as_secs_f64() * 1000.0;
+    let (rate, before) = (wer(&text, &again), wer(&text, &streamed));
+    println!(
+        "{:.0} s: {:.1}% (streamed {:.1}%) in {took:.0} ms, {again:?}",
+        samples.len() as f32 / SAMPLE_RATE as f32,
+        100.0 * rate,
+        100.0 * before,
+    );
+    assert!(before <= 0.10, "{streamed:?}");
+    assert!(rate <= 0.10, "{again:?}");
+}
+
+#[test]
+#[ignore = "needs the Core ML model"]
+fn reset_forgets_the_last_dictation() {
+    let mut engine = engine();
+    let first = hear(&mut engine, "long");
+    let other = hear(&mut engine, "refactor");
+    assert_eq!(hear(&mut engine, "long"), first);
+
+    // Halfway through, as when a dictation is cancelled.
+    let long = audio("long");
+    for piece in long[..long.len() / 2].chunks(PIECE) {
+        engine.push(piece).unwrap();
+    }
+    engine.reset();
+    assert_eq!(hear(&mut engine, "refactor"), other);
+}
+
+#[test]
+#[ignore = "needs the Core ML model"]
+fn finishing_twice_is_harmless() {
+    let mut engine = engine();
+    engine.reset();
+    let mut text = String::new();
+    for piece in audio("refactor").chunks(PIECE) {
+        text.push_str(&engine.push(piece).unwrap());
+    }
+    text.push_str(&engine.finish().unwrap());
+    assert_eq!(engine.finish().unwrap(), "");
+    assert_eq!(hear(&mut engine, "refactor"), text);
+    // And with nothing heard at all.
+    assert_eq!(engine.finish().unwrap(), "");
+}
+
+/// Forgotten, or with none before, nothing is heard again or as one
+/// stretch.
+#[test]
+#[ignore = "needs the Core ML model"]
+fn a_dictation_forgotten_is_not_heard_again() {
+    let mut engine = engine();
+    hear(&mut engine, "short");
+    engine.forget();
+    assert_eq!(engine.reread().unwrap(), None);
+    // Two presses, each with the quiet of the microphone opening before
+    // it and the tail after; the second's reset makes the first the one
+    // before.
+    let press = |name: &str| {
+        let quiet = vec![0.0; SAMPLE_RATE as usize * 4 / 10];
+        [&quiet[..], &audio(name), &quiet[..]].concat()
+    };
+    engine::transcribe(&mut *engine, &press("short"), PIECE).unwrap();
+    engine::transcribe(&mut *engine, &press("refactor"), PIECE).unwrap();
+    let (heard, then) = engine.rejoin().unwrap().expect("after the one before");
+    println!("{heard:?} then {then:?}");
+    assert_eq!(wer(&said("short"), &heard), 0.0, "{heard:?}");
+    assert_eq!(wer(&said("refactor"), &then), 0.0, "{then:?}");
+    engine.forget();
+    assert_eq!(engine.rejoin().unwrap(), None);
+}
+
+#[test]
+#[ignore = "needs the Core ML model"]
+fn the_encoder_runs_on_the_neural_engine() {
+    let placement = ultra::placement(&paths::cache_dir()).unwrap();
+    println!(
+        "{} of {} operations on the Neural Engine ({:.1}%, {:.1}% of the estimated cost), {} on the GPU, {} on the CPU",
+        placement.neural_engine,
+        placement.operations(),
+        100.0 * placement.neural_engine_share(),
+        100.0 * placement.neural_engine_cost_share(),
+        placement.gpu,
+        placement.cpu,
+    );
+    assert!(placement.neural_engine_share() > 0.9);
+    assert!(placement.neural_engine_cost_share() > 0.9);
+}
+
+/// The vocabulary's names are heard as the second hearing, which is what
+/// is typed, scores them.
+#[test]
+#[ignore = "needs the Core ML model"]
+fn a_name_in_the_vocabulary_is_heard_where_its_letters_were_not() {
+    let mut engine = engine();
+    for (name, term) in NAMED {
+        engine.bias(&Vocabulary::default());
+        hear(&mut engine, name);
+        let plain = engine.reread().unwrap().expect("heard again");
+        assert!(
+            !plain.contains(term),
+            "{name}: {plain:?} with no vocabulary"
+        );
+        engine.bias(&Vocabulary::parse(LIST));
+        hear(&mut engine, name);
+        let heard = engine.reread().unwrap().expect("heard again");
+        println!("{name}: {plain:?} -> {heard:?}");
+        assert!(
+            heard.contains(term),
+            "{name}: {heard:?} for {:?}",
+            said(name)
+        );
+        // The rest of the sentence as it was.
+        assert!(
+            wer(&said(name), &heard) <= wer(&said(name), &plain),
+            "{heard:?}"
+        );
+    }
+    engine.bias(&Vocabulary::default());
+}
+
+#[test]
+#[ignore = "needs the Core ML model"]
+fn the_vocabulary_leaves_ordinary_speech_as_it_was() {
+    let mut engine = engine();
+    for name in FIXTURES {
+        engine.bias(&Vocabulary::default());
+        hear(&mut engine, name);
+        let plain = engine.reread().unwrap();
+        engine.bias(&Vocabulary::parse(LIST));
+        hear(&mut engine, name);
+        assert_eq!(engine.reread().unwrap(), plain, "{name}");
+    }
+    engine.bias(&Vocabulary::default());
+}

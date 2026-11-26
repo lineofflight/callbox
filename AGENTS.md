@@ -3,9 +3,11 @@
 voice is a Rust workspace, MIT-licensed, macOS first, that builds one
 binary, `voice`, with 2 parts: `say`, an MCP server coding agents speak
 through, in Kyutai's Pocket TTS, and `listen`, a key that types what you
-say into an agent's prompt, heard by NVIDIA's Parakeet Unified in
-English, the default, or Parakeet TDT v3 in any language. Every model
-runs on Core ML on a Mac and through ONNX Runtime elsewhere. Both
+say into an agent's prompt, heard on a Mac by Parakeet Ultra,
+Moondream's post-trained Parakeet TDT v3, in any language, and
+elsewhere by NVIDIA's Parakeet Unified in English, the default, or
+Parakeet TDT v3 in any language. Every model runs on Core ML on a Mac
+and through ONNX Runtime elsewhere. Both
 parts run in one daemon, `voice run`, which launchd runs as one job: say
 is on whenever it runs, listen turns on and off inside it, and the
 commands reach it over its socket or say's port. It merges PSST, which
@@ -36,9 +38,11 @@ to change it.
 - Tests that need the models or hardware are `#[ignore]`d. Run them one
   target at a time, never as a bare `cargo test -- --ignored`: for
   example `cargo test --release -p say --test <language> -- --ignored`,
-  `cargo test --release -p listen --test unified -- --ignored` (Unified,
-  on either backend, and on a Mac its offline encoder), `cargo test --release -p listen --test coreml --
-  --ignored` (v3 on a Mac), `cargo test --release -p voice --test daemon
+  `cargo test --release -p listen --test ultra -- --ignored` (Ultra,
+  on a Mac), `cargo test --release -p listen --test unified -- --ignored`
+  (Unified, on either backend, and on a Mac its offline encoder), `cargo
+  test --release -p listen --test coreml -- --ignored` (v3 on a Mac),
+  `cargo test --release -p voice --test daemon
   -- --ignored` and `cargo test --release -p voice --test listen --
   --ignored`. say also has ignored
   tests in `tests/speech.rs` and in its lib's `tts::pocket` (`cargo test
@@ -62,7 +66,7 @@ to change it.
   two sentences never are (`cargo test --release -p listen --test joins
   -- --ignored`). `voice models speech --fetch` gets English's
   pack and the default voice, `voice models dictation --fetch` the Parakeet
-  of the language set, and `scripts/fetch-models.sh` both Parakeets,
+  of the language set, and `scripts/fetch-models.sh` every Parakeet,
   which the tests need; another language's pack lands in the cache
   the first time voice speaks it, and the tests fetch nothing. The
   `tts::pocket` checks read the packs in the cache, or the conversion
@@ -304,17 +308,18 @@ dictation's key, in `crates/listen/`.
   holds say as the key goes down and hushes it once the press is a
   dictation, which waits until it ends, stops, recording a tail past
   the key so the last word is heard whole, and types, once, as that
-  ends: an English dictation of up to 15 s with the words Unified's
-  offline encoder hears otherwise put right, any other as it streamed,
-  where it began, or once the key is up where a held modifier would
-  reach the keys; its join to the last one, whose words it keeps
+  ends: on a Mac as Parakeet Ultra hears it again whole, elsewhere as
+  it streamed, where it began, or once the key is up where a held
+  modifier would reach the keys; its join to the last one, whose words it keeps
   10 s for that, and what it keeps in history; or, for a client, its
   words sent back as they come, instead of typed. While a client of
   say's `/words` listens, it notes its words as they come, with what the
   filter holds, and as it ends.
-- `src/fix.rs`: that fix: an English dictation of up to 15 s heard
-  again whole by Unified's offline encoder as it ends, through the same
-  text filter, and from the first word whose letters differ to the
+- `src/fix.rs`: that fix: a dictation heard again whole as it ends,
+  through the same text filter, and typed as heard so where the
+  recogniser's second hearing replaces the stream
+  (`Recognizer::replaces`), as Ultra's does; for one like Unified's
+  offline encoder, from the first word whose letters differ to the
   last, the second hearing's words in place of the stream's before it
   is typed, the stream's punctuation and capitals kept elsewhere. And
   the join: a dictation that starts within 10 s of the
@@ -333,25 +338,35 @@ dictation's key, in `crates/listen/`.
   transcribe`'s: past about 5 s of the room, Unified drops the first
   word after one, and v3 now and then past 14.
 - `src/trigger.rs`: the key's tap-or-hold state machine.
-- `src/engine/`: the recognisers, one for each `language`, which `load`
-  and `model` choose between. Parakeet TDT v3, for any language,
+- `src/engine/`: the recognisers, which `load` and `model` choose
+  between: on a Mac Ultra for every `language`, elsewhere one for each.
+  `ultra.rs`: Parakeet Ultra on Core ML, v3's export and so v3's
+  backend, `coreml.rs`, streamed through `tdt.rs` only to show the words
+  as they come; as a dictation ends it is heard whole in one pass of
+  the 15 s encoder, decoded with each token's step kept for `bias.rs`,
+  and that hearing is `reread`'s at once and replaces the stream; over
+  15 s, heard in pieces cut at the quietest 400 ms from 8 to 14.9 s
+  into each (`split`); and after the one before it (`rejoin`), kept
+  until the session lets it go. Parakeet TDT v3, for any language,
   streamed: `tdt.rs` decodes each window afresh and types a word once it
   is whole, after FluidAudio's `TdtDecoderV3` and `AsrManager`;
   `window.rs` says which audio each step hears (`CHUNK` and `HOLDBACK`
   in `mod.rs`, 12 frames each, picked by `examples/sweep.rs`);
-  `coreml.rs` is the backend on a Mac and `onnx.rs` elsewhere.
+  `coreml.rs` is the backend on a Mac and `onnx.rs` elsewhere; on a Mac
+  v3 itself now only hears say's round trips back (`v3`).
   `unified/`: Parakeet Unified, for English, trained to stream, at one
   window, `LAYOUT` (70/7/7 frames, 1.12 s); `unified/coreml/` is the
   backend on a Mac, ported from FluidAudio's `StreamingUnifiedAsrManager`
   with its mel front end and RNN-T decoder, and beside it, with `fix`,
   the offline encoder that hears a dictation again (`reread`), and
   after the one before it (`rejoin`), kept until the session lets it
-  go; and
+  go, kept on a Mac beside Ultra and unused there; and
   `unified/onnx.rs` elsewhere, through parakeet-rs. `bias.rs`: the vocabulary's terms
   heard, after Hex's rescoring: a span that looks or sounds like a term
   is scored again as the term on its own frames, and a word that may
-  begin one waits until that is settled; only Unified on Core ML feeds
-  it, from its joint's top 64 logits.
+  begin one waits until that is settled; only Ultra and Unified on Core
+  ML feed it, from their joints' top 64 logits, Ultra as it hears a
+  dictation again.
 - `src/text.rs` and `src/vocabulary.rs`: fillers dropped, words held
   until whole or, for a client, until the recogniser pauses, and shown
   meanwhile as a pause would type them, the user's names put right.
@@ -370,8 +385,8 @@ dictation's key, in `crates/listen/`.
 - `src/config.rs`: the `[dictation]` table, `language` and `fix` among
   it, and `[dictation.background]`, the Mac's other sound while you
   dictate. `src/models.rs`: each language's Parakeet, fetched with
-  `curl` and pinned file by file, only the one the language set needs,
-  and Unified's offline encoder while dictations are heard again.
+  `curl` and pinned file by file, only the one the language set needs:
+  on a Mac Ultra, whatever it is.
 - `src/tui/`: listen's tab in `voice config`, You.
 
 ### voice
@@ -460,7 +475,7 @@ The one binary, in `crates/voice/`.
   Windows. On Windows on ARM the install script asks for Visual Studio's
   Clang and puts it on the `PATH`, as ring and aws-lc compile their C
   with it there.
-- `scripts/fetch-models.sh`: both of listen's models, for the tests and
+- `scripts/fetch-models.sh`: all of listen's models, for the tests and
   the Linux VM.
 - `scripts/pocket-reference.sh`: Pocket through Kyutai's own PyTorch,
   the reference say's port is checked against by level.

@@ -60,12 +60,13 @@ Dictation stays off until you turn it on:
 
     voice dictation on
 
-The first time, that fetches dictation's model, Parakeet Unified for
-English, about 610 MB on a Mac and 660 MB elsewhere. Then it walks you
-through what macOS must grant voice for dictation: the Microphone, to
-hear you, and Accessibility, to see its key and type.
+The first time, that fetches dictation's model: on a Mac Parakeet
+Ultra, about 630 MB, and elsewhere Parakeet Unified for English, about
+660 MB. Then it walks you through what macOS must grant voice for
+dictation: the Microphone, to hear you, and Accessibility, to see its
+key and type.
 
-    fetching dictation's model first, once: about 610 MB
+    fetching dictation's model first, once: about 630 MB
     ...
     dictation: waiting for the Microphone and Accessibility
       Microphone     asking macOS: allow it in the dialog
@@ -211,7 +212,7 @@ none running, `voice start` says how to start it:
         none connected
       Config: /Users/you/.config/voice/config.toml
     dictation: on
-      recogniser  Parakeet Unified on Core ML
+      recogniser  Parakeet Ultra on Core ML
       key         right-command
       now         idle
       dictations  3
@@ -932,15 +933,18 @@ NVIDIA's Parakeet hears you, on your own machine: on a Mac it runs on
 the Neural Engine through Core ML, elsewhere on the CPU through ONNX
 Runtime.
 
-It hears English unless you set `language = "any"` (see
-[Settings](#settings)). English is heard by Parakeet Unified, which was
-made to stream: on clean English it mishears about 2% of words.
+On a Mac, Parakeet Ultra hears you, Moondream's post-trained Parakeet
+TDT v3. It hears 25 European languages, English, French, German,
+Spanish, Swedish and Ukrainian among them, and tells them apart itself,
+so there is no list to pick from. On clean English it mishears about
+1.5% of words.
 
-Any language is heard by Parakeet TDT v3, which hears 25 European
-languages, English, French, German, Spanish, Swedish and Ukrainian among
-them, and tells them apart itself, so there is no list to pick from. It
-was made to hear whole recordings, so it mishears English a little
-more, about 4% of words.
+Elsewhere it hears English unless you set `language = "any"` (see
+[Settings](#settings)). English is heard by Parakeet Unified, which was
+made to stream: on clean English it mishears about 2% of words. Any
+language is heard by Parakeet TDT v3, which hears the same 25
+languages. It was made to hear whole recordings, so it mishears English
+a little more, about 4% of words.
 
 It does nothing else. It doesn't rewrite what you said, format it, or
 read your screen: an agent reads a misheard word in context, and for the
@@ -966,12 +970,11 @@ on until you stop, up to 0.8 seconds, so a word you're still finishing
 as you let go isn't cut off. The stop sound still plays at once, and
 voice doesn't take it for you talking.
 
-In English on a Mac, voice hears a dictation of up to 15 seconds twice:
-as you speak, and again whole once it ends, each word with everything
-after it in view, which mishears about a fifth fewer words. The words
-it hears differently the second time are put right before anything is
-typed, which takes under 0.1 seconds. Where only punctuation or
-capitals differ, they stay as first heard.
+On a Mac, voice hears a dictation twice: as you speak, for the words
+shown meanwhile, and again whole once it ends, each word with
+everything after it in view, which is what's typed. Up to 15 seconds
+that takes under 0.1 seconds; a longer one is heard in pieces of up to
+15 seconds, each cut where you pause, about 0.3 seconds for a minute.
 
 A sentence said over 2 presses comes out as 2: the first ends with a
 full stop and the second starts with a capital. So a dictation that
@@ -1014,7 +1017,7 @@ defaults:
     language = "english"    # or "any", any of 25 languages
     sounds = true           # a soft note as a dictation starts, a lower one as it stops
     background.volume = 50  # the Mac's other sound while you dictate, as a percentage of yours
-    fix = true              # on a Mac, in English: hear a dictation again as it ends, and fix it before it is typed
+    fix = true              # on a Mac: hear a dictation again as it ends, and fix it before it is typed
     history = true          # keep the last 10 dictations
 
 `background.volume` is how loud the Mac's other sound plays while you
@@ -1028,14 +1031,12 @@ A `background.volume` of 0 mutes it, and 100 leaves it alone. Linux
 and Windows leave it alone for now. voice also reads it as a table of
 its own, `[dictation.background]`, with `volume = 50` in it.
 
-`language` picks the model, and only that one is fetched: Unified for
-`"english"`, about 610 MB on a Mac and 660 MB elsewhere, or v3 for
-`"any"`, about 480 MB and 670 MB. Changing it starts dictation again
-with the other model, fetching it first if it isn't there yet.
-
-With `fix` on, English on a Mac fetches Unified's offline encoder too,
-about 600 MB more, and holds about 0.7 GB more memory while dictation is
-on. Turned off, it is let go of at once.
+On a Mac one model, Parakeet Ultra, about 630 MB, hears both
+languages, and hears a dictation again with `fix` on, fetching nothing
+more. Elsewhere `language` picks the model, and only that one is
+fetched: Unified for `"english"`, about 660 MB, or v3 for `"any"`,
+about 670 MB. Changing it starts dictation again with the other model,
+fetching it first if it isn't there yet.
 
 A change applies in place: voice reads the file again within 2 seconds
 and starts dictation again with the new settings, once any dictation
@@ -1345,6 +1346,12 @@ and elsewhere in istupakov's ONNX export,
 run as [onnx-asr](https://github.com/istupakov/onnx-asr) runs it. The
 streaming code of both models ported to Rust is FluidAudio's. The tests
 hear speech back through dictation's own Parakeet TDT v3.
+
+[Parakeet Ultra](https://huggingface.co/moondream/parakeet-ultra) is
+Moondream's post-trained Parakeet TDT v3 (CC BY 4.0), on a Mac in
+FluidInference's Core ML conversion,
+[parakeet-ultra-coreml](https://huggingface.co/FluidInference/parakeet-ultra-coreml),
+run as v3 is.
 
 The icon is made from a photo by Holger Ellgaard (CC BY-SA 3.0), and
 shared under that license.

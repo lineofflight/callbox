@@ -66,6 +66,7 @@ struct Prediction {
 }
 
 pub struct CoreMl {
+    name: &'static str,
     preprocessor: Retained<MLModel>,
     encoder: Retained<MLModel>,
     decoder: Retained<MLModel>,
@@ -82,7 +83,12 @@ unsafe impl Send for CoreMl {}
 
 impl CoreMl {
     pub fn load(models: &Path) -> Result<CoreMl> {
-        let dir = models.join(DIR);
+        CoreMl::open(&models.join(DIR), JOINT, "Parakeet TDT v3 on Core ML")
+    }
+
+    /// An export like v3's in `dir`, with `joint` its joint, named `label`:
+    /// v3's own, or Parakeet Ultra's, whose inputs and outputs are v3's.
+    pub(crate) fn open(dir: &Path, joint: &str, label: &'static str) -> Result<CoreMl> {
         if !dir.join(ENCODER).join("weights/weight.bin").exists() {
             anyhow::bail!(
                 "the Core ML model is not in {}; run `voice models dictation --fetch`",
@@ -95,15 +101,13 @@ impl CoreMl {
                 ml::load(&dir.join(PREPROCESSOR), CPU)?,
                 ml::load(&dir.join(ENCODER), ENCODER_UNITS)?,
                 ml::load(&dir.join(DECODER), CPU)?,
-                ml::load(&dir.join(JOINT), CPU)?,
+                ml::load(&dir.join(joint), CPU)?,
             ))
         })?;
-        tracing::info!(
-            "Parakeet TDT v3 loaded through Core ML in {:.2} s",
-            started.elapsed().as_secs_f32()
-        );
+        tracing::info!("{label} loaded in {:.2} s", started.elapsed().as_secs_f32());
         let name = NSString::from_str;
         Ok(CoreMl {
+            name: label,
             preprocessor,
             encoder,
             decoder,
@@ -137,6 +141,12 @@ impl CoreMl {
     pub fn placement(models: &Path) -> Result<Placement> {
         let path = models.join(DIR).join(ENCODER);
         autoreleasepool(|_| ml::placement(&path, ENCODER_UNITS))
+    }
+
+    /// The prediction network and the joint, for a caller that decodes
+    /// with them itself.
+    pub(crate) fn steps(&self) -> (Retained<MLModel>, Retained<MLModel>) {
+        (self.decoder.clone(), self.joint.clone())
     }
 
     /// Run the prediction network for `last` from `state`, unless it was
@@ -178,7 +188,7 @@ impl CoreMl {
 
 impl Backend for CoreMl {
     fn name(&self) -> &'static str {
-        "Parakeet TDT v3 on Core ML"
+        self.name
     }
 
     fn encode(&mut self, window: &[f32], valid: usize) -> Result<Encoded> {

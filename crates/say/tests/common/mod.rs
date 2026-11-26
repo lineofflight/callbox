@@ -38,15 +38,14 @@ const RUNS: [u64; 2] = [1, 2];
 pub struct Ear(Box<dyn Recognizer>);
 
 impl Ear {
-    /// This system's Parakeet TDT v3, from voice's cache: the recogniser
-    /// for any language, which every round trip's rates were held to.
+    /// This system's Parakeet TDT v3, from voice's cache, which every
+    /// round trip's rates were held to, whichever model hears any
+    /// language for dictation now.
     pub fn load() -> Ear {
         let models = common::paths::cache_dir();
-        Ear(
-            listen::engine::load(listen::config::Language::Any, &models, false)
-                .with_context(|| format!("listen's model in {}", models.display()))
-                .unwrap(),
-        )
+        Ear(listen::engine::v3(&models)
+            .with_context(|| format!("listen's model in {}", models.display()))
+            .unwrap())
     }
 
     /// What the recogniser hears in `pcm24k`, Pocket's 24 kHz.

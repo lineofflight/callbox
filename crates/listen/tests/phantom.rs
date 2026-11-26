@@ -1,11 +1,12 @@
-//! Presses through the whole session, Parakeet Unified hearing them, and
-//! on a Mac hearing them again whole as each ends. The microphone opens
-//! 0.5 s after the key, as the Studio Display's does, so a press held 0.75
-//! s records its last 0.25 s and the tail: on the room alone Unified often
-//! hears "Okay." or "Yeah.", whatever else sounds in it. Such a press types
-//! nothing, and a word said quietly is still typed; and a sentence is
-//! typed within half a second of the key coming up. Needs the model, so
-//! ignored: `cargo test --release -p listen --test phantom -- --ignored`.
+//! Presses through the whole session, English's recogniser hearing them:
+//! on a Mac Parakeet Ultra, which hears each again whole as it ends, and
+//! elsewhere Parakeet Unified. The microphone opens 0.5 s after the key,
+//! as the Studio Display's does, so a press held 0.75 s records its last
+//! 0.25 s and the tail: on the room alone Unified often hears "Okay." or
+//! "Yeah.", whatever else sounds in it. Such a press types nothing, and a
+//! word said quietly is still typed; and a sentence is typed within half
+//! a second of the key coming up. Needs the model, so ignored: `cargo
+//! test --release -p listen --test phantom -- --ignored`.
 
 use anyhow::Result;
 use common::paths;
@@ -85,6 +86,9 @@ impl Recognizer for Shared {
         let again = self.with(|e| e.reread());
         self.1.mark("heard again", Instant::now());
         again
+    }
+    fn replaces(&self) -> bool {
+        self.with(|e| e.replaces())
     }
 }
 
@@ -251,7 +255,7 @@ fn mix(audio: &mut [f32], sound: &[f32], at: usize, gain: f32) {
 /// or the stop sound. Unified hears a word in about half of such presses
 /// on the room alone, by their length.
 #[test]
-#[ignore = "needs the Unified model"]
+#[ignore = "needs the model"]
 fn an_empty_press_types_nothing() {
     let n = samples(3000);
     let mut seed = 1;
@@ -315,7 +319,7 @@ fn at_level(audio: &[f32], db: f32) -> Vec<f32> {
 /// One word said quietly, its loudest at -40 dBFS, 0.1 s after the
 /// microphone opens over a room at -65, the key up 0.2 s after it: typed.
 #[test]
-#[ignore = "needs the Unified model"]
+#[ignore = "needs the model"]
 fn a_word_said_quietly_is_typed() {
     let mut seed = 2;
     let mut wrong = Vec::new();
@@ -336,11 +340,12 @@ fn a_word_said_quietly_is_typed() {
 
 /// A sentence of 4.8 s, the key up 0.2 s after it: its words are typed
 /// about 0.4 s after the key, 5 times over, and held to half a second.
-/// The tail is 0.31 s of that; then the stream is heard out, 0.03 s, and
-/// on a Mac the dictation heard again whole, 0.07 s. The keyboard's own
-/// typing, 2 ms each 20 characters, comes after.
+/// The tail is 0.31 s of that; then the stream is heard out, on a Mac by
+/// hearing the dictation whole, 0.07 s, which its second hearing then
+/// takes at once. The keyboard's own typing, 2 ms each 20 characters,
+/// comes after.
 #[test]
-#[ignore = "needs the Unified model"]
+#[ignore = "needs the model"]
 fn a_sentence_is_typed_within_half_a_second_of_the_key() {
     let speech = engine::read_wav(&fixture("refactor.wav")).unwrap();
     let said = std::fs::read_to_string(fixture("refactor.txt")).unwrap();

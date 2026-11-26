@@ -38,8 +38,8 @@ pub const HIDDEN: usize = 640;
 /// The end of a dictation looks again at its last two frames, for words
 /// said right at the end, until this many blanks in a row or this many
 /// decisions in all; FluidAudio's last-chunk flush.
-const FLUSH_BLANKS: usize = 5;
-const FLUSH_STEPS: usize = 10;
+pub(crate) const FLUSH_BLANKS: usize = 5;
+pub(crate) const FLUSH_STEPS: usize = 10;
 
 /// How far, in frames, a word's emission moves between two windows'
 /// decodes, FluidAudio's figure, and twice that, how far apart two decodes
@@ -59,7 +59,7 @@ pub struct Encoded {
 
 impl Encoded {
     /// Frame `t`, gathered from its column.
-    fn frame(&self, t: usize, into: &mut [f32]) {
+    pub(crate) fn frame(&self, t: usize, into: &mut [f32]) {
         for (d, x) in into.iter_mut().enumerate() {
             *x = self.data[d * self.frames + t];
         }
@@ -328,6 +328,27 @@ impl<B: Backend> Tdt<B> {
     /// The samples kept, which stay within a window of the end.
     pub fn kept(&self) -> usize {
         self.samples.len()
+    }
+
+    /// What runs the model, for a caller that hears with it too.
+    pub fn backend_mut(&mut self) -> &mut B {
+        &mut self.backend
+    }
+
+    /// The dictation is over and was heard whole elsewhere, as `tokens`,
+    /// each with its frame in the dictation, as a last window from its
+    /// start would decode it: the text of what is not typed yet. The
+    /// recogniser is then ready for the next dictation, as after `finish`.
+    pub fn finish_with(&mut self, tokens: &[(i32, usize)]) -> String {
+        let boundary = tokens.last().map_or(0, |&(_, frame)| frame + 1);
+        let (new, _) = seam(tokens, &self.pieces, &self.typed, boundary, true);
+        let text = tokens[new]
+            .iter()
+            .filter_map(|&(token, _)| self.pieces.get(token as usize))
+            .map(String::as_str)
+            .collect();
+        self.reset();
+        text
     }
 
     /// Run every step the audio heard allows, or, with `last`, all the rest.
@@ -780,6 +801,42 @@ mod tests {
         let mut tdt = Tdt::new(fake, vocabulary(), Layout::v3(12, 0));
         let text = transcribe(&mut tdt, &numbered(40), 1280).unwrap();
         assert_eq!(text, spoken(40));
+    }
+
+    /// Heard whole elsewhere as it ends, a dictation gives the words the
+    /// stream has not typed, each once, and the stream starts afresh.
+    #[test]
+    fn a_dictation_heard_whole_ends_with_the_words_not_yet_typed() {
+        for n in [1, 5, 30, 150] {
+            for layout in [Layout::v3(12, 12), Layout::v3(12, 0)] {
+                let mut tdt = Tdt::new(Fake::default(), vocabulary(), layout);
+                let mut text = String::new();
+                for piece in numbered(n).chunks(1280) {
+                    text.push_str(&tdt.push(piece).unwrap());
+                }
+                let whole: Vec<(i32, usize)> = (0..n).map(|f| (f as i32, f)).collect();
+                text.push_str(&tdt.finish_with(&whole));
+                assert_eq!(text, spoken(n), "{layout:?}, {n} frames");
+                assert_eq!(tdt.kept(), 0, "{layout:?}, {n} frames");
+                assert_eq!(tdt.finish().unwrap(), "", "{layout:?}, {n} frames");
+            }
+        }
+    }
+
+    /// A last word heard otherwise whole is not typed twice, and one the
+    /// stream never reached is typed.
+    #[test]
+    fn a_dictation_heard_whole_types_its_last_words_once() {
+        let mut tdt = Tdt::new(Fake::default(), vocabulary(), Layout::v3(12, 12));
+        let mut text = String::new();
+        for piece in numbered(30).chunks(1280) {
+            text.push_str(&tdt.push(piece).unwrap());
+        }
+        assert_eq!(text, spoken(12));
+        let mut whole: Vec<(i32, usize)> = (0..12).map(|f| (f as i32, f)).collect();
+        whole.extend([(ING, 12), (500, 25), (DOT, 26)]);
+        text.push_str(&tdt.finish_with(&whole));
+        assert_eq!(text, format!("{} w500.", spoken(12)));
     }
 
     #[test]
