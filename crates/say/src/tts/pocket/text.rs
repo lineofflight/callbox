@@ -96,7 +96,7 @@ fn finish(text: &str) -> String {
 
 /// `text` with each term of `respellings` that stands as a word of its own,
 /// in any case, replaced by its respelling; the longer of two terms first.
-fn respell(text: &str, respellings: &[(String, String)]) -> String {
+pub fn respell(text: &str, respellings: &[(String, String)]) -> String {
     if respellings.is_empty() {
         return text.to_string();
     }

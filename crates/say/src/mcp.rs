@@ -172,6 +172,7 @@ async fn effective(projects: &Arc<Projects>, pid: Option<Pid>, agent: Option<Str
             project: None,
             agent: None,
             voice_source: crate::project::Source::Default,
+            said: Arc::default(),
         })
 }
 
@@ -246,7 +247,10 @@ impl Speaker {
             .map(|id| id.pid)
             .filter(|_| !known.as_ref().is_some_and(|a| a.elsewhere));
         let Effective {
-            settings, project, ..
+            settings,
+            project,
+            said,
+            ..
         } = effective(&self.projects, here, name).await;
         let speaker = id.map(|Id { pid, label }| speech::Speaker {
             pid,
@@ -254,9 +258,10 @@ impl Speaker {
             project,
             label,
         });
+        let language = language(code.as_deref());
         match self
             .speech
-            .speak_for(&agent, speaker, &text, language(code.as_deref()), settings)
+            .speak_for_with(&agent, speaker, &text, language, settings, &said)
         {
             Ok(()) => Ok(queued()),
             Err(e) if e.downcast_ref::<InvalidText>().is_some() => {

@@ -183,7 +183,11 @@ What say, listen and voice share, in `crates/common/src/`.
   which say's Pocket and listen's Parakeet share. A Mac builds no ONNX
   Runtime.
 - `vocabulary.rs`: the vocabulary file's format; what a way of saying a
-  term means is each part's to decide.
+  term means is each part's to decide, but for one marked `~`, a word
+  of its own the term is misheard as, which is listen's alone.
+- `project.rs`: the directory a `[projects."<dir>"]` entry of the config
+  file names, and the entry a directory falls under, its nearest; what
+  an entry holds is each part's to read.
 - `resample.rs`: resampling, for say's speaker and listen's microphone.
 - `verify.rs`: a download checked against its pinned size and sha256,
   for both parts' models.
@@ -202,10 +206,15 @@ PSST's speech, in `crates/say/`.
   and `voice config` read it.
 - `src/config.rs`: say's settings from `config.toml`'s `[speech]`
   table, past the `[dictation]` table; `src/project.rs`: the file, re-read when it changes,
-  and its `[projects."<dir>"]` and `[agents.<name>]` entries.
+  and its `[projects."<dir>"]` and `[agents.<name>]` entries. A
+  project's entry may hold a `vocabulary`, a list of lines as the
+  vocabulary file holds them: its respellings are what an agent working
+  there is spoken with, put in before the user's as the reply is queued
+  (`Speech::speak_for_with`), and say warns of whatever is wrong with
+  the list, as listen reads it too.
 - `src/vocabulary.rs`: the pronunciations say takes from the vocabulary:
   a respelling is what it speaks; a phoneme form is listen's, skipped
-  with one debug line.
+  with one debug line, and a way marked `~` with none.
 - `src/language.rs`: the 7 languages say speaks. `Language::ready()` is
   the one switch that offers a language everywhere.
 - `src/voices.rs`: the 21 voices, each one's language, source and
@@ -366,10 +375,28 @@ dictation's key, in `crates/listen/`.
   is scored again as the term on its own frames, and a word that may
   begin one waits until that is settled; only Ultra and Unified on Core
   ML feed it, from their joints' top 64 logits, Ultra as it hears a
-  dictation again.
+  dictation again. Letters are compared with their accents folded
+  away, the term kept as written; a way marked `~` is a span it always
+  scores and the text filter never replaces; and the 64 terms it takes
+  are the first listed, a project's before the user's.
 - `src/text.rs` and `src/vocabulary.rs`: fillers dropped, words held
   until whole or, for a client, until the recogniser pauses, and shown
-  meanwhile as a pause would type them, the user's names put right.
+  meanwhile as a pause would type them, the user's names put right. A
+  way marked `~` is a sound, kept apart from the replacements, and a
+  project's lines go before the user's (`Vocabulary::over`).
+- `src/project.rs`: the `vocabulary` of the project a folder is under,
+  from the config file, read as each dictation starts.
+  `src/focus.rs`: which folder that is, the one the app in front works
+  in: the document its window names, or in Herdr the focused terminal's
+  directory, asked of `herdr-app status` and `ls` and of `hc get`, never
+  `hc ls`, which asks every machine; all of it within 150 ms, or the
+  dictation goes on with the user's vocabulary alone. What voice runs
+  has its grants, so each of Herdr's commands is run only where its
+  signature is Herdr's developer's (`focus::signed`), checked once a
+  build: run no other program there without such a check. It reaches the
+  session as `Output::folder`, which a test's output fakes; only the
+  Mac's keyboard answers it, through Accessibility.
+  `examples/folder_probe.rs` prints it and how long it took.
 - `src/keys/` and `src/output/`: watching the key and typing, per
   system; on a Mac the tap also counts the keys and clicks that could
   move the cursor, and the keyboard deletes, for a join.

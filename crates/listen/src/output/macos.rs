@@ -1,13 +1,19 @@
 //! macOS: unicode strings on Core Graphics keyboard events, so the layout
-//! does not matter and no modifier held down changes the words.
+//! does not matter and no modifier held down changes the words. And what
+//! Accessibility says is in front: the window, so nothing is typed into
+//! another, and the app and its window's document, for the folder a
+//! dictation is in (`crate::focus`).
 
+use crate::focus::{self, Front};
 use anyhow::{Result, anyhow};
 use core_foundation::base::{Boolean, CFType, CFTypeRef, TCFType};
 use core_foundation::string::{CFString, CFStringRef};
 use core_graphics::event::{CGEvent, CGEventFlags, CGEventTapLocation, EventField};
 use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
-use std::ffi::c_void;
-use std::time::Duration;
+use std::ffi::{OsString, c_int, c_void};
+use std::os::unix::ffi::OsStringExt;
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
 
 #[link(name = "Carbon", kind = "framework")]
 unsafe extern "C" {
@@ -32,6 +38,14 @@ unsafe extern "C" {
     fn AXUIElementGetPid(element: AXUIElementRef, pid: *mut i32) -> i32;
 }
 
+// In libSystem.
+unsafe extern "C" {
+    fn proc_pidpath(pid: c_int, buffer: *mut c_void, size: u32) -> c_int;
+}
+
+/// The most `proc_pidpath` writes (`PROC_PIDPATHINFO_MAXSIZE`).
+const PATH_MAX: usize = 4096;
+
 /// UTF-16 units to a keystroke. A few dozen is safe; 20 is what the
 /// system takes reliably.
 const CHUNK: usize = 20;
@@ -43,7 +57,19 @@ const DELETE: u16 = 51;
 pub struct Keyboard;
 
 impl Keyboard {
+    /// Herdr's commands, where they are installed, are checked to be its
+    /// own now, on a thread of its own: the first dictation in Herdr
+    /// would else spend its whole wait for the folder on that.
     pub fn new() -> Result<Keyboard> {
+        std::thread::Builder::new()
+            .name("listen-focus-trust".into())
+            .spawn(|| {
+                let home = common::paths::home();
+                let app = PathBuf::from("/Applications/Herdr.app/Contents/MacOS/Herdr");
+                for program in std::iter::once(app).chain(focus::herdr::core(&home)) {
+                    focus::signed::herdr(&program);
+                }
+            })?;
         Ok(Keyboard)
     }
 }
@@ -68,6 +94,19 @@ unsafe fn attribute(element: CFTypeRef, name: &'static str) -> Option<CFType> {
 /// principle share a hash, which only lets typing continue where it would
 /// have halted; `None` when Accessibility cannot say.
 fn focused_window() -> Option<i64> {
+    let (app, pid) = focused_app()?;
+    // An app with no window it will name still has an id, its own: so a
+    // switch to it differs from the window the dictation began in.
+    // SAFETY: `app` is a valid element, and the window one while held.
+    let hash = unsafe {
+        attribute(app.as_CFTypeRef(), "AXFocusedWindow")
+            .map_or(0, |window| CFHash(window.as_CFTypeRef()) as u32)
+    };
+    Some((i64::from(pid) << 32) | i64::from(hash))
+}
+
+/// The app Accessibility says has focus, as an element and its pid.
+fn focused_app() -> Option<(CFType, i32)> {
     // SAFETY: the elements are ours and released by wrapping them under the
     // create rule; each outlives the calls on it.
     unsafe {
@@ -81,12 +120,35 @@ fn focused_window() -> Option<i64> {
         if AXUIElementGetPid(app.as_CFTypeRef(), &mut pid) != 0 || pid <= 0 {
             return None;
         }
-        // An app with no window it will name still has an id, its own: so a
-        // switch to it differs from the window the dictation began in.
-        let hash = attribute(app.as_CFTypeRef(), "AXFocusedWindow")
-            .map_or(0, |window| CFHash(window.as_CFTypeRef()) as u32);
-        Some((i64::from(pid) << 32) | i64::from(hash))
+        Some((app, pid))
     }
+}
+
+/// The executable process `pid` runs.
+fn executable(pid: i32) -> Option<PathBuf> {
+    let mut buffer = vec![0u8; PATH_MAX];
+    // SAFETY: the buffer is ours and as long as said.
+    let n = unsafe { proc_pidpath(pid, buffer.as_mut_ptr().cast(), PATH_MAX as u32) };
+    let n = usize::try_from(n).ok().filter(|&n| n > 0)?;
+    buffer.truncate(n);
+    Some(PathBuf::from(OsString::from_vec(buffer)))
+}
+
+/// The app in front and the document its focused window names, a `file:`
+/// URL, if it names one; `None` when Accessibility cannot say.
+fn front_app() -> Option<Front> {
+    let (app, pid) = focused_app()?;
+    // SAFETY: `app` is a valid element, and the window one while held.
+    let document = unsafe {
+        attribute(app.as_CFTypeRef(), "AXFocusedWindow")
+            .and_then(|window| attribute(window.as_CFTypeRef(), "AXDocument"))
+            .and_then(|document| document.downcast::<CFString>())
+            .map(|url| url.to_string())
+    };
+    Some(Front {
+        app: executable(pid)?,
+        document,
+    })
 }
 
 /// `text` as UTF-16 chunks of at most `CHUNK` units, none splitting a
@@ -119,6 +181,16 @@ fn chunks(text: &str) -> Vec<Vec<u16>> {
 impl super::Output for Keyboard {
     fn front(&self) -> Option<i64> {
         focused_window()
+    }
+
+    /// Off this thread, as an app that does not answer keeps Accessibility
+    /// waiting for seconds.
+    fn folder(&self) -> Option<PathBuf> {
+        let deadline = Instant::now() + focus::BUDGET;
+        focus::within(focus::BUDGET, move || {
+            let home = common::paths::home();
+            focus::folder(&front_app()?, &home, &focus::signed::herdr, deadline)
+        })
     }
 
     fn secure(&self) -> bool {

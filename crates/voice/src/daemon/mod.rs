@@ -1175,6 +1175,7 @@ fn load(
     *doing.lock().unwrap_or_else(PoisonError::into_inner) = LOADING;
     let files = listen::session::Files {
         vocabulary: common::paths::vocabulary_file(),
+        config: common::paths::config_file(),
         history: common::paths::history_file(),
     };
     Listen::on(config, options, models, files, hush, changed, feeds)
@@ -1545,6 +1546,7 @@ mod tests {
         };
         let files = listen::session::Files {
             vocabulary: dir.path().join("vocabulary.txt"),
+            config: dir.path().join("config.toml"),
             history: dir.path().join("history.txt"),
         };
         let listen = Listen::on_with(
@@ -2317,6 +2319,7 @@ mod tests {
         };
         let files = listen::session::Files {
             vocabulary: dir.path().join("vocabulary.txt"),
+            config: dir.path().join("config.toml"),
             history: dir.path().join("history.txt"),
         };
         let listen = Listen::on_with(

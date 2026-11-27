@@ -28,6 +28,15 @@ pub trait Output: Send {
     /// where the system will not say.
     fn front(&self) -> Option<i64>;
 
+    /// The folder the app in front works in, as a terminal's directory or
+    /// that of an editor's open file, for the vocabulary of the project
+    /// it is under (see `crate::focus`); `None` where the system will not
+    /// say, or not in time: asking never holds a dictation up for longer
+    /// than `focus::BUDGET`.
+    fn folder(&self) -> Option<PathBuf> {
+        None
+    }
+
     /// A password field has the keyboard: type nothing.
     fn secure(&self) -> bool;
 

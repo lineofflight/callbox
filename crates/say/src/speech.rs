@@ -15,7 +15,9 @@ use crate::engine::{Output, Pcm, Tts};
 use crate::language::Language;
 use crate::mute::{Mute, Window};
 use crate::store::{self, Recorder, ReplyKey};
+use crate::tts::pocket::text::respell;
 use crate::tts::sentences::pieces;
+use crate::vocabulary::Respelling;
 use crate::voices::Voice;
 use anyhow::{Result, anyhow, bail};
 use common::Changed;
@@ -263,7 +265,7 @@ impl Speech {
     }
 
     /// Enqueues a validated utterance, recorded as `agent`'s reply when
-    /// given one.
+    /// given one, each of `said`'s terms spoken as its respelling.
     fn enqueue(
         &self,
         text: String,
@@ -271,6 +273,7 @@ impl Speech {
         settings: Settings,
         agent: Option<String>,
         speaker: Option<Speaker>,
+        said: &[Respelling],
     ) -> Result<()> {
         // Refused with the reason, where it would be queued and never
         // heard.
@@ -293,6 +296,8 @@ impl Speech {
             );
             key
         });
+        // Counted as written, spoken as the agent's project says it.
+        let text = respell(&text, said);
         // In line and queued in one step, so the line keeps the queue's
         // order when two agents speak at once.
         let id = speaker.as_ref().map(Speaker::id);
@@ -341,7 +346,7 @@ impl Speech {
     /// recorded: for `/say`, the user's own preview.
     pub fn speak(&self, text: &str, language: Language, settings: Settings) -> Result<()> {
         let text = self.checked(text)?;
-        self.enqueue(text, language, settings, None, None)
+        self.enqueue(text, language, settings, None, None, &[])
     }
 
     /// Queues `text` as `agent`'s reply, to be spoken with `settings`,
@@ -357,11 +362,27 @@ impl Speech {
         language: Language,
         settings: Settings,
     ) -> Result<()> {
+        self.speak_for_with(agent, speaker, text, language, settings, &[])
+    }
+
+    /// As `speak_for`, each of `said`'s terms spoken as its respelling:
+    /// the vocabulary of the agent's project, which goes before the
+    /// user's. The reply is logged and counted as written.
+    pub fn speak_for_with(
+        &self,
+        agent: &str,
+        speaker: Option<Speaker>,
+        text: &str,
+        language: Language,
+        settings: Settings,
+        said: &[Respelling],
+    ) -> Result<()> {
         let text = self.checked(text)?;
         if let Some(log) = &self.log {
             log.write(agent, &text, language);
         }
-        self.enqueue(text, language, settings, Some(agent.to_string()), speaker)
+        let agent = Some(agent.to_string());
+        self.enqueue(text, language, settings, agent, speaker, said)
     }
 
     /// Speaks `text` in place of whatever is playing or queued. Text that
@@ -370,7 +391,7 @@ impl Speech {
     pub fn cut_in(&self, text: &str, language: Language, settings: Settings) -> Result<()> {
         let text = self.checked(text)?;
         self.interrupt();
-        self.enqueue(text, language, settings, None, None)
+        self.enqueue(text, language, settings, None, None, &[])
     }
 
     /// Stops what is playing and drops what is queued. Nothing is muted:
@@ -2118,6 +2139,30 @@ mod tests {
         assert_eq!(reply.voice, "charles");
         assert_eq!(reply.language, "en");
         assert_eq!(reply.characters, "hi there".chars().count() as u32);
+    }
+
+    /// A project's way of saying a term is what is synthesised; what is
+    /// logged and counted is the reply as the agent wrote it.
+    #[test]
+    fn a_reply_is_spoken_as_its_project_says_its_terms() {
+        let tts = Arc::new(crate::engine::RecordingTts::default());
+        let (s, _output, recorder) = speech_recording(tts.clone(), Duration::ZERO);
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("speak.jsonl");
+        let s = s.logging(Transcript::open(&log).unwrap());
+        let said = [("Gülsu".to_string(), "goolsu".to_string())];
+        let text = "Ask Gülsu. gülsu knows.";
+        s.speak_for_with("claude", None, text, ENGLISH, Settings::default(), &said)
+            .unwrap();
+        s.speak_for("claude", None, "Ask Gülsu.", ENGLISH, Settings::default())
+            .unwrap();
+        wait_until("the queue to drain", || !s.speaking());
+        assert_eq!(tts.texts(), ["Ask goolsu. goolsu knows.", "Ask Gülsu."]);
+        let queued = recorder.queued();
+        assert_eq!(queued[0].1.characters, text.chars().count() as u32);
+        let logged = std::fs::read_to_string(&log).unwrap();
+        assert!(logged.contains(text), "{logged}");
+        assert!(!logged.contains("goolsu"), "{logged}");
     }
 
     #[test]

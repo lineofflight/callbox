@@ -817,8 +817,9 @@ the same `config.toml`:
     [projects."~/code/website"]
     voice = "estelle"
 
-An entry sets `voice`. Volume is user-wide, and an entry that sets it,
-or anything else, is warned about and ignored.
+An entry sets `voice`, and can list a `vocabulary` of the project's own
+(see [Vocabulary](#a-projects-own)). Volume is user-wide, and an entry
+that sets it, or anything else, is warned about and ignored.
 
 The directory starts with `~/` or `/` and covers everything under it,
 so subfolders and worktrees inside the repository count; a worktree
@@ -1210,10 +1211,60 @@ and ways with punctuation in them, are never heard. A way of several
 words, as in `Claude Code: cloud code`, is put right only when said
 without a pause.
 
-The vocabulary is user-wide; a project can't set one. Speech checks the
-file each time it speaks and dictation reads it each time you dictate,
-so an edit needs no restart. `voice status --json` shows how many terms say
-how they are pronounced, as `vocabulary_pronunciations`.
+A way that starts with `~` is a real word the term is misheard as:
+
+    Gülsu: goolsu, ~girls
+
+Dictation never replaces it outright, so "girls" said for real stays
+"girls". On a Mac, where it hears "girls" it scores Gülsu on the same
+audio, as it does for words that look or sound like the term, and types
+the name only when that comes close enough. Where Parakeet is sure of
+the word, the word stands, and it usually is, so expect this to help
+rarely. Speech passes such a way over.
+
+On a Mac, dictation compares letters without their accents, so Gülsu is
+heard where Parakeet writes Gulsu, Galsu or Kulsu, with no line for
+each. The term is typed as you wrote it.
+
+Speech checks the file each time it speaks and dictation reads it each
+time you dictate, so an edit needs no restart. `voice status --json`
+shows how many terms say how they are pronounced, as
+`vocabulary_pronunciations`.
+
+### A project's own
+
+A project can list terms of its own, in its entry in `config.toml` (see
+[Per project](#per-project)):
+
+    [projects."~/code/website"]
+    vocabulary = [
+      "Gülsu: goolsu, ~girls",
+      "Zustand",
+    ]
+
+Each string is a line as `vocabulary.txt` holds one. The agents working
+in that directory are spoken with them, and a dictation is heard with
+them when the app in front works there or under it. Anywhere else they
+change nothing.
+
+They go before your own vocabulary. Where both list a term, or a way of
+hearing a word, the project's stands, and its terms come first among
+the 200 that count and the 64 a Mac scores on the audio.
+
+On a Mac, dictation finds the directory as it starts, from the window
+in front: the document the window names, as Terminal names its shell's
+directory and an editor its open file, or in Herdr the directory of the
+focused terminal. Herdr takes about 20 ms to answer and gets 150 ms at
+most; a window that names nothing, a terminal on another machine, and
+Linux and Windows leave a dictation with your vocabulary alone.
+
+To ask Herdr, voice runs Herdr's own commands, and only where they are
+signed by Herdr's developer: whatever voice runs can use the microphone
+as voice can.
+
+It is a list in `config.toml` and not a file in the repository, so a
+repository you clone cannot change what you type. There is no command
+for it: you, or an agent, add a line to the list.
 
 ## Privacy
 

@@ -3,19 +3,26 @@
 //! (`~/.config/voice/config.toml` when unset, macOS included), which the
 //! daemon reads again whenever it changes (see `project`). A
 //! `[projects."<dir>"]` entry in it can change the `voice` for the agents
-//! working in that directory, and an `[agents.<name>]` entry for the agent
-//! of that name. The rest are fixed. A bad value never stops say: it is
-//! logged and that key keeps the value beneath it. The vocabulary sits
+//! working in that directory, and list a `vocabulary` of the project's
+//! own, lines as `vocabulary.txt` holds them, which they are spoken with
+//! and listen hears what is dictated there with; an `[agents.<name>]`
+//! entry can change the voice for the agent of that name. The rest are
+//! fixed. A bad value never stops say: it is logged and that key keeps
+//! the value beneath it. The vocabulary sits
 //! beside that file (see `vocabulary`). listen reads the same two files:
 //! what is there for it alone, its `[dictation]` table, is left as it is.
 
 use crate::mute::Window;
 use crate::settings::{self, SETTINGS};
-use crate::vocabulary::Vocabulary;
+use crate::vocabulary::{Respelling, Vocabulary};
 use crate::voices::{self, Voice};
+#[cfg(test)]
+use common::project::expand_on;
+use common::project::{ESCAPE, expand};
 use std::borrow::Cow;
 use std::ops::Range;
 use std::path::{MAIN_SEPARATOR, Path, PathBuf};
+use std::sync::Arc;
 
 pub const DEFAULT_VOLUME: f64 = 0.8;
 pub const MIN_VOLUME: f64 = 0.1;
@@ -23,6 +30,10 @@ pub const MAX_VOLUME: f64 = 1.0;
 
 /// The table of project entries in the user file.
 pub const PROJECTS: &str = "projects";
+
+/// The key, in a project's entry, for the vocabulary of its own: a list
+/// of lines, each as `vocabulary.txt` holds one.
+pub const VOCABULARY: &str = "vocabulary";
 
 /// The table of agent entries in the user file.
 pub const AGENTS: &str = "agents";
@@ -135,6 +146,9 @@ pub struct Project {
     /// `dir` with `~` expanded, canonical when it exists.
     pub path: PathBuf,
     pub overrides: Overrides,
+    /// How its own vocabulary's terms are spoken, each as its respelling,
+    /// before the user's vocabulary is read.
+    pub said: Arc<[Respelling]>,
 }
 
 impl Project {
@@ -154,7 +168,10 @@ impl Project {
             ));
             return Vec::new();
         };
-        let other = format!("only {} can be set per project; ignored", per_project());
+        let other = format!(
+            "only {} and {VOCABULARY} can be set per project; ignored",
+            per_project()
+        );
         let mut entries = Vec::new();
         for (dir, entry) in projects {
             let name = format!("{PROJECTS}.{}", quoted(cfg!(windows), &dir));
@@ -165,23 +182,64 @@ impl Project {
                     continue;
                 }
             };
-            let toml::Value::Table(entry) = entry else {
+            let toml::Value::Table(mut entry) = entry else {
                 warnings.push(format!(
                     "{name}: expected a table, found {}; ignored",
                     entry.type_str()
                 ));
                 continue;
             };
+            let (said, found) = entry.remove(VOCABULARY).map(said).unwrap_or_default();
+            warnings.extend(
+                found
+                    .into_iter()
+                    .map(|w| format!("{name}.{VOCABULARY}: {w}")),
+            );
             let (overrides, found) = Overrides::parse(&entry, user, true, &other);
             warnings.extend(found.into_iter().map(|w| format!("{name}.{w}")));
             entries.push(Self {
                 dir,
                 path: std::fs::canonicalize(&path).unwrap_or(path),
                 overrides,
+                said: said.into(),
             });
         }
         entries
     }
+}
+
+/// How the terms of `lines`, a project's `vocabulary`, are spoken, and a
+/// warning for each thing wrong with it. The lines are listen's to hear
+/// with too, so only what speech cannot use of them is warned about.
+fn said(lines: toml::Value) -> (Vec<Respelling>, Vec<String>) {
+    let toml::Value::Array(lines) = lines else {
+        let found = lines.type_str();
+        return (
+            Vec::new(),
+            vec![format!(
+                "expected a list of lines, each as in {}, found {found}; ignored",
+                crate::vocabulary::FILE
+            )],
+        );
+    };
+    let mut warnings = Vec::new();
+    let mut text = String::new();
+    for (i, line) in lines.iter().enumerate() {
+        match line.as_str() {
+            Some(line) => {
+                text.push_str(line);
+                text.push('\n');
+            }
+            None => warnings.push(format!(
+                "line {}: expected a string, found {}; ignored",
+                i + 1,
+                line.type_str()
+            )),
+        }
+    }
+    let (said, found) = crate::vocabulary::respellings(&text);
+    warnings.extend(found);
+    (said, warnings)
 }
 
 /// An `[agents.<name>]` entry: how the agent named exactly `name` sounds,
@@ -239,11 +297,6 @@ fn per_project() -> String {
     }
 }
 
-/// What a `\` in double quotes comes to in TOML, where a Windows path
-/// written by hand has one: `[projects."C:\Users\me"]`.
-const ESCAPE: &str =
-    r"inside double quotes \ starts an escape, so put the path in single quotes or write it with /";
-
 /// A project's key as a warning names it: as the file writes one, in
 /// double quotes. On Windows a key with a `\` in it goes in the single
 /// quotes that take one as it is, where they can hold the key.
@@ -253,31 +306,6 @@ fn quoted(windows: bool, dir: &str) -> String {
         format!("'{dir}'")
     } else {
         format!("{dir:?}")
-    }
-}
-
-/// The directory a project key names: `~` or `~/…` under `home`, or an
-/// absolute path; or why it names none.
-fn expand(dir: &str, home: Option<&Path>) -> Result<PathBuf, &'static str> {
-    expand_on(cfg!(windows), dir, home)
-}
-
-/// As `expand`, as Windows has it when `windows`: `\` separates there as
-/// `/` does, and a control character is what `\t` or `\n` in double
-/// quotes made of a path.
-fn expand_on(windows: bool, dir: &str, home: Option<&Path>) -> Result<PathBuf, &'static str> {
-    let separates = |c| c == '/' || (windows && c == '\\');
-    if windows && dir.contains(char::is_control) {
-        return Err(ESCAPE);
-    }
-    match dir.strip_prefix('~') {
-        Some(rest) if rest.is_empty() || rest.starts_with(separates) => {
-            let home = home.ok_or("no home directory to expand ~ against")?;
-            Ok(home.join(rest.trim_start_matches(separates)))
-        }
-        _ if Path::new(dir).is_absolute() => Ok(PathBuf::from(dir)),
-        _ if windows => Err(r"expected a directory starting with a drive, such as C:\, or with ~\"),
-        _ => Err("expected a directory starting with / or ~/"),
     }
 }
 
@@ -942,6 +970,64 @@ mod tests {
         );
     }
 
+    /// How each term of the first entry's vocabulary is said.
+    fn said(c: &Config) -> Vec<(&str, &str)> {
+        c.projects[0]
+            .said
+            .iter()
+            .map(|(term, said)| (term.as_str(), said.as_str()))
+            .collect()
+    }
+
+    #[test]
+    fn a_project_may_list_a_vocabulary_of_its_own() {
+        let (c, warnings) = parse(
+            "[projects.\"~/code/website\"]\nvoice = \"paul\"\nvocabulary = [\n  \"Gülsu: ~girls, goolsu, gulsa\",\n  \"mise: meez\",\n  \"Claude Code: cloud code\",\n  \"nginx: /ˌɛnʤɪnˈɛks/\",\n  \"Kokoro, Herdr: ~herder\",\n]\n",
+        );
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(c.projects[0].overrides.voice, Some(voice("paul")));
+        // The respellings alone: the rest is how listen hears the terms.
+        assert_eq!(said(&c), [("Gülsu", "goolsu"), ("mise", "meez")]);
+
+        let (c, warnings) = parse("[projects.\"~/code/website\"]\nvocabulary = []\n");
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert!(c.projects[0].said.is_empty());
+    }
+
+    #[test]
+    fn a_project_s_vocabulary_that_is_no_list_of_lines_is_warned_about() {
+        let name = "projects.\"~/code/website\".vocabulary";
+        let (c, warnings) = parse("[projects.\"~/code/website\"]\nvocabulary = \"mise: meez\"\n");
+        assert!(c.projects[0].said.is_empty());
+        assert_eq!(
+            warnings,
+            [format!(
+                "{name}: expected a list of lines, each as in vocabulary.txt, found string; ignored"
+            )]
+        );
+        // A line that is none is left out, and one whose pronunciation
+        // cannot be used is said so, as the vocabulary file's is.
+        let (c, warnings) = parse(
+            "[projects.\"~/code/website\"]\nvocabulary = [\"mise: meez\", 3, \"k8s: kates\"]\n",
+        );
+        assert_eq!(said(&c), [("mise", "meez")]);
+        assert_eq!(
+            warnings,
+            [
+                format!("{name}: line 2: expected a string, found integer; ignored"),
+                format!(
+                    "{name}: the pronunciation of k8s is ignored: a pronunciation needs a word written in letters"
+                ),
+            ]
+        );
+        // An agent has none.
+        let (_, warnings) = parse("[agents.codex]\nvocabulary = [\"mise: meez\"]\n");
+        assert_eq!(
+            warnings,
+            ["agents.codex.vocabulary: only voice can be set per agent; ignored"]
+        );
+    }
+
     #[test]
     fn dictation_s_table_is_neither_a_setting_nor_a_warning() {
         let (c, warnings) = Config::parse(
@@ -1049,11 +1135,13 @@ mod tests {
                         voice: Some(voice("paul")),
                         ..Overrides::default()
                     },
+                    said: Arc::default(),
                 },
                 Project {
                     dir: "~".into(),
                     path: HOME.into(),
                     overrides: Overrides::default(),
+                    said: Arc::default(),
                 },
                 Project {
                     dir: "~/code/website".into(),
@@ -1062,6 +1150,7 @@ mod tests {
                         voice: Some(voice("michael")),
                         ..Overrides::default()
                     },
+                    said: Arc::default(),
                 },
             ]
         );
@@ -1362,9 +1451,9 @@ mod tests {
         assert_eq!(
             warnings,
             [
-                "projects.\"~/code/website\".hold_key: only voice can be set per project; ignored",
-                "projects.\"~/code/website\".projects: only voice can be set per project; ignored",
-                "projects.\"~/code/website\".volume: only voice can be set per project; ignored",
+                "projects.\"~/code/website\".hold_key: only voice and vocabulary can be set per project; ignored",
+                "projects.\"~/code/website\".projects: only voice and vocabulary can be set per project; ignored",
+                "projects.\"~/code/website\".volume: only voice and vocabulary can be set per project; ignored",
             ]
         );
         let over = c.settings().overlay(c.projects[0].overrides);

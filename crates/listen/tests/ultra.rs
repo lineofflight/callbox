@@ -242,6 +242,29 @@ fn a_name_in_the_vocabulary_is_heard_where_its_letters_were_not() {
     engine.bias(&Vocabulary::default());
 }
 
+/// A name with an accent is scored through Ultra's joint as written, and
+/// heard where its plain letters were, in a sentence and ending one. A
+/// word listed as a sound of it, "girls", stays as said for real: of 30
+/// such recordings none became the name, and `girls` is one that came
+/// near, 2 nats short of it.
+#[test]
+#[ignore = "needs the Core ML model"]
+fn a_name_with_an_accent_is_heard_and_a_sound_of_it_said_for_real_stands() {
+    let mut engine = engine();
+    for name in ["gulsu", "gulsu-last", "girls"] {
+        engine.bias(&Vocabulary::default());
+        hear(&mut engine, name);
+        let plain = engine.reread().unwrap().expect("heard again");
+        assert!(!plain.contains("Gülsu"), "{name}: {plain:?}");
+        engine.bias(&Vocabulary::parse("Gülsu: ~girls\n"));
+        hear(&mut engine, name);
+        let heard = engine.reread().unwrap().expect("heard again");
+        println!("{name}: {plain:?} -> {heard:?}");
+        assert_eq!(heard.trim(), said(name).trim(), "{name}");
+    }
+    engine.bias(&Vocabulary::default());
+}
+
 #[test]
 #[ignore = "needs the Core ML model"]
 fn the_vocabulary_leaves_ordinary_speech_as_it_was() {

@@ -7,20 +7,29 @@
 //! nginx: /ˌɛnʤɪnˈɛks/
 //! Ghostty, Kokoro
 //! Zed, Codex: co decks
+//! Gülsu: goolsu, ~girls
 //! ```
 //!
-//! What a way of saying it means is each part's to decide.
+//! What a way of saying it means is each part's to decide. One marked
+//! `~` is a word of its own the term is misheard as: only listen reads
+//! it, and takes it for the term only where the audio says so.
 
 use std::collections::HashSet;
 
 /// Terms past this many are ignored.
 pub const MAX_TERMS: usize = 200;
 
+/// Marks a way of saying a term as what it is misheard as.
+pub const SOUND: char = '~';
+
 /// A term and the ways it is said, if the file gives any.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Entry {
     pub term: String,
     pub said: Vec<String>,
+    /// The ways marked `~`, without the mark: what it is misheard as,
+    /// each a word, or words, of its own.
+    pub sounds: Vec<String>,
 }
 
 /// What a vocabulary file holds.
@@ -35,7 +44,8 @@ pub struct Entries {
 /// before it, and the ways the last of them is said after it. Pieces are
 /// trimmed; blank ones, `#` comments and lines, and a term repeated in any
 /// casing are skipped, and only the first `MAX_TERMS` terms count. A term
-/// commented out takes the ways it is said with it.
+/// commented out takes the ways it is said with it. A way that starts
+/// with `SOUND` is one of the term's `sounds`, not of the ways it is said.
 pub fn entries(text: &str) -> Entries {
     let mut seen = HashSet::new();
     let mut found = Entries::default();
@@ -58,14 +68,17 @@ pub fn entries(text: &str) -> Entries {
                 found.capped = true;
                 return found;
             }
-            let said = if i + 1 == terms.len() {
-                pieces(said).map(String::from).collect()
-            } else {
-                Vec::new()
-            };
+            let ways = if i + 1 == terms.len() { said } else { "" };
+            let (sounds, said): (Vec<&str>, Vec<&str>) =
+                pieces(ways).partition(|way| way.starts_with(SOUND));
             found.entries.push(Entry {
                 term: term.to_string(),
-                said,
+                said: said.into_iter().map(String::from).collect(),
+                sounds: sounds
+                    .into_iter()
+                    .map(|way| way.trim_start_matches(SOUND).trim().to_string())
+                    .filter(|way| !way.is_empty())
+                    .collect(),
             });
         }
     }
@@ -93,16 +106,38 @@ fn is_newline(c: char) -> bool {
 mod tests {
     use super::*;
 
+    /// Each term with the ways it is said.
+    fn said(e: &Entries) -> Vec<(&str, Vec<&str>)> {
+        e.entries
+            .iter()
+            .map(|e| (e.term.as_str(), e.said.iter().map(String::as_str).collect()))
+            .collect()
+    }
+
+    #[test]
+    fn a_way_marked_with_a_tilde_is_what_the_term_is_misheard_as() {
+        let e =
+            entries("Gülsu: goolsu, ~girls, gilisuo,~ gulsa\nVoiceInk: ~voice ink\nZed: ~, ~ \n");
+        assert_eq!(
+            said(&e),
+            vec![
+                ("Gülsu", vec!["goolsu", "gilisuo"]),
+                ("VoiceInk", vec![]),
+                ("Zed", vec![]),
+            ]
+        );
+        let sounds: Vec<&[String]> = e.entries.iter().map(|e| &e.sounds[..]).collect();
+        assert_eq!(sounds[0], ["girls", "gulsa"]);
+        assert_eq!(sounds[1], ["voice ink"]);
+        assert!(sounds[2].is_empty(), "a mark alone marks nothing");
+    }
+
     #[test]
     fn a_line_is_terms_or_a_term_and_how_it_is_said() {
         let e = entries(
             "# names\nHerdr: herder, hurder\nmise: meez\nGhostty, Kokoro\nnginx: /ˌɛnʤɪnˈɛks/\na, b: c\n\n",
         );
-        let got: Vec<(&str, Vec<&str>)> = e
-            .entries
-            .iter()
-            .map(|e| (e.term.as_str(), e.said.iter().map(String::as_str).collect()))
-            .collect();
+        let got = said(&e);
         assert_eq!(
             got,
             vec![
@@ -132,7 +167,8 @@ mod tests {
             e.entries,
             vec![Entry {
                 term: "Kokoro".into(),
-                said: vec![]
+                said: vec![],
+                sounds: vec![],
             }]
         );
     }

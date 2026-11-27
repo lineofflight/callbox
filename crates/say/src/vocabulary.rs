@@ -6,7 +6,13 @@
 //! Speech takes the first way a term is said after its colon, a respelling
 //! or phonemes, which Pocket cannot say. listen reads the same file, for how
 //! a term is spelled and the ways it is misheard; a term without a way of
-//! saying it changes nothing here.
+//! saying it changes nothing here, and a way marked `~`, a word of its own
+//! the term is misheard as, is listen's alone: passed over, with no
+//! warning.
+//!
+//! A project's entry in the config file can list lines of its own
+//! (`config::Project`), which an agent working there is spoken with
+//! before the user's.
 
 use crate::project::Stamp;
 use common::vocabulary::{Entry, MAX_TERMS};
@@ -62,6 +68,34 @@ pub fn pronunciations(text: &str) -> Vec<Said> {
     scan(text).said
 }
 
+/// A term and the respelling it is spoken as.
+pub type Respelling = (String, String);
+
+/// How the terms of `text`, a project's own lines, are spoken: each one
+/// respelled, and what is wrong with the lines, as `read` warns of the
+/// file's. Phonemes are passed over, as Pocket cannot say them.
+pub fn respellings(text: &str) -> (Vec<Respelling>, Vec<String>) {
+    let parsed = scan(text);
+    let mut warnings = Vec::new();
+    if parsed.capped {
+        warnings.push(format!("only the first {MAX_TERMS} terms are used"));
+    }
+    for (term, why) in &parsed.ignored {
+        if why != SEVERAL_WORDS {
+            warnings.push(format!("the pronunciation of {term} is ignored: {why}"));
+        }
+    }
+    let said = parsed
+        .said
+        .into_iter()
+        .filter_map(|(term, how)| match how {
+            Pronunciation::Respelling(said) => Some((term, said)),
+            Pronunciation::Phonemes(_) => None,
+        })
+        .collect();
+    (said, warnings)
+}
+
 /// As `parse`, with the pronunciations and what was wrong with the file.
 fn scan(text: &str) -> Parsed {
     let entries = common::vocabulary::entries(text);
@@ -69,8 +103,9 @@ fn scan(text: &str) -> Parsed {
         capped: entries.capped,
         ..Parsed::default()
     };
-    for Entry { term, said } in entries.entries {
-        // The other ways are listen's, for what it hears.
+    for Entry { term, said, .. } in entries.entries {
+        // The other ways are listen's, for what it hears, as every way
+        // marked `~` is.
         if let Some(how) = said.first() {
             match pronunciation(&term, how) {
                 Ok(how) => parsed.said.push((term.clone(), how)),
@@ -503,6 +538,22 @@ mod tests {
                 Pronunciation::Respelling("herder".into())
             )]
         );
+    }
+
+    /// A way marked `~` is how listen mishears the term, never how it is
+    /// said: speech takes the first way without the mark, if any, and
+    /// warns of nothing.
+    #[test]
+    fn a_way_marked_with_a_tilde_is_never_a_pronunciation() {
+        let text = "Gülsu: ~girls, goolsu, ~gulsa\nHerdr: ~herder\nVoiceInk: ~voice ink\n";
+        assert_eq!(parse(text), ["Gülsu", "Herdr", "VoiceInk"]);
+        assert_eq!(pronunciations(text), [respelling("Gülsu", "goolsu")]);
+        assert!(ignored(text).is_empty());
+        for level in [tracing::Level::WARN, tracing::Level::DEBUG] {
+            let logged = logged(text, level);
+            assert!(!logged.contains("ignored"), "{logged}");
+            assert!(!logged.contains("girls"), "{logged}");
+        }
     }
 
     #[test]

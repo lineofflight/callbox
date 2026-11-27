@@ -439,6 +439,20 @@ mod tests {
         assert_eq!(f.finish(), " ");
     }
 
+    /// A way marked `~` is the recogniser's to hear, on the audio: said
+    /// for real, the words stand.
+    #[test]
+    fn a_sound_is_never_replaced() {
+        let mut f = filter("Gülsu: goolsu, ~girls\nVoiceInk: ~voice ink\n");
+        assert_eq!(
+            run(&mut f, &["the girls and Goolsu ", "use voice ink now "]).concat(),
+            "the girls and Gülsu use voice ink now "
+        );
+        // Nor does one hold a word back for the rest of it.
+        let mut f = filter("VoiceInk: ~voice ink\n");
+        assert_eq!(f.push("open voice "), "open voice");
+    }
+
     #[test]
     fn a_word_is_not_replaced_inside_another() {
         let mut f = filter("Herdr: herder\n");

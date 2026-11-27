@@ -185,6 +185,7 @@ fn pressed(audio: Vec<f32>, held: Duration) -> (String, Marks) {
         config,
         Files {
             vocabulary: PathBuf::from("/nonexistent/vocabulary.txt"),
+            config: PathBuf::from("/nonexistent/config.toml"),
             history: PathBuf::from("/nonexistent/history.txt"),
         },
         Box::new(shared(marks.clone())),

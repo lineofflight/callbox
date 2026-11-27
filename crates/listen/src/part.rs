@@ -332,6 +332,7 @@ mod tests {
         };
         let files = Files {
             vocabulary: dir.join("vocabulary.txt"),
+            config: dir.join("config.toml"),
             history: dir.join("history.txt"),
         };
         let output = Box::new(typed.clone());
@@ -392,6 +393,7 @@ mod tests {
         };
         let files = Files {
             vocabulary: dir.path().join("vocabulary.txt"),
+            config: dir.path().join("config.toml"),
             history: dir.path().join("history.txt"),
         };
         let told = Arc::new(AtomicU64::new(0));
@@ -476,6 +478,7 @@ mod tests {
         };
         let files = Files {
             vocabulary: dir.path().join("vocabulary.txt"),
+            config: dir.path().join("config.toml"),
             history: dir.path().join("history.txt"),
         };
         let keyboard = Box::new(Typed::default());

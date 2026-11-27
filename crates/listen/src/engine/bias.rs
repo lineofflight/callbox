@@ -4,7 +4,14 @@
 //! the span when its log-probability plus a boost a piece is at least the
 //! words'. The audio decides; the boost says how much worse a term may
 //! score and still win. The text filter's plain replacement stays for the
-//! ways of saying a term the vocabulary lists outright.
+//! ways of saying a term the vocabulary lists outright; a way it marks
+//! `~`, a word of its own the term is misheard as, is never replaced
+//! there, and always scored here.
+//!
+//! Letters are compared with their accents folded away, ü as u and ç as
+//! c, so "Gülsu" is close to "gilso" and "gulsa", which is how a
+//! recogniser that has never seen the name writes it. The term itself
+//! keeps its accents, in what is typed and in the pieces scored.
 //!
 //! After Hex's rescoring in its transcribe.cpp fork, MIT
 //! (`src/arch/parakeet/vocabulary.cpp` and `rescore_vocabulary` in
@@ -14,7 +21,7 @@
 //! a word waits only while a term could still begin at it, so nothing
 //! typed is taken back.
 
-use crate::vocabulary::Vocabulary;
+use crate::vocabulary::{Rule, Vocabulary};
 use anyhow::Result;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -68,10 +75,26 @@ pub trait Joint {
 pub struct Term {
     pub text: String,
     pub ids: Vec<i32>,
+    /// Its letters, accents folded away, as every span's are.
     letters: String,
+    /// Its letters as written, accents kept: a word of these alone is the
+    /// term in another case, which is the text filter's to put right.
+    exact: String,
     skeleton: String,
-    /// The letters of each way the vocabulary says it is heard.
+    /// The letters of each way the vocabulary says it is heard, and
+    /// replaces outright.
     heard: Vec<(String, String)>,
+    /// The letters of each word of its own it is misheard as, which only
+    /// the audio makes the term.
+    sounds: Vec<(String, String)>,
+}
+
+impl Term {
+    /// Each way it is heard, replaced outright or not: letters and
+    /// skeleton.
+    fn ways(&self) -> impl Iterator<Item = &(String, String)> {
+        self.heard.iter().chain(&self.sounds)
+    }
 }
 
 /// The vocabulary's terms the recogniser can spell, with the recogniser's
@@ -94,42 +117,42 @@ impl Terms {
             .collect();
         let longest = pieces.iter().map(|p| p.chars().count()).max().unwrap_or(0);
         let mut terms: Vec<Term> = Vec::new();
-        let mut skipped: Vec<&str> = Vec::new();
-        for rule in vocabulary.rules() {
-            if skipped.contains(&rule.term.as_str()) {
-                continue;
+        // In the order listed, so a project's terms, which go first, are
+        // among the `TERMS` rescored.
+        for text in vocabulary.terms() {
+            if terms.len() == TERMS {
+                break;
             }
-            let said = letters(&rule.heard.concat());
-            if let Some(term) = terms.iter_mut().find(|t| t.text == rule.term) {
-                if !said.is_empty()
-                    && said != term.letters
-                    && !term.heard.iter().any(|(l, _)| *l == said)
-                {
-                    let skeleton = skeleton(&said);
-                    term.heard.push((said, skeleton));
-                }
-                continue;
-            }
-            let text = rule.term.clone();
-            let own = letters(&text);
+            let exact = letters(text);
+            let own = folded(&exact);
             let ids = encode(&format!(" {text}"), &index, longest);
-            match ids {
-                Some(ids) if !own.is_empty() && ids.len() <= PIECES && terms.len() < TERMS => {
-                    let mut heard = Vec::new();
-                    if !said.is_empty() && said != own {
+            let Some(ids) = ids.filter(|ids| !own.is_empty() && ids.len() <= PIECES) else {
+                continue;
+            };
+            // Each way of hearing it but its own letters, once.
+            let ways = |rules: &[Rule]| {
+                let mut ways: Vec<(String, String)> = Vec::new();
+                for rule in rules.iter().filter(|rule| rule.term == *text) {
+                    let said = folded(&letters(&rule.heard.concat()));
+                    if !said.is_empty() && said != own && !ways.iter().any(|(l, _)| *l == said) {
                         let skeleton = skeleton(&said);
-                        heard.push((said, skeleton));
+                        ways.push((said, skeleton));
                     }
-                    terms.push(Term {
-                        text,
-                        ids,
-                        skeleton: skeleton(&own),
-                        letters: own,
-                        heard,
-                    });
                 }
-                _ => skipped.push(rule.term.as_str()),
-            }
+                ways
+            };
+            let heard = ways(vocabulary.rules());
+            let mut sounds = ways(vocabulary.sounds());
+            sounds.retain(|(l, _)| !heard.iter().any(|(h, _)| h == l));
+            terms.push(Term {
+                text: text.clone(),
+                ids,
+                skeleton: skeleton(&own),
+                letters: own,
+                exact,
+                heard,
+                sounds,
+            });
         }
         Terms {
             pieces: pieces.to_vec(),
@@ -146,18 +169,17 @@ impl Terms {
     }
 
     /// How close `letters` are to the term, lower closer: 0 for a way of
-    /// saying it listed, 0.01 for its own letters, else by the letters and
+    /// hearing it listed, 0.01 for its own letters, else by the letters and
     /// consonant sounds off, or `None` for not close.
     fn rank(&self, term: &Term, letters: &str) -> Option<f32> {
-        if term.heard.iter().any(|(l, _)| l == letters) {
+        if term.ways().any(|(l, _)| l == letters) {
             return Some(0.0);
         }
         if letters == term.letters {
             return Some(0.01);
         }
         let own = fuzzy(letters, &term.letters, &term.skeleton);
-        term.heard
-            .iter()
+        term.ways()
             .filter_map(|(l, s)| fuzzy(letters, l, s))
             .chain(own)
             .min_by(f32::total_cmp)
@@ -170,7 +192,7 @@ impl Terms {
         let n = letters.chars().count();
         self.terms.iter().any(|term| {
             std::iter::once((&term.letters, &term.skeleton))
-                .chain(term.heard.iter().map(|(l, s)| (l, s)))
+                .chain(term.ways().map(|(l, s)| (l, s)))
                 .any(|(target, skeleton)| {
                     n <= target.chars().count() + 2
                         && (letters == target || fuzzy(letters, target, skeleton).is_some())
@@ -191,7 +213,7 @@ impl Terms {
         let long = letters.chars().count() >= FUZZY;
         self.terms.iter().any(|term| {
             std::iter::once((&term.letters, &term.skeleton))
-                .chain(term.heard.iter().map(|(l, s)| (l, s)))
+                .chain(term.ways().map(|(l, s)| (l, s)))
                 .any(|(target, target_sounds)| {
                     prefix_close(letters, target) || (long && prefix_sounds(&sounds, target_sounds))
                 })
@@ -240,12 +262,59 @@ pub fn letters(text: &str) -> String {
         .collect()
 }
 
+/// `letters` with each accented Latin letter as the plain one under it,
+/// and a ligature as its two: "gülsu" is "gulsu", "straße" "strasse".
+/// Letters of other scripts stay as they are.
+pub fn folded(letters: &str) -> String {
+    let mut out = String::with_capacity(letters.len());
+    for c in letters.chars() {
+        match fold(c) {
+            Some(plain) => out.push_str(plain),
+            None => out.push(c),
+        }
+    }
+    out
+}
+
+/// The plain letters a lower-case accented Latin letter stands on: those
+/// of Latin-1 and Latin Extended-A, and Romanian's two with a comma.
+fn fold(c: char) -> Option<&'static str> {
+    Some(match c {
+        'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' | 'ā' | 'ă' | 'ą' => "a",
+        'æ' => "ae",
+        'ç' | 'ć' | 'ĉ' | 'ċ' | 'č' => "c",
+        'ď' | 'đ' | 'ð' => "d",
+        'è' | 'é' | 'ê' | 'ë' | 'ē' | 'ĕ' | 'ė' | 'ę' | 'ě' => "e",
+        'ĝ' | 'ğ' | 'ġ' | 'ģ' => "g",
+        'ĥ' | 'ħ' => "h",
+        'ì' | 'í' | 'î' | 'ï' | 'ĩ' | 'ī' | 'ĭ' | 'į' | 'ı' => "i",
+        'ĵ' => "j",
+        'ķ' => "k",
+        'ĺ' | 'ļ' | 'ľ' | 'ŀ' | 'ł' => "l",
+        'ñ' | 'ń' | 'ņ' | 'ň' => "n",
+        'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ø' | 'ō' | 'ŏ' | 'ő' => "o",
+        'œ' => "oe",
+        'ŕ' | 'ŗ' | 'ř' => "r",
+        'ś' | 'ŝ' | 'ş' | 'š' | 'ș' => "s",
+        'ß' => "ss",
+        'ţ' | 'ť' | 'ŧ' | 'ț' => "t",
+        'þ' => "th",
+        'ù' | 'ú' | 'û' | 'ü' | 'ũ' | 'ū' | 'ŭ' | 'ů' | 'ű' | 'ų' => "u",
+        'ŵ' => "w",
+        'ý' | 'ÿ' | 'ŷ' => "y",
+        'ź' | 'ż' | 'ž' => "z",
+        _ => return None,
+    })
+}
+
 /// A rough skeleton of the consonant sounds of `letters`, for what sounds
 /// alike: an initial vowel is `*`, later vowels and h, w and y drop,
 /// voiced consonants go voiceless (b and v to p, d to t, g to k, z to s),
 /// c and q to k, x to ks, ph to f, and repeats collapse. "abattoir", "a
-/// bat war" and "avatar" all give "*ptr".
+/// bat war" and "avatar" all give "*ptr". Accents fold away first
+/// (`folded`), so "gülsu" and "gulsa" both give "kls".
 pub fn skeleton(letters: &str) -> String {
+    let letters = folded(letters);
     let mut out = String::new();
     let push = |c: char, out: &mut String| {
         if !out.ends_with(c) {
@@ -428,7 +497,13 @@ struct Word<S> {
 }
 
 impl<S> Word<S> {
+    /// Its letters, accents folded away, as a term's are.
     fn letters(&self) -> String {
+        folded(&self.exact())
+    }
+
+    /// Its letters as heard, accents kept.
+    fn exact(&self) -> String {
         letters(&self.text[..self.core_text])
     }
 
@@ -443,8 +518,10 @@ impl<S> Word<S> {
     }
 
     /// Whether it can be in a span: a word proper, not an address or path.
+    /// The punctuation after it is none of it: a full stop ends a
+    /// sentence, and a name with it.
     fn spannable(&self) -> bool {
-        self.core > 0 && !self.text.contains(['.', '/', '@', ':', '\\', '_'])
+        self.core > 0 && !self.text[..self.core_text].contains(['.', '/', '@', ':', '\\', '_'])
     }
 
     fn punctuated(&self) -> bool {
@@ -652,11 +729,13 @@ impl<S: Clone> Pending<S> {
             }
             let letters = span_letters(a..a + len);
             for (t, term) in self.terms.terms.iter().enumerate() {
-                // Said as listed: the text filter's. A single word of the
-                // term's letters alone differs in case only, which is not
-                // an acoustic question; a split, a join or a hyphen is.
+                // Said as listed: the text filter's, unless listed as a
+                // sound, which only the audio makes the term. A single
+                // word of the term's letters alone differs in case only,
+                // which is not an acoustic question; a split, a join, a
+                // hyphen or an accent is.
                 if term.heard.iter().any(|(l, _)| *l == letters)
-                    || (len == 1 && letters == term.letters && span[0].plain())
+                    || (len == 1 && span[0].exact() == term.exact && span[0].plain())
                 {
                     continue;
                 }
@@ -784,7 +863,8 @@ mod tests {
             "<unk>", " ", " H", "er", "dr", "d", " her", " hur", "e", "r", " voice", " ink", " V",
             "oice", "I", "nk", " Ghost", "ty", " the", " sc", "ale", " T", "ail", "s", "c", "a",
             "l", " open", " code", "O", "pen", "C", "ode", "'", ",", ".", "t", "h", "i", "n", "g",
-            "o", " G", "y", " K", "ok", "oro", " Z", "ed", "p", "-", " ghost", " to",
+            "o", " G", "y", " K", "ok", "oro", " Z", "ed", "p", "-", " ghost", " to", " Gü", "lsu",
+            " girls", " gul", "su", " Jürgen", " Zoë", " café", " girl",
         ]
         .iter()
         .map(|p| p.to_string())
@@ -871,6 +951,113 @@ mod tests {
         let zed = term("Zed");
         assert!(t.rank(zed, "said").is_none());
         assert!(t.rank(zed, "zedd").is_none());
+    }
+
+    #[test]
+    fn accents_fold_to_the_letters_under_them() {
+        assert_eq!(folded("gülsu"), "gulsu");
+        assert_eq!(folded("jürgen"), "jurgen");
+        assert_eq!(folded("zoë"), "zoe");
+        assert_eq!(folded("café"), "cafe");
+        assert_eq!(folded("straße"), "strasse");
+        assert_eq!(folded("çağrı"), "cagri");
+        assert_eq!(folded("łódź"), "lodz");
+        assert_eq!(folded("señor"), "senor");
+        assert_eq!(folded("ærøskøbing"), "aeroskobing");
+        assert_eq!(folded("herdr2"), "herdr2", "plain letters and numbers stay");
+        // So a name sounds as its plain letters do.
+        assert_eq!(skeleton("gülsu"), "kls");
+        for heard in ["gilso", "gulsa", "gilisuo"] {
+            assert_eq!(skeleton(heard), "kls", "{heard}");
+        }
+        assert_eq!(skeleton("jürgen"), skeleton("jurgen"));
+        assert_eq!(skeleton("örnek"), "*rnk", "a vowel still, first");
+    }
+
+    #[test]
+    fn a_name_with_accents_is_close_to_what_it_is_heard_as_without() {
+        let t = terms("Gülsu\nJürgen\nZoë\ncafé\n");
+        let term = |name: &str| t.terms().iter().find(|t| t.text == name).unwrap();
+        // Spelled as written, accents and all.
+        let gulsu = term("Gülsu");
+        assert_eq!(gulsu.ids, [id(" Gü"), id("lsu")]);
+        assert_eq!(
+            (gulsu.letters.as_str(), gulsu.exact.as_str()),
+            ("gulsu", "gülsu")
+        );
+        for heard in ["gilso", "gulsa", "gilisuo"] {
+            assert!(t.rank(gulsu, heard).is_some(), "{heard}");
+        }
+        assert_eq!(t.rank(gulsu, "gulsu"), Some(0.01), "its own letters");
+        assert!(t.could_grow("gul"));
+        assert!(t.near("guls"));
+        assert!(t.rank(term("Jürgen"), "jurgen").is_some());
+        assert!(t.rank(term("Jürgen"), "yurgen").is_some());
+        assert_eq!(t.rank(term("Zoë"), "zoe"), Some(0.01));
+        assert_eq!(t.rank(term("café"), "cafe"), Some(0.01));
+        // Ordinary words stay as far off as they were.
+        for (name, word) in [
+            ("Gülsu", "girls"),
+            ("Gülsu", "hello"),
+            ("Gülsu", "guess"),
+            ("Jürgen", "journey"),
+            ("Jürgen", "german"),
+            ("Zoë", "so"),
+            ("Zoë", "zone"),
+            ("café", "calf"),
+            ("café", "coffee"),
+        ] {
+            assert!(t.rank(term(name), word).is_none(), "{word} for {name}");
+        }
+        // No closer to any word than the name without its accents is.
+        let plain = terms("gulsu\n");
+        for word in [
+            "girls", "gulls", "goals", "class", "gilso", "guess", "pulse",
+        ] {
+            assert_eq!(
+                t.rank(gulsu, word),
+                plain.rank(&plain.terms()[0], word),
+                "{word}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_sound_ranks_as_a_way_listed_and_holds_the_words_that_begin_it() {
+        let t = terms("Gülsu: ~girls\nVoiceInk: ~voice sync\n");
+        let term = |name: &str| t.terms().iter().find(|t| t.text == name).unwrap();
+        assert_eq!(t.rank(term("Gülsu"), "girls"), Some(0.0));
+        assert!(
+            term("Gülsu").heard.is_empty(),
+            "nothing of the text filter's"
+        );
+        assert_eq!(
+            t.rank(term("VoiceInk"), "voicesync"),
+            Some(0.0),
+            "of two words"
+        );
+        assert!(t.could_grow("gir"));
+        assert!(t.near("girl"));
+        assert!(t.could_grow("voices"));
+    }
+
+    /// Only 64 terms are rescored: the first listed, a project's before the
+    /// user's, whatever their length in words.
+    #[test]
+    fn the_terms_rescored_are_the_first_listed() {
+        let words = ["voice", "ink", "code", "open", "the", "ghost", "to", "her"];
+        let mut user = String::new();
+        for a in words {
+            for b in words {
+                user.push_str(&format!("{a} {b}\n"));
+            }
+        }
+        user.push_str("Ghostty\n");
+        let t = Terms::compile(&Vocabulary::over("Herdr\nC++\n", &user), &pieces());
+        assert_eq!(t.terms().len(), TERMS);
+        assert_eq!(t.terms()[0].text, "Herdr");
+        assert_eq!(t.terms()[1].text, "voice voice", "C++ cannot be spelled");
+        assert!(!t.terms().iter().any(|t| t.text == "Ghostty"));
     }
 
     #[test]
@@ -1067,6 +1254,38 @@ mod tests {
         );
     }
 
+    /// A full stop after a word is punctuation, not the dot of an address:
+    /// a name that ends a sentence is scored as any other.
+    #[test]
+    fn a_term_at_the_end_of_a_sentence_is_scored_too() {
+        let heard = [(" her", 5), ("d", 6), ("er", 7), (".", 8)];
+        let term = [(" H", 5), ("er", 6), ("dr", 7)];
+        let mut joint = fake(&heard, &term, 0.3, 20);
+        let mut pending = Pending::new(terms("Herdr\n"), BOOST);
+        for (piece, frame) in heard {
+            pending.push(token(piece, frame));
+        }
+        assert_eq!(
+            pending.resolve(&mut joint, 14, Flow::Final).unwrap(),
+            " Herdr."
+        );
+        // A dot inside a word still makes it an address, left alone.
+        for (piece, frame) in [
+            (" her", 5),
+            ("d", 6),
+            ("er", 7),
+            (".", 8),
+            ("t", 9),
+            ("o", 10),
+        ] {
+            pending.push(token(piece, frame));
+        }
+        assert_eq!(
+            pending.resolve(&mut joint, 14, Flow::Final).unwrap(),
+            " herder.to"
+        );
+    }
+
     #[test]
     fn words_that_begin_no_term_leave_as_soon_as_the_next_begins() {
         let mut joint = fake(&[], &[], 0.5, 40);
@@ -1218,6 +1437,55 @@ mod tests {
             pending.candidates(0, 1).is_empty(),
             "ghostty is the text filter's"
         );
+    }
+
+    /// "girls", listed as a sound of Gülsu, is scored against it on its
+    /// own audio, and stands where it scores better: said for real.
+    #[test]
+    fn a_sound_is_replaced_only_where_the_term_scores_within_the_boost() {
+        let heard = [(" girls", 5)];
+        let term = [(" Gü", 5), ("lsu", 6)];
+        for (p, want) in [(0.3, " Gülsu the"), (0.001, " girls the")] {
+            let mut joint = fake(&heard, &term, p, 20);
+            let mut pending = Pending::new(terms("Gülsu: ~girls\n"), BOOST);
+            pending.push(token(" girls", 5));
+            pending.push(token(" the", 10));
+            assert_eq!(pending.candidates(0, 1).len(), 1);
+            let out = pending.resolve(&mut joint, 14, Flow::Streaming).unwrap();
+            assert_eq!(out, want, "{p}");
+        }
+        // Listed outright, it is the text filter's to replace.
+        let mut pending = Pending::new(terms("Gülsu: girls\n"), BOOST);
+        pending.push(token(" girls", 5));
+        pending.push(token(" the", 10));
+        assert!(pending.candidates(0, 1).is_empty());
+        // With no sound listed, "girls" is too far from Gülsu to score.
+        let mut pending = Pending::new(terms("Gülsu\n"), BOOST);
+        pending.push(token(" girls", 5));
+        pending.push(token(" the", 10));
+        assert!(pending.candidates(0, 1).is_empty());
+    }
+
+    /// Heard without its accents, a name is not its own letters in another
+    /// case, which the text filter would put right: the audio decides.
+    #[test]
+    fn a_name_heard_without_its_accents_is_a_candidate() {
+        let heard = [(" gul", 5), ("su", 6)];
+        let term = [(" Gü", 5), ("lsu", 6)];
+        let mut joint = fake(&heard, &term, 0.3, 20);
+        let mut pending = Pending::new(terms("Gülsu\n"), BOOST);
+        pending.push(token(" gul", 5));
+        pending.push(token("su", 6));
+        pending.push(token(" the", 10));
+        assert_eq!(pending.candidates(0, 1).len(), 1);
+        assert_eq!(
+            pending.resolve(&mut joint, 14, Flow::Streaming).unwrap(),
+            " Gülsu the"
+        );
+        pending.push(token(" Gü", 15));
+        pending.push(token("lsu", 16));
+        pending.push(token(" the", 18));
+        assert!(pending.candidates(0, 1).is_empty(), "as written already");
     }
 
     #[test]

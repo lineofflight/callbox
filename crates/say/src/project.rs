@@ -1,14 +1,17 @@
 //! Per-project and per-agent settings. An agent working in a directory the
 //! user file has a `[projects."<dir>"]` entry for, or under one, speaks
-//! with that entry's `voice`, key by key over the user settings; a `[agents.<name>]` entry for the agent's own name, matched
-//! exactly, goes over that in turn. The file is read again whenever it
-//! changes, so an edit applies from the agent's next `say` without
-//! restarting say.
+//! with that entry's `voice`, key by key over the user settings, and with
+//! the entry's own `vocabulary` before the user's; a `[agents.<name>]`
+//! entry for the agent's own name, matched exactly, goes over the voice
+//! in turn. The file is read again whenever it changes, so an edit
+//! applies from the agent's next `say` without restarting say.
 
 use crate::agents::{Pid, os};
 use crate::config::{Agent, Config, Project, Settings};
+use crate::vocabulary::Respelling;
+use common::project::canonical;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::SystemTime;
 
 /// The entry for a process working in `cwd`: the one whose directory is
@@ -18,20 +21,11 @@ pub fn nearest<'a>(projects: &'a [Project], cwd: &Path) -> Option<&'a Project> {
     longest(projects, &canonical(cwd))
 }
 
-/// `path` canonicalised, or as it is when that fails. Blocks on the file
-/// system.
-fn canonical(path: &Path) -> PathBuf {
-    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
-}
-
 /// As `nearest`, for a `cwd` already canonical: the entry whose directory
 /// is the longest that `cwd` is or is under, compared component by
 /// component. Touches nothing but memory.
 fn longest<'a>(projects: &'a [Project], cwd: &Path) -> Option<&'a Project> {
-    projects
-        .iter()
-        .filter(|p| cwd.starts_with(&p.path))
-        .max_by_key(|p| p.path.components().count())
+    common::project::nearest(projects.iter().map(|p| (&p.path, p)), cwd)
 }
 
 /// Where an effective value comes from: the agent's own entry, its
@@ -65,6 +59,9 @@ pub struct Effective {
     pub project: Option<String>,
     pub agent: Option<String>,
     pub voice_source: Source,
+    /// How the project's own vocabulary says its terms, each as its
+    /// respelling: none with no project, or none of its own.
+    pub said: Arc<[Respelling]>,
 }
 
 /// Enough to tell that a file changed without reading it. The inode
@@ -254,6 +251,7 @@ impl Projects {
             project: project.map(|p| p.dir.clone()),
             agent: agent.map(|a| a.name.clone()),
             voice_source,
+            said: project.map(|p| p.said.clone()).unwrap_or_default(),
         }
     }
 }
@@ -377,6 +375,7 @@ mod tests {
                 project: written(&app),
                 agent: None,
                 voice_source: Source::Project,
+                said: Arc::default(),
             },
             "the user volume stays"
         );
@@ -385,9 +384,25 @@ mod tests {
             project: None,
             agent: None,
             voice_source: Source::Default,
+            said: Arc::default(),
         };
         assert_eq!(projects.effective(Some(2), None), user, "directory unknown");
         assert_eq!(projects.effective(None, None), user, "no agent");
+    }
+
+    /// An agent is spoken with its project's vocabulary; any other with
+    /// none of a project's.
+    #[test]
+    fn an_entry_s_vocabulary_is_how_its_agents_are_spoken() {
+        let root = tempfile::tempdir().unwrap();
+        let app = dir(&root, "app");
+        let deep = dir(&root, "app/src");
+        let text = file(&[(&app, "vocabulary = [\"Gülsu: goolsu, ~girls\"]")]);
+        let projects = projects(&text, &deep);
+        let said = projects.effective(Some(1), None).said;
+        assert_eq!(said.to_vec(), [("Gülsu".to_string(), "goolsu".to_string())]);
+        assert!(projects.effective(Some(2), None).said.is_empty());
+        assert!(projects.effective(None, None).said.is_empty());
     }
 
     #[test]
@@ -448,6 +463,7 @@ mod tests {
                 project: None,
                 agent: Some("codex".into()),
                 voice_source: Source::Agent,
+                said: Arc::default(),
             },
             "the user volume stays"
         );
@@ -456,6 +472,7 @@ mod tests {
             project: None,
             agent: None,
             voice_source: Source::Default,
+            said: Arc::default(),
         };
         assert_eq!(
             projects.effective(Some(1), Some("agy")),
@@ -489,6 +506,7 @@ mod tests {
                 project: written(&app),
                 agent: Some("codex".into()),
                 voice_source: Source::Agent,
+                said: Arc::default(),
             },
             "the agent's voice wins over the project's"
         );
@@ -503,6 +521,7 @@ mod tests {
                 project: written(&app),
                 agent: None,
                 voice_source: Source::Project,
+                said: Arc::default(),
             },
             "no agent entry: the project's alone"
         );
@@ -711,6 +730,7 @@ mod tests {
                 project: None,
                 agent: None,
                 voice_source: Source::Default,
+                said: Arc::default(),
             }
         );
     }
@@ -760,6 +780,7 @@ mod tests {
                 project: None,
                 agent: None,
                 voice_source: Source::Default,
+                said: Arc::default(),
             }
         );
     }

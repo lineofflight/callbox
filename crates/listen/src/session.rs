@@ -3,6 +3,10 @@
 //! dictation ends. A dictation can also be started for a client, which
 //! takes its words, as they come, instead of the keyboard.
 //!
+//! Each is heard with the user's vocabulary, and, where the app in front
+//! works in a folder the config file has a project for, with that
+//! project's own before it (`project`, `focus`).
+//!
 //! A stopped dictation records on for a moment, its tail, longer while
 //! speech goes on, so a word still being said as the key comes up is
 //! heard whole (see `tail`); a cancelled one ends at once, and types
@@ -38,6 +42,7 @@ use crate::history;
 use crate::keys::KeyEvent;
 use crate::output::Output;
 use crate::pauses::Pauses;
+use crate::project;
 use crate::tail::{self, Tail};
 use crate::text::TextFilter;
 use crate::trigger::{Action, Input, Trigger};
@@ -149,6 +154,9 @@ impl Hush for () {
 pub struct Files {
     /// Read at each dictation.
     pub vocabulary: PathBuf,
+    /// The config file, read at each dictation that starts in a folder,
+    /// for the vocabulary of the project it is under.
+    pub config: PathBuf,
     /// Where finished dictations are kept, if `config.history`.
     pub history: PathBuf,
 }
@@ -524,7 +532,7 @@ impl Session {
             (self.play)(Cue::Start);
         }
         self.engine.reset();
-        let vocabulary = Vocabulary::load(&self.files.vocabulary);
+        let vocabulary = self.vocabulary();
         self.engine.bias(&vocabulary);
         let now = Instant::now();
         // From the press, which the recording began with: a microphone
@@ -551,6 +559,38 @@ impl Session {
             "dictation started, the microphone open in {} ms",
             opened.as_millis()
         );
+    }
+
+    /// The vocabulary a dictation starting now is heard with: the user's,
+    /// and before it that of the project the app in front works in, if
+    /// the system says where that is (`Output::folder`) and the config
+    /// file has an entry for it. Anywhere else, the user's alone.
+    fn vocabulary(&self) -> Vocabulary {
+        let home = common::paths::home();
+        let asked = Instant::now();
+        let folder = self.output.folder();
+        tracing::debug!(
+            "the folder in front {} in {} ms",
+            if folder.is_some() {
+                "found"
+            } else {
+                "not told"
+            },
+            asked.elapsed().as_millis()
+        );
+        let project =
+            folder.and_then(|folder| project::load(&self.files.config, Some(&home), &folder));
+        let Some(project) = project else {
+            return Vocabulary::load(&self.files.vocabulary);
+        };
+        let vocabulary = Vocabulary::load_under(&project.lines, &self.files.vocabulary);
+        // An entry is a setting, so the log may name it; never its words.
+        tracing::info!(
+            "heard with the vocabulary of {}, {} terms with the user's",
+            project.dir,
+            vocabulary.terms().len()
+        );
+        vocabulary
     }
 
     fn tick(&mut self) {
@@ -1068,6 +1108,8 @@ pub(crate) mod tests {
     pub(crate) struct Typed {
         pub(crate) text: Arc<Mutex<String>>,
         front: Arc<Mutex<Option<i64>>>,
+        /// The folder the app in front works in.
+        folder: Arc<Mutex<Option<PathBuf>>>,
         /// Types past a held key, as macOS does.
         past_held: bool,
         /// Characters taken back.
@@ -1076,6 +1118,9 @@ pub(crate) mod tests {
     impl Output for Typed {
         fn front(&self) -> Option<i64> {
             *self.front.lock().unwrap()
+        }
+        fn folder(&self) -> Option<PathBuf> {
+            self.folder.lock().unwrap().clone()
         }
         fn secure(&self) -> bool {
             false
@@ -1133,6 +1178,7 @@ pub(crate) mod tests {
             config,
             Files {
                 vocabulary: PathBuf::from("/nonexistent/vocabulary.txt"),
+                config: PathBuf::from("/nonexistent/config.toml"),
                 history: PathBuf::from("/nonexistent/history.txt"),
             },
             Box::new(Script(script)),
@@ -1241,6 +1287,110 @@ pub(crate) mod tests {
         assert!(!sound_first(Os::Linux));
         assert_eq!(sounded_as_opened(true), Some(true));
         assert_eq!(sounded_as_opened(false), Some(false));
+    }
+
+    /// Hears a fixed script, and keeps the terms of the vocabulary each
+    /// dictation was to be heard with, in their order.
+    struct Biased(Script, Arc<Mutex<Vec<String>>>);
+    impl Recognizer for Biased {
+        fn name(&self) -> &'static str {
+            "biased"
+        }
+        fn reset(&mut self) {}
+        fn bias(&mut self, vocabulary: &Vocabulary) {
+            *self.1.lock().unwrap() = vocabulary.terms().to_vec();
+        }
+        fn push(&mut self, samples: &[f32]) -> Result<String> {
+            self.0.push(samples)
+        }
+        fn finish(&mut self) -> Result<String> {
+            self.0.finish()
+        }
+    }
+
+    /// What a dictation of `heard` types with the app in front working in
+    /// `folder`, and the terms it was heard with: the user's vocabulary
+    /// lists Herdr, heard as "herder", and Kokoro, heard as "cocoa", and
+    /// the config file is `config`.
+    fn dictated_in(
+        folder: Option<&std::path::Path>,
+        config: &str,
+        heard: &'static str,
+    ) -> (String, Vec<String>) {
+        let dir = tempfile::tempdir().unwrap();
+        let files = Files {
+            vocabulary: dir.path().join("vocabulary.txt"),
+            config: dir.path().join("config.toml"),
+            history: dir.path().join("history.txt"),
+        };
+        std::fs::write(&files.vocabulary, "Herdr: herder\nKokoro: cocoa\n").unwrap();
+        std::fs::write(&files.config, config).unwrap();
+        let typed = past_held();
+        *typed.folder.lock().unwrap() = folder.map(PathBuf::from);
+        let terms = Arc::new(Mutex::new(Vec::new()));
+        let mut s = Session::new(
+            Config {
+                sounds: false,
+                history: false,
+                ..Config::default()
+            },
+            files,
+            Box::new(Biased(Script(vec![heard]), terms.clone())),
+            Box::new(Silence),
+            Box::new(typed.clone()),
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(Mutex::new(Status::default())),
+        );
+        press(&mut s, Duration::from_millis(100));
+        s.tick();
+        press(&mut s, Duration::from_millis(80));
+        past_the_tail(&mut s);
+        let terms = terms.lock().unwrap().clone();
+        (typed_now(&typed), terms)
+    }
+
+    /// The config file's entry for `dir`, whose vocabulary says "herder"
+    /// is Herta and lists Gülsu, with a sound.
+    fn project(dir: &std::path::Path) -> String {
+        format!(
+            "[dictation]\nsounds = false\n\n[projects.{:?}]\nvoice = \"eve\"\nvocabulary = [\"Herta: herder\", \"Gülsu: ~girls\"]\n",
+            dir.to_str().unwrap()
+        )
+    }
+
+    /// In a project's folder, a dictation is heard with the project's
+    /// vocabulary before the user's: its way of hearing a word stands,
+    /// its terms come first, and a sound is the recogniser's alone.
+    #[test]
+    fn a_dictation_in_a_project_is_heard_with_its_vocabulary_first() {
+        let root = tempfile::tempdir().unwrap();
+        let app = root.path().join("app");
+        std::fs::create_dir_all(app.join("src")).unwrap();
+        let heard = "ask herder about cocoa and the girls ";
+        let (typed, terms) = dictated_in(Some(&app.join("src")), &project(&app), heard);
+        assert_eq!(typed, "ask Herta about Kokoro and the girls ");
+        assert_eq!(terms, ["Herta", "Gülsu", "Herdr", "Kokoro"]);
+    }
+
+    /// Anywhere else, and where the folder in front cannot be told, the
+    /// user's vocabulary alone, as before there were projects.
+    #[test]
+    fn a_dictation_outside_every_project_is_heard_with_the_user_s_vocabulary() {
+        let root = tempfile::tempdir().unwrap();
+        let app = root.path().join("app");
+        let other = root.path().join("other");
+        std::fs::create_dir_all(&app).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        let heard = "ask herder about cocoa ";
+        let user = (
+            "ask Herdr about Kokoro ".to_string(),
+            vec!["Herdr".to_string(), "Kokoro".into()],
+        );
+        assert_eq!(dictated_in(Some(&other), &project(&app), heard), user);
+        assert_eq!(dictated_in(None, &project(&app), heard), user);
+        // Nor does a config file that cannot be read get in the way.
+        assert_eq!(dictated_in(Some(&app), "projects = [", heard), user);
+        assert_eq!(dictated_in(Some(&app), "", heard), user);
     }
 
     #[test]
@@ -1794,6 +1944,7 @@ pub(crate) mod tests {
             config,
             Files {
                 vocabulary: PathBuf::from("/nonexistent/vocabulary.txt"),
+                config: PathBuf::from("/nonexistent/config.toml"),
                 history: path.clone(),
             },
             Box::new(Script(vec!["kept ", "though ", "not typed "])),
@@ -2398,6 +2549,7 @@ pub(crate) mod tests {
             config,
             Files {
                 vocabulary: PathBuf::from("/nonexistent/vocabulary.txt"),
+                config: PathBuf::from("/nonexistent/config.toml"),
                 history: PathBuf::from("/nonexistent/history.txt"),
             },
             Box::new(heard.clone()),
@@ -2553,6 +2705,7 @@ pub(crate) mod tests {
             config,
             Files {
                 vocabulary: PathBuf::from("/nonexistent/vocabulary.txt"),
+                config: PathBuf::from("/nonexistent/config.toml"),
                 history: PathBuf::from("/nonexistent/history.txt"),
             },
             Box::new(engine),
