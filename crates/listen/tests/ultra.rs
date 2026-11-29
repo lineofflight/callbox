@@ -27,10 +27,11 @@ const LIST: &str = "Herdr: herder, hurder\nGhostty\nKokoro\nVoiceInk: voice ink\
 const PIECE: usize = SAMPLE_RATE as usize * 80 / 1000;
 
 /// One recogniser for every test, as each holds the encoder in memory,
-/// keeping each dictation to hear it again.
+/// keeping each dictation to hear it again, and its words wanted as they
+/// come, whatever the test before wanted.
 fn engine() -> MutexGuard<'static, Ultra> {
     static ENGINE: OnceLock<Mutex<Ultra>> = OnceLock::new();
-    ENGINE
+    let mut engine = ENGINE
         .get_or_init(|| {
             let started = Instant::now();
             let engine = ultra::load(&paths::cache_dir(), true).unwrap();
@@ -38,7 +39,9 @@ fn engine() -> MutexGuard<'static, Ultra> {
             Mutex::new(engine)
         })
         .lock()
-        .unwrap_or_else(|e| e.into_inner())
+        .unwrap_or_else(|e| e.into_inner());
+    engine.preview(true);
+    engine
 }
 
 fn fixture(name: &str) -> PathBuf {
@@ -97,6 +100,93 @@ fn every_recording_is_heard_within_ten_percent_as_it_streams_and_again() {
         assert!(rate <= 0.10, "{name}: {again:?} for {:?}", said(name));
         assert!(waited < 10.0, "{name}: {waited} ms");
     }
+}
+
+/// `samples` heard with its words wanted as they come or not: what the
+/// stream gave, what `finish` did, and the second hearing.
+fn watched(engine: &mut Ultra, samples: &[f32], on: bool) -> (String, String, Option<String>) {
+    engine.preview(on);
+    engine.reset();
+    let mut streamed = String::new();
+    for piece in samples.chunks(PIECE) {
+        streamed.push_str(&engine.push(piece).unwrap());
+    }
+    let finished = engine.finish().unwrap();
+    (streamed, finished, engine.reread().unwrap())
+}
+
+/// With nobody watching, a dictation streams nothing, and is heard again
+/// as it ends just as it is when it streams, over 15 s too; under 15 s,
+/// that hearing is what it ends with.
+#[test]
+#[ignore = "needs the Core ML model"]
+fn a_dictation_nobody_watches_streams_nothing_and_is_heard_again_the_same() {
+    let mut engine = engine();
+    engine.bias(&Vocabulary::default());
+    let recordings = FIXTURES.iter().map(|name| (*name, audio(name), said(name)));
+    let (samples, text) = minute();
+    for (name, samples, said) in recordings.chain([("minute", samples, text)]) {
+        let started = Instant::now();
+        let (_, _, again) = watched(&mut engine, &samples, true);
+        let streaming = started.elapsed().as_secs_f32();
+        let started = Instant::now();
+        let (streamed, finished, unwatched) = watched(&mut engine, &samples, false);
+        let took = started.elapsed().as_secs_f32();
+        println!("{name}: {took:.2} s unwatched, {streaming:.2} s streamed, {finished:?}");
+        assert_eq!(streamed, "", "{name}");
+        assert_eq!(unwatched, again, "{name}");
+        if samples.len() <= 15 * SAMPLE_RATE as usize {
+            assert!(wer(&said, &finished) <= 0.10, "{name}: {finished:?}");
+        }
+    }
+}
+
+/// Watched from halfway, as when the window shown while you dictate opens
+/// late, the stream catches up and gives all it would have.
+#[test]
+#[ignore = "needs the Core ML model"]
+fn a_stream_watched_from_halfway_catches_up() {
+    let mut engine = engine();
+    for name in FIXTURES {
+        let samples = audio(name);
+        let (streamed, finished, again) = watched(&mut engine, &samples, true);
+        let (first, then) = samples.split_at(samples.len() / 2 / PIECE * PIECE);
+        engine.preview(false);
+        engine.reset();
+        let mut caught = String::new();
+        for piece in first.chunks(PIECE) {
+            caught.push_str(&engine.push(piece).unwrap());
+        }
+        assert_eq!(caught, "", "{name}: streamed unwatched");
+        engine.preview(true);
+        for piece in then.chunks(PIECE) {
+            caught.push_str(&engine.push(piece).unwrap());
+        }
+        caught.push_str(&engine.finish().unwrap());
+        assert_eq!(caught, streamed.clone() + &finished, "{name}");
+        assert_eq!(engine.reread().unwrap(), again, "{name}");
+    }
+}
+
+/// With nobody watching, two presses are heard as one stretch just as
+/// they are when they stream.
+#[test]
+#[ignore = "needs the Core ML model"]
+fn two_dictations_nobody_watches_are_heard_as_one_the_same() {
+    let mut engine = engine();
+    let press = |name: &str| {
+        let quiet = vec![0.0; SAMPLE_RATE as usize * 4 / 10];
+        [&quiet[..], &audio(name), &quiet[..]].concat()
+    };
+    let as_one = |engine: &mut Ultra, on: bool| {
+        engine.forget();
+        watched(engine, &press("short"), on);
+        watched(engine, &press("refactor"), on);
+        engine.rejoin().unwrap()
+    };
+    let streamed = as_one(&mut engine, true);
+    assert!(streamed.is_some(), "not heard as one");
+    assert_eq!(as_one(&mut engine, false), streamed);
 }
 
 #[test]

@@ -593,7 +593,22 @@ impl Session {
         vocabulary
     }
 
+    /// Tell the recogniser whether the dictation's words are wanted as
+    /// they come: by its client, by a client of `words`, as the window
+    /// shown while you dictate is, or while a tapped one records, as it
+    /// stops once none have come for a while (`QUIET`). Any other is
+    /// typed once it ends, and may be heard only then.
+    fn preview(&mut self) {
+        let Some(d) = self.current.as_ref() else {
+            return;
+        };
+        let tapped = self.trigger.recording() && !self.trigger.key_down();
+        let on = d.client.is_some() || self.words.listened() || tapped;
+        self.engine.preview(on);
+    }
+
     fn tick(&mut self) {
+        self.preview();
         let Some(d) = self.current.as_mut() else {
             // No dictation can go on with the last one's sentence now.
             if self
@@ -697,6 +712,7 @@ impl Session {
     /// as one sentence where they are one (`join`), or left for the key
     /// to come up. Typed, it is kept for the next to go on from.
     fn finish(&mut self) {
+        self.preview();
         let Some(mut d) = self.current.take() else {
             return;
         };
@@ -2928,6 +2944,143 @@ pub(crate) mod tests {
         past_the_tail(&mut s);
         assert_eq!(typed_now(&typed), "");
         assert!(s.last.is_none(), "kept for a join");
+    }
+
+    /// Hears a script as it streams while its words are wanted as they
+    /// come, and nothing while they are not, as Parakeet Ultra skips its
+    /// stream then; `again` heard whole, which replaces the stream. Keeps,
+    /// at each push, whether they were wanted, if it was told.
+    struct Previewed {
+        script: Script,
+        again: &'static str,
+        on: Option<bool>,
+        pushes: Arc<Mutex<Vec<Option<bool>>>>,
+    }
+
+    impl Recognizer for Previewed {
+        fn name(&self) -> &'static str {
+            "previewed"
+        }
+        fn reset(&mut self) {}
+        fn preview(&mut self, on: bool) {
+            self.on = Some(on);
+        }
+        fn push(&mut self, samples: &[f32]) -> Result<String> {
+            self.pushes.lock().unwrap().push(self.on);
+            match self.on {
+                Some(false) => Ok(String::new()),
+                _ => self.script.push(samples),
+            }
+        }
+        fn finish(&mut self) -> Result<String> {
+            match self.on {
+                Some(false) => Ok(String::new()),
+                _ => self.script.finish(),
+            }
+        }
+        fn reread(&mut self) -> Result<Option<String>> {
+            Ok(Some(self.again.to_string()))
+        }
+        fn replaces(&self) -> bool {
+            true
+        }
+    }
+
+    /// A session hearing through `Previewed`, typing into `typed`, and
+    /// whether the words were wanted at each push.
+    fn previewed(
+        script: Vec<&'static str>,
+        again: &'static str,
+        typed: &Typed,
+    ) -> (Session, Arc<Mutex<Vec<Option<bool>>>>) {
+        let pushes = Arc::new(Mutex::new(Vec::new()));
+        let mut s = session(vec![], typed);
+        s.engine = Box::new(Pauses::new(Box::new(Previewed {
+            script: Script(script),
+            again,
+            on: None,
+            pushes: pushes.clone(),
+        })));
+        (s, pushes)
+    }
+
+    fn always(pushes: &[Option<bool>], on: bool) -> bool {
+        !pushes.is_empty() && pushes.iter().all(|&was| was == Some(on))
+    }
+
+    /// A held dictation nobody watches is heard only as it ends: its
+    /// words are not wanted as they come, and what is typed is the second
+    /// hearing, though the stream gave none.
+    #[test]
+    fn a_held_dictation_nobody_watches_is_heard_only_as_it_ends() {
+        let typed = past_held();
+        let (mut s, pushes) =
+            previewed(vec!["We split the demon "], " We split the daemon", &typed);
+        held(&mut s);
+        past_the_tail(&mut s);
+        let pushes = pushes.lock().unwrap().clone();
+        assert!(always(&pushes, false), "{pushes:?}");
+        assert_eq!(typed_now(&typed), "We split the daemon ");
+    }
+
+    /// While a client of its words listens, a dictation's words are
+    /// wanted as they come, to the end of its tail.
+    #[test]
+    fn a_dictation_is_heard_as_it_comes_while_a_client_of_its_words_listens() {
+        let typed = past_held();
+        let (s, pushes) = previewed(
+            vec!["We split ", "the demon "],
+            " We split the daemon",
+            &typed,
+        );
+        let words = Words::default();
+        let mut s = s.showing(words.clone());
+        let _listening = words.listen();
+        held(&mut s);
+        assert_eq!(noted(&words), ("We split".into(), false));
+        past_the_tail(&mut s);
+        let pushes = pushes.lock().unwrap().clone();
+        assert!(always(&pushes, true), "{pushes:?}");
+        assert_eq!(typed_now(&typed), "We split the daemon ");
+        assert_eq!(noted(&words), ("We split the daemon".into(), true));
+    }
+
+    /// A client has a dictation's words as they come, to the end of its
+    /// tail.
+    #[test]
+    fn a_client_s_dictation_is_heard_as_it_comes() {
+        let (mut s, pushes) = previewed(vec!["Hello ", "world "], " Hello world", &past_held());
+        let client = Typed::default();
+        assert_eq!(s.hear(Box::new(client.clone()), 1), Ok(()));
+        s.tick();
+        assert_eq!(typed_now(&client), "Hello");
+        s.client_done(1);
+        past_the_tail(&mut s);
+        let pushes = pushes.lock().unwrap().clone();
+        assert!(always(&pushes, true), "{pushes:?}");
+        assert_eq!(typed_now(&client), "Hello world ");
+    }
+
+    /// A tapped dictation stops once no words have come for a while, so
+    /// they are wanted as they come while it records with the key up; not
+    /// while the key is down, before the press is known to be a tap, nor
+    /// in its tail.
+    #[test]
+    fn a_tapped_dictation_is_heard_as_it_comes_until_it_stops() {
+        let typed = past_held();
+        let (mut s, pushes) = previewed(vec!["Hello "], " Hello", &typed);
+        let t = Instant::now();
+        s.key(KeyEvent::Down, t);
+        s.tick();
+        s.key(KeyEvent::Up, t + Duration::from_millis(100));
+        s.tick();
+        assert_eq!(s.current.as_ref().unwrap().said, "Hello", "no words came");
+        press(&mut s, Duration::from_millis(50));
+        past_the_tail(&mut s);
+        let pushes = pushes.lock().unwrap().clone();
+        assert_eq!(pushes[..2], [Some(false), Some(true)]);
+        assert!(always(&pushes[2..], false), "{pushes:?}");
+        assert_eq!(typed_now(&typed), "Hello ");
     }
 
     /// No speech, nothing is heard again, even where the second hearing

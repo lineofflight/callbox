@@ -50,6 +50,13 @@ pub trait Recognizer: Send {
     /// the text filter's replacement covers the rest.
     fn bias(&mut self, _vocabulary: &Vocabulary) {}
 
+    /// Whether the words are wanted as they come, as for the window shown
+    /// while you dictate or a client, or only as the dictation ends. A
+    /// recogniser that hears it again whole then (`replaces`) may stream
+    /// nothing until they are, and catch up once they are. Wanted until
+    /// told otherwise.
+    fn preview(&mut self, _on: bool) {}
+
     /// Take recorded audio, of any length, and return the text it has newly
     /// committed to, often empty.
     fn push(&mut self, samples: &[f32]) -> Result<String>;

@@ -152,6 +152,10 @@ impl Recognizer for Pauses {
         self.inner.bias(vocabulary);
     }
 
+    fn preview(&mut self, on: bool) {
+        self.inner.preview(on);
+    }
+
     fn push(&mut self, samples: &[f32]) -> Result<String> {
         let kept = self.cut(samples);
         self.inner.push(&kept)
@@ -194,10 +198,15 @@ mod tests {
     use crate::audio::speech::tests::noise;
     use std::sync::{Arc, Mutex};
 
-    /// Hears nothing, keeps all it was given, and counts the vocabularies
-    /// it was given.
+    /// Hears nothing, keeps all it was given, counts the vocabularies it
+    /// was given, and keeps whether its words were last wanted as they
+    /// come.
     #[derive(Clone, Default)]
-    struct Ear(Arc<Mutex<Vec<f32>>>, Arc<Mutex<usize>>);
+    struct Ear(
+        Arc<Mutex<Vec<f32>>>,
+        Arc<Mutex<usize>>,
+        Arc<Mutex<Option<bool>>>,
+    );
 
     impl Recognizer for Ear {
         fn name(&self) -> &'static str {
@@ -216,6 +225,9 @@ mod tests {
         fn bias(&mut self, _: &Vocabulary) {
             *self.1.lock().unwrap() += 1;
         }
+        fn preview(&mut self, on: bool) {
+            *self.2.lock().unwrap() = Some(on);
+        }
     }
 
     #[test]
@@ -224,6 +236,16 @@ mod tests {
         let mut pauses = Pauses::new(Box::new(ear.clone()));
         pauses.bias(&Vocabulary::default());
         assert_eq!(*ear.1.lock().unwrap(), 1);
+    }
+
+    #[test]
+    fn whether_the_words_are_wanted_as_they_come_reaches_the_recogniser() {
+        let ear = Ear::default();
+        let mut pauses = Pauses::new(Box::new(ear.clone()));
+        for on in [false, true] {
+            pauses.preview(on);
+            assert_eq!(*ear.2.lock().unwrap(), Some(on));
+        }
     }
 
     /// Hears as `Ear`, and its second hearing replaces the stream.

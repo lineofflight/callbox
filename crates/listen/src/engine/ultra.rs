@@ -6,7 +6,9 @@
 //! backend and window run it (`coreml`, `tdt`).
 //!
 //! It streams only to show the words as they come, to the menu bar's
-//! window and to a client. A dictation is typed once it ends, so then it
+//! window and to a client, and, where dictations are heard again, only
+//! while they are wanted (`Recognizer::preview`), catching up then on what
+//! it missed. A dictation is typed once it ends, so then it
 //! is heard whole, in one pass of the 15 s encoder, every word with all
 //! the others in view, and with the vocabulary scored by Ultra's joint,
 //! whose top 64 tokens `bias` reads; that hearing replaces the stream
@@ -58,8 +60,13 @@ pub struct Ultra {
     pending: Pending<Step>,
     /// Dictations are heard again whole.
     reread: bool,
-    /// The dictation so far, while dictations are heard again.
+    /// The words are wanted as they come, so the stream runs; while
+    /// dictations are heard again, only then.
+    preview: bool,
+    /// The dictation so far, while dictations are heard again, and how
+    /// much of it the stream has heard.
     whole: Vec<f32>,
+    streamed: usize,
     /// The dictation `finish` last ended, until `reset` makes it the one
     /// before, if it fits the encoder.
     last: Vec<f32>,
@@ -93,7 +100,9 @@ pub fn load(models: &Path, reread: bool) -> Result<Ultra> {
         pieces,
         pending,
         reread,
+        preview: true,
         whole: Vec::new(),
+        streamed: 0,
         last: Vec::new(),
         before: Vec::new(),
         again: None,
@@ -230,6 +239,7 @@ impl Recognizer for Ultra {
             Vec::new()
         };
         self.whole.clear();
+        self.streamed = 0;
         self.again = None;
     }
 
@@ -237,19 +247,32 @@ impl Recognizer for Ultra {
         self.pending = Pending::new(Terms::compile(vocabulary, &self.pieces), bias::BOOST);
     }
 
+    fn preview(&mut self, on: bool) {
+        self.preview = on;
+    }
+
+    /// While dictations are heard again and nobody wants the words as
+    /// they come, the dictation is only kept, for `finish` to hear whole;
+    /// once they are wanted, the stream hears what it missed first.
     fn push(&mut self, samples: &[f32]) -> Result<String> {
-        if self.reread {
-            self.whole.extend_from_slice(samples);
+        if !self.reread {
+            return self.stream.push(samples);
         }
-        self.stream.push(samples)
+        self.whole.extend_from_slice(samples);
+        if !self.preview {
+            return Ok(String::new());
+        }
+        let from = std::mem::replace(&mut self.streamed, self.whole.len());
+        self.stream.push(&self.whole[from..])
     }
 
     /// Heard whole now where it fits the encoder, which is what `reread`
-    /// gives; any other is heard out as it streamed. Either way the
+    /// gives; any other is heard out as far as it streamed. Either way the
     /// dictation is kept for `reread` and `rejoin` until the next
     /// `reset`.
     fn finish(&mut self) -> Result<String> {
         let whole = std::mem::take(&mut self.whole);
+        self.streamed = 0;
         self.again = None;
         let text = if self.reread && !whole.is_empty() && whole.len() <= SAMPLES {
             let text = autoreleasepool(|_| self.finish_whole(&whole));

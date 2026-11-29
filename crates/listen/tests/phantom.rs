@@ -75,6 +75,9 @@ impl Recognizer for Shared {
     fn reset(&mut self) {
         self.with(|e| e.reset())
     }
+    fn preview(&mut self, on: bool) {
+        self.with(|e| e.preview(on))
+    }
     fn push(&mut self, samples: &[f32]) -> Result<String> {
         self.with(|e| e.push(samples))
     }
