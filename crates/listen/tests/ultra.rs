@@ -7,9 +7,11 @@
 mod wer;
 
 use common::paths;
+use listen::engine::bias::Terms;
 use listen::engine::ultra::{self, Ultra};
 use listen::engine::{self, Recognizer, SAMPLE_RATE};
 use listen::vocabulary::Vocabulary;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::Instant;
@@ -263,6 +265,37 @@ fn a_name_with_an_accent_is_heard_and_a_sound_of_it_said_for_real_stands() {
         assert_eq!(heard.trim(), said(name).trim(), "{name}");
     }
     engine.bias(&Vocabulary::default());
+}
+
+/// Ultra's pieces have no İ, so such a name is spelled plain to be scored.
+#[test]
+#[ignore = "needs the Core ML model"]
+fn a_name_ultra_cannot_spell_as_written_is_still_a_term() {
+    let path = paths::cache_dir()
+        .join(ultra::DIR)
+        .join("parakeet_v3_vocab.json");
+    let map: HashMap<usize, String> =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let mut pieces = vec![String::new(); map.keys().max().unwrap() + 1];
+    for (id, piece) in map {
+        pieces[id] = piece.replace('\u{2581}', " ");
+    }
+    let names = [
+        "İlyas",
+        "İlker",
+        "Oğuz",
+        "Şule",
+        "Gülsu",
+        "Ĳssel",
+        "François",
+    ];
+    let terms = Terms::compile(&Vocabulary::parse(&names.join("\n")), &pieces);
+    for term in terms.terms() {
+        let spelled: Vec<&str> = term.ids.iter().map(|&i| &*pieces[i as usize]).collect();
+        println!("{}: {spelled:?}", term.text);
+    }
+    let compiled: Vec<&str> = terms.terms().iter().map(|t| t.text.as_str()).collect();
+    assert_eq!(compiled, names);
 }
 
 #[test]

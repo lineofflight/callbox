@@ -11,7 +11,9 @@
 //! Letters are compared with their accents folded away, ü as u and ç as
 //! c, so "Gülsu" is close to "gilso" and "gulsa", which is how a
 //! recogniser that has never seen the name writes it. The term itself
-//! keeps its accents, in what is typed and in the pieces scored.
+//! keeps its accents, in what is typed and in the pieces scored; where the
+//! recogniser has no piece for one of its letters, as for İ or ğ, the
+//! pieces scored spell it plain.
 //!
 //! After Hex's rescoring in its transcribe.cpp fork, MIT
 //! (`src/arch/parakeet/vocabulary.cpp` and `rescore_vocabulary` in
@@ -77,8 +79,9 @@ pub struct Term {
     pub ids: Vec<i32>,
     /// Its letters, accents folded away, as every span's are.
     letters: String,
-    /// Its letters as written, accents kept: a word of these alone is the
-    /// term in another case, which is the text filter's to put right.
+    /// Its letters as written, accents and combining marks kept: a word of
+    /// these alone is the term in another case, which is the text filter's
+    /// to put right.
     exact: String,
     skeleton: String,
     /// The letters of each way the vocabulary says it is heard, and
@@ -123,9 +126,10 @@ impl Terms {
             if terms.len() == TERMS {
                 break;
             }
-            let exact = letters(text);
-            let own = folded(&exact);
-            let ids = encode(&format!(" {text}"), &index, longest);
+            let exact = as_written(text);
+            let own = folded(&letters(text));
+            let spell = |text: &str| encode(&format!(" {text}"), &index, longest);
+            let ids = spell(text).or_else(|| spell(&fold_cased(text)));
             let Some(ids) = ids.filter(|ids| !own.is_empty() && ids.len() <= PIECES) else {
                 continue;
             };
@@ -254,12 +258,27 @@ fn prefix_sounds(sounds: &str, target: &str) -> bool {
     sounds.chars().count() >= 3 && sounds.len() < target.len() && target.starts_with(sounds)
 }
 
-/// The letters and digits of `text`, lower case.
+/// The letters and digits of `text`, lower case, without the combining
+/// marks lower case gives İ or decomposed text carries.
 pub fn letters(text: &str) -> String {
     text.chars()
+        .flat_map(char::to_lowercase)
         .filter(|c| c.is_alphanumeric())
+        .collect()
+}
+
+/// `letters` with the combining marks kept, as the text filter matches
+/// words: "Ilyas" is not "İlyas" there, so the audio has to say.
+fn as_written(text: &str) -> String {
+    text.chars()
+        .filter(|&c| c.is_alphanumeric() || combining(c))
         .flat_map(char::to_lowercase)
         .collect()
+}
+
+/// An accent written apart from its letter.
+fn combining(c: char) -> bool {
+    matches!(c, '\u{300}'..='\u{36f}')
 }
 
 /// `letters` with each accented Latin letter as the plain one under it,
@@ -276,30 +295,55 @@ pub fn folded(letters: &str) -> String {
     out
 }
 
+/// `text` with its accented Latin letters plain, case kept: how a term is
+/// spelled where the pieces lack one of them.
+fn fold_cased(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars().filter(|&c| !combining(c)) {
+        let lower = c.to_lowercase().next().unwrap_or(c);
+        match (c, fold(lower)) {
+            ('İ', _) => out.push('I'),
+            ('Ĳ', _) => out.push_str("IJ"),
+            ('ẞ', _) => out.push_str("SS"),
+            (_, Some(plain)) if c.is_uppercase() => {
+                let mut plain = plain.chars();
+                out.extend(plain.next().map(|first| first.to_ascii_uppercase()));
+                out.push_str(plain.as_str());
+            }
+            (_, Some(plain)) => out.push_str(plain),
+            (_, None) => out.push(c),
+        }
+    }
+    out
+}
+
 /// The plain letters a lower-case accented Latin letter stands on: those
-/// of Latin-1 and Latin Extended-A, and Romanian's two with a comma.
+/// of Latin-1 and Latin Extended-A, Romanian's two with a comma, and the
+/// commoner of Extended-B.
 fn fold(c: char) -> Option<&'static str> {
     Some(match c {
-        'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' | 'ā' | 'ă' | 'ą' => "a",
+        'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' | 'ā' | 'ă' | 'ą' | 'ǎ' => "a",
         'æ' => "ae",
         'ç' | 'ć' | 'ĉ' | 'ċ' | 'č' => "c",
         'ď' | 'đ' | 'ð' => "d",
         'è' | 'é' | 'ê' | 'ë' | 'ē' | 'ĕ' | 'ė' | 'ę' | 'ě' => "e",
-        'ĝ' | 'ğ' | 'ġ' | 'ģ' => "g",
+        'ĝ' | 'ğ' | 'ġ' | 'ģ' | 'ǧ' => "g",
         'ĥ' | 'ħ' => "h",
-        'ì' | 'í' | 'î' | 'ï' | 'ĩ' | 'ī' | 'ĭ' | 'į' | 'ı' => "i",
+        'ƒ' => "f",
+        'ì' | 'í' | 'î' | 'ï' | 'ĩ' | 'ī' | 'ĭ' | 'į' | 'ı' | 'ǐ' => "i",
+        'ĳ' => "ij",
         'ĵ' => "j",
-        'ķ' => "k",
+        'ķ' | 'ĸ' | 'ǩ' => "k",
         'ĺ' | 'ļ' | 'ľ' | 'ŀ' | 'ł' => "l",
-        'ñ' | 'ń' | 'ņ' | 'ň' => "n",
-        'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ø' | 'ō' | 'ŏ' | 'ő' => "o",
+        'ñ' | 'ń' | 'ņ' | 'ň' | 'ŉ' | 'ŋ' => "n",
+        'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ø' | 'ō' | 'ŏ' | 'ő' | 'ơ' | 'ǒ' | 'ǫ' => "o",
         'œ' => "oe",
         'ŕ' | 'ŗ' | 'ř' => "r",
-        'ś' | 'ŝ' | 'ş' | 'š' | 'ș' => "s",
+        'ś' | 'ŝ' | 'ş' | 'š' | 'ș' | 'ſ' => "s",
         'ß' => "ss",
         'ţ' | 'ť' | 'ŧ' | 'ț' => "t",
         'þ' => "th",
-        'ù' | 'ú' | 'û' | 'ü' | 'ũ' | 'ū' | 'ŭ' | 'ů' | 'ű' | 'ų' => "u",
+        'ù' | 'ú' | 'û' | 'ü' | 'ũ' | 'ū' | 'ŭ' | 'ů' | 'ű' | 'ų' | 'ư' | 'ǔ' => "u",
         'ŵ' => "w",
         'ý' | 'ÿ' | 'ŷ' => "y",
         'ź' | 'ż' | 'ž' => "z",
@@ -504,7 +548,7 @@ impl<S> Word<S> {
 
     /// Its letters as heard, accents kept.
     fn exact(&self) -> String {
-        letters(&self.text[..self.core_text])
+        as_written(&self.text[..self.core_text])
     }
 
     /// Its text as given out: without the space before it, if that went
@@ -972,6 +1016,98 @@ mod tests {
         }
         assert_eq!(skeleton("jürgen"), skeleton("jurgen"));
         assert_eq!(skeleton("örnek"), "*rnk", "a vowel still, first");
+    }
+
+    /// A capital whose lower case carries a combining mark, and accents
+    /// written apart from their letters, leave the letters alone.
+    #[test]
+    fn combining_marks_are_no_letters() {
+        assert_eq!(letters("İlyas"), "ilyas");
+        assert_eq!(folded(&letters("İlyas")), "ilyas");
+        assert_eq!(skeleton(&letters("İlyas")), "*ls");
+        assert_eq!(skeleton(&letters("İlyas")), skeleton("ilyas"));
+        assert_eq!(skeleton(&letters("İlyas")), skeleton("elias"));
+        assert_eq!(letters("Gu\u{308}lsu"), "gulsu");
+    }
+
+    #[test]
+    fn rarer_latin_letters_fold_too() {
+        assert_eq!(folded(&letters("ĲſẞŊŉĸ")), "ijsssnnk");
+        assert_eq!(folded("ƒơưǎǐǒǔǧǩǫ"), "fouaiougko");
+    }
+
+    /// A table with no accented piece, nor a ligature.
+    fn plain_pieces() -> Vec<String> {
+        [
+            "<unk>", " I", " O", " S", " G", " Oe", "J", "l", "y", "a", "s", "k", "e", "r", "o",
+            "g", "u", "z",
+        ]
+        .iter()
+        .map(|p| p.to_string())
+        .collect()
+    }
+
+    fn plain_id(piece: &str) -> i32 {
+        plain_pieces().iter().position(|p| p == piece).unwrap() as i32
+    }
+
+    #[test]
+    fn a_term_with_a_letter_the_pieces_lack_is_spelled_plain() {
+        for (term, pieces) in [
+            ("İlyas", &[" I", "l", "y", "a", "s"][..]),
+            ("İlker", &[" I", "l", "k", "e", "r"]),
+            ("Oğuz", &[" O", "g", "u", "z"]),
+            ("Şule", &[" S", "u", "l", "e"]),
+            ("I\u{307}lyas", &[" I", "l", "y", "a", "s"]),
+            ("Œrs", &[" Oe", "r", "s"]),
+            ("Ĳs", &[" I", "J", "s"]),
+        ] {
+            let t = Terms::compile(&Vocabulary::parse(term), &plain_pieces());
+            let [compiled] = t.terms() else {
+                panic!("{term} not compiled");
+            };
+            assert_eq!(compiled.text, term, "kept as written");
+            let want: Vec<i32> = pieces.iter().map(|p| plain_id(p)).collect();
+            assert_eq!(compiled.ids, want, "{term}");
+        }
+    }
+
+    #[test]
+    fn plain_spelling_keeps_the_case() {
+        assert_eq!(fold_cased("İĲẞŒŞĞÑÇ"), "IIJSSOeSGNC");
+        assert_eq!(fold_cased("ıĳßœşğñç"), "iijssoesgnc");
+        assert_eq!(fold_cased("Gu\u{308}lsu C++ 2 Ω"), "Gulsu C++ 2 Ω");
+    }
+
+    /// Heard with the very pieces it is spelled in, the plain word is still
+    /// scored, as the text filter would not make it the term.
+    #[test]
+    fn a_word_heard_plain_is_typed_as_the_term_is_written() {
+        for (term, heard) in [
+            ("İlyas", &[" I", "l", "y", "a", "s"][..]),
+            ("İlker", &[" I", "l", "k", "e", "r"]),
+            ("Gu\u{308}z", &[" G", "u", "z"]),
+        ] {
+            let mut table = vec![vec![(-1i32, 0.9f32.ln())]; 20];
+            for (i, piece) in heard.iter().enumerate() {
+                table[i + 2].push((plain_id(piece), 0.9f32.ln()));
+            }
+            let mut joint = Fake {
+                table,
+                floor: 1e-6f32.ln(),
+            };
+            let t = Terms::compile(&Vocabulary::parse(term), &plain_pieces());
+            let mut pending = Pending::new(t, BOOST);
+            for (i, piece) in heard.iter().enumerate() {
+                pending.push(Token {
+                    id: plain_id(piece),
+                    frame: i + 2,
+                    state: vec![],
+                });
+            }
+            let out = pending.resolve(&mut joint, 14, Flow::Final).unwrap();
+            assert_eq!(out, format!(" {term}"));
+        }
     }
 
     #[test]

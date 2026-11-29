@@ -1224,7 +1224,8 @@ rarely. Speech passes such a way over.
 
 On a Mac, dictation compares letters without their accents, so Gülsu is
 heard where Parakeet writes Gulsu, Galsu or Kulsu, with no line for
-each. The term is typed as you wrote it.
+each. The term is typed as you wrote it, even with a letter Parakeet
+can't write, like İ or ğ.
 
 Speech checks the file each time it speaks and dictation reads it each
 time you dictate, so an edit needs no restart. `voice status --json`
