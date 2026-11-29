@@ -192,7 +192,8 @@ struct Recorder {
 /// and the daemon runs on. With a part forced, that part alone runs, and
 /// the run lasts as long as it does (`forced_outcome`). Accessibility
 /// granted since it started ends it the same way, then starts it again
-/// (`restart`), once.
+/// (`restart`), once. Before its parts start it removes what an older voice
+/// cached that nothing reads now (`say::models::prune`).
 pub async fn run(options: Options) -> anyhow::Result<()> {
     let (messages, mut received) = mpsc::channel(16);
     let handler = messages.clone();
@@ -200,6 +201,7 @@ pub async fn run(options: Options) -> anyhow::Result<()> {
         let _ = handler.blocking_send(Message::Client { line, connection });
     })?;
     info!("voice running, pid {}", std::process::id());
+    say::models::prune(&common::paths::cache_dir());
     #[cfg(unix)]
     let managed = options.managed;
     let restarted = std::env::var_os(RESTARTED).is_some();

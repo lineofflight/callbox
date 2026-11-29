@@ -408,7 +408,8 @@ On Linux the XDG directories fall back to `~/.config`, `~/.local/share`
 and `~/.cache`. On a Mac `$XDG_CONFIG_HOME` and `$XDG_DATA_HOME` are
 honored too. voice's socket, `voice.sock`, which the commands reach it
 through, is in the cache directory, or on Linux at
-`$XDG_RUNTIME_DIR/voice.sock`.
+`$XDG_RUNTIME_DIR/voice.sock`. As voice starts, it removes models an
+older version cached that it no longer uses, and logs each one.
 
 voice in the background logs both parts to one daily file,
 `voice.log.<date>`, the last 7 days kept. On a Mac, `voice.launchd.log`

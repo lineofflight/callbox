@@ -338,6 +338,42 @@ fn a_second_daemon_is_refused() {
     );
 }
 
+/// What an older voice cached, which nothing reads now, is gone once
+/// voice answers, and each is logged; the models it reads stay.
+#[test]
+fn the_daemon_removes_retired_models_as_it_starts() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = paths(home.path());
+    let charles =
+        "pocket-tts-coreml-lineofflight/v2.1/english_2026-10/constants_bin/charles.safetensors";
+    for path in [
+        "kokoro-v1.0-fp32.onnx",
+        "pocket-tts-kokoro-voices-lineofflight/english_2026-10/bf_emma.safetensors",
+        charles,
+    ] {
+        let at = paths.cache.join(path);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(at, b"model").unwrap();
+    }
+
+    let _daemon = Daemon::start(home.path(), held_port(), &[]);
+
+    assert_eq!(
+        cached(&paths),
+        ["pocket-tts-coreml-lineofflight", "voice.sock"]
+    );
+    assert!(paths.cache.join(charles).is_file());
+    let logs = names(&paths.logs);
+    let log = std::fs::read_to_string(paths.logs.join(&logs[0])).unwrap();
+    for gone in [
+        "kokoro-v1.0-fp32.onnx",
+        "pocket-tts-kokoro-voices-lineofflight",
+    ] {
+        let line = format!("removed retired cached model {gone} (0.0 MB)");
+        assert!(log.contains(&line), "{line}: {log}");
+    }
+}
+
 /// `voice dictation off` switches listen alone, and `voice stop` ends voice
 /// cleanly. Never run `voice start` here: with no daemon answering it
 /// would register a job with the real launchd under this home, and `voice

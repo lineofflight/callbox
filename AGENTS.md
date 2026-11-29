@@ -297,7 +297,9 @@ PSST's speech, in `crates/say/`.
   connections, as `ssh` and `sshd` do.
 - `src/models.rs`: what `voice models` lists, and the download that
   fetches a pack or a voice into the cache, resumed when cut off and
-  verified against its pin.
+  verified against its pin. `prune`, as the daemon starts, removes from
+  the cache what an older voice fetched that nothing fetches or reads
+  now, `RETIRED` and the Kokoro voices' paths, never through a link.
 - Windows' answers, each beside what it stands in for:
   `src/agents/os/win.rs` (processes, and whose a connection is) and
   `src/windows.rs` (the system directory, where every program say runs

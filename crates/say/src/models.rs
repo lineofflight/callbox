@@ -12,7 +12,7 @@ use reqwest::StatusCode;
 use reqwest::header::RANGE;
 use std::borrow::Cow;
 use std::io::Write;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
 /// Pocket's pins, beside the download that fetches them.
@@ -62,6 +62,140 @@ pub fn cache_dir() -> anyhow::Result<PathBuf> {
 /// Where `file` is cached.
 pub fn path(file: &ModelFile) -> anyhow::Result<PathBuf> {
     Ok(cache_dir()?.join(file.file.as_ref()))
+}
+
+/// What an older voice cached, relative to the cache directory, that
+/// nothing fetches or reads now on this system, under any setting, tests
+/// included: only such a path goes here, as `prune` removes it, and one
+/// retired on one system alone goes behind its `cfg`.
+const RETIRED: &[&str] = &[
+    // Kokoro, which spoke until October 2026: its ONNX model, its Core ML
+    // chain, and the dictionary its Japanese was read with.
+    "kokoro-v1.0-fp32.onnx",
+    "kokoro-82m-coreml",
+    "naist-jdic-0.15.0",
+    "naist-jdic-0.15.0.lock",
+    "naist-jdic-jpreprocess-0.15.0.tar.gz",
+    // The Whisper the round trips heard with, until Parakeet.
+    "whisper-large-v3-turbo-q5_0.bin",
+    // Pocket's first packs, FluidInference's and KevinAHM's.
+    "pocket-tts-coreml",
+    "pocket-tts-onnx",
+    // The voices cloned from Kokoro's, offered until November 2026.
+    "pocket-tts-kokoro-voices-lineofflight",
+];
+
+/// Kokoro's voices, each cached as `kokoro-voice-<id>.bin`.
+#[rustfmt::skip]
+const KOKORO_VOICES: [&str; 34] = [
+    "af_alloy", "af_aoede", "af_bella", "af_heart", "af_kore", "af_nicole", "af_nova",
+    "af_sarah", "af_sky", "am_fenrir", "am_michael", "am_puck", "bf_emma", "bf_isabella",
+    "bm_fable", "bm_george", "ef_dora", "em_alex", "em_santa", "ff_siwis", "hf_alpha",
+    "hf_beta", "hm_omega", "hm_psi", "if_sara", "im_nicola", "jf_alpha", "jf_gongitsune",
+    "jf_nezumi", "jf_tebukuro", "jm_kumo", "pf_dora", "pm_alex", "pm_santa",
+];
+
+/// The voices cloned from Kokoro's, whose states lineofflight's packs
+/// held, in both its directories, before they had a repository of their
+/// own.
+const KOKORO_CLONES: [&str; 8] = [
+    "emma", "heart", "bella", "nicole", "siwis", "alex", "dora", "sara",
+];
+/// The packs that held them.
+const KOKORO_CLONE_PACKS: [&str; 7] = [
+    "dutch",
+    "english_2026-10",
+    "french",
+    "german",
+    "italian",
+    "portuguese",
+    "spanish",
+];
+
+/// Every retired path: `RETIRED`, Kokoro's voices and the states of the
+/// voices cloned from them.
+fn retired() -> Vec<String> {
+    let mut paths: Vec<String> = RETIRED.iter().map(|p| p.to_string()).collect();
+    paths.extend(KOKORO_VOICES.map(|id| format!("kokoro-voice-{id}.bin")));
+    for pack in KOKORO_CLONE_PACKS {
+        for voice in KOKORO_CLONES {
+            paths.push(format!(
+                "pocket-tts-coreml-lineofflight/v2.1/{pack}/constants_bin/{voice}.safetensors"
+            ));
+            paths.push(format!(
+                "pocket-tts-onnx-lineofflight/voices/{pack}/{voice}.safetensors"
+            ));
+        }
+    }
+    paths
+}
+
+/// Removes each retired path `cache` holds, as voice starts, logging
+/// each and returning it with its size. One that is a link, or is
+/// reached through one, is left alone; one that can't be removed is
+/// warned of, and the rest go anyway.
+pub fn prune(cache: &Path) -> Vec<(String, u64)> {
+    let mut freed = Vec::new();
+    for path in retired() {
+        match remove(cache, &path) {
+            Ok(Some(bytes)) => {
+                let mb = bytes as f64 / (1 << 20) as f64;
+                tracing::info!("removed retired cached model {path} ({mb:.1} MB)");
+                freed.push((path, bytes));
+            }
+            Ok(None) => {}
+            Err(e) => tracing::warn!("could not remove retired cached model {path}: {e}"),
+        }
+    }
+    freed
+}
+
+/// Removes `path` in `cache`, unless it is not there or a link is on
+/// the way to it, and returns how many bytes it held.
+fn remove(cache: &Path, path: &str) -> std::io::Result<Option<u64>> {
+    let mut at = cache.to_path_buf();
+    let mut found = None;
+    for part in Path::new(path).components() {
+        let Component::Normal(name) = part else {
+            return Ok(None);
+        };
+        at.push(name);
+        match std::fs::symlink_metadata(&at) {
+            Ok(meta) if meta.file_type().is_symlink() => return Ok(None),
+            Ok(meta) => found = Some(meta),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e),
+        }
+    }
+    let Some(meta) = found else {
+        return Ok(None);
+    };
+    if meta.is_dir() {
+        let bytes = size(&at);
+        std::fs::remove_dir_all(&at)?;
+        Ok(Some(bytes))
+    } else {
+        std::fs::remove_file(&at)?;
+        Ok(Some(meta.len()))
+    }
+}
+
+/// How many bytes the files in `dir` hold, through no link.
+fn size(dir: &Path) -> u64 {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .filter_map(|entry| {
+            let meta = std::fs::symlink_metadata(entry.path()).ok()?;
+            Some(if meta.is_dir() {
+                size(&entry.path())
+            } else {
+                meta.len()
+            })
+        })
+        .sum()
 }
 
 /// Downloads each of `files` into the cache directory that is missing
@@ -659,5 +793,239 @@ mod tests {
             .collect();
         names.sort();
         names
+    }
+
+    /// `bytes` bytes at `path` in `dir`, its directories made first.
+    fn put(dir: &Path, path: &str, bytes: usize) {
+        let at = dir.join(path);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::fs::write(at, vec![0u8; bytes]).unwrap();
+    }
+
+    /// Every path in `dir`, relative to it and sorted, through no link.
+    fn tree(dir: &Path) -> Vec<String> {
+        let mut paths = Vec::new();
+        let mut left = vec![dir.to_path_buf()];
+        while let Some(at) = left.pop() {
+            for entry in std::fs::read_dir(&at).unwrap() {
+                let path = entry.unwrap().path();
+                let relative = path.strip_prefix(dir).unwrap();
+                paths.push(relative.to_string_lossy().replace('\\', "/"));
+                if std::fs::symlink_metadata(&path).unwrap().is_dir() {
+                    left.push(path);
+                }
+            }
+        }
+        paths.sort();
+        paths
+    }
+
+    /// What an older voice cached goes, file or directory, and how much
+    /// each was is told: a directory by all in it.
+    #[test]
+    fn prune_removes_what_an_older_voice_cached_and_says_how_much() {
+        let cache = tempfile::tempdir().unwrap();
+        let kokoro = "pocket-tts-kokoro-voices-lineofflight";
+        let emma =
+            "pocket-tts-coreml-lineofflight/v2.1/english_2026-10/constants_bin/emma.safetensors";
+        let heart = "pocket-tts-onnx-lineofflight/voices/french/heart.safetensors";
+        put(cache.path(), "kokoro-v1.0-fp32.onnx", 3_000);
+        put(cache.path(), "kokoro-voice-bf_emma.bin", 500);
+        put(cache.path(), "naist-jdic-0.15.0/sys.dic", 900);
+        put(
+            cache.path(),
+            &format!("{kokoro}/english_2026-10/bf_emma.safetensors"),
+            1_200,
+        );
+        put(
+            cache.path(),
+            &format!("{kokoro}/dutch/bf_emma.safetensors"),
+            800,
+        );
+        put(cache.path(), emma, 700);
+        put(cache.path(), heart, 600);
+
+        let mut freed = prune(cache.path());
+        freed.sort();
+
+        let freed: Vec<_> = freed.iter().map(|(p, b)| (p.as_str(), *b)).collect();
+        assert_eq!(
+            freed,
+            [
+                ("kokoro-v1.0-fp32.onnx", 3_000),
+                ("kokoro-voice-bf_emma.bin", 500),
+                ("naist-jdic-0.15.0", 900),
+                (emma, 700),
+                (kokoro, 2_000),
+                (heart, 600),
+            ]
+        );
+        assert_eq!(
+            tree(cache.path()),
+            [
+                "pocket-tts-coreml-lineofflight",
+                "pocket-tts-coreml-lineofflight/v2.1",
+                "pocket-tts-coreml-lineofflight/v2.1/english_2026-10",
+                "pocket-tts-coreml-lineofflight/v2.1/english_2026-10/constants_bin",
+                "pocket-tts-onnx-lineofflight",
+                "pocket-tts-onnx-lineofflight/voices",
+                "pocket-tts-onnx-lineofflight/voices/french",
+            ],
+            "the directories the packs are in stay"
+        );
+    }
+
+    /// Every path on the list is removed, whichever it is.
+    #[test]
+    fn prune_removes_every_retired_path() {
+        let cache = tempfile::tempdir().unwrap();
+        let retired = retired();
+        assert!(retired.len() > 100, "{}", retired.len());
+        for path in &retired {
+            put(cache.path(), path, 1);
+        }
+        assert_eq!(prune(cache.path()).len(), retired.len());
+        let left = tree(cache.path());
+        assert!(
+            left.iter().all(|p| cache.path().join(p).is_dir()),
+            "{left:?}"
+        );
+    }
+
+    /// The models say and listen read, the packs of other languages, what
+    /// voice keeps as it runs, and anything else, nothing on the list,
+    /// stay as they are, names close to a retired one's included.
+    #[test]
+    fn prune_leaves_everything_else() {
+        let cache = tempfile::tempdir().unwrap();
+        for path in [
+            "pocket-tts-coreml-lineofflight/v2.1/english_2026-10/constants_bin/charles.safetensors",
+            "pocket-tts-coreml-lineofflight/v2.1/german/constants_bin/juergen.safetensors",
+            "pocket-tts-coreml-lineofflight/v2.1/german/constants_bin/emma.json",
+            "pocket-tts-coreml-lineofflight/v2.1/klingon/constants_bin/emma.safetensors",
+            "pocket-tts-onnx-lineofflight/voices/french/alba.safetensors",
+            "pocket-tts-onnx-lineofflight/onnx/italian/bundle.json",
+            "pocket-tts-encoder/model.safetensors",
+            "pocket-tts-clone/english_2026-10.safetensors",
+            "parakeet-ultra-coreml/Encoder.mlmodelc/weights/weight.bin",
+            "parakeet-tdt-0.6b-v3-coreml/parakeet_v3_vocab.json",
+            "parakeet-unified-en-0.6b-coreml/vocab.json",
+            "parakeet-tdt-0.6b-v3-onnx/nemo128.onnx",
+            "parakeet-unified-en-0.6b-onnx/vocab.txt",
+            "sounds/start.wav",
+            "agents.json",
+            "voice.sock",
+            "kokoro-v1.0-fp32.onnx.bak",
+            "kokoro-82m-coreml-mine/notes.txt",
+            "pocket-tts-onnx-old/x",
+            "KOKORO-V1.0-FP32.ONNX.txt",
+            "notes.txt",
+        ] {
+            put(cache.path(), path, 10);
+        }
+        let before = tree(cache.path());
+
+        assert!(prune(cache.path()).is_empty());
+        assert_eq!(tree(cache.path()), before);
+    }
+
+    /// With nothing retired there, or no cache at all, nothing happens.
+    #[test]
+    fn prune_with_nothing_retired_there_does_nothing() {
+        let cache = tempfile::tempdir().unwrap();
+        assert!(prune(cache.path()).is_empty());
+        assert!(tree(cache.path()).is_empty());
+        assert!(prune(&cache.path().join("missing")).is_empty());
+    }
+
+    /// A retired path that is a link, or reached through one, is left as
+    /// it is, and so is where the link leads, out of the cache or in it.
+    #[cfg(unix)]
+    #[test]
+    fn prune_follows_no_link() {
+        use std::os::unix::fs::symlink;
+        let cache = tempfile::tempdir().unwrap();
+        let elsewhere = tempfile::tempdir().unwrap();
+        put(elsewhere.path(), "pack/model.onnx", 10);
+        put(
+            elsewhere.path(),
+            "packs/v2.1/english_2026-10/constants_bin/emma.safetensors",
+            10,
+        );
+        put(elsewhere.path(), "kokoro.onnx", 10);
+        let before = tree(elsewhere.path());
+        let at = |path: &str| cache.path().join(path);
+        symlink(elsewhere.path().join("pack"), at("pocket-tts-onnx")).unwrap();
+        symlink(
+            elsewhere.path().join("packs"),
+            at("pocket-tts-coreml-lineofflight"),
+        )
+        .unwrap();
+        symlink(
+            elsewhere.path().join("kokoro.onnx"),
+            at("kokoro-v1.0-fp32.onnx"),
+        )
+        .unwrap();
+        let links = tree(cache.path());
+
+        assert!(prune(cache.path()).is_empty());
+        assert_eq!(tree(elsewhere.path()), before);
+        assert_eq!(tree(cache.path()), links);
+    }
+
+    /// One that cannot be removed is warned of, and the rest go anyway.
+    #[cfg(unix)]
+    #[test]
+    fn prune_carries_on_past_one_it_cannot_remove() {
+        use std::os::unix::fs::PermissionsExt;
+        let cache = tempfile::tempdir().unwrap();
+        let held = "pocket-tts-coreml-lineofflight/v2.1/english_2026-10/constants_bin";
+        put(cache.path(), &format!("{held}/emma.safetensors"), 10);
+        put(cache.path(), "kokoro-v1.0-fp32.onnx", 10);
+        let dir = cache.path().join(held);
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).unwrap();
+
+        let freed = prune(cache.path());
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+        assert_eq!(freed, [("kokoro-v1.0-fp32.onnx".to_string(), 10)]);
+        assert!(dir.join("emma.safetensors").exists());
+    }
+
+    /// The list holds plain paths inside the cache, and none of them is,
+    /// or holds, a file say fetches or reads: no pack's or voice's, in
+    /// any language or either format, nor a clone's.
+    #[test]
+    fn nothing_say_fetches_is_retired() {
+        use crate::tts::pocket::hub::{CLONE_DIR, ENCODER_DIR};
+        use crate::tts::pocket::packs::Format;
+        let retired = retired();
+        for path in &retired {
+            let parts = Path::new(path).components();
+            assert!(
+                parts.into_iter().all(|c| matches!(c, Component::Normal(_))),
+                "{path}"
+            );
+        }
+        let mut fetched = vec![ENCODER_DIR.to_string(), CLONE_DIR.to_string()];
+        for format in [Format::CoreMl, Format::Onnx] {
+            for language in Language::ALL {
+                let pack = format.pack(language).into_iter();
+                fetched.extend(pack.map(|f| f.file.into_owned()));
+                for voice in crate::voices::in_order() {
+                    if let Ok(file) = format.voice_file(language, voice.id) {
+                        fetched.push(file.file.into_owned());
+                    }
+                }
+            }
+        }
+        assert!(fetched.len() > 600, "{}", fetched.len());
+        for file in &fetched {
+            for path in &retired {
+                let under = file.starts_with(&format!("{path}/"));
+                assert!(file != path && !under, "{file} is retired as {path}");
+                assert!(!path.starts_with(&format!("{file}/")), "{path} in {file}");
+            }
+        }
     }
 }
