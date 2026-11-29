@@ -83,6 +83,10 @@ const RETIRED: &[&str] = &[
     "pocket-tts-onnx",
     // The voices cloned from Kokoro's, offered until November 2026.
     "pocket-tts-kokoro-voices-lineofflight",
+    // Parakeet Unified's Core ML export, which heard English on a Mac
+    // until Ultra heard every language there; its ONNX one still hears
+    // it elsewhere.
+    "parakeet-unified-en-0.6b-coreml",
 ];
 
 /// Kokoro's voices, each cached as `kokoro-voice-<id>.bin`.
@@ -875,6 +879,28 @@ mod tests {
         );
     }
 
+    /// Parakeet Unified's Core ML export, which heard English on a Mac
+    /// until Ultra heard every language there, goes, all 1.1 GB of it; its
+    /// ONNX export, which hears English elsewhere, stays.
+    #[test]
+    fn prune_removes_unified_s_core_ml_export_and_keeps_its_onnx_one() {
+        let cache = tempfile::tempdir().unwrap();
+        let core_ml = "parakeet-unified-en-0.6b-coreml";
+        let encoder = "parakeet_unified_encoder_int8.mlmodelc/weights/weight.bin";
+        put(cache.path(), &format!("{core_ml}/vocab.json"), 400);
+        put(cache.path(), &format!("{core_ml}/{encoder}"), 600);
+        put(cache.path(), "parakeet-unified-en-0.6b-onnx/vocab.txt", 10);
+
+        assert_eq!(prune(cache.path()), [(core_ml.to_string(), 1_000)]);
+        assert_eq!(
+            tree(cache.path()),
+            [
+                "parakeet-unified-en-0.6b-onnx",
+                "parakeet-unified-en-0.6b-onnx/vocab.txt"
+            ]
+        );
+    }
+
     /// Every path on the list is removed, whichever it is.
     #[test]
     fn prune_removes_every_retired_path() {
@@ -909,7 +935,6 @@ mod tests {
             "pocket-tts-clone/english_2026-10.safetensors",
             "parakeet-ultra-coreml/Encoder.mlmodelc/weights/weight.bin",
             "parakeet-tdt-0.6b-v3-coreml/parakeet_v3_vocab.json",
-            "parakeet-unified-en-0.6b-coreml/vocab.json",
             "parakeet-tdt-0.6b-v3-onnx/nemo128.onnx",
             "parakeet-unified-en-0.6b-onnx/vocab.txt",
             "sounds/start.wav",
