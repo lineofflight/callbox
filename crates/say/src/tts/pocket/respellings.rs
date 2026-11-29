@@ -6,7 +6,7 @@
 
 use crate::language::Language;
 use crate::tts::tagger;
-use When::{After, AfterUnless, BeforeAnd, Starting, Tagged};
+use When::{After, AfterUnless, Amid, Before, BeforeAnd, Starting, Tagged};
 
 /// Each word, then what Pocket reads in its place.
 pub const ENGLISH: &[(&str, &str)] = &[
@@ -61,8 +61,21 @@ pub fn with_built_in(mut user: Vec<(String, String)>, language: Language) -> Vec
 /// wrong sense in some places, tried in order: each word; what it reads
 /// in that sense; and when it is meant so.
 const SENSES: &[(&str, &str, When)] = &[
-    // As in "go live".
-    ("live", "lyive", Tagged(&["JJ", "RB", "NN"])),
+    // As in "live life", which the tagger takes for the adjective.
+    ("live", "live", Before(&["life"])),
+    // As in "go live", and in a name, as in "Live Share".
+    ("live", "lyive", Tagged(&["JJ", "RB", "NN", "NNP"])),
+    // As in "it has live access" and "enable live reload", which the
+    // tagger takes for the verb: the verb seldom follows another and
+    // comes before a noun.
+    (
+        "live",
+        "lyive",
+        Amid(
+            &["VB", "VBD", "VBG", "VBN", "VBP", "VBZ"],
+            &["NN", "NNS", "NNP", "NNPS", "VBG"],
+        ),
+    ),
     // As in "done and live", which the tagger takes for the verb, and the
     // verb seldom follows "and" in what agents say.
     ("live", "lyive", After(&["and"])),
@@ -100,6 +113,11 @@ const SENSES: &[(&str, &str, When)] = &[
 enum When {
     /// Tagged one of these where it stands, as spaCy's tagger tags it.
     Tagged(&'static [&'static str]),
+    /// Right after a word tagged one of the first, and right before one
+    /// tagged one of the second.
+    Amid(&'static [&'static str], &'static [&'static str]),
+    /// Right before one of these words.
+    Before(&'static [&'static str]),
     /// Right after one of these words, where a word starting with an
     /// apostrophe ends one, as `'s` ends "it's".
     After(&'static [&'static str]),
@@ -193,6 +211,13 @@ pub fn senses(text: &str, language: Language, respellings: &[(String, String)]) 
     for (i, (&(at, word), &tag)) in words.iter().zip(&tags).enumerate() {
         let Some((_, said, _)) = ours(word).find(|(.., when)| match when {
             Tagged(among) => among.contains(&tag),
+            Amid(before, after) => {
+                i.checked_sub(1)
+                    .and_then(|i| tags.get(i))
+                    .is_some_and(|tag| before.contains(tag))
+                    && tags.get(i + 1).is_some_and(|tag| after.contains(tag))
+            }
+            Before(words) => words.contains(&next(i + 1).to_ascii_lowercase().as_str()),
             BeforeAnd(among) => {
                 next(i + 1).eq_ignore_ascii_case("and")
                     && tags.get(i + 2).is_some_and(|tag| among.contains(tag))
@@ -374,6 +399,50 @@ mod tests {
     }
 
     #[test]
+    fn live_before_what_it_describes_is_said_as_in_go_live() {
+        let respellings = with_built_in(Vec::new(), English);
+        for (text, said) in [
+            ("live bookkeeping access", "Lyive bookkeeping access."),
+            ("Live bookkeeping access.", "Lyive bookkeeping access."),
+            (
+                "Give it live bookkeeping access.",
+                "Give it lyive bookkeeping access.",
+            ),
+            (
+                "I need live bookkeeping access.",
+                "I need lyive bookkeeping access.",
+            ),
+            (
+                "The agent now has live bookkeeping access.",
+                "The agent now has lyive bookkeeping access.",
+            ),
+            (
+                "Does it have live bookkeeping access?",
+                "Does it have lyive bookkeeping access?",
+            ),
+            (
+                "With that, the agent has live bookkeeping access through FreeAgent.",
+                "With that, the agent has lyive bookkeeping access through FreeAgent.",
+            ),
+            (
+                "Live Bookkeeping Access is on.",
+                "Lyive Bookkeeping Access is on.",
+            ),
+            ("Enable live reload.", "Enable lyive reload."),
+            ("It supports live reload.", "It supports lyive reload."),
+            ("It does live reload.", "It does lyive reload."),
+            ("Check live status.", "Check lyive status."),
+            ("Turn on live dictation.", "Turn on lyive dictation."),
+            (
+                "Watch the live streaming preview.",
+                "Watch the lyive streaming preview.",
+            ),
+        ] {
+            assert_eq!(prepare(text, English, &respellings), said);
+        }
+    }
+
+    #[test]
     fn live_as_in_where_they_live_is_left_alone() {
         let respellings = with_built_in(Vec::new(), English);
         for text in [
@@ -395,6 +464,15 @@ mod tests {
             "Let it live.",
             "Let them live there.",
             "The files that live there stay.",
+            "They live here.",
+            "They do live here.",
+            "Live a good life.",
+            "Live life.",
+            "Live life to the full.",
+            "Live and work there.",
+            "We'd rather live side by side.",
+            "Cats live nine lives.",
+            "Long live the king.",
         ] {
             assert_eq!(prepare(text, English, &respellings), text);
         }
