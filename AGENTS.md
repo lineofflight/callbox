@@ -225,7 +225,9 @@ PSST's speech, in `crates/say/`.
   never set).
 - `src/tts/pocket/`: Pocket TTS, ported from FluidAudio's
   `PocketTtsSynthesizer`. `mod.rs` runs a chunk frame by frame and
-  fetches a pack the first time its language is spoken; `text.rs` makes
+  fetches a pack the first time its language is spoken, and lets go of
+  one but English's after 15 minutes unspoken, which `part.rs` asks of
+  it once a minute; `text.rs` makes
   the text plain, cuts it into chunks and, in English, gives a
   capitalised word inside a sentence to the tokenizer in lowercase
   where that is fewer pieces; `tokenizer.rs` and

@@ -878,6 +878,10 @@ elsewhere. Until it is there, what is said in that language is left
 unspoken, and the written reply carries on; a fetch that fails is tried
 again 10 minutes later.
 
+A pack other than English's that goes 15 minutes unspoken is unloaded,
+to free its memory. Its files stay in the cache, so the next time that
+language is spoken it loads from there, without a fetch.
+
 The table shows how many words dictation's Parakeet TDT v3, its model
 for any language, mishears when voice speaks each language's test
 sentences, as the round trips hold them: everyday ones, and hard ones

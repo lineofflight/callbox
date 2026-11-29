@@ -26,6 +26,9 @@ use tracing::info;
 
 /// How long `off` waits for the server to finish what it is serving.
 const STOP: Duration = Duration::from_secs(12);
+/// How often the engine is asked to let go of what it has not spoken with
+/// in a while.
+const EVICT_EVERY: Duration = Duration::from_secs(60);
 
 /// How say is doing.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,6 +96,7 @@ impl Say {
             &config,
             listener,
             speech,
+            pending.clone(),
             agents,
             projects,
             startup.clone(),
@@ -121,13 +125,20 @@ impl Say {
         recorder: Arc<dyn Recorder>,
     ) -> anyhow::Result<Say> {
         let listener = claim(config.port).await?;
-        let speech = Speech::recording(tts, output, config.speak_max_chars, config.voice, recorder);
+        let speech = Speech::recording(
+            tts.clone(),
+            output,
+            config.speak_max_chars,
+            config.voice,
+            recorder,
+        );
         let projects = Projects::new(&config, None, agents::os::cwd);
         let started = Startup::started();
         let say = Say::serving(
             &config,
             listener,
             speech,
+            tts,
             AgentHosts::default(),
             projects,
             started,
@@ -138,11 +149,14 @@ impl Say {
     }
 
     /// Serves `listener` with `speech`, refreshing `agents` meanwhile, and
-    /// what `feeds` hears.
+    /// what `feeds` hears; `tts`, what `speech` speaks with, lets go of
+    /// what it has not spoken with in a while.
+    #[allow(clippy::too_many_arguments)]
     fn serving(
         config: &Config,
         listener: TcpListener,
         speech: Speech,
+        tts: Arc<dyn Tts>,
         agents: AgentHosts,
         projects: Projects,
         startup: Startup,
@@ -157,6 +171,7 @@ impl Say {
             projects.clone(),
             shutdown.clone(),
         ));
+        tokio::spawn(evict_idle(tts, shutdown.clone()));
         let refresher = agents.spawn_refresher();
         let router = mcp::router(
             speech.clone(),
@@ -260,6 +275,19 @@ async fn keep_quiet_hours(
         tokio::select! {
             () = shutdown.cancelled() => return,
             _ = second.tick() => speech.quiet_hours(projects.user().quiet_hours),
+        }
+    }
+}
+
+/// Asks `tts` to let go of what it has not spoken with in a while, at
+/// once and then every `EVICT_EVERY` until `shutdown`: Pocket's packs
+/// other than English's.
+async fn evict_idle(tts: Arc<dyn Tts>, shutdown: CancellationToken) {
+    let mut every = tokio::time::interval(EVICT_EVERY);
+    loop {
+        tokio::select! {
+            () = shutdown.cancelled() => return,
+            _ = every.tick() => tts.evict_idle(),
         }
     }
 }
@@ -369,7 +397,7 @@ async fn pocket(config: &Config, startup: &Startup) -> anyhow::Result<Pocket> {
 mod tests {
     use super::*;
     use crate::config::Settings;
-    use crate::engine::{NullOutput, Output, ToneTts};
+    use crate::engine::{NullOutput, Output, RecordingTts, ToneTts};
     use crate::language::Language;
     use crate::mcp::{self, Probe};
     use crate::store;
@@ -527,6 +555,30 @@ mod tests {
         assert!(!speech.speaking(), "still speaking 1 s after the hush");
         drop(speech);
         say.off().await;
+    }
+
+    #[tokio::test]
+    async fn say_lets_go_of_idle_packs_while_it_is_on() {
+        let tts = Arc::new(RecordingTts::default());
+        let config = Config {
+            port: free_port(),
+            ..Config::default()
+        };
+        let output = Arc::new(NullOutput::new());
+        let say = Say::on_with(config, tts.clone(), output, Arc::new(store::Silent))
+            .await
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while tts.evictions() == 0 && Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(tts.evictions(), 1, "at once, then once a minute");
+        say.off().await;
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while Arc::strong_count(&tts) > 1 && Instant::now() < deadline {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(Arc::strong_count(&tts), 1, "still held 1 s after off");
     }
 
     #[tokio::test]

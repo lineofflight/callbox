@@ -46,6 +46,10 @@ pub trait Tts: Send + Sync {
         let _ = language;
         self.synthesize(text, voice)
     }
+
+    /// Lets go of what has not been spoken with in a while, to be loaded
+    /// again when it is. Engines that hold nothing so do nothing.
+    fn evict_idle(&self) {}
 }
 
 /// An engine not there yet: Pocket, while the daemon already serving
@@ -114,6 +118,15 @@ impl Tts for Pending {
     fn synthesize_in(&self, text: &str, language: Language, voice: &Voice) -> anyhow::Result<Pcm> {
         self.engine()?.synthesize_in(text, language, voice)
     }
+
+    /// Without waiting: an engine not there yet holds nothing.
+    fn evict_idle(&self) {
+        let slot = self.slot.lock().unwrap_or_else(|e| e.into_inner());
+        let Slot::Set(tts) = &*slot else { return };
+        let tts = tts.clone();
+        drop(slot);
+        tts.evict_idle();
+    }
 }
 
 pub trait Output: Send + Sync {
@@ -177,6 +190,7 @@ pub struct RecordingTts {
     calls: Mutex<Vec<&'static str>>,
     languages: Mutex<Vec<Language>>,
     texts: Mutex<Vec<String>>,
+    evictions: AtomicUsize,
 }
 
 impl RecordingTts {
@@ -201,6 +215,11 @@ impl RecordingTts {
     pub fn texts(&self) -> Vec<String> {
         self.texts.lock().unwrap().clone()
     }
+
+    /// How many times it was asked to let go of what is idle.
+    pub fn evictions(&self) -> usize {
+        self.evictions.load(Ordering::SeqCst)
+    }
 }
 
 impl Tts for RecordingTts {
@@ -220,6 +239,10 @@ impl Tts for RecordingTts {
         self.languages.lock().unwrap().push(language);
         self.texts.lock().unwrap().push(text.to_string());
         ToneTts.synthesize(text, voice)
+    }
+
+    fn evict_idle(&self) {
+        self.evictions.fetch_add(1, Ordering::SeqCst);
     }
 }
 
@@ -330,6 +353,18 @@ mod tests {
         pending.set(Arc::new(ToneTts));
         assert!(pending.synthesize("abcde", charles).is_err(), "too late");
         assert!(pending.prepare(charles).is_err());
+    }
+
+    /// Letting go of idle packs never waits for the engine: before it is
+    /// there, there is nothing to let go of.
+    #[test]
+    fn pending_hands_eviction_to_its_engine_without_waiting() {
+        let pending = Pending::default();
+        pending.evict_idle();
+        let engine = Arc::new(RecordingTts::default());
+        pending.set(engine.clone());
+        pending.evict_idle();
+        assert_eq!(engine.evictions(), 1);
     }
 
     /// say turned off once its models loaded: Pocket goes with the speech

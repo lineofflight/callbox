@@ -71,6 +71,8 @@ const FRAMES_PER_SECOND: f32 = 12.5;
 const RETRY_AFTER: Duration = Duration::from_secs(600);
 /// Nor a voice, for this long.
 const VOICE_RETRY_AFTER: Duration = Duration::from_secs(60);
+/// A pack other than English's not spoken for this long is let go of.
+const UNLOAD_AFTER: Duration = Duration::from_secs(15 * 60);
 /// Every piece peaks here, below full scale to leave the resampler
 /// headroom.
 const SPEECH_PEAK: f32 = 0.95;
@@ -210,6 +212,8 @@ struct Pack {
     voices: Mutex<HashMap<String, Slot<Arc<Snapshot>>>>,
     /// The user's voices, by id, as this pack last found them.
     own: Mutex<HashMap<String, Own>>,
+    /// When a piece was last spoken from it, or it loaded.
+    used: Mutex<Instant>,
 }
 
 /// A user's voice as a pack last found it in its folder.
@@ -243,7 +247,8 @@ struct Shared {
 }
 
 /// say's engine: Pocket TTS, a pack a language, English loaded up front and
-/// the others fetched the first time they are spoken.
+/// the others fetched the first time they are spoken, and let go of once
+/// `UNLOAD_AFTER` passes without them.
 pub struct Pocket {
     shared: Arc<Shared>,
     vocabulary: Vocabulary,
@@ -296,6 +301,7 @@ impl Shared {
             tokenizer,
             voices: Mutex::default(),
             own: Mutex::default(),
+            used: Mutex::new(Instant::now()),
         })
     }
 }
@@ -396,6 +402,33 @@ impl Pocket {
             .collect()
     }
 
+    /// Lets go of each pack but English's not spoken for `idle` by `now`,
+    /// its files left in the cache for the next piece in its language to
+    /// load again; how many. One still fetching, loading or failed is
+    /// kept, and one a piece is speaking from is freed as that ends.
+    pub fn evict_idle_at(&self, now: Instant, idle: Duration) -> usize {
+        let unspoken = |slot: &Slot<Arc<Pack>>| match slot {
+            Slot::Ready(pack) => Some(now.saturating_duration_since(*lock(&pack.used))),
+            _ => None,
+        };
+        let mut packs = lock(&self.shared.packs);
+        let gone: Vec<_> = packs
+            .extract_if(|&language, slot| {
+                language != Language::English && unspoken(slot).is_some_and(|d| d >= idle)
+            })
+            .collect();
+        // Freed unlocked, as the next piece may want another pack.
+        drop(packs);
+        for (language, slot) in &gone {
+            let minutes = unspoken(slot).unwrap_or_default().as_secs() / 60;
+            tracing::info!(
+                "Pocket's {} pack unloaded after {minutes} minutes unspoken",
+                language.name()
+            );
+        }
+        gone.len()
+    }
+
     /// Reads `voice` for every pack loaded, fetching it first where it is
     /// missing.
     pub fn prepare_voice(&self, voice: &str) -> Result<()> {
@@ -426,7 +459,10 @@ impl Pocket {
         let format = self.shared.format;
         let mut slots = lock(&self.shared.packs);
         match slots.get(&language) {
-            Some(Slot::Ready(pack)) => return Ok(pack.clone()),
+            Some(Slot::Ready(pack)) => {
+                *lock(&pack.used) = Instant::now();
+                return Ok(pack.clone());
+            }
             Some(Slot::Fetching) => bail!("the {name} pack is being fetched"),
             Some(Slot::Loading) => bail!("the {name} pack is being loaded"),
             Some(Slot::Failed(at, e)) if at.elapsed() < RETRY_AFTER => bail!("{e}"),
@@ -747,6 +783,10 @@ impl Tts for Pocket {
 
     fn synthesize_in(&self, text: &str, language: Language, voice: &Voice) -> Result<Pcm> {
         self.synthesize_text(text, language, voice.id)
+    }
+
+    fn evict_idle(&self) {
+        self.evict_idle_at(Instant::now(), UNLOAD_AFTER);
     }
 }
 
@@ -1214,6 +1254,93 @@ pub(crate) mod tests {
         assert!(e.to_string().contains("being loaded"), "{e:#}");
         go.send(()).unwrap();
         assert!(first.join().unwrap().is_ok());
+        assert_eq!(pocket.loaded(), [Language::English, Language::German]);
+    }
+
+    /// A pack not spoken for `UNLOAD_AFTER` is let go of, its files kept
+    /// in the cache, and the log says which.
+    #[test]
+    fn a_pack_not_spoken_for_a_while_is_unloaded() {
+        let cache = tempfile::tempdir().unwrap();
+        let pocket = with_german(cache.path(), || Ok(()));
+        pocket
+            .synthesize_text("Ich habe es.", Language::German, "charles")
+            .unwrap();
+        let spoken = Instant::now();
+        assert_eq!(pocket.evict_idle_at(spoken, UNLOAD_AFTER), 0, "just spoken");
+        assert_eq!(pocket.loaded(), [Language::English, Language::German]);
+        let log = logged(|| {
+            let later = spoken + UNLOAD_AFTER;
+            assert_eq!(pocket.evict_idle_at(later, UNLOAD_AFTER), 1);
+        });
+        assert!(
+            log.contains("Pocket's German pack unloaded after 15 minutes unspoken"),
+            "{log}"
+        );
+        assert_eq!(pocket.loaded(), [Language::English]);
+        assert!(
+            packs::all_in(cache.path(), &Format::CoreMl.pack(Language::German)),
+            "its files are kept"
+        );
+    }
+
+    /// English stays loaded however long it goes unspoken, and a pack
+    /// that failed to load is still not tried again for a while.
+    #[test]
+    fn english_and_a_failed_pack_are_never_unloaded() {
+        let cache = tempfile::tempdir().unwrap();
+        let loads = Arc::new(AtomicUsize::new(0));
+        let counted = loads.clone();
+        let pocket = with_german(cache.path(), move || {
+            counted.fetch_add(1, Ordering::SeqCst);
+            bail!("a broken model")
+        });
+        let german = || pocket.synthesize_text("Ich habe es.", Language::German, "charles");
+        pocket
+            .synthesize_text("done the tests", Language::English, "charles")
+            .unwrap();
+        assert!(german().is_err());
+        let later = Instant::now() + 10 * UNLOAD_AFTER;
+        assert_eq!(pocket.evict_idle_at(later, UNLOAD_AFTER), 0);
+        assert_eq!(pocket.loaded(), [Language::English]);
+        let e = german().unwrap_err();
+        assert!(e.to_string().contains("could not be loaded"), "{e:#}");
+        assert_eq!(loads.load(Ordering::SeqCst), 1, "loaded once");
+    }
+
+    /// Each piece spoken in a language keeps its pack another
+    /// `UNLOAD_AFTER`.
+    #[test]
+    fn speaking_keeps_a_pack_loaded() {
+        let cache = tempfile::tempdir().unwrap();
+        let pocket = with_german(cache.path(), || Ok(()));
+        let german = || pocket.synthesize_text("Ich habe es.", Language::German, "charles");
+        german().unwrap();
+        let first = Instant::now();
+        german().unwrap();
+        let later = first + UNLOAD_AFTER;
+        assert_eq!(pocket.evict_idle_at(later, UNLOAD_AFTER), 0, "spoken since");
+        assert_eq!(pocket.loaded(), [Language::English, Language::German]);
+    }
+
+    /// A pack let go of loads again from the cache the next time its
+    /// language is spoken, and that piece is spoken, nothing fetched.
+    #[test]
+    fn an_unloaded_pack_loads_again_from_the_cache() {
+        let cache = tempfile::tempdir().unwrap();
+        let loads = Arc::new(AtomicUsize::new(0));
+        let counted = loads.clone();
+        let pocket = with_german(cache.path(), move || {
+            counted.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        });
+        let german = || pocket.synthesize_text("Ich habe es.", Language::German, "charles");
+        german().unwrap();
+        let later = Instant::now() + UNLOAD_AFTER;
+        assert_eq!(pocket.evict_idle_at(later, UNLOAD_AFTER), 1);
+        assert_eq!(pocket.loaded(), [Language::English]);
+        german().unwrap();
+        assert_eq!(loads.load(Ordering::SeqCst), 2, "loaded again");
         assert_eq!(pocket.loaded(), [Language::English, Language::German]);
     }
 
