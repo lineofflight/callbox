@@ -7,9 +7,13 @@
 use crate::focus::{self, Front};
 use anyhow::{Result, anyhow};
 use core_foundation::base::{Boolean, CFType, CFTypeRef, TCFType};
+use core_foundation::boolean::CFBoolean;
+use core_foundation::dictionary::CFDictionary;
+use core_foundation::number::CFNumber;
 use core_foundation::string::{CFString, CFStringRef};
 use core_graphics::event::{CGEvent, CGEventFlags, CGEventTapLocation, EventField};
 use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
+use core_graphics::window;
 use std::ffi::{OsString, c_int, c_void};
 use std::os::unix::ffi::OsStringExt;
 use std::path::PathBuf;
@@ -30,6 +34,7 @@ type AXUIElementRef = *const c_void;
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
     fn AXUIElementCreateSystemWide() -> AXUIElementRef;
+    fn AXUIElementCreateApplication(pid: i32) -> AXUIElementRef;
     fn AXUIElementCopyAttributeValue(
         element: AXUIElementRef,
         attribute: CFStringRef,
@@ -58,12 +63,15 @@ pub struct Keyboard;
 
 impl Keyboard {
     /// Herdr's commands, where they are installed, are checked to be its
-    /// own now, on a thread of its own: the first dictation in Herdr
-    /// would else spend its whole wait for the folder on that.
+    /// own now, on a thread of its own, and the app in front asked for
+    /// once, which first connects to the window server, in about 70 ms:
+    /// the first dictation would else spend its whole wait for the folder
+    /// on those.
     pub fn new() -> Result<Keyboard> {
         std::thread::Builder::new()
             .name("listen-focus-trust".into())
             .spawn(|| {
+                focused_app();
                 let home = common::paths::home();
                 let app = PathBuf::from("/Applications/Herdr.app/Contents/MacOS/Herdr");
                 for program in std::iter::once(app).chain(focus::herdr::core(&home)) {
@@ -107,6 +115,13 @@ fn focused_window() -> Option<i64> {
 
 /// The app Accessibility says has focus, as an element and its pid.
 fn focused_app() -> Option<(CFType, i32)> {
+    system_focus().or_else(frontmost)
+}
+
+/// The app the system-wide element says has focus. However trusted the
+/// process, it cannot say (`kAXErrorCannotComplete`) until the process has
+/// asked an app itself, as `frontmost` does.
+fn system_focus() -> Option<(CFType, i32)> {
     // SAFETY: the elements are ours and released by wrapping them under the
     // create rule; each outlives the calls on it.
     unsafe {
@@ -122,6 +137,60 @@ fn focused_app() -> Option<(CFType, i32)> {
         }
         Some((app, pid))
     }
+}
+
+/// The app that says it is frontmost, of those with a window on screen,
+/// asked in the order `owners` gives. The window server's list is live
+/// with no main run loop, where `NSWorkspace` would go stale.
+fn frontmost() -> Option<(CFType, i32)> {
+    let list = window::copy_window_info(
+        window::kCGWindowListOptionOnScreenOnly | window::kCGWindowListExcludeDesktopElements,
+        window::kCGNullWindowID,
+    )?;
+    // SAFETY: the keys are the system's constants, retained under the get
+    // rule; each item of the list is a dictionary it holds, likewise.
+    let windows: Vec<(i32, i32)> = unsafe {
+        let layer = CFString::wrap_under_get_rule(window::kCGWindowLayer).as_CFType();
+        let owner = CFString::wrap_under_get_rule(window::kCGWindowOwnerPID).as_CFType();
+        list.iter()
+            .filter_map(|item| {
+                let info = CFDictionary::<CFType, CFType>::wrap_under_get_rule(*item as _);
+                let number = |key: &CFType| info.find(key)?.downcast::<CFNumber>()?.to_i32();
+                Some((number(&layer)?, number(&owner)?))
+            })
+            .collect()
+    };
+    owners(&windows).into_iter().find_map(|pid| {
+        // SAFETY: the element is ours, released by wrapping it under the
+        // create rule, and outlives the call on it.
+        let app = unsafe {
+            let app = AXUIElementCreateApplication(pid);
+            if app.is_null() {
+                return None;
+            }
+            CFType::wrap_under_create_rule(app as CFTypeRef)
+        };
+        // SAFETY: `app` is a valid element.
+        let front = unsafe { attribute(app.as_CFTypeRef(), "AXFrontmost") }?
+            .downcast::<CFBoolean>()
+            .is_some_and(bool::from);
+        front.then_some((app, pid))
+    })
+}
+
+/// The apps that own `windows`, given front to back as each one's layer
+/// and pid, each once: the owners of ordinary windows (layer 0) first, as
+/// the app in front has one unless it has none on screen, then the rest.
+fn owners(windows: &[(i32, i32)]) -> Vec<i32> {
+    let ordinary = windows.iter().filter(|(layer, _)| *layer == 0);
+    let rest = windows.iter().filter(|(layer, _)| *layer != 0);
+    let mut pids = Vec::new();
+    for &(_, pid) in ordinary.chain(rest) {
+        if pid > 0 && !pids.contains(&pid) {
+            pids.push(pid);
+        }
+    }
+    pids
 }
 
 /// The executable process `pid` runs.
@@ -253,7 +322,25 @@ fn press(source: &CGEventSource, code: u16, make: impl Fn(&CGEvent)) -> Result<(
 
 #[cfg(test)]
 mod tests {
-    use super::chunks;
+    use super::{chunks, owners};
+
+    #[test]
+    fn the_apps_asked_whether_in_front_are_each_asked_once_ordinary_windows_first() {
+        // Front to back, as (layer, pid): a floating panel over Herdr's
+        // two windows, then Safari's, a menu bar item and a stray pid.
+        let windows = [
+            (3, 70),
+            (0, 60),
+            (0, 60),
+            (25, 1),
+            (0, 21),
+            (0, 60),
+            (3, 70),
+            (0, 0),
+        ];
+        assert_eq!(owners(&windows), [60, 21, 70, 1]);
+        assert!(owners(&[]).is_empty());
+    }
 
     #[test]
     fn short_text_is_one_chunk() {
