@@ -368,10 +368,9 @@ dictation's key, in `crates/listen/`.
   parakeet-rs on ONNX Runtime (`unified/onnx.rs`); a Mac builds only
   the window. `bias.rs`: the vocabulary's terms
   heard, after Hex's rescoring: a span that looks or sounds like a term
-  is scored again as the term on its own frames, and a word that may
-  begin one waits until that is settled; only Ultra feeds it, from its
-  joint's top 64 logits, as it hears a
-  dictation again. Letters are compared with their accents folded
+  is scored again as the term on its own frames, once the dictation
+  is over; only Ultra feeds it, from its joint's top 64 logits, as it
+  hears a dictation again. Letters are compared with their accents folded
   away, the term kept as written; a way marked `~` is a span it always
   scores and the text filter never replaces; and the 64 terms it takes
   are the first listed, a project's before the user's.

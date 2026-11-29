@@ -19,9 +19,8 @@
 //! (`src/arch/parakeet/vocabulary.cpp` and `rescore_vocabulary` in
 //! `decoder.cpp`, <https://github.com/anomalyco/transcribe.cpp>), which
 //! measured it against a bonus on a term's pieces while decoding, which
-//! either never fired or fired on ordinary speech. Here the words stream:
-//! a word waits only while a term could still begin at it, so nothing
-//! typed is taken back.
+//! either never fired or fired on ordinary speech. Here a dictation is
+//! scored once it has ended, heard whole, before any of it is typed.
 
 use crate::vocabulary::{Rule, Vocabulary};
 use anyhow::Result;
@@ -168,10 +167,6 @@ impl Terms {
         &self.terms
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.terms.is_empty()
-    }
-
     /// How close `letters` are to the term, lower closer: 0 for a way of
     /// hearing it listed, 0.01 for its own letters, else by the letters and
     /// consonant sounds off, or `None` for not close.
@@ -187,41 +182,6 @@ impl Terms {
             .filter_map(|(l, s)| fuzzy(letters, l, s))
             .chain(own)
             .min_by(f32::total_cmp)
-    }
-
-    /// Whether `letters`, a span whose last word is still being heard, are
-    /// close to a term already and no longer than it by more than 2, as a
-    /// span past that only grows further from it.
-    fn near(&self, letters: &str) -> bool {
-        let n = letters.chars().count();
-        self.terms.iter().any(|term| {
-            std::iter::once((&term.letters, &term.skeleton))
-                .chain(term.ways().map(|(l, s)| (l, s)))
-                .any(|(target, skeleton)| {
-                    n <= target.chars().count() + 2
-                        && (letters == target || fuzzy(letters, target, skeleton).is_some())
-                })
-        })
-    }
-
-    /// Whether `letters`, the start of a span still being heard, could
-    /// grow into a term: nearly a prefix of its letters, or, from 5
-    /// letters on, of its sounds. Shorter words sound like the start of
-    /// too much ("on" and "and" begin Antigravity's sounds, "have"
-    /// Hyprland's), and every word held holds the words after it.
-    fn could_grow(&self, letters: &str) -> bool {
-        if letters.is_empty() {
-            return false;
-        }
-        let sounds = skeleton(letters);
-        let long = letters.chars().count() >= FUZZY;
-        self.terms.iter().any(|term| {
-            std::iter::once((&term.letters, &term.skeleton))
-                .chain(term.ways().map(|(l, s)| (l, s)))
-                .any(|(target, target_sounds)| {
-                    prefix_close(letters, target) || (long && prefix_sounds(&sounds, target_sounds))
-                })
-        })
     }
 }
 
@@ -241,21 +201,6 @@ fn fuzzy(letters: &str, target: &str, target_skeleton: &str) -> Option<f32> {
         return None;
     }
     Some(d_letters as f32 / l as f32 + 0.5 * d_sounds as f32)
-}
-
-/// Whether `letters` are nearly the first letters of `target`, and fewer.
-fn prefix_close(letters: &str, target: &str) -> bool {
-    let s = letters.chars().count();
-    if s >= target.chars().count() {
-        return false;
-    }
-    let head: String = target.chars().take(s).collect();
-    edit_distance(letters, &head) <= s / 4
-}
-
-/// Whether `sounds`, 3 or more, begin `target` and are fewer.
-fn prefix_sounds(sounds: &str, target: &str) -> bool {
-    sounds.chars().count() >= 3 && sounds.len() < target.len() && target.starts_with(sounds)
 }
 
 /// The letters and digits of `text`, lower case, without the combining
@@ -535,9 +480,6 @@ struct Word<S> {
     core: usize,
     /// Where the punctuation after it starts in `text`.
     core_text: usize,
-    /// The space before it has been given out already, while it waited,
-    /// so the word before it was whole at once.
-    spaced: bool,
 }
 
 impl<S> Word<S> {
@@ -549,16 +491,6 @@ impl<S> Word<S> {
     /// Its letters as heard, accents kept.
     fn exact(&self) -> String {
         as_written(&self.text[..self.core_text])
-    }
-
-    /// Its text as given out: without the space before it, if that went
-    /// out already.
-    fn given(&self) -> &str {
-        if self.spaced {
-            self.text.trim_start_matches(' ')
-        } else {
-            &self.text
-        }
     }
 
     /// Whether it can be in a span: a word proper, not an address or path.
@@ -581,22 +513,12 @@ impl<S> Word<S> {
     }
 }
 
-/// Whether the words are still coming, have paused, or are over.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Flow {
-    Streaming,
-    Paused,
-    Final,
-}
-
-/// The words heard and not yet given out, and the terms they are held for.
+/// The words heard and not yet given out, and the terms they are scored
+/// against.
 pub struct Pending<S> {
     terms: Terms,
     boost: f32,
     words: Vec<Word<S>>,
-    /// The frame of the last piece given out, which no window starts
-    /// before.
-    last: Option<usize>,
 }
 
 impl<S: Clone> Pending<S> {
@@ -605,24 +527,11 @@ impl<S: Clone> Pending<S> {
             terms,
             boost,
             words: Vec::new(),
-            last: None,
         }
     }
 
     pub fn reset(&mut self) {
         self.words.clear();
-        self.last = None;
-    }
-
-    /// The first frame a window may still need, `LEAD` before the first
-    /// word held: keep encoder frames from it on, or, with no word held,
-    /// the last `LEAD` decoded, for the next word.
-    pub fn first_frame(&self, decoded: usize) -> usize {
-        self.words
-            .first()
-            .and_then(|w| w.tokens.first())
-            .map_or(decoded, |t| t.frame)
-            .saturating_sub(LEAD)
     }
 
     pub fn push(&mut self, token: Token<S>) {
@@ -639,7 +548,6 @@ impl<S: Clone> Pending<S> {
                 text: String::new(),
                 core: 0,
                 core_text: 0,
-                spaced: false,
             });
         }
         let word = self.words.last_mut().expect("a word was just started");
@@ -651,33 +559,14 @@ impl<S: Clone> Pending<S> {
         }
     }
 
-    /// Give out what need wait no longer, `end` frames having been decoded:
-    /// every whole word no term could still begin at, with those a term
-    /// won in its place. A word is whole once the next has begun, or
-    /// once the words pause or end. The space before the first word still
-    /// waiting goes out with them, so the text filter, which types a word
-    /// once the next begins, types the last of them at once; the word
-    /// follows without it, and the text is the same once joined.
-    pub fn resolve<J: Joint<State = S>>(
-        &mut self,
-        joint: &mut J,
-        end: usize,
-        flow: Flow,
-    ) -> Result<String> {
-        let n = self.words.len();
-        let whole = if flow == Flow::Streaming && !self.terms.is_empty() {
-            n.saturating_sub(1)
-        } else {
-            n
-        };
-        let partial = (whole < n).then_some(whole);
+    /// Give out the words heard, now they are over and `end` frames were
+    /// decoded: each as heard, or the term that won in its place.
+    pub fn resolve<J: Joint<State = S>>(&mut self, joint: &mut J, end: usize) -> Result<String> {
+        let whole = self.words.len();
         let mut out = String::new();
         let mut a = 0;
         let mut scored = 0;
         while a < whole {
-            if flow == Flow::Streaming && whole - a < SPAN && self.grows(a..whole, partial) {
-                break;
-            }
             let mut replaced = None;
             // The words' own score, once a span, whichever terms it is
             // scored against.
@@ -707,56 +596,13 @@ impl<S: Clone> Pending<S> {
                     a += len;
                 }
                 None => {
-                    out.push_str(self.words[a].given());
+                    out.push_str(&self.words[a].text);
                     a += 1;
                 }
             }
         }
-        // The word still being heard waits only if a term could begin at it.
-        if a == whole && whole < n && !self.grows(whole..whole, partial) {
-            out.push_str(self.words[whole].given());
-            a = n;
-        }
-        if a > 0 {
-            self.last = self.words[a - 1].tokens.last().map(|t| t.frame);
-            self.words.drain(..a);
-        }
-        if let Some(first) = self.words.first_mut()
-            && !first.spaced
-            && first.text.starts_with(' ')
-        {
-            first.spaced = true;
-            out.push(' ');
-        }
+        self.words.clear();
         Ok(out)
-    }
-
-    /// Whether a term could still begin at the whole words `whole`, with
-    /// `partial` the word beyond them still being heard, if any: they
-    /// could grow into one, or with the partial word are close to one
-    /// already and wait for it to be whole.
-    fn grows(&self, whole: Range<usize>, partial: Option<usize>) -> bool {
-        let span = &self.words[whole];
-        // Punctuation closes a span, as does what is no word.
-        let closed = span.iter().enumerate().any(|(i, w)| {
-            !w.spannable() || (w.punctuated() && (i + 1 < span.len() || partial.is_some()))
-        });
-        if closed {
-            return false;
-        }
-        let mut letters: String = span.iter().map(Word::letters).collect();
-        if let Some(p) = partial {
-            let word = &self.words[p];
-            // A word with no letters yet could still be anything.
-            if word.core == 0 {
-                return word.text.trim().is_empty();
-            }
-            if !word.spannable() {
-                return false;
-            }
-            letters.push_str(&word.letters());
-        }
-        self.terms.could_grow(&letters) || (partial.is_some() && self.terms.near(&letters))
     }
 
     /// The spans starting at word `a`, within the first `whole` words, worth
@@ -834,12 +680,11 @@ impl<S: Clone> Pending<S> {
         // A few frames either side of the span, short of the pieces beside
         // it: where the next piece falls inside the tail, both must end by
         // emitting it there, else by a blank at the window's last frame.
-        let before = if a > 0 {
-            self.words[a - 1].tokens.last().map(|t| t.frame)
-        } else {
-            self.last
-        };
-        let s = first.frame.saturating_sub(LEAD).max(before.unwrap_or(0));
+        let before = a
+            .checked_sub(1)
+            .and_then(|b| self.words[b].tokens.last())
+            .map_or(0, |t| t.frame);
+        let s = first.frame.saturating_sub(LEAD).max(before);
         let mut e = last.frame + 1 + TAIL;
         let mut next = None;
         let following = last_word
@@ -885,7 +730,7 @@ impl<S: Clone> Pending<S> {
         if term_lp + boost < heard_lp {
             return Ok(None);
         }
-        let text = span[0].given();
+        let text = &span[0].text;
         let space = if text.starts_with(' ') { " " } else { "" };
         let leading: String = text
             .trim_start()
@@ -1105,7 +950,7 @@ mod tests {
                     state: vec![],
                 });
             }
-            let out = pending.resolve(&mut joint, 14, Flow::Final).unwrap();
+            let out = pending.resolve(&mut joint, 14).unwrap();
             assert_eq!(out, format!(" {term}"));
         }
     }
@@ -1125,8 +970,6 @@ mod tests {
             assert!(t.rank(gulsu, heard).is_some(), "{heard}");
         }
         assert_eq!(t.rank(gulsu, "gulsu"), Some(0.01), "its own letters");
-        assert!(t.could_grow("gul"));
-        assert!(t.near("guls"));
         assert!(t.rank(term("Jürgen"), "jurgen").is_some());
         assert!(t.rank(term("Jürgen"), "yurgen").is_some());
         assert_eq!(t.rank(term("Zoë"), "zoe"), Some(0.01));
@@ -1159,7 +1002,7 @@ mod tests {
     }
 
     #[test]
-    fn a_sound_ranks_as_a_way_listed_and_holds_the_words_that_begin_it() {
+    fn a_sound_ranks_as_a_way_listed() {
         let t = terms("Gülsu: ~girls\nVoiceInk: ~voice sync\n");
         let term = |name: &str| t.terms().iter().find(|t| t.text == name).unwrap();
         assert_eq!(t.rank(term("Gülsu"), "girls"), Some(0.0));
@@ -1172,9 +1015,6 @@ mod tests {
             Some(0.0),
             "of two words"
         );
-        assert!(t.could_grow("gir"));
-        assert!(t.near("girl"));
-        assert!(t.could_grow("voices"));
     }
 
     /// Only 64 terms are rescored: the first listed, a project's before the
@@ -1194,38 +1034,6 @@ mod tests {
         assert_eq!(t.terms()[0].text, "Herdr");
         assert_eq!(t.terms()[1].text, "voice voice", "C++ cannot be spelled");
         assert!(!t.terms().iter().any(|t| t.text == "Ghostty"));
-    }
-
-    #[test]
-    fn a_span_longer_than_the_term_waits_for_no_more_of_it() {
-        let t = terms("Ghostty\nVoiceInk\n");
-        assert!(t.near("voicein"), "VoiceInk short of a letter");
-        assert!(t.near("voiceink"));
-        assert!(t.near("voiceinks"));
-        assert!(!t.near("ghosttythe"), "the same sounds, 3 letters longer");
-        assert!(!t.near("hello"));
-    }
-
-    #[test]
-    fn a_word_could_grow_into_a_term_only_from_its_start() {
-        let t = terms(
-            "VoiceInk: voice ink\nHyprland\nKokoro: cocoa row\nTailscale\nHerdr\nAntigravity\n",
-        );
-        assert!(t.could_grow("voice"));
-        assert!(t.could_grow("voicein"));
-        assert!(!t.could_grow("voicema"));
-        assert!(t.could_grow("hyper"), "by sound");
-        assert!(t.could_grow("hipper"), "by sound");
-        assert!(t.could_grow("cocoa"), "the way it is said");
-        assert!(t.could_grow("her"));
-        assert!(!t.could_grow("herder"), "no shorter than the term");
-        assert!(!t.could_grow("the"), "one sound and two letters off");
-        assert!(!t.could_grow("a"));
-        assert!(!t.could_grow(""));
-        // Short words sound like the start of too much to wait on.
-        for word in ["on", "and", "have", "tell", "back", "end"] {
-            assert!(!t.could_grow(word), "{word}");
-        }
     }
 
     /// A joint whose probabilities are a table by frame, the predictor's
@@ -1344,7 +1152,7 @@ mod tests {
             pending.push(token(piece, frame));
         }
         pending.push(token(" the", 10));
-        let out = pending.resolve(&mut Broken, 14, Flow::Streaming).unwrap();
+        let out = pending.resolve(&mut Broken, 14).unwrap();
         assert_eq!(out, " herder the");
     }
 
@@ -1359,8 +1167,7 @@ mod tests {
                 pending.push(token(piece, frame));
             }
             pending.push(token(" the", 10));
-            let out = pending.resolve(&mut joint, 14, Flow::Streaming).unwrap();
-            // "the" could not begin a term, so it left at once.
+            let out = pending.resolve(&mut joint, 14).unwrap();
             assert_eq!(
                 out,
                 if replaced {
@@ -1384,10 +1191,7 @@ mod tests {
             pending.push(token(piece, frame));
         }
         pending.push(token(" the", 10));
-        assert_eq!(
-            pending.resolve(&mut joint, 14, Flow::Streaming).unwrap(),
-            " Herdr, the"
-        );
+        assert_eq!(pending.resolve(&mut joint, 14).unwrap(), " Herdr, the");
     }
 
     /// A full stop after a word is punctuation, not the dot of an address:
@@ -1401,10 +1205,7 @@ mod tests {
         for (piece, frame) in heard {
             pending.push(token(piece, frame));
         }
-        assert_eq!(
-            pending.resolve(&mut joint, 14, Flow::Final).unwrap(),
-            " Herdr."
-        );
+        assert_eq!(pending.resolve(&mut joint, 14).unwrap(), " Herdr.");
         // A dot inside a word still makes it an address, left alone.
         for (piece, frame) in [
             (" her", 5),
@@ -1416,144 +1217,26 @@ mod tests {
         ] {
             pending.push(token(piece, frame));
         }
-        assert_eq!(
-            pending.resolve(&mut joint, 14, Flow::Final).unwrap(),
-            " herder.to"
-        );
+        assert_eq!(pending.resolve(&mut joint, 14).unwrap(), " herder.to");
     }
 
+    /// Between other words, a term replaces its own and no more.
     #[test]
-    fn words_that_begin_no_term_leave_as_soon_as_the_next_begins() {
-        let mut joint = fake(&[], &[], 0.5, 40);
-        let mut pending = Pending::new(terms("VoiceInk: voice ink\n"), BOOST);
-        pending.push(token(" the", 1));
-        assert_eq!(
-            pending.resolve(&mut joint, 7, Flow::Streaming).unwrap(),
-            " the"
-        );
-        pending.push(token(" voice", 3));
-        // "voice" could begin VoiceInk: it waits for the next word, and its
-        // space goes out ahead of it.
-        assert_eq!(
-            pending.resolve(&mut joint, 7, Flow::Streaming).unwrap(),
-            " "
-        );
-        pending.push(token(" ink", 9));
-        assert_eq!(
-            pending.resolve(&mut joint, 14, Flow::Streaming).unwrap(),
-            ""
-        );
-        // Said as listed, both leave for the text filter once the next word
-        // begins, and "the" with them.
-        pending.push(token(" the", 12));
-        assert_eq!(
-            pending.resolve(&mut joint, 14, Flow::Streaming).unwrap(),
-            "voice ink the"
-        );
-        assert!(pending.words.is_empty());
-    }
-
-    #[test]
-    fn a_word_that_leads_away_from_every_term_lets_the_one_before_it_go() {
-        let mut joint = fake(&[], &[], 0.5, 40);
-        let mut pending = Pending::new(terms("VoiceInk: voice ink\n"), BOOST);
-        pending.push(token(" voice", 3));
-        pending.push(token(" sc", 9));
-        // "voice sc..." is no start of VoiceInk: "voice" leaves now, as it
-        // would with no vocabulary, and the half word with it, as no term
-        // begins with it either; the text filter holds it until whole.
-        assert_eq!(
-            pending.resolve(&mut joint, 14, Flow::Streaming).unwrap(),
-            " voice sc"
-        );
-        pending.push(token("ale", 10));
-        assert_eq!(
-            pending.resolve(&mut joint, 14, Flow::Streaming).unwrap(),
-            "ale"
-        );
-        pending.push(token(" the", 12));
-        assert_eq!(
-            pending.resolve(&mut joint, 21, Flow::Streaming).unwrap(),
-            " the"
-        );
-    }
-
-    #[test]
-    fn the_word_before_one_held_is_whole_at_once_and_the_text_joins_the_same() {
+    fn a_term_between_other_words_replaces_only_its_own() {
         let heard = [(" her", 5), ("d", 6), ("er", 7)];
         let term = [(" H", 5), ("er", 6), ("dr", 7)];
         for (p, want) in [(0.3, "Herdr"), (0.001, "herder")] {
             let mut joint = fake(&heard, &term, p, 20);
             let mut pending = Pending::new(terms("Herdr\n"), BOOST);
             pending.push(token(" to", 2));
-            pending.push(token(" her", 5));
-            // "to" leaves whole, its successor's space with it; "her" waits.
-            assert_eq!(
-                pending.resolve(&mut joint, 7, Flow::Streaming).unwrap(),
-                " to "
-            );
-            pending.push(token("d", 6));
-            pending.push(token("er", 7));
-            assert_eq!(
-                pending.resolve(&mut joint, 14, Flow::Streaming).unwrap(),
-                ""
-            );
+            for (piece, frame) in heard {
+                pending.push(token(piece, frame));
+            }
             pending.push(token(" the", 10));
-            let out = pending.resolve(&mut joint, 21, Flow::Streaming).unwrap();
-            assert_eq!(out, format!("{want} the"), "{p}");
+            let out = pending.resolve(&mut joint, 21).unwrap();
+            assert_eq!(out, format!(" to {want} the"), "{p}");
+            assert!(pending.words.is_empty());
         }
-    }
-
-    #[test]
-    fn a_pause_or_the_end_lets_everything_go() {
-        let mut joint = fake(&[], &[], 0.5, 40);
-        let mut pending = Pending::new(terms("VoiceInk: voice ink\n"), BOOST);
-        pending.push(token(" voice", 3));
-        assert_eq!(
-            pending.resolve(&mut joint, 7, Flow::Streaming).unwrap(),
-            " "
-        );
-        assert_eq!(
-            pending.resolve(&mut joint, 14, Flow::Paused).unwrap(),
-            "voice"
-        );
-        pending.push(token(" voice", 20));
-        pending.push(token(" ink", 22));
-        assert_eq!(
-            pending.resolve(&mut joint, 28, Flow::Final).unwrap(),
-            " voice ink"
-        );
-        assert!(pending.words.is_empty());
-    }
-
-    #[test]
-    fn the_frames_kept_reach_back_before_the_first_word_held() {
-        let mut joint = fake(&[], &[], 0.5, 40);
-        let mut pending = Pending::new(terms("VoiceInk: voice ink\n"), BOOST);
-        pending.push(token(" the", 2));
-        pending.push(token(" voice", 10));
-        assert_eq!(
-            pending.resolve(&mut joint, 14, Flow::Streaming).unwrap(),
-            " the "
-        );
-        assert_eq!(pending.first_frame(14), 10 - LEAD);
-        pending.push(token(" ink", 30));
-        pending.push(token(" the", 31));
-        pending.resolve(&mut joint, 35, Flow::Streaming).unwrap();
-        assert_eq!(
-            pending.first_frame(35),
-            35 - LEAD,
-            "the lead of the next word"
-        );
-        // A span's window starts no earlier than that, so a word right
-        // after a release scores on frames still kept.
-        pending.push(token(" her", 35));
-        pending.push(token("d", 36));
-        pending.push(token("er", 37));
-        pending.push(token(" the", 40));
-        let mut joint = fake(&[], &[], 0.5, 50);
-        let out = pending.resolve(&mut joint, 42, Flow::Streaming).unwrap();
-        assert_eq!(out, " herder the");
     }
 
     #[test]
@@ -1565,7 +1248,7 @@ mod tests {
         pending.push(token("ty", 3));
         pending.push(token(" the", 5));
         assert_eq!(pending.candidates(0, 1).len(), 1, "Ghost-ty");
-        pending.resolve(&mut joint, 7, Flow::Streaming).unwrap();
+        pending.resolve(&mut joint, 7).unwrap();
         pending.push(token(" ghost", 8));
         pending.push(token("ty", 9));
         pending.push(token(" the", 11));
@@ -1587,7 +1270,7 @@ mod tests {
             pending.push(token(" girls", 5));
             pending.push(token(" the", 10));
             assert_eq!(pending.candidates(0, 1).len(), 1);
-            let out = pending.resolve(&mut joint, 14, Flow::Streaming).unwrap();
+            let out = pending.resolve(&mut joint, 14).unwrap();
             assert_eq!(out, want, "{p}");
         }
         // Listed outright, it is the text filter's to replace.
@@ -1614,10 +1297,7 @@ mod tests {
         pending.push(token("su", 6));
         pending.push(token(" the", 10));
         assert_eq!(pending.candidates(0, 1).len(), 1);
-        assert_eq!(
-            pending.resolve(&mut joint, 14, Flow::Streaming).unwrap(),
-            " Gülsu the"
-        );
+        assert_eq!(pending.resolve(&mut joint, 14).unwrap(), " Gülsu the");
         pending.push(token(" Gü", 15));
         pending.push(token("lsu", 16));
         pending.push(token(" the", 18));
@@ -1636,7 +1316,7 @@ mod tests {
             pending.candidates(0, 1).is_empty(),
             "Ghosttys is Ghostty inflected"
         );
-        pending.resolve(&mut joint, 7, Flow::Streaming).unwrap();
+        pending.resolve(&mut joint, 7).unwrap();
         pending.push(token(" voice", 8));
         pending.push(token(" ink", 9));
         pending.push(token(" the", 11));

@@ -16,7 +16,7 @@
 //! pauses cut already (`crate::pauses`), is heard whole in pieces, each
 //! cut where it is quietest.
 
-use super::bias::{self, Flow, Joint, Pending, Probs, Terms, Token};
+use super::bias::{self, Joint, Pending, Probs, Terms, Token};
 use super::coreml::{self, CoreMl};
 use super::tdt::{self, BLANK, Backend, DURATIONS, MAX_SYMBOLS_PER_FRAME, Tdt};
 use super::window::{FRAME_SAMPLES, Layout};
@@ -155,7 +155,7 @@ impl Ultra {
             net: &self.net,
             frames,
         };
-        let text = self.pending.resolve(&mut scorer, frames.len(), Flow::Final);
+        let text = self.pending.resolve(&mut scorer, frames.len());
         self.pending.reset();
         text
     }
