@@ -24,7 +24,6 @@ final class SettingsModel: ObservableObject {
     @Published var quiet = false
     @Published var quietHours = QuietHours.night
     @Published var key = ""
-    @Published var language = ""
     @Published var sounds = true
     /// How loud the Mac's other sound plays while you dictate, as a percentage of your volume, where its slider stands.
     @Published var level = 50.0
@@ -103,7 +102,6 @@ final class SettingsModel: ObservableObject {
         quiet = savedQuietHours != nil
         quietHours = savedQuietHours ?? .night
         key = config.dictation.key.value
-        language = config.dictation.language.value
         sounds = config.dictation.sounds.value
         level = Double(config.dictation.background.volume.value)
         savedLevel = config.dictation.background.volume.value

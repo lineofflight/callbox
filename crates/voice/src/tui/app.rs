@@ -1598,7 +1598,12 @@ mod tests {
     #[test]
     fn on_listen_s_tab_the_keys_change_listen_s_settings() {
         let mut app = to_listen(app());
-        for _ in 0..3 {
+        // Below Key and Sounds, and Language where there is one.
+        let rows = listen_app::rows();
+        let at = rows
+            .iter()
+            .position(|row| *row == listen_app::Row::BackgroundVolume);
+        for _ in 0..at.unwrap() {
             assert!(app.update(Key::Down).is_empty());
         }
         assert_eq!(app.listen.row(), listen_app::Row::BackgroundVolume);

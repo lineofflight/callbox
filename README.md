@@ -650,16 +650,16 @@ when it starts.
 same file without the screen, one setting at a time. The keys are
 speech's, `speech.voice`, `speech.volume`, `speech.quiet_hours` and
 `speech.character`, then
-dictation's: `dictation.key`, `dictation.language`, `dictation.sounds`,
-`dictation.background.volume`, `dictation.fix` (on a Mac) and
-`dictation.history`. `voice config get` alone lists them as TOML:
+dictation's: `dictation.key`, `dictation.sounds`,
+`dictation.background.volume`, `dictation.fix` and `dictation.history`.
+Off a Mac there is `dictation.language`, after the key, and no
+`dictation.fix`. `voice config get` alone lists them as TOML:
 
     speech.voice = "charles"
     speech.volume = 0.8
     speech.quiet_hours = "off"
     speech.character = "Upbeat and dry at once: every problem is fixable, and every win gets celebrated out loud. Treat a disaster as a mild inconvenience, and let the odd deadpan aside do the work."
     dictation.key = "right-command"
-    dictation.language = "english"
     dictation.sounds = true
     dictation.background.volume = 50
     dictation.fix = true
@@ -1020,7 +1020,7 @@ defaults:
 
     [dictation]
     key = "right-command"   # right-option, right-control, right-shift, fn, f13 to f19
-    language = "english"    # or "any", any of 25 languages
+    language = "english"    # off a Mac: or "any", any of 25 languages
     sounds = true           # a soft note as a dictation starts, a lower one as it stops
     background.volume = 50  # the Mac's other sound while you dictate, as a percentage of yours
     fix = true              # on a Mac: hear a dictation again as it ends, and fix it before it is typed
@@ -1037,12 +1037,15 @@ A `background.volume` of 0 mutes it, and 100 leaves it alone. Linux
 and Windows leave it alone for now. voice also reads it as a table of
 its own, `[dictation.background]`, with `volume = 50` in it.
 
-On a Mac one model, Parakeet Ultra, about 630 MB, hears both
-languages, and hears a dictation again with `fix` on, fetching nothing
-more. Elsewhere `language` picks the model, and only that one is
-fetched: Unified for `"english"`, about 660 MB, or v3 for `"any"`,
-about 670 MB. Changing it starts dictation again with the other model,
-fetching it first if it isn't there yet.
+On a Mac one model, Parakeet Ultra, about 630 MB, hears every
+language, so there is no `language` to set: `voice config` and the menu
+bar show none, and one in the file picks nothing. The same model hears
+a dictation again with `fix` on, fetching nothing more.
+
+Elsewhere `language` picks the model, and only that one is fetched:
+Unified for `"english"`, about 660 MB, or v3 for `"any"`, about 670 MB.
+Changing it starts dictation again with the other model, fetching it
+first if it isn't there yet.
 
 A change applies in place: voice reads the file again within 2 seconds
 and starts dictation again with the new settings, once any dictation
@@ -1387,10 +1390,8 @@ to Rust from Kyutai's
 [pocket-tts package](https://github.com/kyutai-labs/pocket-tts) (MIT).
 
 [Parakeet Unified](https://huggingface.co/nvidia/parakeet-unified-en-0.6b)
-is NVIDIA's (NVIDIA Open Model License), on a Mac in FluidInference's
-Core ML conversion,
-[parakeet-unified-en-0.6b-coreml](https://huggingface.co/FluidInference/parakeet-unified-en-0.6b-coreml),
-and elsewhere in bobNight's ONNX export,
+is NVIDIA's (NVIDIA Open Model License), off the Mac, in bobNight's ONNX
+export,
 [parakeet-unified-en-0.6b-onnx](https://huggingface.co/bobNight/parakeet-unified-en-0.6b-onnx),
 run by [parakeet-rs](https://github.com/altunenes/parakeet-rs) (MIT or
 Apache-2.0).
@@ -1400,9 +1401,9 @@ NVIDIA's (CC BY 4.0), on a Mac in FluidInference's Core ML conversion,
 [parakeet-tdt-0.6b-v3-coreml](https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v3-coreml),
 and elsewhere in istupakov's ONNX export,
 [parakeet-tdt-0.6b-v3-onnx](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx),
-run as [onnx-asr](https://github.com/istupakov/onnx-asr) runs it. The
-streaming code of both models ported to Rust is FluidAudio's. The tests
-hear speech back through dictation's own Parakeet TDT v3.
+run as [onnx-asr](https://github.com/istupakov/onnx-asr) runs it. Its
+streaming code, ported to Rust, is FluidAudio's. The tests hear speech
+back through dictation's own Parakeet TDT v3.
 
 [Parakeet Ultra](https://huggingface.co/moondream/parakeet-ultra) is
 Moondream's post-trained Parakeet TDT v3 (CC BY 4.0), on a Mac in

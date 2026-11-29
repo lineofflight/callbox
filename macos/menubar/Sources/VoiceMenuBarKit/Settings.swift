@@ -1,10 +1,11 @@
 import Foundation
 
 /// The settings as `voice config get --json` prints them: speech's three
-/// and dictation's six, each with its value, its help line and its choices
+/// and dictation's five, each with its value, its help line and its choices
 /// or range, so the Settings window offers what `voice config` does. The
 /// character agents speak in, which only `voice config set` changes, is
-/// left out.
+/// left out. There is no language to pick: on a Mac one model hears
+/// every language.
 public struct Config: Decodable, Equatable {
     public let file: String
     public let speech: Speech
@@ -24,7 +25,6 @@ public struct Config: Decodable, Equatable {
 
     public struct Dictation: Decodable, Equatable {
         public let key: ChoiceSetting
-        public let language: ChoiceSetting
         public let sounds: BoolSetting
         public let background: Background
         /// Whether a dictation is heard again as it ends, and put right
@@ -185,7 +185,6 @@ public enum Change: Equatable {
     /// Nil turns them off.
     case speechQuietHours(QuietHours?)
     case dictationKey(String)
-    case dictationLanguage(String)
     case dictationSounds(Bool)
     case dictationBackgroundVolume(Int)
     case dictationFix(Bool)
@@ -198,7 +197,6 @@ public enum Change: Equatable {
         case .speechVolume(let level): ("speech.volume", Change.number(level))
         case .speechQuietHours(let hours): ("speech.quiet_hours", hours?.written ?? "off")
         case .dictationKey(let key): ("dictation.key", key)
-        case .dictationLanguage(let language): ("dictation.language", language)
         case .dictationSounds(let on): ("dictation.sounds", String(on))
         case .dictationBackgroundVolume(let percent): ("dictation.background.volume", String(percent))
         case .dictationFix(let on): ("dictation.fix", String(on))

@@ -10,7 +10,7 @@
 //! streams it through a window (see `tdt`): each step hears the 15 s up
 //! to the audio just recorded, and a word is given up to about 2 s after
 //! it was said. `coreml` and `onnx` are v3's backends, and Ultra runs
-//! through `coreml`; Unified's Core ML backend stays beside it, unused.
+//! through `coreml`.
 
 use crate::config::Language;
 use crate::vocabulary::Vocabulary;
@@ -52,7 +52,7 @@ pub trait Recognizer: Send {
 
     /// Whether the words are wanted as they come, as for the window shown
     /// while you dictate or a client, or only as the dictation ends. A
-    /// recogniser that hears it again whole then (`replaces`) may stream
+    /// recogniser that hears it again whole then (`reread`) may stream
     /// nothing until they are, and catch up once they are. Wanted until
     /// told otherwise.
     fn preview(&mut self, _on: bool) {}
@@ -66,8 +66,9 @@ pub trait Recognizer: Send {
     fn finish(&mut self) -> Result<String>;
 
     /// The dictation `finish` just ended, heard again whole, each word
-    /// with all the others in view: `None` where the recogniser cannot,
-    /// or the dictation ran longer than it hears at once.
+    /// with all the others in view, which is typed in place of the
+    /// stream, punctuation and capitals included: `None` where the
+    /// recogniser cannot.
     fn reread(&mut self) -> Result<Option<String>> {
         Ok(None)
     }
@@ -83,13 +84,6 @@ pub trait Recognizer: Send {
 
     /// Let go of the dictations kept to be heard again.
     fn forget(&mut self) {}
-
-    /// Whether `reread` replaces the streamed text outright, punctuation
-    /// and capitals included, rather than putting right only the words
-    /// heard otherwise.
-    fn replaces(&self) -> bool {
-        false
-    }
 }
 
 /// How often the recogniser for `language` gives text while speech goes
@@ -139,9 +133,12 @@ pub fn load(language: Language, models: &Path, reread: bool) -> Result<Box<dyn R
         Ok(Box::new(ultra::load(models, reread)?))
     }
     #[cfg(not(target_os = "macos"))]
-    match language {
-        Language::English => unified::load(models, reread),
-        Language::Any => v3(models),
+    {
+        let _ = reread;
+        match language {
+            Language::English => unified::load(models),
+            Language::Any => v3(models),
+        }
     }
 }
 

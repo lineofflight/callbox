@@ -108,7 +108,7 @@ pub fn pin(language: Language) -> &'static Pin {
 }
 
 /// What listen hears with, as `config` has it: the model that hears its
-/// language, which on a Mac hears a dictation again too.
+/// language, on a Mac every language, and a dictation again too.
 pub fn pins(config: &Config) -> Vec<&'static Pin> {
     vec![pin(config.language)]
 }

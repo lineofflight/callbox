@@ -90,9 +90,6 @@ impl Recognizer for Shared {
         self.1.mark("heard again", Instant::now());
         again
     }
-    fn replaces(&self) -> bool {
-        self.with(|e| e.replaces())
-    }
 }
 
 /// Records `audio` at its pace once open, `OPEN` after it is asked to.

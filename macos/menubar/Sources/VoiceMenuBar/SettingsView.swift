@@ -124,9 +124,9 @@ struct AgentsTab: View {
     }
 }
 
-/// Dictation's switch, then the key, the language, fixing mistakes, the
-/// volume while you dictate, the sound and history, grayed out while the
-/// switch is off.
+/// Dictation's switch, then the key, fixing mistakes, the volume while
+/// you dictate, the sound and history, grayed out while the switch is
+/// off.
 struct YouTab: View {
     @ObservedObject var model: SettingsModel
 
@@ -150,16 +150,6 @@ struct YouTab: View {
                             set: { model.key = $0; model.change(.dictationKey($0)) }
                         )) {
                             ForEach(config.dictation.key.choices) { Text($0.label).tag($0.id) }
-                        }
-                        .labelsHidden()
-                        .fixedSize()
-                    }
-                    Row("Language:") {
-                        Picker("Language", selection: Binding(
-                            get: { model.language },
-                            set: { model.language = $0; model.change(.dictationLanguage($0)) }
-                        )) {
-                            ForEach(config.dictation.language.choices) { Text($0.label).tag($0.id) }
                         }
                         .labelsHidden()
                         .fixedSize()

@@ -27,7 +27,6 @@ core-graphics = "0.25.0"
 objc2.workspace = true
 objc2-core-ml = "0.3.2"
 objc2-foundation = "0.3"
-realfft = "3.5"
 
 # ONNX Runtime, which runs Parakeet everywhere but the Mac, which has Core
 # ML: v3 directly, Unified through parakeet-rs, in the environment say's

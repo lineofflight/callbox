@@ -76,16 +76,15 @@ fn filtered(heard: &str) -> String {
     filter.push(heard) + &filter.finish()
 }
 
-/// What a dictation of `audio` types, as the session does: as it
-/// streamed, with the words heard otherwise again whole put right, or as
-/// heard again whole, where that replaces the stream.
+/// What a dictation of `audio` types, as the session does: as heard
+/// again whole, or as it streamed where that heard nothing.
 fn dictate(engine: &mut dyn Recognizer, audio: &[f32]) -> String {
     let streamed = filtered(&engine::transcribe(engine, audio, PIECE).unwrap());
     let again = filtered(&engine.reread().unwrap().expect("heard again"));
-    if engine.replaces() && !again.trim().is_empty() {
-        again
+    if again.trim().is_empty() {
+        streamed
     } else {
-        fix::corrected(&streamed, &again)
+        again
     }
 }
 
@@ -132,8 +131,7 @@ fn presses(
 /// The rest are typed as they are: Ultra hears a full stop wherever the
 /// quiet between the two runs to a second or more, so of the 8, 6 are
 /// joined with 0.7 s between and 3 or 4 with more; "But actually" and
-/// "Before we" are heard as new sentences each time. Unified joined 26:
-/// it runs sentences together.
+/// "Before we" are heard as new sentences each time.
 #[test]
 #[ignore = "needs the Core ML model"]
 fn a_sentence_said_over_two_presses_is_joined_and_two_sentences_are_not() {

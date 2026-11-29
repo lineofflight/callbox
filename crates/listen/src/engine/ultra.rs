@@ -11,10 +11,10 @@
 //! it missed. A dictation is typed once it ends, so then it
 //! is heard whole, in one pass of the 15 s encoder, every word with all
 //! the others in view, and with the vocabulary scored by Ultra's joint,
-//! whose top 64 tokens `bias` reads; that hearing replaces the stream
-//! (`Recognizer::replaces`). A dictation over 15 s, its long pauses cut
-//! already (`crate::pauses`), is heard whole in pieces, each cut where it
-//! is quietest.
+//! whose top 64 tokens `bias` reads; that hearing is typed in place of
+//! the stream (`Recognizer::reread`). A dictation over 15 s, its long
+//! pauses cut already (`crate::pauses`), is heard whole in pieces, each
+//! cut where it is quietest.
 
 use super::bias::{self, Flow, Joint, Pending, Probs, Terms, Token};
 use super::coreml::{self, CoreMl};
@@ -317,10 +317,6 @@ impl Recognizer for Ultra {
         self.last = Vec::new();
         self.before = Vec::new();
         self.again = None;
-    }
-
-    fn replaces(&self) -> bool {
-        true
     }
 }
 

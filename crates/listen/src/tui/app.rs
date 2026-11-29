@@ -48,10 +48,15 @@ pub fn rows() -> Vec<Row> {
     rows_on(Os::HERE)
 }
 
-/// The rows offered on `os`: Fix only where dictations are heard again.
+/// The rows offered on `os`: Fix only where dictations are heard again,
+/// and Language only where it picks the model.
 pub fn rows_on(os: Os) -> Vec<Row> {
     ALL.into_iter()
-        .filter(|&row| row != Row::Fix || fix::offered(os))
+        .filter(|&row| match row {
+            Row::Fix => fix::offered(os),
+            Row::Language => Language::offered(os),
+            Row::Key | Row::Sounds | Row::BackgroundVolume | Row::History => true,
+        })
         .collect()
 }
 
@@ -288,11 +293,20 @@ mod tests {
         assert_eq!(a.key, Hotkey::F19);
     }
 
+    /// Down from the first row to `row`, which this system offers.
+    fn down_to(a: &mut App, row: Row) {
+        let at = rows().iter().position(|r| *r == row).unwrap();
+        for _ in 0..at {
+            a.update(Key::Down);
+        }
+        assert_eq!(a.row(), row);
+    }
+
     #[test]
-    fn enter_flips_the_language_and_toggles_sounds() {
+    #[cfg(not(target_os = "macos"))]
+    fn enter_flips_the_language() {
         let mut a = app();
-        a.update(Key::Down);
-        assert_eq!(a.row(), Row::Language);
+        down_to(&mut a, Row::Language);
         assert_eq!(
             a.update(Key::Enter),
             vec![Effect::Save(Setting::Language(Language::Any))]
@@ -301,7 +315,12 @@ mod tests {
             a.update(Key::Left),
             vec![Effect::Save(Setting::Language(Language::English))]
         );
-        a.update(Key::Down);
+    }
+
+    #[test]
+    fn enter_toggles_sounds() {
+        let mut a = app();
+        down_to(&mut a, Row::Sounds);
         assert_eq!(
             a.update(Key::Enter),
             vec![Effect::Save(Setting::Sounds(false))]
@@ -330,14 +349,15 @@ mod tests {
         );
     }
 
-    /// Fix is offered where dictations are heard again, before History.
+    /// Fix is offered where dictations are heard again, before History:
+    /// on a Mac, whose one model hears every language, so there is no
+    /// Language there. Elsewhere Language picks the model.
     #[test]
-    fn fix_is_a_row_on_a_mac_alone() {
+    fn fix_is_a_row_on_a_mac_alone_and_language_everywhere_else() {
         assert_eq!(
             rows_on(Os::Mac),
             [
                 Row::Key,
-                Row::Language,
                 Row::Sounds,
                 Row::BackgroundVolume,
                 Row::Fix,
@@ -345,8 +365,17 @@ mod tests {
             ]
         );
         for os in [Os::Linux, Os::Windows] {
-            assert!(!rows_on(os).contains(&Row::Fix), "{os:?}");
-            assert_eq!(rows_on(os).len(), 5);
+            assert_eq!(
+                rows_on(os),
+                [
+                    Row::Key,
+                    Row::Language,
+                    Row::Sounds,
+                    Row::BackgroundVolume,
+                    Row::History
+                ],
+                "{os:?}"
+            );
         }
     }
 
@@ -355,10 +384,7 @@ mod tests {
     fn enter_turns_fix_off_and_on() {
         let mut a = app();
         assert!(a.fix);
-        for _ in 0..4 {
-            a.update(Key::Down);
-        }
-        assert_eq!(a.row(), Row::Fix);
+        down_to(&mut a, Row::Fix);
         assert_eq!(
             a.update(Key::Enter),
             vec![Effect::Save(Setting::Fix(false))]
@@ -374,10 +400,7 @@ mod tests {
     #[test]
     fn the_volume_steps_through_its_levels() {
         let mut a = app();
-        for _ in 0..3 {
-            a.update(Key::Down);
-        }
-        assert_eq!(a.row(), Row::BackgroundVolume);
+        down_to(&mut a, Row::BackgroundVolume);
         assert_eq!(
             a.update(Key::Right),
             vec![Effect::Save(Setting::BackgroundVolume(100))]

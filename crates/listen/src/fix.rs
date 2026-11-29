@@ -2,13 +2,7 @@
 //! second or so of what follows it; once it ends, it is heard again
 //! whole, every word with all the others in view. On a Mac Parakeet
 //! Ultra hears it so, in any language, and that hearing is typed in
-//! place of the stream (`Recognizer::replaces`). Parakeet Unified's
-//! offline encoder, which heard English so before, mishears about a fifth
-//! fewer words than its stream, a third fewer over 4 to 15 s; for a
-//! recogniser like it, the words it hears otherwise are put right before
-//! the dictation is typed (`corrected`), and a difference of punctuation
-//! or capitals alone changes nothing, as the offline encoder runs
-//! sentences together with commas and drops the last full stop.
+//! place of the stream (`Recognizer::reread`).
 //!
 //! A sentence said over two dictations is heard on its own each time: the
 //! first ends with a full stop and the second starts with a capital.
@@ -26,58 +20,6 @@ use common::Os;
 /// dictation ended, for the join.
 pub fn offered(os: Os) -> bool {
     os == Os::Mac
-}
-
-/// `streamed` with the words heard otherwise in `again`, the dictation
-/// heard again whole, put right: from the first word whose letters
-/// differ to the last, `again`'s words with those between; before and
-/// after them, `streamed` as it stands. Punctuation and capitals alone
-/// are no mistake: the two hear sentences apart differently, and the
-/// stream's stand. `streamed` itself when no word differs, or nothing
-/// was heard the second time.
-pub fn corrected(streamed: &str, again: &str) -> String {
-    let (said, heard) = (words(streamed), words(again));
-    let same = said
-        .iter()
-        .zip(&heard)
-        .take_while(|((_, a), (_, b))| normalise(a) == normalise(b))
-        .count();
-    if heard.is_empty() || (same == said.len() && same == heard.len()) {
-        return streamed.to_string();
-    }
-    // A last word with no space after it goes with what follows.
-    let mut first = same;
-    if first == said.len() && first > 0 && !streamed.ends_with(char::is_whitespace) {
-        first -= 1;
-    }
-    // The words after the change stay, as streamed, if their letters
-    // match; the first of them only if streamed exactly as heard again,
-    // as its capital or stop goes with the word before it.
-    let mut kept = said[first..]
-        .iter()
-        .rev()
-        .zip(heard[first..].iter().rev())
-        .take_while(|((_, a), (_, b))| normalise(a) == normalise(b))
-        .count();
-    while kept > 0 && said[said.len() - kept].1 != heard[heard.len() - kept].1 {
-        kept -= 1;
-    }
-    let at =
-        |words: &[(usize, &str)], text: &str, i: usize| words.get(i).map_or(text.len(), |w| w.0);
-    let (from, end) = (
-        at(&said, streamed, first),
-        at(&said, streamed, said.len() - kept),
-    );
-    let (to, stop) = (
-        at(&heard, again, first),
-        at(&heard, again, heard.len() - kept),
-    );
-    format!(
-        "{}{}{}",
-        &streamed[..from],
-        &again[to..stop],
-        &streamed[end..]
-    )
 }
 
 /// How a dictation is typed after the one before it, which ends at the
@@ -163,136 +105,6 @@ fn words(text: &str) -> Vec<(usize, &str)> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_same_text_stands() {
-        assert_eq!(corrected("Hello world ", "Hello world "), "Hello world ");
-    }
-
-    #[test]
-    fn a_word_is_put_right() {
-        assert_eq!(
-            corrected(
-                "The demon crashes when the socket is closed. ",
-                "The daemon crashes when the socket is closed. "
-            ),
-            "The daemon crashes when the socket is closed. "
-        );
-    }
-
-    #[test]
-    fn a_word_dropped_or_added_inside_is_put_right() {
-        assert_eq!(
-            corrected("Close the the door ", "Close the door "),
-            "Close the door "
-        );
-        assert_eq!(
-            corrected("Close door ", "Close the door "),
-            "Close the door "
-        );
-    }
-
-    /// The two often end a sentence apart: a stop or a capital heard
-    /// otherwise after the change still keeps the words, as streamed, but
-    /// for the first kept, whose capital or stop goes with the word
-    /// before it.
-    #[test]
-    fn words_kept_after_the_change_keep_their_punctuation_as_streamed() {
-        assert_eq!(
-            corrected(
-                "The demon crashes when it closes. ",
-                "The daemon crashes when it closes "
-            ),
-            "The daemon crashes when it closes. "
-        );
-        assert_eq!(
-            corrected(
-                "The demon crashes. When it closes, ",
-                "The daemon crashes when it closes. "
-            ),
-            "The daemon crashes when it closes, "
-        );
-    }
-
-    /// From the first word that differs to the last, all of it as heard
-    /// the second time.
-    #[test]
-    fn words_apart_are_put_right_with_those_between() {
-        assert_eq!(
-            corrected(
-                "The demon reads. The conflict file ",
-                "The daemon reads the config file "
-            ),
-            "The daemon reads the config file "
-        );
-    }
-
-    /// A word kept after the change keeps it only as streamed exactly:
-    /// here its capital goes with the word before it.
-    #[test]
-    fn the_first_word_can_differ() {
-        assert_eq!(
-            corrected("Weather turned cold. ", "The weather turned cold. "),
-            "The weather turned cold. "
-        );
-    }
-
-    /// The offline encoder now and then joins sentences with commas
-    /// that the stream ended with full stops, or drops the last one: the
-    /// same words, not a mistake.
-    #[test]
-    fn punctuation_or_capitals_alone_are_left_as_streamed() {
-        for (streamed, again) in [
-            ("Is it ready. Yes ", "Is it ready? Yes "),
-            (
-                "two halves. One half speaks ",
-                "two halves, one half speaks ",
-            ),
-            ("Hello world. ", "Hello world "),
-        ] {
-            assert_eq!(corrected(streamed, again), streamed);
-        }
-    }
-
-    #[test]
-    fn what_streamed_before_the_first_word_that_differs_stands() {
-        assert_eq!(
-            corrected("Hello, world. The demon ", "Hello world, the daemon "),
-            "Hello, world. The daemon "
-        );
-    }
-
-    #[test]
-    fn a_word_heard_the_second_time_alone_is_added() {
-        assert_eq!(corrected("Hello ", "Hello world "), "Hello world ");
-        assert_eq!(corrected("Hello", "Hello world "), "Hello world ");
-    }
-
-    #[test]
-    fn a_word_dropped_the_second_time_goes() {
-        assert_eq!(corrected("Hello world ", "Hello "), "Hello ");
-    }
-
-    #[test]
-    fn a_word_cut_short_is_heard_whole() {
-        assert_eq!(corrected("Hello wor", "Hello world "), "Hello world ");
-    }
-
-    #[test]
-    fn letters_beyond_ascii_are_kept_whole() {
-        assert_eq!(
-            corrected("The demon in the café. ", "The daemon in the café "),
-            "The daemon in the café. "
-        );
-        assert_eq!(corrected("a café open ", "a café opens "), "a café opens ");
-        assert_eq!(corrected("café ", "cafés "), "cafés ");
-    }
-
-    #[test]
-    fn nothing_heard_again_leaves_it_as_streamed() {
-        assert_eq!(corrected("Hello world ", ""), "Hello world ");
-        assert_eq!(corrected("Hello world ", " "), "Hello world ");
-    }
 
     fn joined(erase: usize, text: &str) -> Option<Join> {
         Some(Join {

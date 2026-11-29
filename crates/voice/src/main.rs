@@ -199,9 +199,9 @@ enum ConfigAction {
     Get {
         /// The setting: speech.voice, speech.volume, speech.quiet_hours,
         /// speech.character,
-        /// dictation.key, dictation.language, dictation.sounds,
-        /// dictation.background.volume, dictation.fix (on a Mac) or
-        /// dictation.history.
+        /// dictation.key, dictation.language (off a Mac),
+        /// dictation.sounds, dictation.background.volume, dictation.fix
+        /// (on a Mac) or dictation.history.
         key: Option<String>,
         /// Print JSON instead, with each setting's help and choices.
         #[arg(long)]
@@ -500,9 +500,8 @@ async fn say_models(config: &Config, fetch: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The model that hears the language set, and the offline encoder where
-/// dictations are heard again: where each is and whether it is whole; with
-/// `fetch`, fetched first.
+/// The model that hears the language set, on a Mac every language: where
+/// it is and whether it is whole; with `fetch`, fetched first.
 fn listen_models(fetch: bool) -> anyhow::Result<()> {
     let dir = common::paths::cache_dir();
     let (config, _) = listen::config::Config::load(&common::paths::config_file());

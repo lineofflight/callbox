@@ -4,7 +4,7 @@ import Testing
 
 @Suite struct StatusTests {
     let running = """
-    {"daemon": {"version": "0.1.0", "pid": 4242, "speech": {"state": "on"}, "dictation": {"state": "on", "recogniser": "Parakeet Unified on Core ML", "key": "right-command", "recording": false, "dictations": 3}, "grants": {"accessibility": true, "microphone": "granted"}},
+    {"daemon": {"version": "0.1.0", "pid": 4242, "speech": {"state": "on"}, "dictation": {"state": "on", "recogniser": "Parakeet Ultra on Core ML", "key": "right-command", "recording": false, "dictations": 3}, "grants": {"accessibility": true, "microphone": "granted"}},
      "speech": {"name": "voice", "version": "0.1.0", "pid": 4242, "state": "idle", "speaking": false, "muted": true, "unmute_in_secs": 1740, "voice": "vera", "config": "/Users/me/.config/voice/config.toml", "hosts": [], "agents": []}}
     """
 

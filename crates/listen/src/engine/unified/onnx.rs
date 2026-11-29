@@ -46,8 +46,7 @@ impl Onnx {
     }
 }
 
-/// `LAYOUT` in seconds, as parakeet-rs takes it: the window FluidAudio's
-/// Core ML export has baked in.
+/// `LAYOUT` in seconds, as parakeet-rs takes it.
 fn streaming() -> UnifiedStreamingConfig {
     let seconds = |frames: usize| (frames * FRAME_SAMPLES) as f32 / SAMPLE_RATE as f32;
     UnifiedStreamingConfig {
@@ -95,7 +94,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_window_is_the_core_ml_export_s_in_seconds() {
+    fn the_window_is_the_layout_in_seconds() {
         let config = streaming();
         assert!((config.left_context_secs - 5.6).abs() < 1e-6);
         assert!((config.chunk_secs - 0.56).abs() < 1e-6);

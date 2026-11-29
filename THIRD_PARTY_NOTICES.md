@@ -14,7 +14,7 @@ they're needed; the app ships only spaCy's small English tagger.
 
  - [Pocket TTS](https://huggingface.co/kyutai/pocket-tts-without-voice-cloning) by Kyutai ([CC BY 4.0]), converted to [Core ML](https://huggingface.co/lineofflight/pocket-tts-coreml) and [ONNX](https://huggingface.co/lineofflight/pocket-tts-onnx)
  - [Pocket TTS with voice cloning](https://huggingface.co/kyutai/pocket-tts) by Kyutai ([CC BY 4.0]), its encoder only
- - [Parakeet Unified 0.6B](https://huggingface.co/nvidia/parakeet-unified-en-0.6b) by NVIDIA ([NVIDIA Open Model License](https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/)), in [Core ML](https://huggingface.co/FluidInference/parakeet-unified-en-0.6b-coreml) and [ONNX](https://huggingface.co/bobNight/parakeet-unified-en-0.6b-onnx)
+ - [Parakeet Unified 0.6B](https://huggingface.co/nvidia/parakeet-unified-en-0.6b) by NVIDIA ([NVIDIA Open Model License](https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/)), in [ONNX](https://huggingface.co/bobNight/parakeet-unified-en-0.6b-onnx)
  - [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) by NVIDIA ([CC BY 4.0]), in [Core ML](https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v3-coreml) and [ONNX](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx)
  - [Parakeet Ultra](https://huggingface.co/moondream/parakeet-ultra) by Moondream ([CC BY 4.0]), a post-trained Parakeet TDT 0.6B v3, in [Core ML](https://huggingface.co/FluidInference/parakeet-ultra-coreml)
  - [en_core_web_sm](https://github.com/explosion/spacy-models/releases/tag/en_core_web_sm-3.8.0) 3.8.0 by ExplosionAI ([MIT](crates/say/assets/tagger/LICENSE)), its part-of-speech tagger only, embedded in the binary

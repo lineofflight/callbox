@@ -1,10 +1,10 @@
 //! `voice config get` and `voice config set`: the settings the screen
 //! edits, and the character agents speak in, read and written one at a
 //! time, for scripts and the menu bar app. Each goes by its place in the
-//! file: say's four user-wide settings as `speech.<key>`, listen's as
-//! `dictation.<key>`, six on a Mac and five where dictations are not
-//! fixed; a project's or an agent's entry is the screen's
-//! alone. A value is written as the screen writes it, keeping the file's
+//! file: say's four user-wide settings as `speech.<key>`, listen's five
+//! as `dictation.<key>`, `fix` among them on a Mac, where dictations are
+//! fixed, and `language` elsewhere, where it picks the model; a project's
+//! or an agent's entry is the screen's alone. A value is written as the screen writes it, keeping the file's
 //! comments, and a value the setting cannot take is refused, never
 //! clamped.
 
@@ -523,14 +523,19 @@ mod tests {
         listen::fix::offered(common::Os::HERE)
     }
 
+    /// Whether this system picks a language, and so has
+    /// `dictation.language`: all but a Mac.
+    fn languages() -> bool {
+        Language::offered(common::Os::HERE)
+    }
+
     /// dictation's settings this system has, as `get` names them, in order.
     fn listen_names() -> Vec<&'static str> {
-        let mut names = vec![
-            "dictation.key",
-            "dictation.language",
-            "dictation.sounds",
-            "dictation.background.volume",
-        ];
+        let mut names = vec!["dictation.key"];
+        if languages() {
+            names.push("dictation.language");
+        }
+        names.extend(["dictation.sounds", "dictation.background.volume"]);
         if fixes() {
             names.push("dictation.fix");
         }
@@ -548,7 +553,8 @@ mod tests {
         ];
         want.extend(listen_names());
         assert_eq!(names(), want);
-        assert_eq!(names().len(), if fixes() { 10 } else { 9 });
+        assert_eq!(names().len(), 9, "fix on a Mac, language elsewhere");
+        assert_ne!(fixes(), languages());
     }
 
     #[test]
@@ -578,7 +584,6 @@ mod tests {
             ("speech.quiet_hours", "off\n"),
             ("speech.character", "Calm.\n"),
             ("dictation.key", "f13\n"),
-            ("dictation.language", "english\n"),
             ("dictation.sounds", "true\n"),
             ("dictation.background.volume", "0\n"),
             ("dictation.history", "true\n"),
@@ -588,6 +593,30 @@ mod tests {
         if fixes() {
             assert_eq!(get(&path, Some("dictation.fix"), false), "true\n");
         }
+        if languages() {
+            assert_eq!(get(&path, Some("dictation.language"), false), "english\n");
+        }
+    }
+
+    /// A Mac's one model hears every language: the file's is read, as it
+    /// may have been written elsewhere, but is no setting to get or set.
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn the_language_is_no_setting_on_a_mac() {
+        let before = "[dictation]\nlanguage = \"any\"\n";
+        let (_dir, path) = file(before);
+        let why = format!(
+            "no setting \"dictation.language\"; the settings are {}",
+            names().join(", ")
+        );
+        let e = read(&path, None, Some("dictation.language"), false).unwrap_err();
+        assert_eq!(e.to_string(), why);
+        let e = write(&path, "dictation.language", "english").unwrap_err();
+        assert_eq!(e.to_string(), why);
+        assert_eq!(text(&path), before);
+        assert!(!get(&path, None, false).contains("language"));
+        write(&path, "dictation.sounds", "false").unwrap();
+        assert_eq!(text(&path), format!("{before}sounds = false\n"), "kept");
     }
 
     #[test]
@@ -599,10 +628,15 @@ mod tests {
         } else {
             ""
         };
+        let language = if languages() {
+            "dictation.language = \"english\"\n"
+        } else {
+            ""
+        };
         assert_eq!(
             get(&path, None, false),
             format!(
-                "speech.voice = \"charles\"\nspeech.volume = 0.8\nspeech.quiet_hours = \"off\"\nspeech.character = \"{PERSONA}\"\ndictation.key = \"right-command\"\ndictation.language = \"english\"\ndictation.sounds = true\ndictation.background.volume = 50\n{fix}dictation.history = true\n"
+                "speech.voice = \"charles\"\nspeech.volume = 0.8\nspeech.quiet_hours = \"off\"\nspeech.character = \"{PERSONA}\"\ndictation.key = \"right-command\"\n{language}dictation.sounds = true\ndictation.background.volume = 50\n{fix}dictation.history = true\n"
             )
         );
         assert!(!path.exists(), "reading writes nothing");
@@ -646,9 +680,12 @@ mod tests {
         assert_eq!(speech, ["character", "quiet_hours", "voice", "volume"]);
         let mut dictation = keys("dictation");
         dictation.sort();
-        let mut want = vec!["background", "history", "key", "language", "sounds"];
+        let mut want = vec!["background", "history", "key", "sounds"];
         if fixes() {
             want.insert(1, "fix");
+        }
+        if languages() {
+            want.insert(want.len() - 1, "language");
         }
         assert_eq!(dictation, want);
         let background: Vec<_> = json["dictation"]["background"]
@@ -674,7 +711,7 @@ mod tests {
                     "\"character\"",
                     "\"dictation\"",
                     "\"key\"",
-                    "\"language\"",
+                    if languages() { "\"language\"" } else { "" },
                     "\"sounds\"",
                     "\"background\"",
                     "\"volume\"",
@@ -719,17 +756,19 @@ mod tests {
         assert_eq!(key_choices[11], json!({"id": "f19", "label": "F19"}));
         assert_eq!(listen["key"]["value"], "right-command");
         assert_eq!(listen["key"]["help"], "tap or hold to dictate");
-        assert_eq!(
-            listen["language"],
-            json!({
-                "value": "english",
-                "help": "English, or any of 25 languages",
-                "choices": [
-                    {"id": "english", "label": "English"},
-                    {"id": "any", "label": "Any language"},
-                ],
-            })
-        );
+        if languages() {
+            assert_eq!(
+                listen["language"],
+                json!({
+                    "value": "english",
+                    "help": "English, or any of 25 languages",
+                    "choices": [
+                        {"id": "english", "label": "English"},
+                        {"id": "any", "label": "Any language"},
+                    ],
+                })
+            );
+        }
         assert_eq!(
             listen["sounds"],
             json!({"value": true, "help": "a sound as dictation starts and stops"})
@@ -786,7 +825,6 @@ mod tests {
             ("speech.quiet_hours", "22:00-07:00"),
             ("speech.character", "Calm, and brief."),
             ("dictation.key", "right-option"),
-            ("dictation.language", "any"),
             ("dictation.sounds", "false"),
             ("dictation.background.volume", "20"),
             ("dictation.history", "false"),
@@ -794,15 +832,23 @@ mod tests {
         if fixes() {
             settings.push(("dictation.fix", "false"));
         }
+        if languages() {
+            settings.push(("dictation.language", "any"));
+        }
         for (key, value) in settings {
             write(&path, key, value).unwrap();
             assert_eq!(get(&path, Some(key), false), format!("{value}\n"), "{key}");
         }
         let fix = if fixes() { "fix = false\n" } else { "" };
+        let language = if languages() {
+            "language = \"any\"\n"
+        } else {
+            ""
+        };
         assert_eq!(
             text(&path),
             format!(
-                "# mine\n[speech]\nvoice = \"vera\"  # the voice\nvolume = 0.5\nquiet_hours = \"22:00-07:00\"\ncharacter = \"Calm, and brief.\"\n\n[dictation]\nkey = \"right-option\"\nlanguage = \"any\"\nsounds = false\nbackground.volume = 20\nhistory = false\n{fix}"
+                "# mine\n[speech]\nvoice = \"vera\"  # the voice\nvolume = 0.5\nquiet_hours = \"22:00-07:00\"\ncharacter = \"Calm, and brief.\"\n\n[dictation]\nkey = \"right-option\"\nsounds = false\nbackground.volume = 20\nhistory = false\n{fix}{language}"
             )
         );
     }
@@ -908,11 +954,6 @@ mod tests {
                 "dictation.key: \"space\" is not a key; the keys are right-command, right-option, right-control, right-shift, fn, f13, f14, f15, f16, f17, f18, f19",
             ),
             (
-                "dictation.language",
-                "french",
-                "dictation.language: \"french\" is not a language; the languages are english, any",
-            ),
-            (
                 "dictation.sounds",
                 "yes",
                 "dictation.sounds: \"yes\" is not true or false",
@@ -936,6 +977,14 @@ mod tests {
             let e = write(&path, key, value).unwrap_err();
             assert_eq!(e.to_string(), why, "{key} {value}");
             assert_eq!(text(&path), before, "{key} {value}");
+        }
+        if languages() {
+            let e = write(&path, "dictation.language", "french").unwrap_err();
+            assert_eq!(
+                e.to_string(),
+                "dictation.language: \"french\" is not a language; the languages are english, any"
+            );
+            assert_eq!(text(&path), before);
         }
         // The old names are no settings now.
         let all = names().join(", ");

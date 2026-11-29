@@ -91,8 +91,9 @@ impl Key {
 /// What listen hears, and off the Mac which model hears it: English,
 /// through Parakeet Unified, which was made to stream; or any of the 25
 /// languages Parakeet TDT v3 tells apart itself, which hears English a
-/// little worse and later. On a Mac Parakeet Ultra hears both. Neither v3
-/// nor Ultra can be told a language, so there is no list.
+/// little worse and later. On a Mac Parakeet Ultra hears both, so there
+/// it is no setting (`offered`): the file's is read, and picks nothing.
+/// Neither v3 nor Ultra can be told a language, so there is no list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Language {
@@ -102,6 +103,12 @@ pub enum Language {
 
 impl Language {
     pub const ALL: [Language; 2] = [Language::English, Language::Any];
+
+    /// Whether the language is a setting on `os`: where it picks the
+    /// model, everywhere but a Mac, whose one model hears every language.
+    pub fn offered(os: Os) -> bool {
+        os != Os::Mac
+    }
 
     /// The name people say, for menus.
     pub fn label(self) -> &'static str {
@@ -130,8 +137,8 @@ pub struct Config {
     pub background: Background,
     /// Keep the last few dictations, for `voice history`.
     pub history: bool,
-    /// Hear a dictation again whole as it ends, and put right the words
-    /// heard otherwise before it is typed (`fix`), where that is offered.
+    /// Hear a dictation again whole as it ends, and type it as heard so
+    /// (`fix`), where that is offered.
     pub fix: bool,
 }
 
@@ -347,6 +354,22 @@ mod tests {
         assert_eq!(config.language, Language::English);
         assert_eq!(warnings.len(), 1, "{warnings:?}");
         assert!(warnings[0].contains("language"), "{warnings:?}");
+    }
+
+    /// A Mac's one model hears every language, so there is none to pick
+    /// there; the file's is still read, with no warning, as it was
+    /// written when there was, or on another system.
+    #[test]
+    fn the_language_is_a_setting_everywhere_but_a_mac() {
+        assert!(!Language::offered(Os::Mac));
+        assert!(Language::offered(Os::Linux));
+        assert!(Language::offered(Os::Windows));
+        for language in Language::ALL {
+            let text = format!("[dictation]\nlanguage = \"{}\"\n", language.name());
+            let (config, warnings) = Config::parse(&text);
+            assert!(warnings.is_empty(), "{warnings:?}");
+            assert_eq!(config.language, language);
+        }
     }
 
     #[test]

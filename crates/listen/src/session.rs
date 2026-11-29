@@ -12,16 +12,13 @@
 //! heard whole (see `tail`); a cancelled one ends at once, and types
 //! nothing.
 //!
-//! As its tail ends, a dictation the recogniser can hear again whole is,
-//! and the words heard otherwise the second time are put right before
-//! it is typed (`fix::corrected`), or, where the recogniser says so
-//! (`Recognizer::replaces`), the second hearing is typed in its place;
-//! any other is typed as it streamed. It
-//! is typed where it began: not if another window is in
-//! front by then, or a password field has the keyboard. Where a held
-//! modifier would reach the typed keys and make shortcuts of them (all
-//! but macOS, which types without modifiers), it waits for the key to
-//! come up.
+//! As its tail ends, a dictation the recogniser can hear again whole is
+//! (`Recognizer::reread`), and the second hearing is typed in place of
+//! the stream; any other is typed as it streamed. It is typed where it
+//! began: not if another window is in front by then, or a password field
+//! has the keyboard. Where a held modifier would reach the typed keys and
+//! make shortcuts of them (all but macOS, which types without modifiers),
+//! it waits for the key to come up.
 //!
 //! A dictation that heard no speech (`Tail::spoken`) types nothing: on
 //! the room alone, under a second of it, Unified often hears "Okay." or
@@ -708,9 +705,10 @@ impl Session {
 
     /// End the stopped dictation: the rest of its recording heard, and
     /// its client sent the rest of its words; or, typed, heard again whole
-    /// where it can be, its words put right, and typed where it began, after the one before it
-    /// as one sentence where they are one (`join`), or left for the key
-    /// to come up. Typed, it is kept for the next to go on from.
+    /// where it can be, and typed as heard so where it began, after the
+    /// one before it as one sentence where they are one (`join`), or left
+    /// for the key to come up. Typed, it is kept for the next to go on
+    /// from.
     fn finish(&mut self) {
         self.preview();
         let Some(mut d) = self.current.take() else {
@@ -765,9 +763,9 @@ impl Session {
             {
                 tracing::info!("the client took no more: {e:#}");
             }
-        } else if !d.said.trim().is_empty() || (d.tail.spoken() && self.engine.replaces()) {
-            // A second hearing that replaces the stream may hear words
-            // where the stream heard none.
+        } else if d.tail.spoken() {
+            // The second hearing may hear words where the stream heard
+            // none.
             if let Some(fixed) = self.again(&d.said, &d.vocabulary) {
                 d.said = fixed;
             }
@@ -808,12 +806,10 @@ impl Session {
         self.engine.forget();
     }
 
-    /// `streamed`, the dictation just ended, with the words heard
-    /// otherwise put right, once it is heard again whole through a filter
-    /// of its own with `vocabulary` (`fix::corrected`), or, where the
-    /// recogniser's second hearing replaces the stream, that hearing
-    /// itself, unless it heard nothing; `None` where the recogniser
-    /// cannot hear it so, or fails to.
+    /// The dictation just ended as heard again whole, through a filter of
+    /// its own with `vocabulary`, or `streamed`, as it streamed, where
+    /// that heard nothing; `None` where the recogniser cannot hear it so,
+    /// or fails to.
     fn again(&mut self, streamed: &str, vocabulary: &Vocabulary) -> Option<String> {
         let started = Instant::now();
         let heard = match self.engine.reread() {
@@ -825,10 +821,10 @@ impl Session {
         };
         let mut filter = TextFilter::new(vocabulary);
         let again = filter.push(&heard) + &filter.finish();
-        let fixed = match self.engine.replaces() {
-            true if !again.trim().is_empty() => again,
-            true => streamed.to_string(),
-            false => fix::corrected(streamed, &again),
+        let fixed = if again.trim().is_empty() {
+            streamed.to_string()
+        } else {
+            again
         };
         tracing::info!(
             "heard again in {} ms: {}",
@@ -2635,8 +2631,6 @@ pub(crate) mod tests {
         /// stretch, and how often it is asked to, and to forget.
         as_one: Option<(String, String)>,
         joins: Joins,
-        /// Its second hearing replaces the stream outright.
-        replaces: bool,
     }
 
     /// How often a recogniser heard two dictations as one stretch, and
@@ -2675,28 +2669,6 @@ pub(crate) mod tests {
         fn forget(&mut self) {
             self.joins.forgot.fetch_add(1, Ordering::SeqCst);
         }
-        fn replaces(&self) -> bool {
-            self.replaces
-        }
-    }
-
-    /// As `twice`, with a recogniser whose second hearing replaces the
-    /// stream outright.
-    fn replacing(
-        script: Vec<&'static str>,
-        again: &str,
-        typed: &Typed,
-    ) -> (Session, Arc<AtomicU64>, Arc<AtomicUsize>) {
-        let (mut s, touched, asked) = twice(vec![], "", typed);
-        s.engine = Box::new(Pauses::new(Box::new(Twice {
-            script: Script(script),
-            again: Some(again.to_string()),
-            asked: asked.clone(),
-            as_one: None,
-            joins: Joins::default(),
-            replaces: true,
-        })));
-        (s, touched, asked)
     }
 
     /// A session hearing `script` as it streams and `again` whole, typing
@@ -2714,7 +2686,6 @@ pub(crate) mod tests {
             asked: asked.clone(),
             as_one: None,
             joins: Joins::default(),
-            replaces: false,
         };
         let touched = Arc::new(AtomicU64::new(0));
         let s = Session::new(
@@ -2856,41 +2827,12 @@ pub(crate) mod tests {
         assert!(words.after(Some(n)).is_some(), "an end told");
     }
 
-    /// Heard again whole, the second hearing's sentences run together:
-    /// the word it hears otherwise is put right, and the rest is typed
-    /// as it streamed, full stops and capitals too. History keeps that.
+    /// A dictation heard again whole, as Parakeet Ultra hears it, is typed
+    /// as heard again, its stops and capitals too.
     #[test]
-    fn a_dictation_heard_again_keeps_its_stops_as_they_streamed() {
-        let dir = tempfile::tempdir().unwrap();
+    fn a_dictation_heard_again_is_typed_as_heard_again() {
         let typed = past_held();
-        let config = Config {
-            sounds: false,
-            ..Config::default()
-        };
-        let (mut s, _, _) = twice_with(
-            vec!["We split the demon ", "in two. One half speaks. "],
-            " We split the daemon in two, one half speaks",
-            &typed,
-            config,
-        );
-        s.files.history = dir.path().join("history.txt");
-        press(&mut s, Duration::from_millis(100));
-        s.tick();
-        s.tick();
-        press(&mut s, Duration::from_millis(50));
-        past_the_tail(&mut s);
-        let fixed = "We split the daemon in two. One half speaks. ";
-        assert_eq!(typed_now(&typed), fixed);
-        assert_eq!(history::load(&s.files.history)[0].text, fixed.trim());
-    }
-
-    /// Where the recogniser's second hearing replaces the stream, as
-    /// Parakeet Ultra's does, it is typed as heard again, its stops and
-    /// capitals too.
-    #[test]
-    fn a_dictation_heard_again_is_typed_as_heard_again_where_that_replaces_the_stream() {
-        let typed = past_held();
-        let (mut s, _, asked) = replacing(
+        let (mut s, _, asked) = twice(
             vec!["We split the demon ", "in two. One half speaks. "],
             " We split the daemon in two, one half speaks",
             &typed,
@@ -2905,26 +2847,15 @@ pub(crate) mod tests {
             typed_now(&typed),
             "We split the daemon in two, one half speaks "
         );
-    }
-
-    /// Nothing heard the second time, it is typed as it streamed.
-    #[test]
-    fn a_dictation_replaced_by_nothing_is_typed_as_it_streamed() {
-        let typed = past_held();
-        let (mut s, _, _) = replacing(vec!["The demon "], " ", &typed);
-        press(&mut s, Duration::from_millis(100));
-        s.tick();
-        press(&mut s, Duration::from_millis(50));
-        past_the_tail(&mut s);
-        assert_eq!(typed_now(&typed), "The demon ");
+        assert_eq!(erased(&typed), 0);
     }
 
     /// Speech the stream gave no words for, as a word said too short or
     /// too quietly for it, is typed as the second hearing has it.
     #[test]
-    fn speech_streamed_as_nothing_is_typed_as_heard_again_where_that_replaces_it() {
+    fn speech_streamed_as_nothing_is_typed_as_heard_again() {
         let typed = past_held();
-        let (mut s, _, asked) = replacing(vec![], " Yes.", &typed);
+        let (mut s, _, asked) = twice(vec![], " Yes.", &typed);
         press(&mut s, Duration::from_millis(100));
         s.tick();
         press(&mut s, Duration::from_millis(50));
@@ -2937,7 +2868,7 @@ pub(crate) mod tests {
     #[test]
     fn speech_heard_as_nothing_twice_types_nothing() {
         let typed = past_held();
-        let (mut s, _, _) = replacing(vec![], " ", &typed);
+        let (mut s, _, _) = twice(vec![], " ", &typed);
         press(&mut s, Duration::from_millis(100));
         s.tick();
         press(&mut s, Duration::from_millis(50));
@@ -2948,8 +2879,8 @@ pub(crate) mod tests {
 
     /// Hears a script as it streams while its words are wanted as they
     /// come, and nothing while they are not, as Parakeet Ultra skips its
-    /// stream then; `again` heard whole, which replaces the stream. Keeps,
-    /// at each push, whether they were wanted, if it was told.
+    /// stream then; `again` heard whole, which is typed. Keeps, at each
+    /// push, whether they were wanted, if it was told.
     struct Previewed {
         script: Script,
         again: &'static str,
@@ -2980,9 +2911,6 @@ pub(crate) mod tests {
         }
         fn reread(&mut self) -> Result<Option<String>> {
             Ok(Some(self.again.to_string()))
-        }
-        fn replaces(&self) -> bool {
-            true
         }
     }
 
@@ -3083,26 +3011,9 @@ pub(crate) mod tests {
         assert_eq!(typed_now(&typed), "Hello ");
     }
 
-    /// No speech, nothing is heard again, even where the second hearing
-    /// would replace the stream.
+    /// A dictation is heard again once its tail is over, not before.
     #[test]
-    fn a_dictation_with_no_speech_is_not_heard_again_where_that_replaces_the_stream() {
-        let typed = past_held();
-        let (mut s, _, asked) = replacing(vec![], " Okay.", &typed);
-        s.capturer = Box::new(Room);
-        press(&mut s, Duration::from_millis(100));
-        s.tick();
-        s.tick();
-        press(&mut s, Duration::from_millis(50));
-        past_the_tail(&mut s);
-        assert_eq!(asked.load(Ordering::SeqCst), 0);
-        assert_eq!(typed_now(&typed), "");
-    }
-
-    /// Heard again whole, the words heard otherwise are put right before
-    /// the dictation is typed, and nothing is taken back.
-    #[test]
-    fn a_dictation_heard_again_is_typed_with_its_words_put_right() {
+    fn a_dictation_is_heard_again_once_its_tail_is_over() {
         let typed = past_held();
         let (mut s, _, asked) = twice(
             vec!["The demon ", "crashes "],
@@ -3218,7 +3129,6 @@ pub(crate) mod tests {
             asked: Arc::default(),
             as_one: None,
             joins: Joins::default(),
-            replaces: false,
         });
         press(&mut s, Duration::from_millis(100));
         s.tick();
@@ -3229,7 +3139,7 @@ pub(crate) mod tests {
 
     /// History keeps the dictation as typed.
     #[test]
-    fn history_keeps_the_text_put_right() {
+    fn history_keeps_the_text_as_heard_again() {
         let dir = tempfile::tempdir().unwrap();
         let typed = past_held();
         let config = Config {
@@ -3268,7 +3178,6 @@ pub(crate) mod tests {
             asked: Arc::default(),
             as_one: Some((as_one.0.to_string(), as_one.1.to_string())),
             joins: joins.clone(),
-            replaces: false,
         });
         press(s, Duration::from_millis(100));
         s.tick();
@@ -3322,10 +3231,10 @@ pub(crate) mod tests {
         assert_eq!(erased(&typed), 0);
     }
 
-    /// The second's words are put right, as any dictation's are, and it
+    /// The second is typed as heard again, as any dictation is, and it
     /// is joined.
     #[test]
-    fn the_second_dictation_is_put_right_and_joined() {
+    fn the_second_dictation_is_typed_as_heard_again_and_joined() {
         let typed = past_held();
         let (mut s, _) = watched(&typed);
         dictate(&mut s, "Pay the installment. ", ("", ""));
@@ -3503,7 +3412,6 @@ pub(crate) mod tests {
             asked: Arc::default(),
             as_one: Some((" Pay the installment".into(), " but actually.".into())),
             joins: joins.clone(),
-            replaces: false,
         });
         let client = Typed::default();
         assert_eq!(s.hear(Box::new(client.clone()), 1), Ok(()));
