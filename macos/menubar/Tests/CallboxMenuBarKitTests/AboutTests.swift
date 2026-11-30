@@ -15,10 +15,11 @@ import Testing
     /// the project's site, not credits in the window.
     @Test func theLinksAreTheProjectsPages() {
         let about = About(info: [:])
-        #expect(about.links.map(\.title) == ["Source Code", "Acknowledgements"])
+        #expect(about.links.map(\.title) == ["Source Code", "Acknowledgements", "MIT License"])
         #expect(about.links.map(\.url.absoluteString) == [
             "https://github.com/lineofflight/callbox",
             "https://github.com/lineofflight/callbox/blob/main/THIRD_PARTY_NOTICES.md",
+            "https://github.com/lineofflight/callbox/blob/main/LICENSE",
         ])
     }
 
@@ -28,22 +29,11 @@ import Testing
         #expect(About.reportIssue.absoluteString == "https://github.com/lineofflight/callbox/issues/new")
     }
 
-    /// The license is linked where the footer names it, not among the
-    /// links.
-    @Test func theFooterSaysWhoseItIsAndLinksItsLicense() {
-        let footer = About.footer
-        #expect(String(footer.characters) == "© 2026 Line of Flight B.V. · MIT License")
-        let links = footer.runs.compactMap { run in run.link.map { (String(footer[run.range].characters), $0.absoluteString) } }
-        #expect(links.map(\.0) == ["MIT License"])
-        #expect(links.map(\.1) == ["https://github.com/lineofflight/callbox/blob/main/LICENSE"])
-    }
-
-    /// The models, named where the settings no longer do.
-    @Test func itNamesTheModelsThatSpeakAndHear() {
-        #expect(About.models == "Speech by Kyutai's Pocket TTS, dictation by NVIDIA's Parakeet.")
+    @Test func theFooterSaysWhoseItIs() {
+        #expect(About.footer == "© 2026 Line of Flight B.V.")
     }
 
     @Test func theSummaryIsTheTagline() {
-        #expect(About.summary == "Voice in, voice out, for your agents. It all runs on this computer.")
+        #expect(About.summary == "Voice in, voice out for agents. All runs locally.")
     }
 }
