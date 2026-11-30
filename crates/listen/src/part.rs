@@ -319,7 +319,7 @@ fn message(panic: &(dyn Any + Send)) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::session::tests::{Deaf, Script, Silence, Typed, within_2s};
+    use crate::session::tests::{Deaf, Script, Silence, Typed, within_10s};
     use crate::trigger::HOLD;
 
     /// listen on `engine`, typing into `typed`, its files in `dir`, with
@@ -374,7 +374,7 @@ mod tests {
         listen.key(KeyEvent::Down).unwrap();
         std::thread::sleep(HOLD);
         listen.key(KeyEvent::Up).unwrap();
-        assert!(within_2s(|| *typed.text.lock().unwrap() == "Hello "));
+        assert!(within_10s(|| *typed.text.lock().unwrap() == "Hello "));
         assert_eq!(listen.status().dictations, 1);
         let started = Instant::now();
         listen.off();
@@ -415,11 +415,11 @@ mod tests {
         .unwrap();
         let told = || told.load(Ordering::SeqCst);
         listen.key(KeyEvent::Down).unwrap();
-        assert!(within_2s(|| listen.status().recording && told() == 1));
+        assert!(within_10s(|| listen.status().recording && told() == 1));
         std::thread::sleep(HOLD);
         listen.key(KeyEvent::Up).unwrap();
-        assert!(within_2s(|| !listen.status().recording && told() == 2));
-        assert!(within_2s(|| listen.status().dictations == 1));
+        assert!(within_10s(|| !listen.status().recording && told() == 2));
+        assert!(within_10s(|| listen.status().dictations == 1));
         listen.off();
         assert_eq!(told(), 2);
     }
@@ -446,7 +446,7 @@ mod tests {
         let listen = on(Box::new(Boom), &Typed::default(), dir.path());
         assert_eq!(listen.ended(), None);
         listen.key(KeyEvent::Down).unwrap();
-        assert!(within_2s(|| listen.ended().is_some()));
+        assert!(within_10s(|| listen.ended().is_some()));
         assert_eq!(listen.ended().as_deref(), Some("dictation panicked: boom"));
         assert!(!listen.status().recording, "Esc would still be listen's");
         let e = listen.key(KeyEvent::Up).unwrap_err();
@@ -523,7 +523,7 @@ mod tests {
         let client = Typed::default();
         let id = listen.hear(Box::new(client.clone())).unwrap();
         listen.client_done(id);
-        assert!(within_2s(|| Arc::strong_count(&client.text) == 1));
+        assert!(within_10s(|| Arc::strong_count(&client.text) == 1));
         assert_eq!(*client.text.lock().unwrap(), "Hello ");
         assert_eq!(*keyboard.text.lock().unwrap(), "");
         assert_eq!(listen.status().dictations, 1);

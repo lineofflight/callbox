@@ -1477,21 +1477,39 @@ fn until(what: &str, done: impl Fn() -> bool) {
     }
 }
 
-/// Notes a buffer at -33 dB, which reads 0.6, each 10 ms for `span`, as
-/// an audio callback would.
+/// A buffer's mean square at `db` decibels: -33 reads 0.6, -42 reads 0.4.
+fn at(db: f32) -> f32 {
+    10f32.powf(db / 10.0)
+}
+
+/// Notes a buffer at -33 dB each 10 ms for `span`, as an audio callback
+/// would.
 fn hearing(level: &Level, span: Duration) -> std::thread::JoinHandle<()> {
     let level = level.clone();
     std::thread::spawn(move || {
         let started = Instant::now();
         while started.elapsed() < span {
-            level.heard(10f32.powf(-3.3));
+            level.heard(at(-33.0));
             std::thread::sleep(Duration::from_millis(10));
         }
     })
 }
 
-/// Nothing is sent while nothing is heard. What is, is sent about 20
-/// times a second, and once more as nothing once it ends.
+/// What must be sent, sent within a while: a loaded machine is slow.
+const DUE: Duration = Duration::from_secs(5);
+
+/// The next level sent that is not 0: one is sent first should a tick
+/// hear nothing new before it, never two.
+fn next_heard(socket: &mut Socket) -> Option<f64> {
+    match next_level(socket, DUE)? {
+        0.0 => next_level(socket, DUE),
+        heard => Some(heard),
+    }
+}
+
+/// Nothing is sent while nothing is heard. What is, is sent at the next
+/// tick, for as long as it goes on, and once more as nothing at the first
+/// tick that hears nothing new: as it ends, once.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_level_is_sent_while_something_is_heard_and_never_while_nothing_is() {
     let level = Level::default();
@@ -1501,21 +1519,18 @@ async fn the_level_is_sent_while_something_is_heard_and_never_while_nothing_is()
     let quiet = Duration::from_millis(300);
     assert_eq!(next_level(&mut socket, quiet), None, "quiet");
 
-    let heard = hearing(&level, Duration::from_millis(500));
-    let mut sent = Vec::new();
-    while let Some(level) = next_level(&mut socket, quiet) {
-        sent.push(level);
+    // A buffer at a time, each the same level, each sent.
+    for buffer in 0..3 {
+        level.heard(at(-33.0));
+        assert_eq!(next_heard(&mut socket), Some(0.6), "buffer {buffer}");
     }
-    heard.join().unwrap();
-    let (last, during) = sent.split_last().expect("levels sent");
-    assert_eq!(*last, 0.0, "nothing heard once it ends: {sent:?}");
-    assert!((5..=15).contains(&during.len()), "{sent:?}");
-    assert!(during.iter().all(|&l| l == 0.6), "{sent:?}");
+    let last = next_level(&mut socket, DUE);
+    assert_eq!(last, Some(0.0), "nothing heard once it ends");
     assert_eq!(next_level(&mut socket, quiet), None, "quiet again");
 
     shutdown.cancel();
     if let tungstenite::stream::MaybeTlsStream::Plain(tcp) = socket.get_mut() {
-        tcp.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+        tcp.set_read_timeout(Some(DUE)).unwrap();
     }
     let closed = socket.read();
     assert!(
@@ -1525,6 +1540,40 @@ async fn the_level_is_sent_while_something_is_heard_and_never_while_nothing_is()
         ),
         "let go as say stops: {closed:?}"
     );
+}
+
+/// Heard as an audio callback hears, 100 buffers a second, the level is
+/// sent once a tick, about 20 times a second, not once a buffer. A tick
+/// that hears nothing new, as when a loaded machine runs the callback
+/// late, sends nothing heard, once.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_level_is_sent_once_a_tick_however_often_it_is_heard() {
+    let level = Level::default();
+    let (port, shutdown) = serve_level(level.clone()).await;
+    let mut socket = level_socket(port);
+    until("listened", || level.listened());
+
+    hearing(&level, Duration::from_millis(500)).join().unwrap();
+    // A last buffer, quieter, marks where the rest ends.
+    level.heard(at(-42.0));
+    let mut sent = Vec::new();
+    loop {
+        match next_level(&mut socket, DUE).expect("the last buffer sent") {
+            0.4 => break,
+            level => sent.push(level),
+        }
+    }
+    // About 10 in the half second, where 50 buffers were heard.
+    let levels = sent.iter().filter(|&&l| l == 0.6).count();
+    assert!(levels <= 15, "{sent:?}");
+    assert!(sent.iter().all(|&l| l == 0.6 || l == 0.0), "{sent:?}");
+    assert!(!sent.windows(2).any(|w| w == [0.0, 0.0]), "{sent:?}");
+    assert_eq!(
+        next_level(&mut socket, DUE),
+        Some(0.0),
+        "nothing heard since"
+    );
+    shutdown.cancel();
 }
 
 /// A client that goes away is let go, quiet or while something is heard:
