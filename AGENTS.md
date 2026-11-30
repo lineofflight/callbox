@@ -29,7 +29,6 @@ callbox is a Rust workspace, GPLv3-licensed, macOS first, that builds one binary
 
 - Match the code around you: short doc comments on public items that say why, and terse names.
 - Write the name as callbox, lower case, except in the menu bar app, which writes Callbox. The parts are say and listen in the code; users see them as speech and dictation. "A dictation" is one spoken stretch.
-- A commit's subject is a plain sentence saying what the program now does: "Starting a dictation stops what an agent is saying". No `Co-Authored-By`, `Claude-Session` or other attribution lines.
 - CHANGELOG.md keeps one entry, "First release.", under Unreleased until 0.1.0 ships.
 - Public docs are casual but neutral, in short paragraphs, with real commands and output, digits for numbers, American spelling, no em dashes and no hype.
 - Markdown isn't hard-wrapped: one line per paragraph or list item; editors wrap it.
