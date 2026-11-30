@@ -266,6 +266,15 @@ impl Recognizer for Ultra {
         self.stream.push(&self.whole[from..])
     }
 
+    /// The stream's look, while it streams: while it only keeps the
+    /// dictation, it has heard nothing to look at.
+    fn peek(&mut self) -> Result<Option<String>> {
+        if self.reread && !self.preview {
+            return Ok(None);
+        }
+        self.stream.peek()
+    }
+
     /// Heard whole now where it fits the encoder, which is what `reread`
     /// gives; any other is heard out as far as it streamed. Either way the
     /// dictation is kept for `reread` and `rejoin` until the next

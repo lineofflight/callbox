@@ -41,7 +41,7 @@ For agents running over SSH, forward port 2255.
 
 ## Using it
 
-Hold Right Command while you speak and let go when you're done, or tap it, speak, and tap again. Your words are typed into whatever has focus.
+Hold Right Command while you speak and let go when you're done, or tap it and speak: it stops a second after you finish a thought, or when you tap again. Your words are typed into whatever has focus.
 
 - Esc cancels.
 - Pressed with another key, as in ⌘C, it's a normal shortcut.

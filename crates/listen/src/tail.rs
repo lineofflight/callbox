@@ -123,6 +123,20 @@ impl Tail {
         false
     }
 
+    /// How long it has been quiet since speech, a run as long as a
+    /// word's, and the frame that speech ended on: none before any. A
+    /// click or a breath is no speech, and leaves the pause be.
+    pub fn quiet(&self) -> Option<(usize, Duration)> {
+        let end = (0..self.speech.len())
+            .rev()
+            .find(|&frame| self.speech[frame] && self.run(frame))?;
+        let after = (self.speech.len() - end - 1) * FRAME;
+        Some((
+            end,
+            Duration::from_secs_f64(after as f64 / f64::from(SAMPLE_RATE)),
+        ))
+    }
+
     /// The key came up `late` after the audio last pushed was taken.
     pub fn stop(&mut self, late: Duration) {
         self.release = Some(self.heard + samples(late));
@@ -264,6 +278,38 @@ mod tests {
         before.extend(room(500, &mut seed));
         let took = tail(&before, &[]);
         assert!(about(took, BASE), "{took:?}");
+    }
+
+    /// Within a frame or two: speech fades into the room over one.
+    fn near(took: Duration, ms: u64) -> bool {
+        took.abs_diff(Duration::from_millis(ms)) <= Duration::from_millis(40)
+    }
+
+    /// The pause since speech is measured on the audio, from the end of
+    /// a word's worth of it: a click is no speech.
+    #[test]
+    fn the_quiet_since_speech_is_heard_in_the_audio() {
+        let mut seed = 5;
+        let mut tail = Tail::default();
+        tail.push(&room(1000, &mut seed));
+        assert_eq!(tail.quiet(), None, "the room alone");
+        tail.push(&speech(1400, &mut seed));
+        let (end, quiet) = tail.quiet().unwrap();
+        assert!(near(quiet, 0), "{quiet:?}");
+        tail.push(&room(1500, &mut seed));
+        let (pause, quiet) = tail.quiet().unwrap();
+        assert_eq!(pause, end);
+        assert!(near(quiet, 1500), "{quiet:?}");
+        tail.push(&noise(40, -30.0, &mut seed));
+        tail.push(&room(500, &mut seed));
+        let (pause, quiet) = tail.quiet().unwrap();
+        assert_eq!(pause, end, "a click");
+        assert!(near(quiet, 2040), "{quiet:?}");
+        tail.push(&speech(400, &mut seed));
+        tail.push(&room(200, &mut seed));
+        let (pause, quiet) = tail.quiet().unwrap();
+        assert!(pause > end, "speech again");
+        assert!(near(quiet, 200), "{quiet:?}");
     }
 
     #[test]

@@ -20,8 +20,11 @@ pub mod part;
 pub mod pauses;
 pub mod project;
 pub mod session;
+#[cfg(any(target_os = "macos", test))]
+pub mod smart_turn;
 pub mod tail;
 pub mod text;
 pub mod trigger;
 pub mod tui;
+pub mod turn;
 pub mod vocabulary;

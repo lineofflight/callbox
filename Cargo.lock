@@ -1942,6 +1942,7 @@ dependencies = [
  "ort",
  "parakeet-rs",
  "ratatui",
+ "realfft",
  "serde",
  "serde_json",
  "tempfile",

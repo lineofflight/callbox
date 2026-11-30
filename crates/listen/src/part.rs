@@ -11,7 +11,7 @@ use crate::history;
 use crate::keys::{self, KeyEvent, Listener};
 use crate::learn::{self, Learner};
 use crate::output::{self, Capture, Output};
-use crate::session::{Event, Files, Hush, Refusal, Session, Status};
+use crate::session::{Event, Files, Hush, Refusal, Session, Status, Voice};
 use anyhow::{Context, Result, anyhow, bail};
 use common::Feeds;
 use common::words::Words;
@@ -41,6 +41,44 @@ pub struct Options {
     pub output: Option<PathBuf>,
     /// Do not watch the key; only the socket starts dictations.
     pub no_keys: bool,
+}
+
+/// Smart Turn, where it runs and its model is in `models`, warmed up:
+/// a tapped dictation whose voice sounds finished ends sooner (`turn`).
+#[cfg(target_os = "macos")]
+fn voice(models: &Path) -> Option<Voice> {
+    let started = Instant::now();
+    let mut model = match crate::smart_turn::SmartTurn::load(models)
+        .and_then(|mut model| model.finished(&[0.0; SAMPLE_RATE as usize]).map(|_| model))
+    {
+        Ok(model) => model,
+        Err(e) => {
+            tracing::info!("Smart Turn not loaded, so words alone end a tapped dictation: {e:#}");
+            return None;
+        }
+    };
+    tracing::info!(
+        "Smart Turn ready in {:.1} s",
+        started.elapsed().as_secs_f32()
+    );
+    Some(Box::new(move |audio| {
+        let asked = Instant::now();
+        match model.finished(audio) {
+            Ok(finished) => {
+                tracing::debug!("Smart Turn heard in {} ms", asked.elapsed().as_millis());
+                Some(finished)
+            }
+            Err(e) => {
+                tracing::warn!("Smart Turn failed: {e:#}");
+                None
+            }
+        }
+    }))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn voice(_: &Path) -> Option<Voice> {
+    None
 }
 
 /// listen, running dictations until `off`.
@@ -103,7 +141,7 @@ impl Listen {
             tracing::warn!("could not forget the dictations kept: {e:#}");
         }
         let watch_key = !options.no_keys;
-        Listen::on_with(
+        Listen::start(
             config,
             engine,
             capturer,
@@ -114,6 +152,7 @@ impl Listen {
             changed,
             feeds.words,
             learn::system(),
+            voice(models),
         )
     }
 
@@ -132,6 +171,26 @@ impl Listen {
         changed: Changed,
         words: Words,
         learner: Option<Learner>,
+    ) -> Result<Listen> {
+        Listen::start(
+            config, engine, capturer, output, files, watch_key, hush, changed, words, learner, None,
+        )
+    }
+
+    /// As `on_with`, a tapped dictation's voice judged by `voice`.
+    #[allow(clippy::too_many_arguments)]
+    fn start(
+        config: Config,
+        engine: Box<dyn Recognizer>,
+        capturer: Box<dyn Capturer>,
+        output: Box<dyn Output>,
+        files: Files,
+        watch_key: bool,
+        hush: impl Fn() -> Box<dyn Hush> + Send + 'static,
+        changed: Changed,
+        words: Words,
+        learner: Option<Learner>,
+        voice: Option<Voice>,
     ) -> Result<Listen> {
         let status = Arc::new(Mutex::new(Status {
             engine: engine.name().to_string(),
@@ -167,6 +226,9 @@ impl Listen {
         .showing(words);
         if let Some(learner) = learner {
             session = session.learning(learner);
+        }
+        if let Some(voice) = voice {
+            session = session.judging(voice);
         }
         // Joined to the last only where every key and click that may move
         // the cursor is seen.

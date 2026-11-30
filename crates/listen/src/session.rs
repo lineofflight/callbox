@@ -46,6 +46,7 @@ use crate::project;
 use crate::tail::{self, Tail};
 use crate::text::TextFilter;
 use crate::trigger::{Action, Input, Trigger};
+use crate::turn::Turn;
 use crate::vocabulary::Vocabulary;
 use common::words::Words;
 use common::{Changed, Os};
@@ -57,8 +58,14 @@ use std::time::{Duration, Instant};
 
 /// How often the recording is read while dictating.
 const POLL: Duration = Duration::from_millis(80);
-/// A tapped dictation stops after this long without speech.
+/// A client's dictation stops after this long without a word: the client
+/// says when it is done.
 const QUIET: Duration = Duration::from_secs(120);
+/// A tapped dictation ends itself once the pause after a thought is as
+/// long as the thought asks for (`turn`), and stops after this long
+/// without a word whatever it said: walked away from, or a noise hides
+/// the pause from the audio.
+const SILENT: Duration = Duration::from_secs(20);
 /// Any dictation stops after this long.
 pub const LONGEST: Duration = Duration::from_secs(600);
 /// A press is a dictation, not the start of a shortcut, once it has lasted
@@ -193,7 +200,14 @@ pub struct Session {
     words: Words,
     /// What learns a project's vocabulary from its docs, if anything does.
     learner: Option<Learner>,
+    /// How likely a voice, its last 8 s, has finished, where that can be
+    /// heard (`smart_turn`): a tapped dictation ends itself sooner when it
+    /// has.
+    voice: Option<Voice>,
 }
+
+/// Judges how likely a voice has finished, 0 to 1, from its last 8 s.
+pub type Voice = Box<dyn FnMut(&[f32]) -> Option<f32> + Send>;
 
 /// A dictation typed, kept for `JOINS` in case the next goes on with its
 /// sentence.
@@ -218,9 +232,12 @@ struct Dictation {
     /// How much of `said` its client has, in bytes.
     sent: usize,
     started: Instant,
-    /// When words last came: a tapped dictation stops once none have for
-    /// a while.
+    /// When words last came: a dictation with the key up stops once none
+    /// have for a while.
     last_speech: Instant,
+    /// What the recogniser gave, which says how long a pause ends a
+    /// tapped dictation.
+    turn: Turn,
     /// say is hushed: the press is no shortcut.
     announced: bool,
     /// The speakers, turned down as the key went down, and up again at
@@ -278,6 +295,7 @@ impl Session {
             changed: Changed::default(),
             words: Words::default(),
             learner: None,
+            voice: None,
         }
     }
 
@@ -306,6 +324,13 @@ impl Session {
     /// heard so far, and as it ends, what it came to.
     pub fn showing(mut self, words: Words) -> Session {
         self.words = words;
+        self
+    }
+
+    /// Judge with `voice` whether a tapped dictation's speaker has
+    /// finished, as a pause begins.
+    pub fn judging(mut self, voice: Voice) -> Session {
+        self.voice = Some(voice);
         self
     }
 
@@ -556,6 +581,7 @@ impl Session {
             sent: 0,
             started,
             last_speech: now,
+            turn: Turn::default(),
             announced: false,
             lowered,
             client: None,
@@ -627,9 +653,9 @@ impl Session {
 
     /// Tell the recogniser whether the dictation's words are wanted as
     /// they come: by its client, by a client of `words`, as the window
-    /// shown while you dictate is, or while a tapped one records, as it
-    /// stops once none have come for a while (`QUIET`). Any other is
-    /// typed once it ends, and may be heard only then.
+    /// shown while you dictate is, or while a tapped one records, as what
+    /// they say ends it (`turn`). Any other is typed once it ends, and may
+    /// be heard only then.
     fn preview(&mut self) {
         let Some(d) = self.current.as_ref() else {
             return;
@@ -663,6 +689,7 @@ impl Session {
         let now = Instant::now();
         d.taken = now;
         d.tail.push(&samples);
+        d.turn.hear(&samples);
         let heard = match self.engine.push(&samples) {
             Ok(h) => h,
             Err(e) => {
@@ -675,6 +702,7 @@ impl Session {
         if !heard.trim().is_empty() {
             d.last_speech = now;
         }
+        d.turn.push(&heard);
         let mut text = d.filter.push(&heard);
         // Only a client has its words as they come: what is typed waits
         // for them all, and no pause splits it.
@@ -701,11 +729,52 @@ impl Session {
             }
             return;
         }
-        let quiet = !self.trigger.key_down() && now.duration_since(d.last_speech) > QUIET;
+        let tapped = !self.trigger.key_down();
+        let hands_free = tapped && d.client.is_none();
+        let silent = if hands_free { SILENT } else { QUIET };
+        let quiet = tapped && now.duration_since(d.last_speech) > silent;
         if quiet || now.duration_since(d.started) > LONGEST {
             tracing::info!("dictation timed out");
             let action = self.trigger.on(Input::Timeout);
             self.act(action);
+        } else if hands_free && self.said() {
+            let action = self.trigger.on(Input::Timeout);
+            self.act(action);
+        }
+    }
+
+    /// A tapped dictation has said what it meant to: the pause since its
+    /// speech is as long as how its words end asks for (`turn`).
+    fn said(&mut self) -> bool {
+        let step = engine::step(self.config.language);
+        let Some(d) = self.current.as_mut() else {
+            return false;
+        };
+        let Some((pause, quiet)) = d.tail.quiet() else {
+            return false;
+        };
+        let engine = &mut self.engine;
+        let peek = || {
+            engine.peek().unwrap_or_else(|e| {
+                tracing::warn!("recogniser failed to look at what it holds back: {e:#}");
+                None
+            })
+        };
+        let voice = &mut self.voice;
+        let judge = |audio: &[f32]| voice.as_mut().and_then(|judge| judge(audio));
+        match d.turn.verdict(pause, quiet, step, peek, judge) {
+            Some(verdict) if quiet >= verdict.wait => {
+                tracing::info!(
+                    "dictation ended itself {:.1} s into a pause, its words {:?}, its voice finished {}",
+                    quiet.as_secs_f32(),
+                    verdict.ending,
+                    verdict
+                        .finished
+                        .map_or("unheard".to_string(), |p| format!("at {p:.2}"))
+                );
+                true
+            }
+            _ => false,
         }
     }
 
@@ -1082,6 +1151,7 @@ pub(crate) mod tests {
     use crate::config::Language;
     use crate::learn::{Extract, Learner};
     use crate::trigger::HOLD;
+    use crate::turn;
     use anyhow::Context;
     use anyhow::Result;
     use common::words::Words;
@@ -1562,23 +1632,251 @@ pub(crate) mod tests {
         engine::step(Language::English)
     }
 
-    /// A tapped dictation waits out a long pause, as for a thought, and
-    /// stops after 2 minutes without a word.
+    fn stopped(s: &Session) -> bool {
+        s.current.as_ref().is_some_and(|d| d.stopped.is_some())
+    }
+
+    /// A tapped dictation walked away from, or whose pause a noise hides
+    /// from the audio, stops after 20 s without a word.
     #[test]
-    fn a_tapped_dictation_stops_after_2_minutes_of_silence() {
+    fn a_tapped_dictation_stops_after_20_s_without_a_word() {
         let typed = Typed::default();
         let mut s = session(vec!["Hello world ", "", "", ""], &typed);
         press(&mut s, Duration::from_millis(100));
         s.tick();
-        quiet_for(&mut s, Duration::from_secs(119));
+        quiet_for(&mut s, SILENT - Duration::from_secs(1));
         s.tick();
-        let stopped = |s: &Session| s.current.as_ref().is_some_and(|d| d.stopped.is_some());
-        assert!(!stopped(&s), "stopped within 2 minutes of silence");
-        quiet_for(&mut s, Duration::from_secs(121));
+        assert!(!stopped(&s), "stopped within 20 s without a word");
+        quiet_for(&mut s, SILENT + Duration::from_secs(1));
         s.tick();
-        assert!(stopped(&s), "still on after 2 minutes of silence");
+        assert!(stopped(&s), "still on 20 s without a word");
         past_the_tail(&mut s);
         assert_eq!(typed_now(&typed), "Hello world ");
+    }
+
+    /// A client says when it is done: its dictation stops after 2 minutes
+    /// without a word, as a tapped one did before it ended itself.
+    #[test]
+    fn a_client_dictation_stops_after_2_minutes_without_a_word() {
+        let mut s = session(vec!["Hello world. ", "", "", ""], &Typed::default());
+        let client = Typed::default();
+        assert_eq!(s.hear(Box::new(client.clone()), 1), Ok(()));
+        s.tick();
+        quiet_for(&mut s, QUIET - Duration::from_secs(1));
+        s.tick();
+        assert!(!stopped(&s), "stopped within 2 minutes without a word");
+        quiet_for(&mut s, QUIET + Duration::from_secs(1));
+        s.tick();
+        assert!(stopped(&s), "still on 2 minutes without a word");
+    }
+
+    /// Records a word, then the room, 80 ms a take, as a microphone does.
+    struct Talk;
+    impl Capturer for Talk {
+        fn start(&self) -> Result<Box<dyn Recorded>> {
+            Ok(Box::new(Talking {
+                said: false,
+                seed: 9,
+            }))
+        }
+    }
+    struct Talking {
+        said: bool,
+        seed: u32,
+    }
+    impl Recorded for Talking {
+        fn take_new(&mut self) -> Result<Vec<f32>> {
+            use crate::audio::speech::tests::noise;
+            Ok(if std::mem::replace(&mut self.said, true) {
+                noise(80, -60.0, &mut self.seed)
+            } else {
+                word()
+            })
+        }
+        fn stop(self: Box<Self>) -> Result<Vec<f32>> {
+            Ok(Vec::new())
+        }
+        fn cancel(self: Box<Self>) {}
+    }
+
+    /// Hears a fixed script, and holds `held` back for audio after it, as
+    /// the recogniser holds a pause's last words: once the script is
+    /// heard, a step's 12 pushes more give them, as the end and a look
+    /// before then do.
+    struct Withholds {
+        script: Script,
+        held: &'static str,
+        waited: usize,
+    }
+    impl Withholds {
+        fn held(&self) -> &'static str {
+            if self.waited < 12 { self.held } else { "" }
+        }
+    }
+    impl Recognizer for Withholds {
+        fn name(&self) -> &'static str {
+            "withholds"
+        }
+        fn reset(&mut self) {}
+        fn push(&mut self, samples: &[f32]) -> Result<String> {
+            if !self.script.0.is_empty() {
+                return self.script.push(samples);
+            }
+            self.waited += 1;
+            Ok(if self.waited == 12 { self.held } else { "" }.to_string())
+        }
+        fn finish(&mut self) -> Result<String> {
+            Ok(self.script.finish()? + self.held())
+        }
+        fn peek(&mut self) -> Result<Option<String>> {
+            Ok(Some(self.held().to_string()))
+        }
+    }
+
+    fn withholding(script: Vec<&'static str>, held: &'static str) -> Box<dyn Recognizer> {
+        Box::new(Withholds {
+            script: Script(script),
+            held,
+            waited: 0,
+        })
+    }
+
+    /// A session that records a word then the room, heard by `engine`.
+    fn talking(engine: Box<dyn Recognizer>, typed: &Typed) -> Session {
+        Session::new(
+            Config {
+                sounds: false,
+                history: false,
+                ..Config::default()
+            },
+            Files {
+                vocabulary: PathBuf::from("/nonexistent/vocabulary.txt"),
+                config: PathBuf::from("/nonexistent/config.toml"),
+                history: PathBuf::from("/nonexistent/history.txt"),
+            },
+            engine,
+            Box::new(Talk),
+            Box::new(typed.clone()),
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(Mutex::new(Status::default())),
+        )
+    }
+
+    /// Ticks, 80 ms of audio each, until the dictation stops or `within`
+    /// passes: how long into the pause after its word it stopped.
+    fn ends_after(s: &mut Session, within: Duration) -> Option<Duration> {
+        loop {
+            s.tick();
+            let d = s.current.as_ref()?;
+            let (_, quiet) = d.tail.quiet()?;
+            if d.stopped.is_some() {
+                return Some(quiet);
+            }
+            if quiet > within {
+                return None;
+            }
+        }
+    }
+
+    /// Tapped, said, and left for the pause to end it: how long into the
+    /// pause it ended, within 10 s, and what it typed.
+    fn tapped(engine: Box<dyn Recognizer>) -> (Option<Duration>, String) {
+        tapped_judged(engine, None)
+    }
+
+    /// As `tapped`, with the voice heard as `finished` this likely.
+    fn tapped_judged(
+        engine: Box<dyn Recognizer>,
+        finished: Option<f32>,
+    ) -> (Option<Duration>, String) {
+        let typed = past_held();
+        let mut s = talking(engine, &typed);
+        if let Some(finished) = finished {
+            s = s.judging(Box::new(move |audio| {
+                assert!(!audio.is_empty(), "judged on nothing");
+                Some(finished)
+            }));
+        }
+        press(&mut s, Duration::from_millis(100));
+        let ended = ends_after(&mut s, Duration::from_secs(10));
+        past_the_tail(&mut s);
+        (ended, typed_now(&typed))
+    }
+
+    /// A finished thought ends a second into its pause where the voice
+    /// sounds finished too, and is waited on where it doesn't.
+    #[test]
+    fn a_finished_thought_the_voice_doubts_is_waited_on() {
+        let said = || withholding(vec!["Change the port"], " to 2255.");
+        let (ended, _) = tapped_judged(said(), Some(0.9));
+        assert!(at(ended, turn::FINISHED), "{ended:?}");
+        let (ended, typed) = tapped_judged(said(), Some(0.2));
+        assert!(at(ended, turn::DOUBTED), "{ended:?}");
+        assert_eq!(typed, "Change the port to 2255. ");
+    }
+
+    /// Ended within a tick of `at`.
+    fn at(ended: Option<Duration>, at: Duration) -> bool {
+        ended.is_some_and(|ended| ended >= at && ended < at + Duration::from_millis(80))
+    }
+
+    /// A tapped dictation ends itself a second into the pause after a
+    /// thought said as finished, the words still held back looked at.
+    #[test]
+    fn a_finished_thought_ends_a_tapped_dictation_a_second_into_the_pause() {
+        let (ended, typed) = tapped(withholding(vec!["Change the port"], " to 2255."));
+        assert!(at(ended, turn::FINISHED), "{ended:?}");
+        assert_eq!(typed, "Change the port to 2255. ");
+    }
+
+    /// From a recogniser that cannot show what it holds back, the end is
+    /// known once it has heard the pause out.
+    #[test]
+    fn without_a_look_a_finished_thought_ends_once_the_pause_is_heard_out() {
+        let (ended, _) = tapped(Box::new(Script(vec!["Change the port to 2255. "])));
+        let heard_out = turn::heard_out(engine::step(Config::default().language));
+        assert!(at(ended, heard_out), "{ended:?}");
+    }
+
+    /// "I think we should..." is waited out: a thought still going.
+    #[test]
+    fn a_pause_mid_thought_is_waited_out_longer() {
+        let (ended, typed) = tapped(withholding(vec!["I think we"], " should"));
+        assert!(at(ended, turn::OPEN), "{ended:?}");
+        assert_eq!(typed, "I think we should ");
+        let (ended, _) = tapped(withholding(vec!["Look at the build first"], ","));
+        assert!(at(ended, turn::OPEN), "{ended:?}");
+    }
+
+    #[test]
+    fn a_thought_with_no_mark_ends_between() {
+        let (ended, _) = tapped(withholding(vec!["Change the port"], ""));
+        assert!(at(ended, turn::UNMARKED), "{ended:?}");
+    }
+
+    /// Held, a dictation ends only with the key, however long the pause
+    /// after a finished thought.
+    #[test]
+    fn a_held_dictation_never_ends_itself() {
+        let mut s = talking(withholding(vec!["Done"], "."), &past_held());
+        s.key(KeyEvent::Down, Instant::now());
+        assert_eq!(
+            ends_after(&mut s, turn::OPEN + Duration::from_secs(1)),
+            None
+        );
+        assert!(s.trigger.recording());
+    }
+
+    /// A client says when it is done, whatever the pause.
+    #[test]
+    fn a_client_dictation_never_ends_itself() {
+        let mut s = talking(withholding(vec!["Done"], "."), &Typed::default());
+        assert_eq!(s.hear(Box::new(Typed::default()), 1), Ok(()));
+        assert_eq!(
+            ends_after(&mut s, turn::OPEN + Duration::from_secs(1)),
+            None
+        );
+        assert!(s.trigger.recording());
     }
 
     /// A client has its words as they come: at a pause, the word held
