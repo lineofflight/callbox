@@ -967,8 +967,10 @@ mod tests {
         }
     }
 
+    /// Waits until `done`, 10 s at most: soon, but a loaded machine may be
+    /// slow to get there.
     fn wait_until(what: &str, done: impl Fn() -> bool) {
-        let deadline = Instant::now() + Duration::from_secs(2);
+        let deadline = Instant::now() + Duration::from_secs(10);
         while !done() {
             assert!(Instant::now() < deadline, "timed out waiting for {what}");
             std::thread::sleep(Duration::from_millis(5));
@@ -1718,16 +1720,19 @@ mod tests {
         }
     }
 
-    /// Keeps each run of samples it is given, and plays none of it.
+    /// Keeps each run of samples it is given, and when, and plays none of
+    /// it.
     #[derive(Default)]
     struct Kept {
         generation: AtomicU64,
         runs: Mutex<Vec<Vec<f32>>>,
+        given: Mutex<Vec<Instant>>,
     }
 
     impl Output for Kept {
         fn play_since(&self, _since: u64, samples: &[f32], _rate: u32) -> Result<bool> {
             self.runs.lock().unwrap().push(samples.to_vec());
+            self.given.lock().unwrap().push(Instant::now());
             Ok(false)
         }
         fn interrupt(&self) {
@@ -1886,9 +1891,13 @@ mod tests {
         // The tone's own first sample is 0 too, so the lead may count one
         // more than the pause added, when it was added whole.
         let sample = Duration::from_secs_f64(1.0 / 24_000.0);
+        // What passed in silence between the two counts toward the pause,
+        // and a loaded machine may take a while to get to the second.
+        let given = output.given.lock().unwrap().clone();
+        let passed = given[1] - given[0];
         assert!(
-            lead <= added + sample && lead > added - Duration::from_millis(50),
-            "{lead:?} before the second agent"
+            lead <= added + sample && lead + passed + sample > added,
+            "{lead:?} before the second agent, {passed:?} after the first"
         );
         let second = &alone("Two.")[0];
         assert_eq!(&runs[1][runs[1].len() - second.len()..], &second[..]);

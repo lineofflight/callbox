@@ -307,7 +307,7 @@ impl Session {
     /// Run until `Event::Off`, or until every sender of `events` is gone.
     pub fn run(mut self, events: Receiver<Event>) {
         'events: loop {
-            match events.recv_timeout(self.wait()) {
+            match events.recv_timeout(self.wait(Instant::now())) {
                 Ok(event) => {
                     if !self.handle(event) {
                         break;
@@ -335,14 +335,14 @@ impl Session {
         }
     }
 
-    /// How long to wait for an event before the next tick: a poll, or
-    /// until a dictation's base tail has passed, if sooner.
-    fn wait(&self) -> Duration {
+    /// How long to wait, from `now`, for an event before the next tick: a
+    /// poll, or until a dictation's base tail has passed, if sooner.
+    fn wait(&self, now: Instant) -> Duration {
         let base = self
             .current
             .as_ref()
             .and_then(|d| d.stopped)
-            .map(|at| (at + tail::BASE).saturating_duration_since(Instant::now()));
+            .map(|at| (at + tail::BASE).saturating_duration_since(now));
         match base {
             Some(left) if !left.is_zero() => left.min(POLL),
             _ => POLL,
@@ -1789,8 +1789,8 @@ pub(crate) mod tests {
         tx.send(Event::Key(KeyEvent::Down, t)).unwrap();
         tx.send(Event::Key(KeyEvent::Other, t + Duration::from_millis(20)))
             .unwrap();
-        assert!(within_2s(|| say.held() == 1), "the press never held say");
-        assert!(within_2s(|| say.held() == 0), "the shortcut never let go");
+        assert!(within_10s(|| say.held() == 1), "the press never held say");
+        assert!(within_10s(|| say.held() == 0), "the shortcut never let go");
         assert_eq!(say.hushes(), 0, "a shortcut hushed say");
     }
 
@@ -1887,7 +1887,7 @@ pub(crate) mod tests {
         assert!(hear(&tx, &client, 1));
         assert_eq!(say.held(), 1);
         tx.send(Event::ClientDone(1)).unwrap();
-        assert!(within_2s(|| say.held() == 0), "say still waits");
+        assert!(within_10s(|| say.held() == 0), "say still waits");
         assert_eq!(*client.text.lock().unwrap(), "Hello ");
     }
 
@@ -1916,7 +1916,7 @@ pub(crate) mod tests {
         tx.send(Event::Key(KeyEvent::Down, t)).unwrap();
         tx.send(Event::Key(KeyEvent::Up, t + Duration::from_millis(100)))
             .unwrap();
-        assert!(within_2s(|| thread.is_finished()), "it never panicked");
+        assert!(within_10s(|| thread.is_finished()), "it never panicked");
         assert_eq!(say.held(), 0);
     }
 
@@ -2048,9 +2048,10 @@ pub(crate) mod tests {
         (tx, std::thread::spawn(move || s.run(rx)))
     }
 
-    /// Whether `done` comes true within 2 s.
-    pub(crate) fn within_2s(done: impl Fn() -> bool) -> bool {
-        let deadline = Instant::now() + Duration::from_secs(2);
+    /// Whether `done` comes true within 10 s: soon, but a loaded machine
+    /// may be slow to get there.
+    pub(crate) fn within_10s(done: impl Fn() -> bool) -> bool {
+        let deadline = Instant::now() + Duration::from_secs(10);
         while !done() {
             if Instant::now() > deadline {
                 return false;
@@ -2083,7 +2084,7 @@ pub(crate) mod tests {
         tx.send(Event::Key(KeyEvent::Down, Instant::now())).unwrap();
         std::thread::sleep(ANNOUNCE + Duration::from_millis(100));
         tx.send(Event::Off).unwrap();
-        assert!(within_2s(|| thread.is_finished()), "the session ran on");
+        assert!(within_10s(|| thread.is_finished()), "the session ran on");
         assert_eq!(*typed.text.lock().unwrap(), "");
         let status = status.lock().unwrap();
         assert_eq!(status.dictations, 0, "stopped, not cancelled");
@@ -2096,14 +2097,14 @@ pub(crate) mod tests {
         let client = Typed::default();
         let (tx, _thread) = running(session(vec!["Hello ", "world "], &keyboard));
         assert!(hear(&tx, &client, 1));
-        assert!(within_2s(|| *client.text.lock().unwrap() == "Hello world"));
+        assert!(within_10s(|| *client.text.lock().unwrap() == "Hello world"));
         assert_eq!(*keyboard.text.lock().unwrap(), "");
         tx.send(Event::ClientDone(1)).unwrap();
-        assert!(within_2s(|| client.text.lock().unwrap().ends_with(' ')));
+        assert!(within_10s(|| client.text.lock().unwrap().ends_with(' ')));
         assert_eq!(*client.text.lock().unwrap(), "Hello world ");
         assert_eq!(*keyboard.text.lock().unwrap(), "");
         assert!(
-            within_2s(|| Arc::strong_count(&client.text) == 1),
+            within_10s(|| Arc::strong_count(&client.text) == 1),
             "the client is still held"
         );
     }
@@ -2137,7 +2138,7 @@ pub(crate) mod tests {
         })
         .unwrap();
         assert_eq!(answer.recv().unwrap(), Ok(()));
-        assert!(within_2s(|| !status.lock().unwrap().recording));
+        assert!(within_10s(|| !status.lock().unwrap().recording));
         assert_eq!(
             status.lock().unwrap().dictations,
             0,
@@ -2175,11 +2176,11 @@ pub(crate) mod tests {
         assert!(!hear(&tx, &Typed::default(), 8));
         assert_eq!(status.lock().unwrap().dictations, 0, "the key's stopped");
         tx.send(Event::Key(KeyEvent::Up, t + HOLD)).unwrap();
-        assert!(within_2s(|| keyboard.text.lock().unwrap().ends_with(' ')));
+        assert!(within_10s(|| keyboard.text.lock().unwrap().ends_with(' ')));
         assert_eq!(*keyboard.text.lock().unwrap(), "one two ");
         tx.send(Event::ClientDone(7)).unwrap();
         tx.send(Event::Key(KeyEvent::Down, Instant::now())).unwrap();
-        assert!(within_2s(|| status.lock().unwrap().recording));
+        assert!(within_10s(|| status.lock().unwrap().recording));
     }
 
     /// Enter pressed in the client's terminal is no shortcut: it cancels
@@ -2195,7 +2196,7 @@ pub(crate) mod tests {
         assert!(hear(&tx, &client, 1));
         tx.send(Event::Key(KeyEvent::Other, Instant::now()))
             .unwrap();
-        assert!(within_2s(|| *client.text.lock().unwrap() == "Hello world"));
+        assert!(within_10s(|| *client.text.lock().unwrap() == "Hello world"));
         assert!(status.lock().unwrap().recording, "cancelled by another key");
 
         let t = Instant::now();
@@ -2203,7 +2204,7 @@ pub(crate) mod tests {
         tx.send(Event::Key(KeyEvent::Up, t + Duration::from_millis(50)))
             .unwrap();
         assert!(
-            within_2s(|| Arc::strong_count(&client.text) == 1),
+            within_10s(|| Arc::strong_count(&client.text) == 1),
             "the key did not stop it"
         );
         assert_eq!(*client.text.lock().unwrap(), "Hello world ");
@@ -2214,7 +2215,7 @@ pub(crate) mod tests {
         tx.send(Event::Key(KeyEvent::Escape, Instant::now()))
             .unwrap();
         assert!(
-            within_2s(|| Arc::strong_count(&cancelled.text) == 1),
+            within_10s(|| Arc::strong_count(&cancelled.text) == 1),
             "Esc did not cancel it"
         );
         assert_eq!(
@@ -2333,7 +2334,8 @@ pub(crate) mod tests {
     }
 
     /// The session ends the tail on its own, once it has passed, with no
-    /// event to wake it.
+    /// event to wake it, and never before. How soon after is held by the
+    /// next test, without a clock: a loaded machine wakes a thread late.
     #[test]
     fn the_tail_ends_on_time_without_another_event() {
         let tape = Tape::default();
@@ -2343,13 +2345,28 @@ pub(crate) mod tests {
         tx.send(Event::Key(KeyEvent::Down, up - HOLD)).unwrap();
         tx.send(Event::Key(KeyEvent::Up, up)).unwrap();
         assert!(
-            within_2s(|| tape.stopped().is_some()),
+            within_10s(|| tape.stopped().is_some()),
             "the tail never ended"
         );
         let after = tape.stopped().unwrap() - up;
         assert!(after >= tail::BASE, "stopped {after:?} after the key");
-        assert!(after < tail::BASE + POLL, "stopped {after:?} after the key");
-        assert!(within_2s(|| typed_now(&typed) == "Hello "));
+        assert!(within_10s(|| typed_now(&typed) == "Hello "));
+    }
+
+    /// The session waits a poll at most for its next tick, and in a tail
+    /// only until the base tail has passed, so the tail ends then, not at
+    /// the poll after.
+    #[test]
+    fn a_tail_is_waited_for_to_its_end() {
+        let mut s = taped(vec![], &Typed::default(), &Tape::default());
+        assert_eq!(s.wait(Instant::now()), POLL, "nothing records");
+        held(&mut s);
+        let stopped = s.current.as_ref().and_then(|d| d.stopped).unwrap();
+        assert_eq!(s.wait(stopped), POLL, "more than a poll to go");
+        let left = POLL / 2;
+        assert_eq!(s.wait(stopped + tail::BASE - left), left);
+        // Speech may run into its end and hold the tail open.
+        assert_eq!(s.wait(stopped + tail::BASE), POLL, "past the base");
     }
 
     #[test]
@@ -2435,7 +2452,7 @@ pub(crate) mod tests {
         tx.send(Event::Key(KeyEvent::Down, up - HOLD)).unwrap();
         tx.send(Event::Key(KeyEvent::Up, up)).unwrap();
         tx.send(Event::Off).unwrap();
-        assert!(within_2s(|| thread.is_finished()), "the session ran on");
+        assert!(within_10s(|| thread.is_finished()), "the session ran on");
         assert_eq!(typed_now(&typed), "Hello world ");
         assert_eq!(status.lock().unwrap().dictations, 1);
     }
