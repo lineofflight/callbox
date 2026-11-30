@@ -6,7 +6,7 @@ cask "callbox" do
 
   url "https://github.com/lineofflight/callbox/releases/download/v#{version}/Callbox-#{version}-macos-arm64.zip"
   name "Callbox"
-  desc "Voice in, voice out, for your agents"
+  desc "Voice in, voice out for agents"
   homepage "https://github.com/lineofflight/callbox"
 
   depends_on arch: :arm64
@@ -38,10 +38,10 @@ cask "callbox" do
   caveats <<~EOS
     Start callbox; the first start downloads speech's Pocket TTS, about 370 MB:
       callbox start
-    For dictation, turn it on too: it downloads Parakeet, about 610 MB
-    for English, and walks you through the Microphone and Accessibility:
+    For dictation, turn it on too: it downloads Parakeet, about 630 MB,
+    and walks you through the Microphone and Accessibility:
       callbox dictation on
-    For a microphone in the menu bar, with your last dictations and the
+    For Callbox in the menu bar, with your last dictations and
     settings, open Callbox Menu Bar once; it starts at login from then on:
       open -a "Callbox Menu Bar"
   EOS
