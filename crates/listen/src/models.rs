@@ -269,21 +269,18 @@ mod tests {
         assert_eq!(about(ULTRA.files.iter().map(|f| f.2).sum()), "630 MB");
     }
 
-    /// Only the model of the language set is fetched, whether dictations
-    /// are heard again or not: nothing else hears them again.
+    /// Only the model of the language set is fetched: on a Mac the same
+    /// one hears a dictation again.
     #[test]
-    fn one_model_is_fetched_whether_or_not_dictations_are_heard_again() {
+    fn one_model_is_fetched_for_the_language_set() {
         for language in Language::ALL {
-            for fix in [true, false] {
-                let config = Config {
-                    language,
-                    fix,
-                    ..Config::default()
-                };
-                let pins = pins(&config);
-                assert_eq!(pins.len(), 1, "{language:?}, fix {fix}");
-                assert_eq!(pins[0].dir, pin(language).dir);
-            }
+            let config = Config {
+                language,
+                ..Config::default()
+            };
+            let pins = pins(&config);
+            assert_eq!(pins.len(), 1, "{language:?}");
+            assert_eq!(pins[0].dir, pin(language).dir);
         }
     }
 

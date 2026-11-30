@@ -20,7 +20,6 @@ let sampleConfig = """
     "key": {"value": "right-command", "help": "tap or hold to dictate", "choices": [{"id": "right-command", "label": "Right Command"}, {"id": "right-option", "label": "Right Option"}]},
     "sounds": {"value": true, "help": "a sound as dictation starts and stops"},
     "background": {"volume": {"value": 30, "help": "how loud the Mac's other sound plays while you dictate, as a percentage of your volume", "min": 0, "max": 100, "step": 5}},
-    "fix": {"value": false, "help": "as a dictation ends, it is heard again whole, and the words heard differently are put right before it is typed"},
     "history": {"value": true, "help": "keeps the last 10 for callbox history; off forgets them"}
   }
 }
@@ -42,8 +41,6 @@ let sampleConfig = """
         #expect(config.dictation.background.volume.range == 0...100)
         #expect(config.dictation.background.volume.step == 5)
         #expect(config.dictation.history.help.hasPrefix("keeps"))
-        #expect(config.dictation.fix.value == false)
-        #expect(config.dictation.fix.help.hasPrefix("as a dictation ends"))
     }
 
     /// dictation's background volume slides with no tick marks, as speech's volume does, and is
@@ -92,6 +89,5 @@ let sampleConfig = """
         #expect(Change.dictationSounds(false).arguments == ["config", "set", "dictation.sounds", "false"])
         #expect(Change.dictationBackgroundVolume(0).arguments == ["config", "set", "dictation.background.volume", "0"])
         #expect(Change.dictationHistory(true).arguments == ["config", "set", "dictation.history", "true"])
-        #expect(Change.dictationFix(false).arguments == ["config", "set", "dictation.fix", "false"])
     }
 }

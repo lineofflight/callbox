@@ -1,12 +1,11 @@
 //! `callbox config get` and `callbox config set`: the settings the screen
 //! edits, and the character agents speak in, read and written one at a
 //! time, for scripts and the menu bar app. Each goes by its place in the
-//! file: say's four user-wide settings as `speech.<key>`, listen's five
-//! as `dictation.<key>`, `fix` among them on a Mac, where dictations are
-//! fixed, and `language` elsewhere, where it picks the model; a project's
-//! or an agent's entry is the screen's alone. A value is written as the screen writes it, keeping the file's
-//! comments, and a value the setting cannot take is refused, never
-//! clamped.
+//! file: say's four user-wide settings as `speech.<key>`, listen's four
+//! as `dictation.<key>`, and off a Mac `language`, where it picks the
+//! model; a project's or an agent's entry is the screen's alone. A value
+//! is written as the screen writes it, keeping the file's comments, and a
+//! value the setting cannot take is refused, never clamped.
 
 use anyhow::{Context, Result, anyhow, bail};
 use listen::config::{Key as Hotkey, Language, MAX_VOLUME, VOLUME_STEP};
@@ -78,7 +77,6 @@ impl Key {
                 Row::Language => "language",
                 Row::Sounds => "sounds",
                 Row::BackgroundVolume => "background.volume",
-                Row::Fix => "fix",
                 Row::History => "history",
             },
         }
@@ -163,7 +161,6 @@ impl Current {
                 Row::Language => listen.language.name().into(),
                 Row::Sounds => listen.sounds.into(),
                 Row::BackgroundVolume => listen.background.volume.into(),
-                Row::Fix => listen.fix.into(),
                 Row::History => listen.history.into(),
             },
         }
@@ -220,7 +217,7 @@ impl Current {
                             })
                             .into(),
                     )),
-                    Row::Sounds | Row::BackgroundVolume | Row::Fix | Row::History => None,
+                    Row::Sounds | Row::BackgroundVolume | Row::History => None,
                 };
                 let range = (row == Row::BackgroundVolume).then_some(Range::Percent {
                     min: 0,
@@ -470,7 +467,6 @@ fn listened(row: Row, value: &str) -> Result<Listened> {
                     anyhow!("{name}: {value:?} is not a whole number from 0 to {MAX_VOLUME}")
                 })?,
         ),
-        Row::Fix => Listened::Fix(truth()?),
         Row::History => Listened::History(truth()?),
     })
 }
@@ -517,12 +513,6 @@ mod tests {
         })
     }
 
-    /// Whether this system hears dictations again, and so has
-    /// `dictation.fix`.
-    fn fixes() -> bool {
-        listen::fix::offered(common::Os::HERE)
-    }
-
     /// Whether this system picks a language, and so has
     /// `dictation.language`: all but a Mac.
     fn languages() -> bool {
@@ -535,11 +525,11 @@ mod tests {
         if languages() {
             names.push("dictation.language");
         }
-        names.extend(["dictation.sounds", "dictation.background.volume"]);
-        if fixes() {
-            names.push("dictation.fix");
-        }
-        names.push("dictation.history");
+        names.extend([
+            "dictation.sounds",
+            "dictation.background.volume",
+            "dictation.history",
+        ]);
         names
     }
 
@@ -553,8 +543,8 @@ mod tests {
         ];
         want.extend(listen_names());
         assert_eq!(names(), want);
-        assert_eq!(names().len(), 9, "fix on a Mac, language elsewhere");
-        assert_ne!(fixes(), languages());
+        let language = usize::from(languages());
+        assert_eq!(names().len(), 8 + language, "language off a Mac alone");
     }
 
     #[test]
@@ -590,9 +580,6 @@ mod tests {
         ] {
             assert_eq!(get(&path, Some(key), false), want, "{key}");
         }
-        if fixes() {
-            assert_eq!(get(&path, Some("dictation.fix"), false), "true\n");
-        }
         if languages() {
             assert_eq!(get(&path, Some("dictation.language"), false), "english\n");
         }
@@ -623,11 +610,6 @@ mod tests {
     fn with_no_file_get_lists_the_defaults_as_toml() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
-        let fix = if fixes() {
-            "dictation.fix = true\n"
-        } else {
-            ""
-        };
         let language = if languages() {
             "dictation.language = \"english\"\n"
         } else {
@@ -636,7 +618,7 @@ mod tests {
         assert_eq!(
             get(&path, None, false),
             format!(
-                "speech.voice = \"charles\"\nspeech.volume = 0.8\nspeech.quiet_hours = \"off\"\nspeech.character = \"{PERSONA}\"\ndictation.key = \"right-command\"\n{language}dictation.sounds = true\ndictation.background.volume = 50\n{fix}dictation.history = true\n"
+                "speech.voice = \"charles\"\nspeech.volume = 0.8\nspeech.quiet_hours = \"off\"\nspeech.character = \"{PERSONA}\"\ndictation.key = \"right-command\"\n{language}dictation.sounds = true\ndictation.background.volume = 50\ndictation.history = true\n"
             )
         );
         assert!(!path.exists(), "reading writes nothing");
@@ -685,9 +667,6 @@ mod tests {
         let mut dictation = keys("dictation");
         dictation.sort();
         let mut want = vec!["background", "history", "key", "sounds"];
-        if fixes() {
-            want.insert(1, "fix");
-        }
         if languages() {
             want.insert(want.len() - 1, "language");
         }
@@ -791,12 +770,6 @@ mod tests {
             listen["history"],
             json!({"value": true, "help": "keeps the last 10 for callbox history; off forgets them"})
         );
-        if fixes() {
-            assert_eq!(
-                listen["fix"],
-                json!({"value": true, "help": "as a dictation ends, it is heard again whole, and the words heard differently are put right before it is typed"})
-            );
-        }
     }
 
     #[test]
@@ -833,9 +806,6 @@ mod tests {
             ("dictation.background.volume", "20"),
             ("dictation.history", "false"),
         ];
-        if fixes() {
-            settings.push(("dictation.fix", "false"));
-        }
         if languages() {
             settings.push(("dictation.language", "any"));
         }
@@ -843,7 +813,6 @@ mod tests {
             write(&path, key, value).unwrap();
             assert_eq!(get(&path, Some(key), false), format!("{value}\n"), "{key}");
         }
-        let fix = if fixes() { "fix = false\n" } else { "" };
         let language = if languages() {
             "language = \"any\"\n"
         } else {
@@ -852,7 +821,7 @@ mod tests {
         assert_eq!(
             text(&path),
             format!(
-                "# mine\n[speech]\nvoice = \"vera\"  # the voice\nvolume = 0.5\nquiet_hours = \"22:00-07:00\"\ncharacter = \"Calm, and brief.\"\n\n[dictation]\nkey = \"right-option\"\nsounds = false\nbackground.volume = 20\nhistory = false\n{fix}{language}"
+                "# mine\n[speech]\nvoice = \"vera\"  # the voice\nvolume = 0.5\nquiet_hours = \"22:00-07:00\"\ncharacter = \"Calm, and brief.\"\n\n[dictation]\nkey = \"right-option\"\nsounds = false\nbackground.volume = 20\nhistory = false\n{language}"
             )
         );
     }
@@ -997,7 +966,7 @@ mod tests {
         }
         // The old names are no settings now.
         let all = names().join(", ");
-        for old in ["voice", "listen.key", "listen.fix"] {
+        for old in ["voice", "listen.key", "listen.fix", "dictation.fix"] {
             let e = write(&path, old, "vera").unwrap_err();
             assert_eq!(
                 e.to_string(),

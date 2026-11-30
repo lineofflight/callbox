@@ -1,7 +1,7 @@
 import Foundation
 
 /// The settings as `callbox config get --json` prints them: speech's three
-/// and dictation's five, each with its value, its help line and its choices
+/// and dictation's four, each with its value, its help line and its choices
 /// or range, so the Settings window offers what `callbox config` does. The
 /// character agents speak in, which only `callbox config set` changes, is
 /// left out. There is no language to pick: on a Mac one model hears
@@ -27,9 +27,6 @@ public struct Config: Decodable, Equatable {
         public let key: ChoiceSetting
         public let sounds: BoolSetting
         public let background: Background
-        /// Whether a dictation is heard again as it ends, and put right
-        /// before it is typed.
-        public let fix: BoolSetting
         public let history: BoolSetting
 
         /// What plays under your dictation: more settings may follow.
@@ -187,7 +184,6 @@ public enum Change: Equatable {
     case dictationKey(String)
     case dictationSounds(Bool)
     case dictationBackgroundVolume(Int)
-    case dictationFix(Bool)
     case dictationHistory(Bool)
 
     /// The arguments to `callbox`.
@@ -199,7 +195,6 @@ public enum Change: Equatable {
         case .dictationKey(let key): ("dictation.key", key)
         case .dictationSounds(let on): ("dictation.sounds", String(on))
         case .dictationBackgroundVolume(let percent): ("dictation.background.volume", String(percent))
-        case .dictationFix(let on): ("dictation.fix", String(on))
         case .dictationHistory(let on): ("dictation.history", String(on))
         }
         return ["config", "set", key, value]

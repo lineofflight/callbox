@@ -27,8 +27,6 @@ final class SettingsModel: ObservableObject {
     @Published var sounds = true
     /// How loud the Mac's other sound plays while you dictate, as a percentage of your volume, where its slider stands.
     @Published var level = 50.0
-    /// Whether a dictation is heard again as it ends, and put right before it is typed.
-    @Published var fix = true
     @Published var history = true
     /// Whether the window shows while you dictate: the menu bar's own
     /// setting, in its defaults, as without it there is no window.
@@ -105,7 +103,6 @@ final class SettingsModel: ObservableObject {
         sounds = config.dictation.sounds.value
         level = Double(config.dictation.background.volume.value)
         savedLevel = config.dictation.background.volume.value
-        fix = config.dictation.fix.value
         history = config.dictation.history.value
         error = nil
     }

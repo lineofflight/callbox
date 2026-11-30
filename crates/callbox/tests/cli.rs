@@ -246,16 +246,6 @@ fn clone_refuses_a_bad_name_and_touches_nothing() {
     );
 }
 
-/// dictation's settings line for `dictation.fix`, which a system that
-/// fixes dictations has, before `dictation.history`.
-fn fix_line() -> &'static str {
-    if listen::fix::offered(Os::HERE) {
-        "dictation.fix = true\n"
-    } else {
-        ""
-    }
-}
-
 /// dictation's settings line for `dictation.language`, which a system
 /// whose language picks the model has, after `dictation.key`.
 fn language_line() -> &'static str {
@@ -305,10 +295,9 @@ fn config_set_writes_a_setting_that_get_reads_back() {
     assert_eq!(
         run(home.path(), &["config", "get"]).0,
         format!(
-            "speech.voice = \"charles\"\nspeech.volume = 0.5\nspeech.quiet_hours = \"off\"\nspeech.character = \"{}\"\ndictation.key = \"right-option\"\n{}dictation.sounds = true\ndictation.background.volume = 20\n{}dictation.history = true\n",
+            "speech.voice = \"charles\"\nspeech.volume = 0.5\nspeech.quiet_hours = \"off\"\nspeech.character = \"{}\"\ndictation.key = \"right-option\"\n{}dictation.sounds = true\ndictation.background.volume = 20\ndictation.history = true\n",
             say::mcp::PERSONA,
             language_line(),
-            fix_line()
         )
     );
     assert_eq!(
@@ -337,11 +326,6 @@ fn config_set_refuses_what_a_setting_cannot_take_and_leaves_the_file() {
 
     let (stdout, stderr, code) = run(home.path(), &["config", "get", "colour"]);
     assert_eq!((stdout.as_str(), code), ("", Some(1)));
-    let fix = if fix_line().is_empty() {
-        ""
-    } else {
-        "dictation.fix, "
-    };
     let language = if language_line().is_empty() {
         ""
     } else {
@@ -350,7 +334,7 @@ fn config_set_refuses_what_a_setting_cannot_take_and_leaves_the_file() {
     assert_eq!(
         stderr,
         format!(
-            "callbox: no setting \"colour\"; the settings are speech.voice, speech.volume, speech.quiet_hours, speech.character, dictation.key, {language}dictation.sounds, dictation.background.volume, {fix}dictation.history\n"
+            "callbox: no setting \"colour\"; the settings are speech.voice, speech.volume, speech.quiet_hours, speech.character, dictation.key, {language}dictation.sounds, dictation.background.volume, dictation.history\n"
         )
     );
 }
@@ -379,9 +363,6 @@ fn config_get_json_shows_every_setting_and_what_it_can_be() {
         ["character", "quiet_hours", "voice", "volume"]
     );
     let mut dictation = vec!["background", "history", "key", "sounds"];
-    if !fix_line().is_empty() {
-        dictation.insert(1, "fix");
-    }
     if !language_line().is_empty() {
         dictation.insert(dictation.len() - 1, "language");
     }

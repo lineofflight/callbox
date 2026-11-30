@@ -3,7 +3,6 @@
 //! and its default used, and a file that is not valid TOML is logged and
 //! ignored.
 
-use crate::fix;
 use common::Os;
 use serde::Deserialize;
 use std::path::Path;
@@ -99,9 +98,6 @@ pub struct Config {
     pub background: Background,
     /// Keep the last few dictations, for `callbox history`.
     pub history: bool,
-    /// Hear a dictation again whole as it ends, and type it as heard so
-    /// (`fix`), where that is offered.
-    pub fix: bool,
 }
 
 /// `[dictation.background]`: what the Mac's other sound does while you
@@ -128,7 +124,6 @@ impl Default for Config {
             sounds: true,
             background: Background::default(),
             history: true,
-            fix: true,
         }
     }
 }
@@ -148,19 +143,6 @@ pub const MAX_VOLUME: u32 = 100;
 pub const VOLUME_STEP: u32 = 5;
 
 impl Config {
-    /// Whether this system hears dictations again, as `fixes_on` says
-    /// for it.
-    pub fn fixes(&self) -> bool {
-        self.fixes_on(Os::HERE)
-    }
-
-    /// Whether dictations are heard again on `os`, and put right: where
-    /// `fix` says it is offered, a Mac, whose Parakeet Ultra hears every
-    /// language whole.
-    pub fn fixes_on(&self, os: Os) -> bool {
-        self.fix && fix::offered(os)
-    }
-
     /// Parse `text`, keeping each valid setting and naming each bad one.
     pub fn parse(text: &str) -> (Config, Vec<String>) {
         let mut warnings = Vec::new();
@@ -193,7 +175,6 @@ impl Config {
                     "language" => config.language = parsed.language,
                     "sounds" => config.sounds = parsed.sounds,
                     "history" => config.history = parsed.history,
-                    "fix" => config.fix = parsed.fix,
                     _ => {}
                 },
                 Err(e) => warnings.push(format!("ignoring `{TABLE}.{name}`: {}", e.message())),
@@ -262,32 +243,13 @@ mod tests {
     #[test]
     fn every_setting_parses() {
         let (config, warnings) = Config::parse(
-            "[dictation]\nkey = \"right-option\"\nsounds = false\nbackground.volume = 0\nhistory = false\nfix = false\n",
+            "[dictation]\nkey = \"right-option\"\nsounds = false\nbackground.volume = 0\nhistory = false\n",
         );
         assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!(config.key, Key::RightOption);
         assert!(!config.sounds);
         assert_eq!(config.background.volume, 0);
         assert!(!config.history);
-        assert!(!config.fix);
-    }
-
-    /// Parakeet Ultra hears every language on a Mac, so any is heard
-    /// again there, as English is.
-    #[test]
-    fn dictations_are_heard_again_on_a_mac_unless_turned_off() {
-        for language in Language::ALL {
-            let config = Config {
-                language,
-                ..Config::default()
-            };
-            assert!(config.fix);
-            assert!(config.fixes_on(Os::Mac), "{language:?}");
-            assert!(!config.fixes_on(Os::Linux), "{language:?}");
-            assert!(!config.fixes_on(Os::Windows), "{language:?}");
-        }
-        let off = Config::parse("[dictation]\nfix = false\n").0;
-        assert!(!off.fixes_on(Os::Mac));
     }
 
     #[test]
@@ -372,13 +334,16 @@ mod tests {
     }
 
     /// A key of the old `[listen]` table, or one it no longer had, is
-    /// unknown in `[dictation]`, as any other is.
+    /// unknown in `[dictation]`, as any other is: `fix` among them, as a
+    /// Mac now hears every dictation again.
     #[test]
     fn an_old_key_is_unknown() {
         for text in [
             "[dictation]\nvolume = 20\n",
             "[dictation]\nlatency = 320\n",
             "[dictation]\non_start = \"callbox hush\"\n",
+            "[dictation]\nfix = false\n",
+            "[dictation]\nfix = true\n",
         ] {
             let (config, warnings) = Config::parse(text);
             assert_eq!(config, Config::default(), "{text}");
@@ -415,7 +380,7 @@ mod tests {
             warnings,
             [
                 "ignoring `dictation.background`: expected a table, found integer",
-                "ignoring `dictation.x`: unknown field `x`, expected one of `key`, `language`, `sounds`, `background`, `history`, `fix`",
+                "ignoring `dictation.x`: unknown field `x`, expected one of `key`, `language`, `sounds`, `background`, `history`",
             ]
         );
         let (config, warnings) =

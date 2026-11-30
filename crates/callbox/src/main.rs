@@ -200,8 +200,8 @@ enum ConfigAction {
         /// The setting: speech.voice, speech.volume, speech.quiet_hours,
         /// speech.character,
         /// dictation.key, dictation.language (off a Mac),
-        /// dictation.sounds, dictation.background.volume, dictation.fix
-        /// (on a Mac) or dictation.history.
+        /// dictation.sounds, dictation.background.volume or
+        /// dictation.history.
         key: Option<String>,
         /// Print JSON instead, with each setting's help and choices.
         #[arg(long)]

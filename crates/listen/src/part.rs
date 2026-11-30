@@ -6,14 +6,15 @@
 use crate::audio::{Capturer, File, Mic, speakers};
 use crate::config::{Config, Key};
 use crate::engine::{self, Recognizer, SAMPLE_RATE};
+use crate::fix;
 use crate::history;
 use crate::keys::{self, KeyEvent, Listener};
 use crate::output::{self, Capture, Output};
 use crate::session::{Event, Files, Hush, Refusal, Session, Status};
 use anyhow::{Context, Result, anyhow, bail};
-use common::Changed;
 use common::Feeds;
 use common::words::Words;
+use common::{Changed, Os};
 use std::any::Any;
 use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
@@ -55,12 +56,12 @@ pub struct Listen {
 impl Listen {
     /// Loads and warms up the recogniser, which takes seconds, so the
     /// caller runs it off its async threads, with the offline encoder
-    /// where `config` hears dictations again; then opens the microphone or
-    /// `options.input`, the keyboard or `options.output`, and is on. With
-    /// `config.history` off, the dictations kept are forgotten. `changed`
-    /// is told as each dictation starts and stops, what the microphone
-    /// hears is heard in `feeds`' level, and each dictation's words are
-    /// noted in its words.
+    /// where this system hears dictations again (`fix::offered`); then
+    /// opens the microphone or `options.input`, the keyboard or
+    /// `options.output`, and is on. With `config.history` off, the
+    /// dictations kept are forgotten. `changed` is told as each dictation
+    /// starts and stops, what the microphone hears is heard in `feeds`'
+    /// level, and each dictation's words are noted in its words.
     pub fn on(
         config: Config,
         options: &Options,
@@ -71,7 +72,7 @@ impl Listen {
         feeds: Feeds,
     ) -> Result<Listen> {
         let started = Instant::now();
-        let mut engine = engine::load(config.language, models, config.fixes())?;
+        let mut engine = engine::load(config.language, models, fix::offered(Os::HERE))?;
         // The first pass through a model compiles it; do that now, not on
         // the first word, nor, for the offline encoder, as the first
         // dictation ends.

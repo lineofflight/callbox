@@ -2141,13 +2141,6 @@ mod tests {
             "    Background  50%                   of your volume, for other sound while you dictate",
             "    History     on                    keeps the last 10 for callbox history; off forgets them",
         ];
-        // Where dictations are heard again, a row for it before History.
-        if listen::fix::offered(common::Os::HERE) {
-            listen.insert(
-                3,
-                "    Fix         on                    mistakes when you let go, hearing it all again",
-            );
-        }
         // Where the language picks the model, a row for it after Key.
         if listen::config::Language::offered(common::Os::HERE) {
             listen.insert(1, "    Language    English               English only");

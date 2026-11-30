@@ -17,7 +17,6 @@ fn value(app: &App, row: Row) -> String {
         Row::Language => app.language.label().to_string(),
         Row::Sounds => (if app.sounds { "on" } else { "off" }).to_string(),
         Row::BackgroundVolume => format!("{}%", app.background_volume),
-        Row::Fix => (if app.fix { "on" } else { "off" }).to_string(),
         Row::History => (if app.history { "on" } else { "off" }).to_string(),
     }
 }
@@ -35,7 +34,6 @@ fn hint(app: &App, row: Row) -> &'static str {
             _ => "of your volume, for other sound while you dictate",
         },
         Row::Key if !app.own_key => "bound there to callbox key press and release",
-        Row::Fix => "mistakes when you let go, hearing it all again",
         Row::Key | Row::Sounds | Row::History => row.help(),
     }
 }

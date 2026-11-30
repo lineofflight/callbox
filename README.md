@@ -651,9 +651,9 @@ same file without the screen, one setting at a time. The keys are
 speech's, `speech.voice`, `speech.volume`, `speech.quiet_hours` and
 `speech.character`, then
 dictation's: `dictation.key`, `dictation.sounds`,
-`dictation.background.volume`, `dictation.fix` and `dictation.history`.
-Off a Mac there is `dictation.language`, after the key, and no
-`dictation.fix`. `callbox config get` alone lists them as TOML:
+`dictation.background.volume` and `dictation.history`. Off a Mac there
+is `dictation.language`, after the key. `callbox config get` alone lists
+them as TOML:
 
     speech.voice = "charles"
     speech.volume = 0.8
@@ -662,7 +662,6 @@ Off a Mac there is `dictation.language`, after the key, and no
     dictation.key = "right-command"
     dictation.sounds = true
     dictation.background.volume = 50
-    dictation.fix = true
     dictation.history = true
 
 `callbox config get speech.volume` prints `0.8` alone. `--json` prints
@@ -991,9 +990,7 @@ without its capital, unless the word is a name. Where it hears 2
 sentences, or isn't sure, the second is typed as it is.
 
 It joins nothing if you pressed another key or clicked since the first
-was typed, or if another window is in front. `fix = false` under
-`[dictation]` turns both off, and a dictation is typed as it was heard
-while you spoke.
+was typed, or if another window is in front.
 
 - Esc cancels: nothing is typed, and Esc doesn't reach the agent.
 - Pressed with another key, as in ⌘C, the key is a shortcut: you hear
@@ -1023,7 +1020,6 @@ defaults:
     language = "english"    # off a Mac: or "any", any of 25 languages
     sounds = true           # a soft note as a dictation starts, a lower one as it stops
     background.volume = 50  # the Mac's other sound while you dictate, as a percentage of yours
-    fix = true              # on a Mac: hear a dictation again as it ends, and fix it before it is typed
     history = true          # keep the last 10 dictations
 
 `background.volume` is how loud the Mac's other sound plays while you
@@ -1040,7 +1036,7 @@ its own, `[dictation.background]`, with `volume = 50` in it.
 On a Mac one model, Parakeet Ultra, about 630 MB, hears every
 language, so there is no `language` to set: `callbox config` and the menu
 bar show none, and one in the file picks nothing. The same model hears
-a dictation again with `fix` on, fetching nothing more.
+a dictation again, fetching nothing more.
 
 Elsewhere `language` picks the model, and only that one is fetched:
 Unified for `"english"`, about 660 MB, or v3 for `"any"`, about 670 MB.

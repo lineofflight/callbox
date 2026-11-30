@@ -51,7 +51,6 @@ pub fn save(path: &Path, setting: &Setting) -> Result<()> {
                 })?;
             set(background, "volume", value(i64::from(*percent)))
         }
-        Setting::Fix(on) => set(table, "fix", value(*on)),
         Setting::History(on) => set(table, "history", value(*on)),
     }
     if let Some(dir) = path.parent() {
@@ -153,12 +152,11 @@ mod tests {
         .unwrap();
         save(&path, &Setting::Key(Hotkey::RightShift)).unwrap();
         save(&path, &Setting::History(false)).unwrap();
-        save(&path, &Setting::Fix(false)).unwrap();
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
-            "[dictation]\n# my keys\nkey = \"right-shift\" # hold it\nengine = \"onnx\"\nsounds = true\nhistory = false\nfix = false\n"
+            "[dictation]\n# my keys\nkey = \"right-shift\" # hold it\nengine = \"onnx\"\nsounds = true\nhistory = false\n"
         );
-        assert!(!Config::load(&path).0.fix);
+        assert!(!Config::load(&path).0.history);
     }
 
     #[test]
