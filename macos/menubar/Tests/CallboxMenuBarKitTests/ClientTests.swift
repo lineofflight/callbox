@@ -56,7 +56,7 @@ final class FakeRunner: Runner {
 
     @Test func eachActionIsItsCommand() {
         let runner = FakeRunner()
-        for line in ["history copy 2", "history clear", "mute 30m", "mute", "unmute", "dictation on", "dictation off", "say --voice vera Hi, I'm Vera."] {
+        for line in ["history copy 2", "history clear", "mute 30m", "mute", "unmute", "dictation on", "dictation off", "start", "say --voice vera Hi, I'm Vera."] {
             runner.replies[line] = Outcome(status: 0, stdout: "", stderr: "")
         }
         let client = Client(runner: runner)
@@ -67,10 +67,11 @@ final class FakeRunner: Runner {
         #expect(client.unmute() == nil)
         #expect(client.dictation(on: true) == nil)
         #expect(client.dictation(on: false) == nil)
+        #expect(client.start() == nil)
         #expect(client.preview(voice: "vera", name: "Vera") == nil)
         #expect(runner.calls == [
             ["history", "copy", "2"], ["history", "clear"], ["mute", "30m"], ["mute"], ["unmute"],
-            ["dictation", "on"], ["dictation", "off"],
+            ["dictation", "on"], ["dictation", "off"], ["start"],
             ["say", "--voice", "vera", "Hi, I'm Vera."],
         ])
     }

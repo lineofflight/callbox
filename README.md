@@ -13,7 +13,9 @@ callbox needs a Mac with Apple Silicon and macOS 14 (Sonoma) or later. It also b
 With Homebrew:
 
     brew install --cask lineofflight/tap/callbox
-    callbox start
+    open -a Callbox
+
+Opening Callbox starts it and puts it in the menu bar, with your last dictations and settings.
 
 Or build from a clone of the repository (needs Rust 1.92+ and Xcode command line tools):
 
@@ -21,11 +23,11 @@ Or build from a clone of the repository (needs Rust 1.92+ and Xcode command line
 
 The first start downloads the speech model, about 370 MB.
 
-Dictation stays off until you turn it on:
+Dictation stays off until you turn it on, in Settings on the You tab or with:
 
     callbox dictation on
 
-The first time, that downloads Parakeet (about 630 MB) and walks you through macOS Microphone and Accessibility permissions.
+The first time, that downloads Parakeet (about 630 MB). The command also walks you through macOS Microphone and Accessibility permissions.
 
 ## Connect your agents
 
@@ -57,7 +59,7 @@ Everything runs locally on your Mac. Nothing you say or type, and nothing your a
 
     brew uninstall --zap --cask callbox
 
-Or from a source checkout, `scripts/uninstall.sh`. `callbox stop` alone stops the daemon and removes it from login items.
+Or from a source checkout, `scripts/uninstall.sh`. `callbox stop` alone stops the daemon and removes it from login items; opening Callbox starts it again.
 
 ## Credits
 
