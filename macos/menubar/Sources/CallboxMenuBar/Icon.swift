@@ -1,9 +1,9 @@
 import AppKit
 
 /// The menu bar icon: the app icon's callbox, a pill with its round
-/// speaker cut out above and its smaller round button cut out below.
-/// Drawn as a template image so macOS colours it for the menu bar, light
-/// or dark, in an 18 by 18 point image.
+/// speaker cut out above and, below, its button, a disc in a ring cut
+/// round it. Drawn as a template image so macOS colours it for the menu
+/// bar, light or dark, in an 18 by 18 point image.
 enum Icon {
     static let size = NSSize(width: 18, height: 18)
 
@@ -18,17 +18,20 @@ enum Icon {
     }
 
     /// The glyph, in the current colour, in `rect`'s 18 point space: one
-    /// path filled even-odd, so the speaker and button cut cleanly out of
-    /// the pill.
+    /// path filled even-odd, so the speaker and the button's ring cut out
+    /// of the pill and the button inside the ring stays. The pill is 10
+    /// wide, so its sides land on whole points, and the speaker sits
+    /// centred in its rounded top.
     static func draw(in rect: NSRect) {
         let x = rect.midX
-        let speaker = rect.minY + 12.75
-        let button = rect.minY + 5.25
+        let speaker = rect.minY + 12.5
+        let button = rect.minY + 5
         let path = NSBezierPath(
-            roundedRect: NSRect(x: x - 4.75, y: rect.minY + 0.5, width: 9.5, height: 17),
-            xRadius: 4.75, yRadius: 4.75
+            roundedRect: NSRect(x: x - 5, y: rect.minY + 0.5, width: 10, height: 17),
+            xRadius: 5, yRadius: 5
         )
-        path.appendOval(in: circle(x, speaker, 3.25))
+        path.appendOval(in: circle(x, speaker, 3.5))
+        path.appendOval(in: circle(x, button, 2.5))
         path.appendOval(in: circle(x, button, 1.5))
         path.windingRule = .evenOdd
         path.fill()
