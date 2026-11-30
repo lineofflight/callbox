@@ -56,7 +56,7 @@ fi
 cat <<EOT
 
 Connect your agents next: their MCP server is callbox, at
-http://127.0.0.1:2255/mcp (see "Agent integrations" in the README).
+http://127.0.0.1:2255/mcp (see "Connect your agents" in the README).
 
 For dictation, run \`callbox dictation on\`: it fetches dictation's model, about
 630 MB, and walks you through the Microphone and Accessibility.
