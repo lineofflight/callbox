@@ -262,7 +262,7 @@ WebSocket that sends `{"level":0.42}`, 0 to 1, about 20 times a second
 while you dictate or speech plays, then `{"level":0.00}` once, and
 nothing while callbox is quiet. It carries the level alone, never the
 sound. `callbox status --json` gives the port as `speech.port`, and Callbox
-Menu Bar's window glows a little brighter by it as you dictate.
+Menu Bar's window glows brighter by it as you dictate.
 
 A panel can show your words as you dictate, too.
 `ws://127.0.0.1:8642/words` sends what callbox has heard so far,
@@ -336,9 +336,9 @@ for it.
 
 While you dictate, Callbox Menu Bar shows a bar like Spotlight's, a pill
 of smoked glass just above the middle of the screen you're on, glowing
-softly at its edge, brighter as you speak. Your words run across it on
-one line as callbox hears them, the oldest sliding off to the left, and it
-goes as the dictation ends.
+in your accent color at its edge, brighter as you speak. Your words run
+across it on one line as callbox hears them, the oldest sliding off to
+the left, and it goes as the dictation ends.
 
 Window, on You, turns it off, and the menu bar then stops asking callbox
 for your words. It's the menu bar's own setting, not callbox's, so `callbox

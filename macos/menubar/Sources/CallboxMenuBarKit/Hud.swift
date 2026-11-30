@@ -50,6 +50,13 @@ private struct WordsMessage: Decodable {
     let words: String
 }
 
+/// How strong the window's glow is at `level`, 0 to 1, nil while none
+/// comes: a quarter with none, so it looks lit while you pause, and full
+/// at the loudest.
+public func hudGlow(_ level: Double?) -> Double {
+    0.25 + 0.75 * min(max(level ?? 0, 0), 1)
+}
+
 /// The window's size, Spotlight's bar: a pill of one size whatever the
 /// words, so they never pull it about, and its ends round.
 public let hudSize = CGSize(width: 620, height: 88)

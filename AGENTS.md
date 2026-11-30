@@ -476,7 +476,8 @@ The one binary, in `crates/callbox/`.
   links to; `SettingsTab.swift`, the
   window's tabs, General, Agents, You and About, and the flags that
   open them; `Hud.swift`, the window shown while you dictate: `now`,
-  the level and words messages, its size, the words on one line and
+  the level and words messages, how strong its glow is at a level,
+  its size, the words on one line and
   where they start, and its setting, which the menu bar keeps in its
   own defaults;
   `Screen.swift`, where windows go.
