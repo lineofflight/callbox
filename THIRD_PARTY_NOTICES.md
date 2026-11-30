@@ -59,10 +59,6 @@ A voice you make with `callbox clone` is your own.
  - [ONNX Runtime](https://github.com/microsoft/onnxruntime) by Microsoft ([MIT]), off the Mac
  - [Oniguruma](https://github.com/kkos/oniguruma) by K.Kosako ([BSD-2-Clause](https://github.com/kkos/oniguruma/blob/master/COPYING)), off the Mac
 
-## App icon
-
- - Cropped and recolored from [a photo](https://commons.wikimedia.org/wiki/File:Shure_mikrofon_55S.jpg) by Holger Ellgaard, and like it [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/)
-
 ## Kyutai's terms of use
 
 Pocket TTS's model card sets these terms beside its license:

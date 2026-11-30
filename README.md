@@ -303,7 +303,7 @@ and dictation's model when dictation turns on.
 ### The menu bar
 
 `scripts/install.sh` also installs Callbox Menu Bar, beside Callbox.app,
-and opens it: the app icon's vintage microphone, in the menu bar. It
+and opens it: the app icon's callbox, in the menu bar. It
 sits on top of the commands above and runs them; the icon never changes
 to show callbox running or speaking.
 
@@ -1406,9 +1406,6 @@ Moondream's post-trained Parakeet TDT v3 (CC BY 4.0), on a Mac in
 FluidInference's Core ML conversion,
 [parakeet-ultra-coreml](https://huggingface.co/FluidInference/parakeet-ultra-coreml),
 run as v3 is.
-
-The icon is made from a photo by Holger Ellgaard (CC BY-SA 3.0), and
-shared under that license.
 
 Every model's and native library's license is in
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), which also says where
