@@ -75,13 +75,12 @@ import Testing
         #expect(none[0] == .disabled("muting agents…"))
     }
 
-    /// Before any is remembered: 30 minutes, 1 hour and until 7:00, then
-    /// one asking for a time, and until unmuted under a separator.
+    /// Before any is remembered: 15 minutes and 1 hour, then one asking
+    /// for a time, and until unmuted under a separator.
     @Test func theMuteSubmenuOffersSpansATimeAndUntilUnmuted() {
         #expect(plain == [
-            .choice(MuteChoice(title: "30 minutes", argument: "30m")),
+            .choice(MuteChoice(title: "15 minutes", argument: "15m")),
             .choice(MuteChoice(title: "1 hour", argument: "1h")),
-            .choice(MuteChoice(title: "Until 7:00", argument: "07:00")),
             .untilTime,
             .separator,
             .untilUnmuted,
@@ -98,8 +97,7 @@ import Testing
         #expect(muteItems(recent: recent) == [
             .choice(MuteChoice(title: "45 minutes", argument: "45m")),
             .choice(MuteChoice(title: "1 hour", argument: "1h")),
-            .choice(MuteChoice(title: "30 minutes", argument: "30m")),
-            .choice(MuteChoice(title: "Until 7:00", argument: "07:00")),
+            .choice(MuteChoice(title: "15 minutes", argument: "15m")),
             .untilTime,
             .separator,
             .untilUnmuted,

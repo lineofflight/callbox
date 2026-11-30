@@ -29,9 +29,8 @@ public struct MuteChoice: Equatable {
 
     /// What the submenu offers before any mute is remembered.
     static let usual = [
-        MuteChoice(title: "30 minutes", argument: "30m"),
+        MuteChoice(title: "15 minutes", argument: "15m"),
         MuteChoice(title: "1 hour", argument: "1h"),
-        MuteChoice(title: "Until 7:00", argument: "07:00"),
     ]
 }
 
