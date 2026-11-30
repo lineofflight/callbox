@@ -432,7 +432,9 @@ mod tests {
         );
     }
 
+    // Only a Mac's windows name a document, as a Unix path.
     #[test]
+    #[cfg(unix)]
     fn a_window_s_document_says_where_its_app_works() {
         let root = tempfile::tempdir().unwrap();
         let file = root.path().join("notes.md");
@@ -549,7 +551,9 @@ mod tests {
         assert_eq!(herdr::place("", &focused("sp2", "p4")), None);
     }
 
+    // Its folders are Unix paths, which are not absolute on Windows.
     #[test]
+    #[cfg(unix)]
     fn herdr_s_core_says_where_a_terminal_works() {
         let get = r#"{"address": "t4", "argv": ["claude", "--token", "secret"],
           "cwd": "/Users/me/code/callbox",
