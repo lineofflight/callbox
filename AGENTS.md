@@ -404,8 +404,8 @@ dictation's key, in `crates/listen/`.
   each system's own player; and in `speech.rs` speech told from quiet
   by level, against the dictation's own noise floor, and a note told
   from speech by its pitch.
-- `src/config.rs`: the `[dictation]` table, `language` and `fix` among
-  it, and `[dictation.background]`, the Mac's other sound while you
+- `src/config.rs`: the `[dictation]` table, `language` among it, and
+  `[dictation.background]`, the Mac's other sound while you
   dictate. `language` is read everywhere and a setting only off the
   Mac (`Language::offered`), where it picks the model: no row, key or
   picker shows it on a Mac. `src/models.rs`: each language's Parakeet, fetched with
@@ -449,9 +449,8 @@ The one binary, in `crates/callbox/`.
   `view.rs` and driven by `mod.rs`.
 - `src/settings.rs`: `callbox config get` and `set`, say's three user-wide
   settings and the character agents speak in, as `speech.<key>`, and
-  listen's five, as `dictation.<key>`, `fix` among them on a Mac and
-  `language` elsewhere, without the screen, and the JSON the menu bar
-  app reads.
+  listen's four, as `dictation.<key>`, and `language` off a Mac,
+  without the screen, and the JSON the menu bar app reads.
 - `tests/config_tui.rs` drives `callbox config` in a real pseudo-terminal;
   `tests/daemon.rs` runs the daemon end to end, and `tests/listen.rs`
   listen; `tests/cli.rs` the commands.

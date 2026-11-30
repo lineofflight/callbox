@@ -2148,10 +2148,7 @@ mod tests {
     #[test]
     fn a_second_fetch_waits_for_the_first() {
         let models = tempfile::tempdir().unwrap();
-        let english = listen::config::Config {
-            fix: false,
-            ..listen::config::Config::default()
-        };
+        let english = listen::config::Config::default();
         let (dir, marker) = listen::engine::model(english.language);
         let whole = models.path().join(dir).join(marker);
         std::fs::create_dir_all(whole.parent().unwrap()).unwrap();

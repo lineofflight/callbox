@@ -47,13 +47,9 @@ impl Daemon {
             (name == "HOME").then(|| home.path().as_os_str().to_owned())
         });
         std::fs::create_dir_all(&paths.config).unwrap();
-        // Heard once, as it streams.
         std::fs::write(
             paths.config.join("config.toml"),
-            "[dictation]
-sounds = false
-fix = false
-",
+            "[dictation]\nsounds = false\n",
         )
         .unwrap();
         std::fs::create_dir_all(&paths.cache).unwrap();

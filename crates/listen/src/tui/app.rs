@@ -2,7 +2,6 @@
 //! no I/O: `update` returns effects for `callbox config` to carry out.
 
 use crate::config::{Config, Key as Hotkey, Language};
-use crate::fix;
 use common::Os;
 
 /// The background volumes offered, as a percentage of yours.
@@ -29,17 +28,15 @@ pub enum Row {
     Language,
     Sounds,
     BackgroundVolume,
-    Fix,
     History,
 }
 
 /// Every row there is; `rows` gives those this system offers.
-pub const ALL: [Row; 6] = [
+pub const ALL: [Row; 5] = [
     Row::Key,
     Row::Language,
     Row::Sounds,
     Row::BackgroundVolume,
-    Row::Fix,
     Row::History,
 ];
 
@@ -48,12 +45,10 @@ pub fn rows() -> Vec<Row> {
     rows_on(Os::HERE)
 }
 
-/// The rows offered on `os`: Fix only where dictations are heard again,
-/// and Language only where it picks the model.
+/// The rows offered on `os`: Language only where it picks the model.
 pub fn rows_on(os: Os) -> Vec<Row> {
     ALL.into_iter()
         .filter(|&row| match row {
-            Row::Fix => fix::offered(os),
             Row::Language => Language::offered(os),
             Row::Key | Row::Sounds | Row::BackgroundVolume | Row::History => true,
         })
@@ -67,7 +62,6 @@ impl Row {
             Row::Language => "Language",
             Row::Sounds => "Sounds",
             Row::BackgroundVolume => "Background",
-            Row::Fix => "Fix",
             Row::History => "History",
         }
     }
@@ -82,9 +76,6 @@ impl Row {
             Row::BackgroundVolume => {
                 "how loud the Mac's other sound plays while you dictate, as a percentage of your volume"
             }
-            Row::Fix => {
-                "as a dictation ends, it is heard again whole, and the words heard differently are put right before it is typed"
-            }
             Row::History => "keeps the last 10 for callbox history; off forgets them",
         }
     }
@@ -97,7 +88,6 @@ pub enum Setting {
     Language(Language),
     Sounds(bool),
     BackgroundVolume(u32),
-    Fix(bool),
     History(bool),
 }
 
@@ -125,7 +115,6 @@ pub struct App {
     pub language: Language,
     pub sounds: bool,
     pub background_volume: u32,
-    pub fix: bool,
     pub history: bool,
     pub cursor: usize,
     pub mode: Mode,
@@ -156,7 +145,6 @@ impl App {
             language: config.language,
             sounds: config.sounds,
             background_volume: config.background.volume,
-            fix: config.fix,
             history: config.history,
             cursor: 0,
             mode: Mode::List,
@@ -195,7 +183,7 @@ impl App {
                     self.mode = Mode::Picker(at);
                 }
                 Row::Key => {}
-                Row::Language | Row::Sounds | Row::BackgroundVolume | Row::Fix | Row::History => {
+                Row::Language | Row::Sounds | Row::BackgroundVolume | Row::History => {
                     return self.cycle(true);
                 }
             },
@@ -225,10 +213,6 @@ impl App {
             Row::BackgroundVolume => {
                 self.background_volume = cycle(&VOLUMES, self.background_volume, forward);
                 self.save(Setting::BackgroundVolume(self.background_volume))
-            }
-            Row::Fix => {
-                self.fix = !self.fix;
-                self.save(Setting::Fix(self.fix))
             }
             Row::History => {
                 self.history = !self.history;
@@ -343,26 +327,19 @@ mod tests {
                 "English, or any of 25 languages",
                 "a sound as dictation starts and stops",
                 "how loud the Mac's other sound plays while you dictate, as a percentage of your volume",
-                "as a dictation ends, it is heard again whole, and the words heard differently are put right before it is typed",
                 "keeps the last 10 for callbox history; off forgets them",
             ]
         );
     }
 
-    /// Fix is offered where dictations are heard again, before History:
-    /// on a Mac, whose one model hears every language, so there is no
-    /// Language there. Elsewhere Language picks the model.
+    /// A Mac's one model hears every language, so there is no Language
+    /// there, and hears every dictation again, with nothing to turn off.
+    /// Elsewhere Language picks the model.
     #[test]
-    fn fix_is_a_row_on_a_mac_alone_and_language_everywhere_else() {
+    fn language_is_a_row_everywhere_but_a_mac() {
         assert_eq!(
             rows_on(Os::Mac),
-            [
-                Row::Key,
-                Row::Sounds,
-                Row::BackgroundVolume,
-                Row::Fix,
-                Row::History
-            ]
+            [Row::Key, Row::Sounds, Row::BackgroundVolume, Row::History]
         );
         for os in [Os::Linux, Os::Windows] {
             assert_eq!(
@@ -377,19 +354,6 @@ mod tests {
                 "{os:?}"
             );
         }
-    }
-
-    #[test]
-    #[cfg(target_os = "macos")]
-    fn enter_turns_fix_off_and_on() {
-        let mut a = app();
-        assert!(a.fix);
-        down_to(&mut a, Row::Fix);
-        assert_eq!(
-            a.update(Key::Enter),
-            vec![Effect::Save(Setting::Fix(false))]
-        );
-        assert_eq!(a.update(Key::Right), vec![Effect::Save(Setting::Fix(true))]);
     }
 
     #[test]
