@@ -54,7 +54,7 @@ Connect your agents next: their MCP server is callbox, at
 http://127.0.0.1:8642/mcp (see "Agent integrations" in the README).
 
 For dictation, run \`callbox dictation on\`: it fetches dictation's model, about
-610 MB for English, and walks you through the Microphone and Accessibility.
+630 MB, and walks you through the Microphone and Accessibility.
 
 Logs: $HOME/Library/Logs/callbox
 EOT
