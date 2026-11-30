@@ -401,7 +401,7 @@ fn config_get_json_shows_every_setting_and_what_it_can_be() {
     assert_eq!(json["speech"]["character"]["max"], 500);
 
     let listen = &json["dictation"];
-    assert_eq!(listen["key"]["choices"].as_array().unwrap().len(), 12);
+    assert_eq!(listen["key"]["choices"].as_array().unwrap().len(), 5);
     if language_line().is_empty() {
         assert!(listen.get("language").is_none(), "one model on a Mac");
     } else {

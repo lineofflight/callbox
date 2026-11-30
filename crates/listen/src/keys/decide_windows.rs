@@ -11,7 +11,6 @@ pub const VK_RWIN: u32 = 0x5C;
 pub const VK_RSHIFT: u32 = 0xA1;
 pub const VK_RCONTROL: u32 = 0xA3;
 pub const VK_RMENU: u32 = 0xA5;
-const VK_F13: u32 = 0x7C;
 
 /// The virtual key for `key`. The Fn key is invisible to Windows, so it
 /// becomes Right Ctrl.
@@ -21,13 +20,6 @@ pub fn virtual_key(key: Key) -> u32 {
         Key::RightOption => VK_RMENU,
         Key::RightControl | Key::Fn => VK_RCONTROL,
         Key::RightShift => VK_RSHIFT,
-        Key::F13 => VK_F13,
-        Key::F14 => VK_F13 + 1,
-        Key::F15 => VK_F13 + 2,
-        Key::F16 => VK_F13 + 3,
-        Key::F17 => VK_F13 + 4,
-        Key::F18 => VK_F13 + 5,
-        Key::F19 => VK_F13 + 6,
     }
 }
 
@@ -35,10 +27,6 @@ pub fn virtual_key(key: Key) -> u32 {
 /// goes to the window's menu.
 fn opens_menu(vk: u32) -> bool {
     matches!(vk, VK_RWIN | VK_RMENU)
-}
-
-fn is_modifier(vk: u32) -> bool {
-    matches!(vk, VK_RWIN | VK_RMENU | VK_RSHIFT | VK_RCONTROL)
 }
 
 #[derive(Debug, Default)]
@@ -95,27 +83,24 @@ pub fn decide(
     verdict
 }
 
+/// The key itself, a modifier, which always passes on so that what it
+/// modifies still works.
 fn decide_own(vk: u32, state: &mut State, up: bool, held: Held) -> Verdict {
-    let swallow_own = !is_modifier(vk);
     if up {
         let was_down = std::mem::take(&mut state.down);
         Verdict {
             send: was_down.then_some(KeyEvent::Up),
-            swallow: swallow_own,
             mask: was_down && opens_menu(vk),
+            ..Verdict::default()
         }
     } else if state.down && held.key {
         // Autorepeat.
-        Verdict {
-            swallow: swallow_own,
-            ..Verdict::default()
-        }
+        Verdict::default()
     } else {
         // A press, also after a release that went unseen.
         state.down = true;
         Verdict {
             send: Some(KeyEvent::Down),
-            swallow: swallow_own,
             ..Verdict::default()
         }
     }
@@ -176,7 +161,6 @@ mod tests {
     fn mapping() {
         assert_eq!(virtual_key(Key::RightCommand), VK_RWIN);
         assert_eq!(virtual_key(Key::Fn), VK_RCONTROL);
-        assert_eq!(virtual_key(Key::F19), 0x82);
     }
 
     #[test]
@@ -246,11 +230,13 @@ mod tests {
     }
 
     #[test]
-    fn function_key_is_swallowed() {
-        let f = virtual_key(Key::F13);
-        let v = run(f, false, &[(f, false), (f, true)]);
-        assert!(v[0].swallow && v[1].swallow);
-        assert_eq!(v[1].send, Some(KeyEvent::Up));
+    fn the_key_is_never_swallowed() {
+        for key in Key::ALL {
+            let k = virtual_key(key);
+            let v = run(k, false, &[(k, false), (k, false), (k, true)]);
+            assert!(v.iter().all(|v| !v.swallow), "{key:?}");
+            assert_eq!(v[2].send, Some(KeyEvent::Up));
+        }
     }
 
     #[test]

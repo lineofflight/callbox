@@ -2191,7 +2191,7 @@ mod tests {
             "↑/↓ to browse · Enter to choose · Esc to cancel"
         );
         let rows = screen(&app, 100, 30);
-        for key in ["Right Option", "Right Shift", "F19"] {
+        for key in ["Right Option", "Right Shift", "Fn"] {
             row_with(&rows, key);
         }
         let app = pressed(listen_tab(), &[Key::Up]);

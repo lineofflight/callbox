@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::mpsc::channel;
 
 fn main() -> anyhow::Result<()> {
-    let name = std::env::args().nth(1).unwrap_or("f13".into());
+    let name = std::env::args().nth(1).unwrap_or("right-command".into());
     let key: Key = toml::Value::String(name.clone()).try_into()?;
     let (tx, rx) = channel();
     let touched = Arc::new(AtomicU64::new(0));

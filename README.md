@@ -1019,7 +1019,7 @@ Dictation's settings are in the same `config.toml`, under
 defaults:
 
     [dictation]
-    key = "right-command"   # right-option, right-control, right-shift, fn, f13 to f19
+    key = "right-command"   # right-option, right-control, right-shift, fn
     language = "english"    # off a Mac: or "any", any of 25 languages
     sounds = true           # a soft note as a dictation starts, a lower one as it stops
     background.volume = 50  # the Mac's other sound while you dictate, as a percentage of yours
