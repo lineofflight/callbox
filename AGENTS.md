@@ -458,9 +458,9 @@ The one binary, in `crates/callbox/`.
 
 ### Elsewhere
 
-- `macos/`: the app bundle's Info.plist, entitlements and icon
-  (`icon.png` is the source of `AppIcon.icns`; it is CC BY-SA 3.0, see
-  THIRD_PARTY_NOTICES.md).
+- `macos/`: the app bundle's Info.plist, entitlements and icon:
+  `icon.svg` is its source, which `scripts/icon.sh` renders to
+  `icon.png` and `AppIcon.icns`.
 - `macos/menubar/`: Callbox Menu Bar, a Swift package with no dependency,
   wrapped by `scripts/bundle.sh` in its own bundle beside Callbox.app, so
   nothing the grants hang on changes. It runs `callbox` and reads only its
@@ -487,7 +487,7 @@ The one binary, in `crates/callbox/`.
   state lives in the model: under this SDK `@State` and `@FocusState`
   expand through a macro plugin the Command Line Tools lack (`plugin
   for module 'SwiftUIMacros' not found`); `Icon.swift`, the template
-  image, the app icon's microphone, which `CallboxMenuBar --icon out.png`
+  image, the app icon's callbox, which `CallboxMenuBar --icon out.png`
   renders at 4x on a light menu bar and a dark one for a look;
   `Hud.swift`, what shows the window while you dictate, on a thread of
   its own and two WebSockets, and `HudPanel.swift`, the window, which
