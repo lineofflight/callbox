@@ -8,24 +8,16 @@ public struct About {
     public let version: String?
     public let links: [AboutLink]
 
-    /// The tagline, as the README opens.
-    public static let summary = "Voice in, voice out, for your agents. It all runs on this computer."
-
-    /// The models that speak and hear, named here rather than in the
-    /// settings.
-    public static let models = "Speech by Kyutai's Pocket TTS, dictation by NVIDIA's Parakeet."
+    /// The tagline.
+    public static let summary = "Voice in, voice out for agents. All runs locally."
 
     static let project = URL(string: "https://github.com/lineofflight/callbox")!
 
     /// Where Report an Issue… goes: a new issue on GitHub.
     public static let reportIssue = project.appendingPathComponent("issues/new")
 
-    /// The footer: whose Callbox is, and its license, linked where it is
-    /// named.
-    public static let footer = (try? AttributedString(
-        markdown: "© 2026 Line of Flight B.V. · [MIT License](\(project.appendingPathComponent("blob/main/LICENSE")))",
-        options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-    )) ?? AttributedString("© 2026 Line of Flight B.V.")
+    /// The footer: whose Callbox is.
+    public static let footer = "© 2026 Line of Flight B.V."
 
     /// `info` is the bundle's Info.plist.
     public init(info: [String: Any]) {
@@ -33,6 +25,7 @@ public struct About {
         links = [
             AboutLink(title: "Source Code", url: About.project),
             AboutLink(title: "Acknowledgements", url: About.project.appendingPathComponent("blob/main/THIRD_PARTY_NOTICES.md")),
+            AboutLink(title: "MIT License", url: About.project.appendingPathComponent("blob/main/LICENSE")),
         ]
     }
 }

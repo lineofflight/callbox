@@ -289,7 +289,6 @@ struct AboutTab: View {
             ReportButton()
             VStack(spacing: 8) {
                 Text(About.summary)
-                Text(About.models)
                 Text(About.footer)
             }
             .font(.callout)
