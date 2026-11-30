@@ -1,12 +1,13 @@
 import Foundation
 
-/// Where `callbox` may be, in the order tried: the Callbox.app beside this
-/// app, then the ones in /Applications and ~/Applications, then the
-/// command `install.sh` links and Homebrew's.
-public func callboxCandidates(appDirectory: String, home: String) -> [String] {
+/// Where `callbox` may be, in the order tried: beside this app's
+/// executable, in the Callbox.app they share, then in the Callbox.app in
+/// /Applications and ~/Applications, then the command `install.sh` links
+/// and Homebrew's.
+public func callboxCandidates(executableDirectory: String, home: String) -> [String] {
     let inBundle = "Callbox.app/Contents/MacOS/callbox"
     return [
-        "\(appDirectory)/\(inBundle)",
+        "\(executableDirectory)/callbox",
         "/Applications/\(inBundle)",
         "\(home)/Applications/\(inBundle)",
         "\(home)/.local/bin/callbox",
@@ -15,8 +16,8 @@ public func callboxCandidates(appDirectory: String, home: String) -> [String] {
 }
 
 /// The first candidate `exists` says is there.
-public func locateCallbox(appDirectory: String, home: String, exists: (String) -> Bool) -> String? {
-    callboxCandidates(appDirectory: appDirectory, home: home).first(where: exists)
+public func locateCallbox(executableDirectory: String, home: String, exists: (String) -> Bool) -> String? {
+    callboxCandidates(executableDirectory: executableDirectory, home: home).first(where: exists)
 }
 
 /// Whether the app at `bundlePath` is installed, in /Applications or

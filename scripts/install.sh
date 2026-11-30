@@ -1,12 +1,12 @@
 #!/bin/sh
-# On a Mac: build callbox, wrap it in an app bundle signed with your
-# Developer ID, and install it as ~/Applications/Callbox.app, with the
-# `callbox` command linked from ~/.local/bin, and the menu bar as
-# ~/Applications/Callbox Menu Bar.app beside it. Then start callbox under
-# launchd, so it also starts at login, and open the menu bar, which
-# registers itself to start at login. With --no-start neither happens:
-# callbox stays stopped, and the menu bar, quit for the install, stays
-# quit until `open -a "Callbox Menu Bar"` or the next login.
+# On a Mac: build callbox and the menu bar, wrap both in one app bundle
+# signed with your Developer ID, and install it as
+# ~/Applications/Callbox.app, with the `callbox` command linked from
+# ~/.local/bin. Then start callbox under launchd, so it also starts at
+# login, and open the app, the menu bar, which registers itself to start
+# at login. With --no-start neither happens: callbox stays stopped, and
+# the menu bar, quit for the install, stays quit until `open -a Callbox`
+# or the next login.
 #
 # macOS gives Accessibility and the Microphone to the bundle by its
 # identifier and your team, so the grants survive each reinstall. Signed
@@ -22,7 +22,8 @@ stage=$(mktemp -d)
 scripts/bundle.sh "$stage"
 
 dest="$HOME/Applications/Callbox.app"
-menubar="$HOME/Applications/Callbox Menu Bar.app"
+# Where the menu bar was its own app, before it moved into Callbox.app.
+old_menubar="$HOME/Applications/Callbox Menu Bar.app"
 bin="$HOME/.local/bin"
 if [ -x "$dest/Contents/MacOS/callbox" ]; then
 	"$dest/Contents/MacOS/callbox" stop >/dev/null 2>&1 || true
@@ -31,21 +32,25 @@ fi
 # daemon still running: its job is booted out, which ends it. `callbox
 # start` registers it again below.
 launchctl bootout "gui/$(id -u)/ht.lineofflig.callbox" 2>/dev/null || true
+# The old menu bar takes itself out of the login items, so none points
+# at the app removed below; Callbox.app registers itself in its place.
+if [ -x "$old_menubar/Contents/MacOS/CallboxMenuBar" ]; then
+	"$old_menubar/Contents/MacOS/CallboxMenuBar" --unregister 2>/dev/null || true
+fi
 # The menu bar that runs ends, so the new one takes its place: by its
 # name, with no Apple event, which would ask for the Automation grant.
 pkill -x CallboxMenuBar 2>/dev/null || true
 mkdir -p "$HOME/Applications" "$bin"
-rm -rf "$dest" "$menubar"
+rm -rf "$dest" "$old_menubar"
 mv "$stage/Callbox.app" "$dest"
-mv "$stage/Callbox Menu Bar.app" "$menubar"
-echo "installed $dest and $menubar, signed by $(cat "$stage/.signed-by")"
+echo "installed $dest, signed by $(cat "$stage/.signed-by")"
 rm -rf "$stage"
 ln -sf "$dest/Contents/MacOS/callbox" "$bin/callbox"
 echo "linked $bin/callbox"
 
 if [ "$start" = 1 ]; then
 	"$dest/Contents/MacOS/callbox" start
-	open "$menubar"
+	open "$dest"
 fi
 
 cat <<EOT

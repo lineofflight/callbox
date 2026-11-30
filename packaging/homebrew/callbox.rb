@@ -15,18 +15,17 @@ cask "callbox" do
   # In /Applications, at the same path every version, and signed by the
   # same team: macOS keeps the Accessibility and Microphone grants.
   app "Callbox.app"
-  app "Callbox Menu Bar.app"
   binary "#{appdir}/Callbox.app/Contents/MacOS/callbox"
 
   # The menu bar registered itself to start at login; it takes itself out
   # first, so no login item points at a deleted app.
   uninstall early_script: {
-              executable: "#{appdir}/Callbox Menu Bar.app/Contents/MacOS/CallboxMenuBar",
+              executable: "#{appdir}/Callbox.app/Contents/MacOS/CallboxMenuBar",
               args:       ["--unregister"],
             },
             launchctl:    "ht.lineofflig.callbox",
             delete:       "~/Library/LaunchAgents/ht.lineofflig.callbox.plist",
-            quit:         "ht.lineofflig.callbox.menubar"
+            quit:         "ht.lineofflig.callbox"
 
   zap trash: [
     "~/.config/callbox",
@@ -42,7 +41,7 @@ cask "callbox" do
     and walks you through the Microphone and Accessibility:
       callbox dictation on
     For Callbox in the menu bar, with your last dictations and
-    settings, open Callbox Menu Bar once; it starts at login from then on:
-      open -a "Callbox Menu Bar"
+    settings, open Callbox once; it starts at login from then on:
+      open -a Callbox
   EOS
 end

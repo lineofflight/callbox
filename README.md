@@ -37,11 +37,12 @@ lineofflight/callbox, which is private for now:
     scripts/install.sh
 
 The script builds callbox and wraps it in an app signed with your
-Developer ID. It installs it as `~/Applications/Callbox.app`, links the
-`callbox` command from `~/.local/bin`, and runs `callbox start`. It installs
-Callbox Menu Bar beside it and opens it too (see [The menu
-bar](#the-menu-bar)); with Homebrew, open Callbox Menu Bar once from
-`/Applications`, and it starts at login from then on.
+Developer ID, with the menu bar beside it. It installs it as
+`~/Applications/Callbox.app`, links the `callbox` command from
+`~/.local/bin`, runs `callbox start` and opens the app, which puts
+callbox in the menu bar (see [The menu bar](#the-menu-bar)); with
+Homebrew, open Callbox once from `/Applications`, and it starts at login
+from then on.
 
 That registers callbox with launchd, so it starts at login, and starts it
 now, ready for your agents. If `callbox` isn't found afterwards, put
@@ -94,7 +95,7 @@ repository root.
 To update, pull and run the script again: it stops callbox, replaces the
 app and starts it again, with dictation on or off as you left it. With
 `--no-start` it installs without starting callbox or opening the menu
-bar; run `callbox start` and open Callbox Menu Bar when you're ready. It
+bar; run `callbox start` and open Callbox when you're ready. It
 never touches your agents' configuration, so connect them next: see
 [Agent integrations](#agent-integrations).
 
@@ -261,8 +262,8 @@ A panel can follow how loud it is too. `ws://127.0.0.1:8642/level` is a
 WebSocket that sends `{"level":0.42}`, 0 to 1, about 20 times a second
 while you dictate or speech plays, then `{"level":0.00}` once, and
 nothing while callbox is quiet. It carries the level alone, never the
-sound. `callbox status --json` gives the port as `speech.port`, and Callbox
-Menu Bar's window glows brighter by it as you dictate.
+sound. `callbox status --json` gives the port as `speech.port`, and the
+menu bar's window glows brighter by it as you dictate.
 
 A panel can show your words as you dictate, too.
 `ws://127.0.0.1:8642/words` sends what callbox has heard so far,
@@ -273,7 +274,7 @@ right where callbox heard it again, then `{"words":""}` once.
 A cancelled dictation, or one with no speech, sends `{"words":""}`
 alone, and nothing comes while you don't dictate. It answers a client on
 this machine only, never one through a port `ssh` forwards (see
-[Privacy](#privacy)). Callbox Menu Bar shows your words by it (see [The
+[Privacy](#privacy)). The menu bar shows your words by it (see [The
 menu bar](#the-menu-bar)).
 
 `callbox dictation off` turns dictation off and lets go of its model, the
@@ -302,10 +303,10 @@ and dictation's model when dictation turns on.
 
 ### The menu bar
 
-`scripts/install.sh` also installs Callbox Menu Bar, beside Callbox.app,
-and opens it: the app icon's callbox, in the menu bar. It
-sits on top of the commands above and runs them; the icon never changes
-to show callbox running or speaking.
+Callbox.app is the menu bar, with callbox inside it: opening the app, as
+`scripts/install.sh` does, puts the app icon's callbox in the menu bar.
+It sits on top of the commands above and runs them; the icon never
+changes to show callbox running or speaking.
 
 Its dropdown lists your last 10 dictations, newest first, each on one
 line, under "Add to clipboard". Select one to copy it, as `callbox history
@@ -334,7 +335,7 @@ model first when it is missing; a grant dictation still waits for is
 reported under the switch, and `callbox dictation on` in a terminal asks
 for it.
 
-While you dictate, Callbox Menu Bar shows a bar like Spotlight's, a pill
+While you dictate, the menu bar shows a bar like Spotlight's, a pill
 of smoked glass just above the middle of the screen you're on, glowing
 in your accent color at its edge, brighter as you speak. Your words run
 across it on one line as callbox hears them, the oldest sliding off to
@@ -353,19 +354,18 @@ acknowledgements (THIRD_PARTY_NOTICES.md) on GitHub, Report an Issue…,
 which opens a new GitHub issue, and the MIT License, linked in its
 footer.
 
-It runs the `callbox` inside the Callbox.app beside it, else the one in
+It runs the `callbox` beside it in Callbox.app, else the one in
 `/Applications` or `~/Applications`, then `~/.local/bin/callbox` or
 Homebrew's. Run from an Applications folder for the first time, it adds
 itself to your login items, so it is back after a restart. Launch at
 login, in Settings, turns that off, as System Settings > General >
-Login Items does, where it is listed as Callbox Menu Bar; callbox itself
-starts at login either way.
+Login Items does, where it is listed as Callbox; callbox itself starts
+at login either way.
 
-Quit, in the dropdown, quits it until the next login.
-`scripts/uninstall.sh` and `brew uninstall --cask callbox` remove it along
-with callbox. To remove it alone, run
-`~/Applications/Callbox\ Menu\ Bar.app/Contents/MacOS/CallboxMenuBar
---unregister`, quit it and delete the app.
+Quit, in the dropdown, quits the menu bar until the next login; callbox
+runs on under launchd. `scripts/uninstall.sh` and `brew uninstall --cask
+callbox` remove both. To keep callbox without the menu bar, turn Launch
+at login off and quit it.
 
 It logs that it started, what it ran and what failed, never a
 dictation's words: to the terminal when run from one, else to the
@@ -1312,7 +1312,7 @@ callbox keeps your last 10 dictations, unless you turn that off (see
 [History](#history)). callbox's socket answers only you.
 
 What you dictate goes, as callbox hears it, to a panel of your own that
-asks for it on `/words`, as Callbox Menu Bar does (see [Running
+asks for it on `/words`, as the menu bar does (see [Running
 it](#running-it)), and only on this machine: never through a port `ssh`
 forwards, nor to a process callbox can't name. callbox holds the last of
 your words in memory only while such a panel listens, and keeps them
@@ -1341,13 +1341,13 @@ your files.
 
     scripts/uninstall.sh
 
-does the same, quits Callbox Menu Bar and takes it out of your login
-items, then removes both apps and `~/.local/bin/callbox` and lists what
+does the same, quits the menu bar and takes it out of your login items,
+then removes the app and `~/.local/bin/callbox` and lists what
 it kept, with sizes: your config, data, models and logs. Delete those
 directories to remove them too.
 
 With Homebrew, `brew uninstall --cask callbox` takes callbox out of launchd
-and removes both apps, and `brew uninstall --zap --cask callbox` removes
+and removes the app, and `brew uninstall --zap --cask callbox` removes
 those directories as well.
 
 ## Credits

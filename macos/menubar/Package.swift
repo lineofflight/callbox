@@ -1,8 +1,8 @@
 // swift-tools-version: 5.9
-// The menu bar: a small app beside Callbox.app that runs `callbox` commands.
-// Two targets: CallboxMenuBarKit, the logic with no AppKit in it, which
-// `swift test` checks, and CallboxMenuBar, the app, which scripts/bundle.sh
-// wraps in "Callbox Menu Bar.app".
+// The menu bar: a small app that runs `callbox` commands. Two targets:
+// CallboxMenuBarKit, the logic with no AppKit in it, which `swift test`
+// checks, and CallboxMenuBar, the app, which scripts/bundle.sh makes
+// Callbox.app's executable, beside callbox.
 import PackageDescription
 
 let package = Package(

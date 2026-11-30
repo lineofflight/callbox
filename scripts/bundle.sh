@@ -1,9 +1,11 @@
 #!/bin/sh
-# On a Mac: wrap target/release/callbox in Callbox.app inside the directory
-# given, and the menu bar, built here with swift, in "Callbox Menu Bar.app"
-# beside it; sign both under the hardened runtime, Callbox.app with the
-# microphone entitlement, the menu bar with none, since it needs no grant.
-# Used by install.sh and release.sh.
+# On a Mac: wrap target/release/callbox and the menu bar, built here with
+# swift, in one Callbox.app inside the directory given. The menu bar is
+# its executable, what opening the app starts; callbox sits beside it,
+# where launchd runs it. Both are signed under the hardened runtime as
+# ht.lineofflig.callbox, the identifier macOS keeps the grants by:
+# callbox first, with the microphone entitlement, then the app around
+# it, whose menu bar needs none. Used by install.sh and release.sh.
 #   scripts/bundle.sh <directory> [--require-timestamp]
 #
 # The identity is CALLBOX_SIGN_IDENTITY (from the environment or .env),
@@ -24,52 +26,50 @@ if [ -z "$identity" ]; then
 	echo "bundle: no Developer ID in the keychain; signing ad hoc, so macOS will ask for permissions again" >&2
 	identity=-
 fi
-# sign <bundle> [codesign options]: under the hardened runtime, with a
+# sign <code> [codesign options]: under the hardened runtime, with a
 # timestamp, which needs Apple's server: an offline install goes
 # without, a release cannot.
 sign() {
-	bundle=$1
+	code=$1
 	shift
 	if [ "$strict" = --require-timestamp ]; then
-		codesign --force --options runtime --timestamp "$@" --sign "$identity" "$bundle"
+		codesign --force --options runtime --timestamp "$@" --sign "$identity" "$code"
 	else
-		codesign --force --options runtime --timestamp "$@" --sign "$identity" "$bundle" ||
-			codesign --force --options runtime "$@" --sign "$identity" "$bundle"
+		codesign --force --options runtime --timestamp "$@" --sign "$identity" "$code" ||
+			codesign --force --options runtime "$@" --sign "$identity" "$code"
 	fi
-	codesign --verify --strict "$bundle"
+	codesign --verify --strict "$code"
 }
+
+# The menu bar: a Swift package, quick to build, so it is built here
+# rather than by each caller as callbox is.
+(cd "$root/macos/menubar" && swift build -c release --quiet)
+built=$(cd "$root/macos/menubar" && swift build -c release --show-bin-path)
 
 app="$out/Callbox.app"
 rm -rf "$app"
-mkdir -p "$app/Contents/MacOS"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+cp "$built/CallboxMenuBar" "$app/Contents/MacOS/CallboxMenuBar"
 cp "$root/target/release/callbox" "$app/Contents/MacOS/callbox"
 cp "$root/macos/Info.plist" "$app/Contents/Info.plist"
-mkdir -p "$app/Contents/Resources"
 cp "$root/macos/AppIcon.icns" "$app/Contents/Resources/AppIcon.icns"
 # callbox's licence and the others the notices point to. Not README.md, as
 # PSST's tarball had: nobody reads one inside an app bundle.
 cp "$root/LICENSE" "$app/Contents/Resources/LICENSE"
 cp -R "$root/licenses" "$app/Contents/Resources/licenses"
-# Into both apps: the menu bar carries a function ported from OpenWhisperer.
+# Moved, not copied, so release.sh's zip holds the app alone.
 if [ -f "$out/THIRD_PARTY_NOTICES.md" ]; then
-	cp "$out/THIRD_PARTY_NOTICES.md" "$app/Contents/Resources/THIRD_PARTY_NOTICES.md"
+	mv "$out/THIRD_PARTY_NOTICES.md" "$app/Contents/Resources/THIRD_PARTY_NOTICES.md"
 fi
-sign "$app" --entitlements "$root/macos/callbox.entitlements"
-
-# The menu bar: a Swift package, quick to build, so it is built here
-# rather than by each caller as callbox is.
-menubar="$out/Callbox Menu Bar.app"
-rm -rf "$menubar"
-(cd "$root/macos/menubar" && swift build -c release --quiet)
-built=$(cd "$root/macos/menubar" && swift build -c release --show-bin-path)
-mkdir -p "$menubar/Contents/MacOS" "$menubar/Contents/Resources"
-cp "$built/CallboxMenuBar" "$menubar/Contents/MacOS/CallboxMenuBar"
-cp "$root/macos/menubar/Info.plist" "$menubar/Contents/Info.plist"
-cp "$root/macos/AppIcon.icns" "$menubar/Contents/Resources/AppIcon.icns"
-cp "$root/LICENSE" "$menubar/Contents/Resources/LICENSE"
-if [ -f "$out/THIRD_PARTY_NOTICES.md" ]; then
-	mv "$out/THIRD_PARTY_NOTICES.md" "$menubar/Contents/Resources/THIRD_PARTY_NOTICES.md"
-fi
-sign "$menubar"
+# callbox is signed with the app's identifier, which codesign would take
+# from Info.plist anyway, said outright: macOS keeps the Microphone and
+# Accessibility by that identifier and the team, so the grants hold with
+# the menu bar as the app's executable. The entitlement is callbox's
+# alone: the hardened runtime reads it off the process that records,
+# which is callbox, run by launchd, never the menu bar.
+sign "$app/Contents/MacOS/callbox" --identifier ht.lineofflig.callbox \
+	--entitlements "$root/macos/callbox.entitlements"
+sign "$app"
+codesign --verify --deep --strict "$app"
 
 echo "$identity" >"$out/.signed-by"

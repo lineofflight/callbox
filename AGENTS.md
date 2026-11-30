@@ -11,10 +11,11 @@ and through ONNX Runtime elsewhere. Both
 parts run in one daemon, `callbox run`, which launchd runs as one job: say
 is on whenever it runs, listen turns on and off inside it, and the
 commands reach it over its socket or say's port. It merges PSST, which
-was say, and dictation, which was listen. Beside the binary, on a Mac, a
-small Swift app, Callbox Menu Bar, in `macos/menubar/`, runs its commands
-from the menu bar. The README describes what it does; this file is how
-to change it.
+was say, and dictation, which was listen. On a Mac both ship in one
+Callbox.app, whose executable is a small Swift app in `macos/menubar/`,
+the menu bar, which runs callbox's commands; the binary sits beside it,
+where launchd runs it. The README describes what it does; this file is
+how to change it.
 
 ## Before you finish
 
@@ -123,7 +124,7 @@ to change it.
 - Run the menu bar from an Applications folder, or install it, unless
   the user asks: from `/Applications` or `~/Applications` it adds itself
   to the login items. A run from a build directory (`scripts/bundle.sh
-  <dir>`, then `<dir>/Callbox Menu Bar.app/Contents/MacOS/CallboxMenuBar`)
+  <dir>`, then `<dir>/Callbox.app/Contents/MacOS/CallboxMenuBar`)
   registers nothing, and its `--settings` opens the window at once, on
   General, and `--agents`, `--you` and `--about` on theirs.
 - Run `callbox clone` against the real microphone, or print or log the
@@ -141,7 +142,7 @@ to change it.
 - Match the code around you: short doc comments on public items that
   say why, and terse names.
 - Write the name as callbox, lower case, in prose and in text users see,
-  except in the menu bar app, which writes it Callbox, as the apps are
+  except in the menu bar app, which writes it Callbox, as the app is
   named; the parts are say and listen in the code, and users see them
   as speech and dictation: commands, settings, status, logs, the README
   and the menu bar name them so. "A dictation" is one spoken stretch.
@@ -457,12 +458,13 @@ The one binary, in `crates/callbox/`.
 
 ### Elsewhere
 
-- `macos/`: the app bundle's Info.plist, entitlements and icon:
-  `icon.svg` is its source, which `scripts/icon.sh` renders to
+- `macos/`: the app bundle's Info.plist, callbox's entitlements and the
+  icon: `icon.svg` is its source, which `scripts/icon.sh` renders to
   `icon.png` and `AppIcon.icns`.
-- `macos/menubar/`: Callbox Menu Bar, a Swift package with no dependency,
-  wrapped by `scripts/bundle.sh` in its own bundle beside Callbox.app, so
-  nothing the grants hang on changes. It runs `callbox` and reads only its
+- `macos/menubar/`: the menu bar, a Swift package with no dependency,
+  Callbox.app's executable, which `scripts/bundle.sh` puts beside
+  callbox, both signed as `ht.lineofflig.callbox`, the identifier the
+  grants hang on. It runs the `callbox` beside it and reads only its
   JSON: `status --json`, `history --json`, `config get --json`, `now
   --json`; and, for the window shown while you dictate, `/level` and
   `/words` on speech's port.

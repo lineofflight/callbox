@@ -3,37 +3,41 @@ import Testing
 
 @Suite struct LocateTests {
     let home = "/Users/me"
-    let app = "/Users/me/Applications"
+    let macOS = "/Users/me/Applications/Callbox.app/Contents/MacOS"
 
-    @Test func theCallboxBesideTheAppComesFirst() {
-        let found = locateCallbox(appDirectory: app, home: home) { _ in true }
+    @Test func theCallboxBesideTheMenuBarComesFirst() {
+        let found = locateCallbox(executableDirectory: macOS, home: home) { _ in true }
         #expect(found == "/Users/me/Applications/Callbox.app/Contents/MacOS/callbox")
     }
 
+    /// Run from a build directory, as `swift run` does, there is none
+    /// beside it: the installed ones, then the linked command.
     @Test func thenApplicationsThenHomeThenTheLinkedCommand() {
-        let order = callboxCandidates(appDirectory: "/tmp/stage", home: home)
+        let order = callboxCandidates(executableDirectory: "/tmp/menubar/.build/release", home: home)
         #expect(order == [
-            "/tmp/stage/Callbox.app/Contents/MacOS/callbox",
+            "/tmp/menubar/.build/release/callbox",
             "/Applications/Callbox.app/Contents/MacOS/callbox",
             "/Users/me/Applications/Callbox.app/Contents/MacOS/callbox",
             "/Users/me/.local/bin/callbox",
             "/opt/homebrew/bin/callbox",
         ])
-        let found = locateCallbox(appDirectory: "/tmp/stage", home: home) { $0.hasPrefix("/Users/me/.local") }
+        let found = locateCallbox(executableDirectory: "/tmp/menubar/.build/release", home: home) {
+            $0.hasPrefix("/Users/me/.local")
+        }
         #expect(found == "/Users/me/.local/bin/callbox")
     }
 
     @Test func noneIsNil() {
-        #expect(locateCallbox(appDirectory: app, home: home) { _ in false } == nil)
+        #expect(locateCallbox(executableDirectory: macOS, home: home) { _ in false } == nil)
     }
 }
 
 @Suite struct LoginTests {
     @Test func registersOnlyFromAnApplicationsFolder() {
-        #expect(installedInApplications("/Applications/Callbox Menu Bar.app", home: "/Users/me"))
-        #expect(installedInApplications("/Users/me/Applications/Callbox Menu Bar.app", home: "/Users/me"))
-        #expect(!installedInApplications("/Users/me/code/callbox/target/stage/Callbox Menu Bar.app", home: "/Users/me"))
-        #expect(!installedInApplications("/Applications Backup/Callbox Menu Bar.app", home: "/Users/me"))
+        #expect(installedInApplications("/Applications/Callbox.app", home: "/Users/me"))
+        #expect(installedInApplications("/Users/me/Applications/Callbox.app", home: "/Users/me"))
+        #expect(!installedInApplications("/Users/me/code/callbox/target/stage/Callbox.app", home: "/Users/me"))
+        #expect(!installedInApplications("/Applications Backup/Callbox.app", home: "/Users/me"))
     }
 
     @Test func registersTheFirstTimeItRunsInstalled() {

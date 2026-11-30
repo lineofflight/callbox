@@ -10,8 +10,8 @@ import CallboxMenuBarKit
 /// takes long, shows as a line meanwhile, and refreshes after. The icon
 /// never changes.
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
-    /// `callbox`, beside this app or wherever it is installed; nil when it
-    /// is nowhere.
+    /// `callbox`, beside this app's executable or wherever it is
+    /// installed; nil when it is nowhere.
     let callboxPath: String?
     let client: Client?
     let settings: SettingsModel
@@ -38,8 +38,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var preview: HudPanel?
 
     override init() {
-        let appDirectory = Bundle.main.bundleURL.deletingLastPathComponent().path
-        callboxPath = locateCallbox(appDirectory: appDirectory, home: NSHomeDirectory()) {
+        let executableDirectory = Bundle.main.executableURL?.deletingLastPathComponent().path ?? ""
+        callboxPath = locateCallbox(executableDirectory: executableDirectory, home: NSHomeDirectory()) {
             FileManager.default.isExecutableFile(atPath: $0)
         }
         client = callboxPath.map { Client(runner: Shell(path: $0)) }

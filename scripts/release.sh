@@ -1,8 +1,7 @@
 #!/bin/sh
-# Check the code, build Callbox.app and Callbox Menu Bar.app signed with the
-# Developer ID, have Apple notarise them, staple the tickets and zip both
-# for a GitHub release, and render the Homebrew cask for the tap. Apple
-# Silicon macOS only.
+# Check the code, build Callbox.app signed with the Developer ID, have
+# Apple notarise it, staple the ticket and zip it for a GitHub release,
+# and render the Homebrew cask for the tap. Apple Silicon macOS only.
 #
 # Usage: scripts/release.sh <version> [--dry-run | --no-wait | --publish]
 #
@@ -71,10 +70,9 @@ if [ "$(uname -s)" != "Darwin" ] || [ "$(uname -m)" != "arm64" ]; then
 fi
 
 dist="dist"
-# The two apps, and nothing else, so the zip holds them at its root.
+# The app, and nothing else, so the zip holds it at its root.
 apps="$dist/apps"
 app="$apps/Callbox.app"
-menubar="$apps/Callbox Menu Bar.app"
 zip="$dist/Callbox-$version-macos-arm64.zip"
 
 step "Checking release prerequisites for $version"
@@ -94,15 +92,13 @@ if [ "$cargo_version" != "$version" ]; then
 	exit 1
 fi
 
-# Each bundle's versions, which Finder and macOS show.
-for plist in macos/Info.plist macos/menubar/Info.plist; do
-	for key in CFBundleShortVersionString CFBundleVersion; do
-		plist_version=$(plutil -extract "$key" raw "$plist")
-		if [ "$plist_version" != "$version" ]; then
-			echo "release: $plist's $key is $plist_version, not $version" >&2
-			exit 1
-		fi
-	done
+# The bundle's versions, which Finder and macOS show.
+for key in CFBundleShortVersionString CFBundleVersion; do
+	plist_version=$(plutil -extract "$key" raw macos/Info.plist)
+	if [ "$plist_version" != "$version" ]; then
+		echo "release: macos/Info.plist's $key is $plist_version, not $version" >&2
+		exit 1
+	fi
 done
 
 if ! command -v cargo-about >/dev/null 2>&1; then
@@ -156,7 +152,7 @@ else
 fi
 mv "$apps/.signed-by" "$dist/.signed-by"
 codesign --display --verbose=2 "$app"
-codesign --display --verbose=2 "$menubar"
+codesign --display --verbose=2 "$app/Contents/MacOS/callbox"
 ditto -c -k "$apps" "$zip"
 
 if [ "$mode" = --dry-run ]; then
@@ -171,7 +167,7 @@ else
 
 	if [ "$mode" = --no-wait ]; then
 		xcrun notarytool submit "$zip" "$@"
-		echo "when Apple accepts it: xcrun stapler staple $app and \"$menubar\", zip them again with ditto -c -k $apps $zip,"
+		echo "when Apple accepts it: xcrun stapler staple $app, zip it again with ditto -c -k $apps $zip,"
 		echo "and fill in packaging/homebrew/callbox.rb with its shasum -a 256"
 		exit 0
 	fi
@@ -198,11 +194,9 @@ else
 
 	step "Stapling"
 	xcrun stapler staple "$app"
-	xcrun stapler staple "$menubar"
 	rm "$zip"
 	ditto -c -k "$apps" "$zip"
 	spctl -a -vv -t exec "$app"
-	spctl -a -vv -t exec "$menubar"
 fi
 
 checksum_file="$zip.sha256"
