@@ -1,10 +1,10 @@
 //! What macOS grants listen before it can run: Accessibility, to watch
 //! the key and to type, and the Microphone. The daemon checks both
-//! without asking whenever listen is to turn on, and asks only when `voice
+//! without asking whenever listen is to turn on, and asks only when `callbox
 //! listen on` tells it to; elsewhere there is nothing to grant.
 //!
 //! A process keeps the Accessibility it had when it started, so one given
-//! since shows only in a fresh process: voice's own binary, run with
+//! since shows only in a fresh process: callbox's own binary, run with
 //! `TRUSTED`, which exits 0 when it is granted.
 
 #[cfg(target_os = "macos")]
@@ -14,8 +14,8 @@ use crate::part;
 use serde::{Deserialize, Serialize};
 use std::sync::{Mutex, PoisonError};
 
-/// The hidden command voice checks Accessibility with in a fresh
-/// process: run with it, voice exits 0 when it is granted, 1 when not.
+/// The hidden command callbox checks Accessibility with in a fresh
+/// process: run with it, callbox exits 0 when it is granted, 1 when not.
 pub const TRUSTED: &str = "trusted";
 
 /// The Microphone's grant, as AVFoundation reports it.
@@ -143,7 +143,7 @@ impl Granter for Granted {
 const FRESH: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// Accessibility as this program, started again with `TRUSTED`, finds
-/// it: a child of voice answers for voice, as macOS counts the app that
+/// it: a child of callbox answers for callbox, as macOS counts the app that
 /// started it.
 #[cfg(target_os = "macos")]
 fn fresh() -> anyhow::Result<bool> {
@@ -390,7 +390,7 @@ mod tests {
         assert!(!run("false", &[], limit).unwrap());
         let other = run("sh", &["-c", "exit 2"], limit).unwrap_err();
         assert!(other.to_string().contains("exit status: 2"), "{other}");
-        assert!(run("/nonexistent/voice", &[], limit).is_err());
+        assert!(run("/nonexistent/callbox", &[], limit).is_err());
 
         let started = Instant::now();
         let slow = run("sleep", &["10"], Duration::from_millis(200)).unwrap_err();

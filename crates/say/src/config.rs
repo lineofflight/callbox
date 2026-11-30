@@ -1,6 +1,6 @@
 //! Settings. `voice`, `volume`, `quiet_hours` and `character` come from the `[speech]`
-//! table of `$XDG_CONFIG_HOME/voice/config.toml`
-//! (`~/.config/voice/config.toml` when unset, macOS included), which the
+//! table of `$XDG_CONFIG_HOME/callbox/config.toml`
+//! (`~/.config/callbox/config.toml` when unset, macOS included), which the
 //! daemon reads again whenever it changes (see `project`). A
 //! `[projects."<dir>"]` entry in it can change the `voice` for the agents
 //! working in that directory, and list a `vocabulary` of the project's
@@ -374,7 +374,7 @@ pub fn tilde(path: &Path, home: Option<&Path>) -> String {
 
 #[derive(Debug, Clone)]
 pub struct Config {
-    /// `VOICE_PORT` moves the daemon, and every command that talks to it,
+    /// `CALLBOX_PORT` moves the daemon, and every command that talks to it,
     /// off 8642, so tests and a development daemon never reach the user's
     /// own.
     pub port: u16,
@@ -569,7 +569,7 @@ fn decode(bytes: Vec<u8>) -> Result<String, &'static str> {
     Ok(text)
 }
 
-/// `config.toml` in voice's config directory (see `common::paths`).
+/// `config.toml` in callbox's config directory (see `common::paths`).
 pub fn path() -> Option<PathBuf> {
     Some(common::paths::config_file())
 }
@@ -579,7 +579,7 @@ pub fn home() -> Option<PathBuf> {
     Some(common::paths::home())
 }
 
-/// voice's config directory (see `common::paths`).
+/// callbox's config directory (see `common::paths`).
 pub fn dir() -> Option<PathBuf> {
     Some(common::paths::config_dir())
 }
@@ -787,7 +787,7 @@ mod tests {
         assert_eq!(c.voice.id, "charles");
         assert_eq!(
             warnings,
-            ["speech.voice: \"bf_emma\" is not a voice (see `voice config`); using charles"]
+            ["speech.voice: \"bf_emma\" is not a voice (see `callbox config`); using charles"]
         );
 
         let (c, warnings) = parse(
@@ -800,14 +800,14 @@ mod tests {
         assert_eq!(
             warnings,
             [
-                "projects.\"~/code/website\".voice: \"af_heart\" is not a voice (see `voice config`); using eve"
+                "projects.\"~/code/website\".voice: \"af_heart\" is not a voice (see `callbox config`); using eve"
             ]
         );
     }
 
-    /// A file written while voice offered the 8 voices cloned from
+    /// A file written while callbox offered the 8 voices cloned from
     /// Kokoro's may name one anywhere a voice goes: each falls back as an
-    /// id voice never knew does.
+    /// id callbox never knew does.
     #[test]
     fn a_dropped_voice_warns_and_falls_back_wherever_it_is_named() {
         for id in [
@@ -819,7 +819,7 @@ mod tests {
             assert_eq!(c.voice.id, "charles", "{id}");
             assert_eq!(c.projects[0].overrides.voice, None, "{id}");
             assert_eq!(c.agents[0].overrides.voice, None, "{id}");
-            let not = format!("\"{id}\" is not a voice (see `voice config`); using charles");
+            let not = format!("\"{id}\" is not a voice (see `callbox config`); using charles");
             assert_eq!(
                 warnings,
                 [
@@ -1103,7 +1103,7 @@ mod tests {
             (
                 Some("CHARLES"),
                 Some(0.5),
-                "voice: \"CHARLES\" is not a voice (see `voice config`)",
+                "voice: \"CHARLES\" is not a voice (see `callbox config`)",
             ),
             (None, Some(2.0), "volume: 2.0 is outside 0.1 to 1.0"),
             (
@@ -1236,7 +1236,7 @@ mod tests {
             warnings,
             [
                 "agents.agy.voice: expected a string, found integer; using eve",
-                "agents.codex.voice: \"xx\" is not a voice (see `voice config`); using eve",
+                "agents.codex.voice: \"xx\" is not a voice (see `callbox config`); using eve",
             ]
         );
         let user = c.settings();
@@ -1399,9 +1399,9 @@ mod tests {
         }
     }
 
-    /// voice writes such a key in single quotes, or with each `\` doubled.
+    /// callbox writes such a key in single quotes, or with each `\` doubled.
     #[test]
-    fn a_windows_path_voice_writes_reads_back_as_written() {
+    fn a_windows_path_callbox_writes_reads_back_as_written() {
         let temp = tempfile::tempdir().unwrap();
         let file = temp.path().join("config.toml");
         let dirs = [r"C:\Users\me\code", r"C:\it's\here", r"~\code\website"];
@@ -1469,7 +1469,7 @@ mod tests {
             warnings,
             [
                 "projects.\"~/code/api\".voice: expected a string, found integer; using eve",
-                "projects.\"~/code/website\".voice: \"xx\" is not a voice (see `voice config`); using eve",
+                "projects.\"~/code/website\".voice: \"xx\" is not a voice (see `callbox config`); using eve",
             ]
         );
         let user = c.settings();
@@ -1494,8 +1494,8 @@ mod tests {
                 "~/code/website"
             );
             assert_eq!(
-                tilde(Path::new("/Users/me/.config/voice/config.toml"), home),
-                "~/.config/voice/config.toml"
+                tilde(Path::new("/Users/me/.config/callbox/config.toml"), home),
+                "~/.config/callbox/config.toml"
             );
         }
         assert_eq!(tilde(Path::new("/Users/me"), home), "~");

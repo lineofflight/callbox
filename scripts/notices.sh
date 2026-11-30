@@ -20,7 +20,7 @@ if ! command -v cargo-about >/dev/null 2>&1; then
 	exit 1
 fi
 
-crates=$(mktemp "${TMPDIR:-/tmp}/voice-crates.XXXXXX")
+crates=$(mktemp "${TMPDIR:-/tmp}/callbox-crates.XXXXXX")
 trap 'rm -f "$crates"' EXIT
 cargo about generate about.hbs -o "$crates"
 

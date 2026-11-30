@@ -1,11 +1,11 @@
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
 //! Hyprland matches its binds against the modifiers held on every
 //! keyboard at once, so with Super still down after Super+D, the letters
-//! voice types through its virtual keyboard would be Super+letter to it,
+//! callbox types through its virtual keyboard would be Super+letter to it,
 //! and its binds would fire: Super+W closes the window. Before each burst,
-//! voice has Hyprland match no bind against its keyboard, by the device
-//! rule `keybinds = false` on `hl-virtual-keyboard-voice`, the name
-//! Hyprland gives a virtual keyboard of voice's; before each, since a
+//! callbox has Hyprland match no bind against its keyboard, by the device
+//! rule `keybinds = false` on `hl-virtual-keyboard-callbox`, the name
+//! Hyprland gives a virtual keyboard of callbox's; before each, since a
 //! config reload drops a rule set this way. Apart from Linux so that it is
 //! tested anywhere.
 
@@ -15,8 +15,8 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// What Hyprland names a virtual keyboard of voice's.
-pub const DEVICE: &str = "hl-virtual-keyboard-voice";
+/// What Hyprland names a virtual keyboard of callbox's.
+pub const DEVICE: &str = "hl-virtual-keyboard-callbox";
 
 /// How long Hyprland gets to answer; it takes microseconds.
 const PATIENCE: Duration = Duration::from_secs(2);
@@ -48,7 +48,7 @@ impl Form {
     }
 }
 
-/// The Hyprland voice runs under.
+/// The Hyprland callbox runs under.
 pub struct Hyprland {
     socket: PathBuf,
     /// The form it answers, once one has.
@@ -78,14 +78,14 @@ impl Hyprland {
         }
     }
 
-    /// Has Hyprland match no bind against voice's keyboard. Where it
+    /// Has Hyprland match no bind against callbox's keyboard. Where it
     /// won't, says so once, and typing goes on as it would have.
     pub fn exempt(&self) {
         if let Err(why) = self.ask()
             && !self.warned.replace(true)
         {
             tracing::warn!(
-                "Hyprland did not exempt voice's keyboard from its binds ({why}), so a key still held while voice types can fire a shortcut; declare the device rule as the README says"
+                "Hyprland did not exempt callbox's keyboard from its binds ({why}), so a key still held while callbox types can fire a shortcut; declare the device rule as the README says"
             );
         }
     }
@@ -157,8 +157,9 @@ mod tests {
         (dir, socket, requests)
     }
 
-    const KEYWORD: &str = "keyword device[hl-virtual-keyboard-voice]:keybinds false";
-    const EVAL: &str = "eval hl.device({ name = \"hl-virtual-keyboard-voice\", keybinds = false })";
+    const KEYWORD: &str = "keyword device[hl-virtual-keyboard-callbox]:keybinds false";
+    const EVAL: &str =
+        "eval hl.device({ name = \"hl-virtual-keyboard-callbox\", keybinds = false })";
 
     #[test]
     fn the_socket_is_in_the_runtime_dir_under_the_instance() {
@@ -178,7 +179,7 @@ mod tests {
     }
 
     #[test]
-    fn voice_s_keyboard_is_exempted_from_binds_each_time() {
+    fn callbox_s_keyboard_is_exempted_from_binds_each_time() {
         let (_dir, socket, requests) = fake(|_| "ok");
         let hyprland = Hyprland::at(socket);
         hyprland.exempt();

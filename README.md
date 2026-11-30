@@ -1,4 +1,4 @@
-# voice
+# callbox
 
 Voice in, voice out, for your agents. It all runs on your computer.
 
@@ -21,48 +21,48 @@ tell by ear who is talking.
 Kyutai's Pocket TTS speaks and NVIDIA's Parakeet hears, both on your
 own machine, so nothing you or your agents say leaves it.
 
-voice joins 2 earlier tools: PSST, which gave agents speech, and
+callbox joins 2 earlier tools: PSST, which gave agents speech, and
 dictation, which typed what you said.
 
 ## Install
 
-voice needs a Mac with Apple Silicon and macOS 14 (Sonoma) or later.
+callbox needs a Mac with Apple Silicon and macOS 14 (Sonoma) or later.
 Intel Macs aren't supported. It builds on Windows 11 and Linux too: see
 [Windows](#windows) and [Linux](#linux).
 
 There is no release yet, so you build it. You need Rust 1.92 or later
 and Xcode's command line tools. From a clone of the repository,
-lineofflight/voice, which is private for now:
+lineofflight/callbox, which is private for now:
 
     scripts/install.sh
 
-The script builds voice and wraps it in an app signed with your
-Developer ID. It installs it as `~/Applications/Voice.app`, links the
-`voice` command from `~/.local/bin`, and runs `voice start`. It installs
-Voice Menu Bar beside it and opens it too (see [The menu
-bar](#the-menu-bar)); with Homebrew, open Voice Menu Bar once from
+The script builds callbox and wraps it in an app signed with your
+Developer ID. It installs it as `~/Applications/Callbox.app`, links the
+`callbox` command from `~/.local/bin`, and runs `callbox start`. It installs
+Callbox Menu Bar beside it and opens it too (see [The menu
+bar](#the-menu-bar)); with Homebrew, open Callbox Menu Bar once from
 `/Applications`, and it starts at login from then on.
 
-That registers voice with launchd, so it starts at login, and starts it
-now, ready for your agents. If `voice` isn't found afterwards, put
+That registers callbox with launchd, so it starts at login, and starts it
+now, ready for your agents. If `callbox` isn't found afterwards, put
 `~/.local/bin` on your `PATH`.
 
 The first start downloads the speech model, Pocket TTS: its English
 pack, about 360 MB on a Mac and 170 MB elsewhere, and the voice, about
-6 MB. `voice start` says how far it has got, a file at a time:
+6 MB. `callbox start` says how far it has got, a file at a time:
 
-    voice is starting: downloading Pocket TTS, English (90 of 144 MB)
+    callbox is starting: downloading Pocket TTS, English (90 of 144 MB)
     ...
-    voice is starting: loading the models
-    voice running (pid 4242).
+    callbox is starting: loading the models
+    callbox running (pid 4242).
 
 Dictation stays off until you turn it on:
 
-    voice dictation on
+    callbox dictation on
 
 The first time, that fetches dictation's model: on a Mac Parakeet
 Ultra, about 630 MB, and elsewhere Parakeet Unified for English, about
-660 MB. Then it walks you through what macOS must grant voice for
+660 MB. Then it walks you through what macOS must grant callbox for
 dictation: the Microphone, to hear you, and Accessibility, to see its
 key and type.
 
@@ -71,38 +71,38 @@ key and type.
     dictation: waiting for the Microphone and Accessibility
       Microphone     asking macOS: allow it in the dialog
       Microphone     granted
-      Accessibility  opening System Settings: switch Voice on
+      Accessibility  opening System Settings: switch Callbox on
       Accessibility  granted
     dictation ready: hold Right Command to dictate
 
-Once you grant Accessibility, voice sees it within a second and starts
+Once you grant Accessibility, callbox sees it within a second and starts
 itself again so it can watch the key: your agents go quiet for a few
 seconds, that one time. If you denied the Microphone before, it opens
 the Microphone's pane in System Settings instead of the dialog.
 
-voice never asks macOS for anything on its own: only `voice dictation
+callbox never asks macOS for anything on its own: only `callbox dictation
 on` has it ask. Ctrl+C leaves dictation on, waiting, and it comes on by
-itself once the grants are there. From a script, `voice dictation on`
+itself once the grants are there. From a script, `callbox dictation on`
 doesn't wait: it says what is missing and exits 1.
 
 Signed with the same Developer ID, the grants survive reinstalls.
 Without one in your keychain the script signs ad hoc, and macOS asks
 again after every install. To sign with a particular identity, name it
-in `VOICE_SIGN_IDENTITY`, in the environment or in a `.env` file at the
+in `CALLBOX_SIGN_IDENTITY`, in the environment or in a `.env` file at the
 repository root.
 
-To update, pull and run the script again: it stops voice, replaces the
+To update, pull and run the script again: it stops callbox, replaces the
 app and starts it again, with dictation on or off as you left it. With
-`--no-start` it installs without starting voice or opening the menu
-bar; run `voice start` and open Voice Menu Bar when you're ready. It
+`--no-start` it installs without starting callbox or opening the menu
+bar; run `callbox start` and open Callbox Menu Bar when you're ready. It
 never touches your agents' configuration, so connect them next: see
 [Agent integrations](#agent-integrations).
 
 Once there is a release, a Homebrew cask installs the notarized app
 instead, in `/Applications`:
 
-    brew install --cask lineofflight/tap/voice
-    voice start
+    brew install --cask lineofflight/tap/callbox
+    callbox start
 
 ### If the build stalls
 
@@ -126,9 +126,9 @@ instead of the files ort-sys expects.
 
 ### Windows
 
-voice builds for Windows 11, and its Windows code is type-checked from
-a Mac, but voice itself has not yet run there. Its speech, as PSST,
-built and passed its tests on Windows 11 for ARM before it joined voice.
+callbox builds for Windows 11, and its Windows code is type-checked from
+a Mac, but callbox itself has not yet run there. Its speech, as PSST,
+built and passed its tests on Windows 11 for ARM before it joined callbox.
 
 You need Rust, Git and Visual Studio Build Tools 2022. Clone the
 repository and run the script in an ordinary terminal, not one run as
@@ -140,250 +140,250 @@ administrator:
 setting. If something is missing, the script names it and prints the
 `winget` command that installs it:
 
-    voice cannot be built here yet. Missing:
+    callbox cannot be built here yet. Missing:
       Rust. Get it, then open a new terminal:
           winget install Rustlang.Rustup
 
-The script installs `voice.exe`, and the `DirectML.dll` it loads, to
-`.local\bin` in your profile, and runs `voice start`, which registers
-voice with Task Scheduler, so it starts when you log on, and starts it
+The script installs `callbox.exe`, and the `DirectML.dll` it loads, to
+`.local\bin` in your profile, and runs `callbox start`, which registers
+callbox with Task Scheduler, so it starts when you log on, and starts it
 now, with no window. It never edits your `PATH`: if that directory isn't
 on it, the script prints the line that adds it.
 
-For dictation, `voice dictation on` turns it on, as on a Mac. To
+For dictation, `callbox dictation on` turns it on, as on a Mac. To
 update, pull and run the script again; `--no-start` installs without
-starting. `scripts\uninstall.ps1` removes voice and its task, and leaves
+starting. `scripts\uninstall.ps1` removes callbox and its task, and leaves
 your models, history, stats and config.
 
 What differs from the Mac:
 
-- If voice crashes, it starts again within 10 seconds. A second
-  `voice.exe` in Task Manager is the one that watches for that.
-- Run `voice start`, `voice stop` and the uninstall script from the same
+- If callbox crashes, it starts again within 10 seconds. A second
+  `callbox.exe` in Task Manager is the one that watches for that.
+- Run `callbox start`, `callbox stop` and the uninstall script from the same
   kind of terminal each time. A task made in one run as administrator
   can only be removed from one.
 - An agent you reach over SSH into the PC is refused: it runs outside
   your desktop session. Agents inside WSL have not been tried.
 - In `config.toml` a project's path goes in single quotes, or with `/`:
   `[projects.'C:\code\app']`. Save your files as UTF-8; Windows
-  PowerShell's `>` writes UTF-16, and voice says so when it meets one.
+  PowerShell's `>` writes UTF-16, and callbox says so when it meets one.
 - The key is watched by a keyboard hook: see
   [The key on Windows](#the-key-on-windows).
 
 ### Linux
 
-voice builds on Linux, and `scripts/check-linux.sh` builds and tests it
+callbox builds on Linux, and `scripts/check-linux.sh` builds and tests it
 in an Ubuntu VM. To build it you need Rust and, on Ubuntu:
 
     sudo apt-get install build-essential pkg-config libasound2-dev libssl-dev libxkbcommon-dev
     cargo build --release
 
-Nothing starts voice at login on Linux, so run it from your
-compositor's session, where Wayland's variables are: `exec voice run`
+Nothing starts callbox at login on Linux, so run it from your
+compositor's session, where Wayland's variables are: `exec callbox run`
 in sway's config (see [The key on Linux](#the-key-on-linux)).
 
-`voice start` and `voice stop` work against that running voice: `voice
-stop` stops it, and `voice dictation on` turns dictation on in it. With
-none running, `voice start` says how to start it:
+`callbox start` and `callbox stop` work against that running callbox: `callbox
+stop` stops it, and `callbox dictation on` turns dictation on in it. With
+none running, `callbox start` says how to start it:
 
-    voice: voice is not running; run `voice run` from your session (`exec voice run` in sway's config)
+    callbox: callbox is not running; run `callbox run` from your session (`exec callbox run` in sway's config)
 
 ## Running it
 
-    voice start                 run voice in the background, now and at every login
-    voice stop                  stop voice, and no longer start it at login
-    voice dictation on|off      turn dictation on or off, now and at every login
-    voice status [--json]       show voice and each part: speech's agents and dictation's key
-    voice now [--json]          show what voice is doing now: dictating, or which agent speaks
-    voice config                change settings
-    voice config get [KEY]      print a setting, or every one; --json with the choices
-    voice config set KEY VALUE  change a setting
-    voice run                   run voice in the foreground
+    callbox start                 run callbox in the background, now and at every login
+    callbox stop                  stop callbox, and no longer start it at login
+    callbox dictation on|off      turn dictation on or off, now and at every login
+    callbox status [--json]       show callbox and each part: speech's agents and dictation's key
+    callbox now [--json]          show what callbox is doing now: dictating, or which agent speaks
+    callbox config                change settings
+    callbox config get [KEY]      print a setting, or every one; --json with the choices
+    callbox config set KEY VALUE  change a setting
+    callbox run                   run callbox in the foreground
 
-`voice dictation on` runs voice first if it isn't running. `voice
---help` lists every command, and `voice <command> --help` its options.
+`callbox dictation on` runs callbox first if it isn't running. `callbox
+--help` lists every command, and `callbox <command> --help` its options.
 
-`voice status` shows voice, with speech under it, then dictation:
+`callbox status` shows callbox, with speech under it, then dictation:
 
-    voice: running, v0.1.0, pid 4242
+    callbox: running, v0.1.0, pid 4242
       State: idle
       Not muted
       Agents:
         none connected
-      Config: /Users/you/.config/voice/config.toml
+      Config: /Users/you/.config/callbox/config.toml
     dictation: on
       recogniser  Parakeet Ultra on Core ML
       key         right-command
       now         idle
       dictations  3
 
-While voice is starting, its line says how far it has got, as in
-`voice: starting, pid 4242: loading the models`. Dictation waiting for
+While callbox is starting, its line says how far it has got, as in
+`callbox: starting, pid 4242: loading the models`. Dictation waiting for
 a grant says which, and how to give it:
 
-    dictation: on, waiting for Accessibility; `voice dictation on` asks for it
+    dictation: on, waiting for Accessibility; `callbox dictation on` asks for it
 
-With voice stopped, it reads:
+With callbox stopped, it reads:
 
-    voice: not running; `voice start` starts it
+    callbox: not running; `callbox start` starts it
     dictation: off
 
 and names what holds speech's port meanwhile, if anything, such as `port
-8642 is held by another service; stop it before voice start`. `voice
-start` refuses to start voice over another service on that port.
+8642 is held by another service; stop it before callbox start`. `callbox
+start` refuses to start callbox over another service on that port.
 
-`voice status --json` prints `{"daemon": ..., "speech": ...}`: voice's
+`callbox status --json` prints `{"daemon": ..., "speech": ...}`: callbox's
 own status, with each part's state, dictation's rows and, on a Mac, the
 grants; and speech's raw `/health` response. Each is `null` when it
 doesn't answer, and speech is `null` too when another service holds its
 port.
 
-`voice now` prints what voice is doing in a few words: `idle`,
-`dictating`, `speaking: claude in ~/code/voice` while an agent's reply
-plays, or `speaking` for `voice say`. While you dictate, an agent's reply
+`callbox now` prints what callbox is doing in a few words: `idle`,
+`dictating`, `speaking: claude in ~/code/callbox` while an agent's reply
+plays, or `speaking` for `callbox say`. While you dictate, an agent's reply
 waits for you, and it reads `dictating, speech waiting`.
 
-`voice now --json` prints it as one line:
+`callbox now --json` prints it as one line:
 
-    {"n":43,"dictating":false,"speaking":true,"speaker":{"pid":22192,"name":"claude","project":"~/code/voice"}}
+    {"n":43,"dictating":false,"speaking":true,"speaker":{"pid":22192,"name":"claude","project":"~/code/callbox"}}
 
-`n` counts the changes since voice started, and `speaker` is `null`
+`n` counts the changes since callbox started, and `speaker` is `null`
 while no agent's reply is heard. An agent that names itself (see
 [Agents on other machines](#agents-on-other-machines)) carries its
 `label` too, `"label":"rig/t3"`, and reads `speaking: claude-code
-(rig/t3)`. `voice now --json --after 43` waits
+(rig/t3)`. `callbox now --json --after 43` waits
 until something has changed since change 43, then prints it, or at
 once if it already has. With no change in 5 minutes it prints it as it
-stands, so a script or a panel can loop on it instead of asking `voice
+stands, so a script or a panel can loop on it instead of asking `callbox
 status` over and over.
 
 A panel can follow how loud it is too. `ws://127.0.0.1:8642/level` is a
 WebSocket that sends `{"level":0.42}`, 0 to 1, about 20 times a second
 while you dictate or speech plays, then `{"level":0.00}` once, and
-nothing while voice is quiet. It carries the level alone, never the
-sound. `voice status --json` gives the port as `speech.port`, and Voice
+nothing while callbox is quiet. It carries the level alone, never the
+sound. `callbox status --json` gives the port as `speech.port`, and Callbox
 Menu Bar's window glows a little brighter by it as you dictate.
 
 A panel can show your words as you dictate, too.
-`ws://127.0.0.1:8642/words` sends what voice has heard so far,
+`ws://127.0.0.1:8642/words` sends what callbox has heard so far,
 `{"words":"We split the daemon"}`, all of it each time it changes,
 about once a second. As the dictation ends it sends what was typed, put
-right where voice heard it again, then `{"words":""}` once.
+right where callbox heard it again, then `{"words":""}` once.
 
 A cancelled dictation, or one with no speech, sends `{"words":""}`
 alone, and nothing comes while you don't dictate. It answers a client on
 this machine only, never one through a port `ssh` forwards (see
-[Privacy](#privacy)). Voice Menu Bar shows your words by it (see [The
+[Privacy](#privacy)). Callbox Menu Bar shows your words by it (see [The
 menu bar](#the-menu-bar)).
 
-`voice dictation off` turns dictation off and lets go of its model, the
-key and the microphone, while speech runs on. voice remembers which, so
+`callbox dictation off` turns dictation off and lets go of its model, the
+key and the microphone, while speech runs on. callbox remembers which, so
 dictation stays on or off as you left it through a restart or a reboot.
 
-`voice stop` stops voice and takes it out of launchd, or Task
-Scheduler, and keeps the app and every file: `voice start` brings it
-back. Speech has no switch of its own: `voice mute` silences it (see
+`callbox stop` stops callbox and takes it out of launchd, or Task
+Scheduler, and keeps the app and every file: `callbox start` brings it
+back. Speech has no switch of its own: `callbox mute` silences it (see
 [Commands](#commands)).
 
-`voice run` runs voice in the foreground, logging to the terminal, with
+`callbox run` runs callbox in the foreground, logging to the terminal, with
 speech on and dictation if you turned it on: it is what launchd runs.
-`voice run speech` and `voice run dictation` run one part alone, for
+`callbox run speech` and `callbox run dictation` run one part alone, for
 development, and leave dictation's saved choice as it was.
 
-`voice run dictation` takes `--input <WAV>`, to hear a file from its start
+`callbox run dictation` takes `--input <WAV>`, to hear a file from its start
 at each dictation instead of the microphone, `--output <FILE>`, to
 append what it would type to a file instead of typing it, and
-`--no-keys`, to leave the key alone so only `voice key press` and the
+`--no-keys`, to leave the key alone so only `callbox key press` and the
 like start a dictation. With all 3 it needs no grant.
 
-voice fetches its models itself: speech's English pack and your voice
+callbox fetches its models itself: speech's English pack and your voice
 when it starts, another language's pack the first time it speaks it,
 and dictation's model when dictation turns on.
 
 ### The menu bar
 
-`scripts/install.sh` also installs Voice Menu Bar, beside Voice.app,
+`scripts/install.sh` also installs Callbox Menu Bar, beside Callbox.app,
 and opens it: the app icon's vintage microphone, in the menu bar. It
 sits on top of the commands above and runs them; the icon never changes
-to show voice running or speaking.
+to show callbox running or speaking.
 
 Its dropdown lists your last 10 dictations, newest first, each on one
-line, under "Add to clipboard". Select one to copy it, as `voice history
-copy` does. Delete All History, under them, forgets them all, as `voice
+line, under "Add to clipboard". Select one to copy it, as `callbox history
+copy` does. Delete All History, under them, forgets them all, as `callbox
 history clear` does. There is no list while history is off or empty.
 
 Under them: Mute, or Unmute while agents are muted; Settings…; and
-Quit. While voice isn't running, Mute is disabled and a line says so.
+Quit. While callbox isn't running, Mute is disabled and a line says so.
 In quiet hours, a line above Unmute says when they end, as in "Quiet
 hours until 07:00".
 
-Mute lists the last 5 timed mutes you set, here or with `voice mute`,
+Mute lists the last 5 timed mutes you set, here or with `callbox mute`,
 newest first, filled out with 30 minutes, 1 hour and Until 7:00. Until…
 asks for a time of day, and Until unmuted sits under a separator.
 
 Settings opens a window with 4 tabs. General has Launch at login and
 says where the settings are saved. Agents has the voice your agents
 speak in, with a play button that has it introduce itself, as `p` does
-in `voice config`, their volume, and the quiet hours: a checkbox, Mute
+in `callbox config`, their volume, and the quiet hours: a checkbox, Mute
 agents every day, and the 2 times.
 
-You has a Dictation switch, which turns dictation on or off as `voice
-dictation on` and `voice dictation off` do, and dictation's settings
+You has a Dictation switch, which turns dictation on or off as `callbox
+dictation on` and `callbox dictation off` do, and dictation's settings
 under it, grayed out while it is off. Turning it on fetches dictation's
 model first when it is missing; a grant dictation still waits for is
-reported under the switch, and `voice dictation on` in a terminal asks
+reported under the switch, and `callbox dictation on` in a terminal asks
 for it.
 
-While you dictate, Voice Menu Bar shows a bar like Spotlight's, a pill
+While you dictate, Callbox Menu Bar shows a bar like Spotlight's, a pill
 of smoked glass just above the middle of the screen you're on, glowing
 softly at its edge, brighter as you speak. Your words run across it on
-one line as voice hears them, the oldest sliding off to the left, and it
+one line as callbox hears them, the oldest sliding off to the left, and it
 goes as the dictation ends.
 
-Window, on You, turns it off, and the menu bar then stops asking voice
-for your words. It's the menu bar's own setting, not voice's, so `voice
+Window, on You, turns it off, and the menu bar then stops asking callbox
+for your words. It's the menu bar's own setting, not callbox's, so `callbox
 config` doesn't list it.
 
-Those are the same settings and choices as `voice config`, saved to the
-same `config.toml`, which voice reads again as it changes. Each change
-runs `voice config set` (see [Configuration](#configuration)).
+Those are the same settings and choices as `callbox config`, saved to the
+same `config.toml`, which callbox reads again as it changes. Each change
+runs `callbox config set` (see [Configuration](#configuration)).
 
 About shows the version, links to the source code and the
 acknowledgements (THIRD_PARTY_NOTICES.md) on GitHub, Report an Issue…,
 which opens a new GitHub issue, and the MIT License, linked in its
 footer.
 
-It runs the `voice` inside the Voice.app beside it, else the one in
-`/Applications` or `~/Applications`, then `~/.local/bin/voice` or
+It runs the `callbox` inside the Callbox.app beside it, else the one in
+`/Applications` or `~/Applications`, then `~/.local/bin/callbox` or
 Homebrew's. Run from an Applications folder for the first time, it adds
 itself to your login items, so it is back after a restart. Launch at
 login, in Settings, turns that off, as System Settings > General >
-Login Items does, where it is listed as Voice Menu Bar; voice itself
+Login Items does, where it is listed as Callbox Menu Bar; callbox itself
 starts at login either way.
 
 Quit, in the dropdown, quits it until the next login.
-`scripts/uninstall.sh` and `brew uninstall --cask voice` remove it along
-with voice. To remove it alone, run
-`~/Applications/Voice\ Menu\ Bar.app/Contents/MacOS/VoiceMenuBar
+`scripts/uninstall.sh` and `brew uninstall --cask callbox` remove it along
+with callbox. To remove it alone, run
+`~/Applications/Callbox\ Menu\ Bar.app/Contents/MacOS/CallboxMenuBar
 --unregister`, quit it and delete the app.
 
 It logs that it started, what it ran and what failed, never a
 dictation's words: to the terminal when run from one, else to the
-system log, which `log show --predicate 'process == "VoiceMenuBar"'
+system log, which `log show --predicate 'process == "CallboxMenuBar"'
 --last 1h` prints.
 
 ### In Herdr
 
-voice comes with a mod for Herdr, `voice-speaking`: a card like Herdr's
+callbox comes with a mod for Herdr, `callbox-speaking`: a card like Herdr's
 own notifications that shows in the bottom right corner of its window
-while an agent speaks, as in `Claude Code speaking` over `voice / main`,
+while an agent speaks, as in `Claude Code speaking` over `callbox / main`,
 the agent's space and tab. While no agent speaks, and while you dictate,
 it shows nothing and takes no room.
 
-From your voice checkout, copy it into Herdr's mods and open it:
+From your callbox checkout, copy it into Herdr's mods and open it:
 
-    cp -R integrations/herdr/voice-speaking ~/.config/herdr-app/mods/
-    herdr-app do mod.open '{"name":"voice-speaking"}'
+    cp -R integrations/herdr/callbox-speaking ~/.config/herdr-app/mods/
+    herdr-app do mod.open '{"name":"callbox-speaking"}'
 
 Herdr brings it back each time it starts. Click the card to go to the
 agent.
@@ -391,44 +391,44 @@ agent.
 Herdr keeps the window for the layout it was opened in. In another
 layout, run the second command once more.
 
-It runs `voice now` and `voice status` (see [Running it](#running-it)),
-so it needs `voice` on your `PATH`. Copy the folder again after you
-update voice.
+It runs `callbox now` and `callbox status` (see [Running it](#running-it)),
+so it needs `callbox` on your `PATH`. Copy the folder again after you
+update callbox.
 
 ### Files
 
 | What | Mac | Linux | Windows |
 | --- | --- | --- | --- |
-| `config.toml`, `vocabulary.txt` | `~/.config/voice` | `$XDG_CONFIG_HOME/voice` | `.config\voice` in your profile |
-| speech's stats, `voice.db`; your own voices, `voices`; dictation's `history.txt`; `parts.toml`, whether dictation is on; `mute.json`, a mute you set, and `mutes.json`, the last 5 | `~/.local/share/voice` | `$XDG_DATA_HOME/voice` | `.local\share\voice` in your profile |
-| Models, `agents.json` | `~/Library/Caches/voice` | `$XDG_CACHE_HOME/voice` | `%LOCALAPPDATA%\voice\cache` |
-| Logs | `~/Library/Logs/voice` | `$XDG_CACHE_HOME/voice/logs` | `%LOCALAPPDATA%\voice\logs` |
+| `config.toml`, `vocabulary.txt` | `~/.config/callbox` | `$XDG_CONFIG_HOME/callbox` | `.config\callbox` in your profile |
+| speech's stats, `callbox.db`; your own voices, `voices`; dictation's `history.txt`; `parts.toml`, whether dictation is on; `mute.json`, a mute you set, and `mutes.json`, the last 5 | `~/.local/share/callbox` | `$XDG_DATA_HOME/callbox` | `.local\share\callbox` in your profile |
+| Models, `agents.json` | `~/Library/Caches/callbox` | `$XDG_CACHE_HOME/callbox` | `%LOCALAPPDATA%\callbox\cache` |
+| Logs | `~/Library/Logs/callbox` | `$XDG_CACHE_HOME/callbox/logs` | `%LOCALAPPDATA%\callbox\logs` |
 
 On Linux the XDG directories fall back to `~/.config`, `~/.local/share`
 and `~/.cache`. On a Mac `$XDG_CONFIG_HOME` and `$XDG_DATA_HOME` are
-honored too. voice's socket, `voice.sock`, which the commands reach it
+honored too. callbox's socket, `callbox.sock`, which the commands reach it
 through, is in the cache directory, or on Linux at
-`$XDG_RUNTIME_DIR/voice.sock`. As voice starts, it removes models an
+`$XDG_RUNTIME_DIR/callbox.sock`. As callbox starts, it removes models an
 older version cached that it no longer uses, and logs each one.
 
-voice in the background logs both parts to one daily file,
-`voice.log.<date>`, the last 7 days kept. On a Mac, `voice.launchd.log`
+callbox in the background logs both parts to one daily file,
+`callbox.log.<date>`, the last 7 days kept. On a Mac, `callbox.launchd.log`
 beside it only catches a panic or anything printed before logging
 starts, so it stays small.
 
-Everything you set is in `config.toml`. voice reads one variable of its
-own, `VOICE_PORT`, which moves speech off 8642, along with every command
+Everything you set is in `config.toml`. callbox reads one variable of its
+own, `CALLBOX_PORT`, which moves speech off 8642, along with every command
 that talks to it: a test or a development build uses it to stay clear of
-the voice you run.
+the callbox you run.
 
-For a `voice run` in a terminal, `RUST_LOG=debug` logs more of every
+For a `callbox run` in a terminal, `RUST_LOG=debug` logs more of every
 part, and `RUST_LOG=say=debug` more of speech alone, leaving the rest at
-info. `NO_COLOR` keeps the wordmark in `voice --help` and `voice config`
+info. `NO_COLOR` keeps the wordmark in `callbox --help` and `callbox config`
 plain and still.
 
 ## Agents
 
-Your agents speak through voice's MCP server, in Kyutai's Pocket TTS
+Your agents speak through callbox's MCP server, in Kyutai's Pocket TTS
 and one of 21 voices or one of your own. It asks for no permissions: it
 plays audio and answers on a local port, and that is all it does.
 
@@ -440,11 +440,11 @@ Runtime runs it on the CPU.
 
 ### Agent integrations
 
-voice serves one MCP server, named `voice`, at
+callbox serves one MCP server, named `callbox`, at
 `http://127.0.0.1:8642/mcp` (streamable HTTP), with one tool, `say`.
-Register it with your agent once voice is running.
+Register it with your agent once callbox is running.
 
-An agent can connect while voice is still starting. What it says while
+An agent can connect while callbox is still starting. What it says while
 the models load, a few seconds, plays once they have. During the very
 first start, while the models download, the tool answers how far the
 download has got, and the agent carries on in writing.
@@ -452,10 +452,10 @@ download has got, and the agent carries on in writing.
 Claude Code, Codex, Grok and Copilot in VS Code read the server's
 instructions themselves, so one command is the whole setup:
 
-    claude mcp add -s user --transport http voice http://127.0.0.1:8642/mcp
-    codex mcp add voice --url http://127.0.0.1:8642/mcp
-    grok mcp add voice http://127.0.0.1:8642/mcp
-    code --add-mcp '{"name":"voice","type":"http","url":"http://127.0.0.1:8642/mcp"}'
+    claude mcp add -s user --transport http callbox http://127.0.0.1:8642/mcp
+    codex mcp add callbox --url http://127.0.0.1:8642/mcp
+    grok mcp add callbox http://127.0.0.1:8642/mcp
+    code --add-mcp '{"name":"callbox","type":"http","url":"http://127.0.0.1:8642/mcp"}'
 
 Say hi in a new session, in Agent mode for Copilot, and the agent
 speaks first. If `code` isn't found, run "Shell Command: Install 'code'
@@ -464,40 +464,40 @@ command in PATH" from VS Code's command palette.
 Codex may ask before each `say`, depending on your approval settings.
 To let it speak without asking, add this to `~/.codex/config.toml`:
 
-    [mcp_servers.voice.tools.say]
+    [mcp_servers.callbox.tools.say]
     approval_mode = "approve"
 
-Antigravity (agy) loads server instructions lazily, so voice ships a
+Antigravity (agy) loads server instructions lazily, so callbox ships a
 small plugin that registers the server and adds a one-line rule pointing
 the model at them (see [integrations/agy](integrations/agy/README.md)).
-From your voice checkout:
+From your callbox checkout:
 
     agy plugin install ./integrations/agy
-    agy plugin enable voice
+    agy plugin enable callbox
 
 Pi, 1.0 or later, has MCP built in but shows the model no more than one
-line of a server's instructions. voice gives Pi the instructions in the
+line of a server's instructions. callbox gives Pi the instructions in the
 tool's description instead, which the model reads once Pi declares the
 tool to it, so one command is the setup there too:
 
-    pi mcp add voice --url http://127.0.0.1:8642/mcp --exposure direct
+    pi mcp add callbox --url http://127.0.0.1:8642/mcp --exposure direct
 
 Without `--exposure direct` the model only sees a line pointing at the
 server's `guide` tool, which returns the instructions: the larger models
-follow it, the smaller ones mostly don't. Keep the name `voice`: that
+follow it, the smaller ones mostly don't. Keep the name `callbox`: that
 line calls the tool by it.
 
 Pi doesn't ask before a tool call. If you installed `pi-mcp-adapter`,
 remove it with `pi remove npm:pi-mcp-adapter`: it replaces the built-in
 support, and Pi then ignores this entry.
 
-For any other client that drops the instructions, `voice prompt` prints
+For any other client that drops the instructions, `callbox prompt` prints
 them.
 
 The instructions ask the agent to speak first in every turn: a sentence
 or two when it knows the answer, one short sentence when it is about to
 work, and then once more at the end, with what it came to. It speaks in your
-language when voice speaks it and in English otherwise (see
+language when callbox speaks it and in English otherwise (see
 [Other languages](#other-languages)), in one character whatever the
 voice: by default upbeat and dry at once, every problem fixable and
 every win celebrated. You can write your own (see
@@ -508,14 +508,14 @@ Not yet: Cursor, and the ChatGPT desktop app, which does not speak.
 
 ### Agents on other machines
 
-An agent on a machine you SSH into can use voice too. Forward its port
+An agent on a machine you SSH into can use callbox too. Forward its port
 back to your Mac when you connect:
 
     ssh -R 8642:127.0.0.1:8642 workbox
 
-On that machine, `127.0.0.1:8642` now reaches voice, so register it
+On that machine, `127.0.0.1:8642` now reaches callbox, so register it
 there exactly as on the Mac, with the same URL. Speech plays through the
-Mac. voice accepts the connection because it arrives from your own
+Mac. callbox accepts the connection because it arrives from your own
 `ssh`.
 
 To make it permanent, put the forward in `~/.ssh/config` under that
@@ -524,61 +524,61 @@ host:
     Host workbox
         RemoteForward 8642 127.0.0.1:8642
 
-voice sees your `ssh` process, not the agents behind it. To tell them
-apart, have each name itself with an `X-Voice-Agent` header, any short
-text that tells your agents apart. voice then lists each by its own
+callbox sees your `ssh` process, not the agents behind it. To tell them
+apart, have each name itself with an `X-Callbox-Agent` header, any short
+text that tells your agents apart. callbox then lists each by its own
 client's name and that label, as in `claude-code (rig/t3) — Charles`,
 and gives each its own turn. Claude Code fills in variables in a
 header as each session starts, so in Herdr, where `HC_TERMINAL_ID` names
 each terminal, register it on that machine with:
 
-    claude mcp add -s user --transport http voice http://127.0.0.1:8642/mcp --header 'X-Voice-Agent: rig/${HC_TERMINAL_ID}'
+    claude mcp add -s user --transport http callbox http://127.0.0.1:8642/mcp --header 'X-Callbox-Agent: rig/${HC_TERMINAL_ID}'
 
 The single quotes leave `${HC_TERMINAL_ID}` for Claude Code to fill in.
 Pi does the same:
 
-    pi mcp add voice --url http://127.0.0.1:8642/mcp --exposure direct --header 'X-Voice-Agent=rig/${HC_TERMINAL_ID}'
+    pi mcp add callbox --url http://127.0.0.1:8642/mcp --exposure direct --header 'X-Callbox-Agent=rig/${HC_TERMINAL_ID}'
 
 Codex takes a header's whole value from a variable, so its label is the
 bare terminal id. Its entry in `~/.codex/config.toml` then reads:
 
-    [mcp_servers.voice]
+    [mcp_servers.callbox]
     url = "http://127.0.0.1:8642/mcp"
-    env_http_headers = { "X-Voice-Agent" = "HC_TERMINAL_ID" }
+    env_http_headers = { "X-Callbox-Agent" = "HC_TERMINAL_ID" }
 
 Antigravity's plugin sends headers as written, so its agents can't
-label themselves one by one. Herdr's voice mod finds a labelled agent
+label themselves one by one. Herdr's callbox mod finds a labelled agent
 by its terminal's address, `rig/t3`, or else by one ending in `/t3`.
 
-An agent with no label is listed as before: `voice status` may show it
+An agent with no label is listed as before: `callbox status` may show it
 as `ssh`, and its project's voice follows the directory you ran `ssh`
 from. One with a label there has no project.
 
-voice can't tell when a labelled agent there ends, so `voice status`
-lists it while voice has heard from it in the last 10 minutes, and again
+callbox can't tell when a labelled agent there ends, so `callbox status`
+lists it while callbox has heard from it in the last 10 minutes, and again
 as soon as it next speaks.
 
 One caution: on a shared machine, anyone who can reach its
-`localhost:8642` can use your voice while the session is open: make it
-speak, mute it or stop it, and read what `voice status` shows. They
-can't read what you dictate: voice sends your words to no connection
+`localhost:8642` can use your callbox while the session is open: make it
+speak, mute it or stop it, and read what `callbox status` shows. They
+can't read what you dictate: callbox sends your words to no connection
 that comes through `ssh`.
 
 ### Commands
 
-    voice say TEXT...    speak text, to audition a voice
-    voice clone NAME     make a voice of your own from a recording
-    voice hush           stop what is being said, and drop what is queued
-    voice mute [WHEN]    silence agents for 30m, 1h, ..., until 7:00, or until unmuted
-    voice unmute         let agents speak again
+    callbox say TEXT...    speak text, to audition a voice
+    callbox clone NAME     make a voice of your own from a recording
+    callbox hush           stop what is being said, and drop what is queued
+    callbox mute [WHEN]    silence agents for 30m, 1h, ..., until 7:00, or until unmuted
+    callbox unmute         let agents speak again
 
-`voice say` takes `--voice ID` and `--language CODE` over your
-settings. `voice hush` is the one to bind to a key: it cuts an agent
+`callbox say` takes `--voice ID` and `--language CODE` over your
+settings. `callbox hush` is the one to bind to a key: it cuts an agent
 off mid-sentence, and the next thing an agent says plays as usual.
 
 ### Configuration
 
-`voice config` opens a settings screen. Enter opens a picker for the
+`callbox config` opens a settings screen. Enter opens a picker for the
 setting under the cursor, Enter again saves the choice, and Esc goes
 back without saving.
 
@@ -588,12 +588,12 @@ In Quiet hours, ←→ choose the start or the end, ↑↓ move it by 15
 minutes, and ⌫ turns them off. Tab moves
 between its tabs: Agents, Project, Per agent, You, Status and Stats.
 
-It saves to `~/.config/voice/config.toml` (or under
+It saves to `~/.config/callbox/config.toml` (or under
 `$XDG_CONFIG_HOME`), which you can also edit by hand. Your agents'
 settings sit under `[speech]`:
 
     [speech]
-    voice = "charles"   # a voice id, as voice config lists them
+    voice = "charles"   # a voice id, as callbox config lists them
     volume = 0.8        # 0.1 to 1.0, under your computer's volume
     quiet_hours = "off" # or hours when agents are muted, as "22:00-07:00"
     # character = "..." # how your agents sound, in up to 500 characters
@@ -601,7 +601,7 @@ settings sit under `[speech]`:
 Those are the defaults.
 
 These are the voices, under the language Kyutai lists each in. Every
-voice speaks every language voice speaks (see
+voice speaks every language callbox speaks (see
 [Other languages](#other-languages)).
 
 | Language | Female | Male |
@@ -614,46 +614,46 @@ voice speaks every language voice speaks (see
 | Italian | | `giovanni` |
 | Dutch | | `daan` |
 
-voice reads the file again when it changes, so a change applies from the
+callbox reads the file again when it changes, so a change applies from the
 next reply without a restart. A new voice downloads when it first
 speaks, up to 8 MB.
 
 `quiet_hours` mutes your agents in the same hours every day, by your
 computer's clock, over midnight when the end is the earlier time:
 
-    $ voice config set speech.quiet_hours 22:00-07:00
-    $ voice status
-    voice: running, v0.1.0, pid 4242
+    $ callbox config set speech.quiet_hours 22:00-07:00
+    $ callbox status
+    callbox: running, v0.1.0, pid 4242
       State: idle
       Quiet hours until 07:00
 
-From 22:00 they mute as `voice mute 7:00` would: speech in progress
-stops, and `say` keeps succeeding but plays nothing. `voice unmute` in quiet
+From 22:00 they mute as `callbox mute 7:00` would: speech in progress
+stops, and `say` keeps succeeding but plays nothing. `callbox unmute` in quiet
 hours lets agents speak until the next ones begin, and leaves the
 setting as it is. A mute that ends later than they do keeps going, and
-one that ends in them gives way to them. `voice config set
+one that ends in them gives way to them. `callbox config set
 speech.quiet_hours off` ends them.
 
 `character` replaces the character agents speak in, which by default
 is upbeat and dry at once. It's for tinkering: the default is the one
 the instructions are tested with, so no settings screen offers it, and
-`voice config set speech.character "..."` or the file sets it. An agent is
+`callbox config set speech.character "..."` or the file sets it. An agent is
 told it as it connects, so restart an agent to hear a change. Left out,
 empty, or the default again, the default stands.
 
 A bad value or an unknown key is logged and ignored, and a number out
 of range is moved to the nearest limit. A file that is not valid TOML is
-logged and not used: voice keeps the settings it had, or the defaults
+logged and not used: callbox keeps the settings it had, or the defaults
 when it starts.
 
-`voice config get` and `voice config set KEY VALUE` read and write the
+`callbox config get` and `callbox config set KEY VALUE` read and write the
 same file without the screen, one setting at a time. The keys are
 speech's, `speech.voice`, `speech.volume`, `speech.quiet_hours` and
 `speech.character`, then
 dictation's: `dictation.key`, `dictation.sounds`,
 `dictation.background.volume`, `dictation.fix` and `dictation.history`.
 Off a Mac there is `dictation.language`, after the key, and no
-`dictation.fix`. `voice config get` alone lists them as TOML:
+`dictation.fix`. `callbox config get` alone lists them as TOML:
 
     speech.voice = "charles"
     speech.volume = 0.8
@@ -665,21 +665,21 @@ Off a Mac there is `dictation.language`, after the key, and no
     dictation.fix = true
     dictation.history = true
 
-`voice config get speech.volume` prints `0.8` alone. `--json` prints
+`callbox config get speech.volume` prints `0.8` alone. `--json` prints
 JSON instead, with each setting's help and its choices or range, every
 voice among them, for scripts and the menu bar app.
 
-`voice config set` refuses a value a setting can't take and leaves the
+`callbox config set` refuses a value a setting can't take and leaves the
 file alone:
 
-    voice: speech.volume: 2.0 is outside 0.1 to 1.0
+    callbox: speech.volume: 2.0 is outside 0.1 to 1.0
 
-`voice status` shows the file voice watches as `Config`. If
-`$XDG_CONFIG_HOME` differs between the shell that started voice and the
-one running `voice config`, they read different files; `voice
-config` warns when voice watches another file than the one on screen.
+`callbox status` shows the file callbox watches as `Config`. If
+`$XDG_CONFIG_HOME` differs between the shell that started callbox and the
+one running `callbox config`, they read different files; `callbox
+config` warns when callbox watches another file than the one on screen.
 
-The Status and Stats tabs are read-only. Status shows voice and its
+The Status and Stats tabs are read-only. Status shows callbox and its
 parts, the connected agents, the config file and the cached models; a
 language's pack reads `fetched when first spoken` until it is. Stats
 shows a heatmap of replies over the last year, and reply, listening and
@@ -688,9 +688,9 @@ and Last 30 days.
 
 ### Your own voices
 
-A voice of your own is a folder in `~/.local/share/voice/voices` (or
-under `$XDG_DATA_HOME`), named by its id. `voice clone` makes one (see
-[Cloning your voice](#cloning-your-voice)), and `voice config` lists it
+A voice of your own is a folder in `~/.local/share/callbox/voices` (or
+under `$XDG_DATA_HOME`), named by its id. `callbox clone` makes one (see
+[Cloning your voice](#cloning-your-voice)), and `callbox config` lists it
 after the languages, under Your voices.
 
 The folder holds `latents.safetensors`, what Mimi's encoder heard in
@@ -707,23 +707,23 @@ Name it wherever a voice goes, for you, a project or an agent:
     [projects."~/code/website"]
     voice = "me"
 
-voice looks in the folder when it starts, each time `config.toml`
+callbox looks in the folder when it starts, each time `config.toml`
 changes and when it is asked for a voice it does not know, so a voice
-made while voice runs can be named at once. An id is 1 to 32
+made while callbox runs can be named at once. An id is 1 to 32
 lower-case letters, digits and hyphens, a letter first, and no built-in
 voice's; a folder named otherwise is skipped, with a warning in the log.
 
 The first time an agent speaks a language the voice has no state for,
-voice makes one from the latents, after fetching 66 KB of that
+callbox makes one from the latents, after fetching 66 KB of that
 language's model, and keeps it in the folder. A folder without latents
 speaks such a language in `charles` instead, with a line in the log.
 
 ### Cloning your voice
 
-    voice clone NAME [--from WAV]
+    callbox clone NAME [--from WAV]
 
 makes a voice of your own, named NAME, from a recording. Without
-`--from`, voice prints a passage, counts down from 3, records you
+`--from`, callbox prints a passage, counts down from 3, records you
 reading it for 10 s, and makes the voice:
 
     Clone only your own voice, or one you have explicit consent to use (Kyutai's terms).
@@ -738,7 +738,7 @@ reading it for 10 s, and makes the voice:
     recording… 10 of 10 s
     encoding 9.6 s of speech
     English's state made
-    `me` is yours: pick it in `voice config`, or set it with `voice config set speech.voice me`, and hear it with `voice say --voice me hello`; other languages are made the first time an agent speaks them.
+    `me` is yours: pick it in `callbox config`, or set it with `callbox config set speech.voice me`, and hear it with `callbox say --voice me hello`; other languages are made the first time an agent speaks them.
 
 It makes a state for each language whose pack is in the cache, and the
 others the first time an agent speaks them (see
@@ -746,10 +746,10 @@ others the first time an agent speaks them (see
 that voice, and agents speak in the new one from their next sentence.
 
 `--from` takes a WAV file instead, of any rate, channels and bit depth.
-voice uses up to its first 10 s, cut back to end on a pause, and needs
+callbox uses up to its first 10 s, cut back to end on a pause, and needs
 at least 5 s of speech:
 
-    voice: the prompt is 3.2 s; 5 s to 10 s of speech are needed
+    callbox: the prompt is 3.2 s; 5 s to 10 s of speech are needed
 
 10 s is about the length of Kyutai's own voices; from 20 s, Kyutai's
 Spanish model ends a sentence at its semicolon, and its Portuguese one
@@ -758,11 +758,11 @@ at times.
 A recording with nothing in it louder than -50 dBFS, as from a muted
 microphone, is refused too:
 
-    voice: nothing was heard: check the microphone, or the file
+    callbox: nothing was heard: check the microphone, or the file
 
 Kyutai's terms forbid cloning a voice without explicit and lawful
 consent (quoted in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)),
-which is why `voice clone` prints that first line before it records or
+which is why `callbox clone` prints that first line before it records or
 reads anything.
 
 Mimi's encoder, the model that hears the recording, is in Kyutai's
@@ -772,7 +772,7 @@ https://huggingface.co/kyutai/pocket-tts and log in with Hugging Face's
 
     hf auth login
 
-voice reads the token from `HF_TOKEN`, else from the file
+callbox reads the token from `HF_TOKEN`, else from the file
 `HF_TOKEN_PATH` names, else from the file `hf` keeps it in,
 `$HF_HOME/token` or `~/.cache/huggingface/token`. It sends it to
 Hugging Face alone, on curl's standard input rather than a command
@@ -780,7 +780,7 @@ line, and never shows or logs it. Without a token, a first clone stops
 before it records or reads anything; before you accept the terms, it
 stops once it has your recording. Either way it says:
 
-    voice: the weights with voice cloning are gated: accept Kyutai's terms at https://huggingface.co/kyutai/pocket-tts and run `hf auth login`, then try again
+    callbox: the weights with voice cloning are gated: accept Kyutai's terms at https://huggingface.co/kyutai/pocket-tts and run `hf auth login`, then try again
 
 The first clone fetches the encoder into the cache (see
 [Files](#files)), in `pocket-tts-encoder`: 18.4 MB of Kyutai's gated weights, with your
@@ -789,13 +789,13 @@ own model, fetched into `pocket-tts-clone` without a token the first
 time a voice of yours needs it. Nothing goes the other way: the
 recording and the voice made of it stay on your machine.
 
-Recording needs voice running and, on a Mac, the Microphone grant
-`voice dictation on` asks for, though dictation itself may be off;
-`voice clone` checks both before it counts down. As a dictation does, it
+Recording needs callbox running and, on a Mac, the Microphone grant
+`callbox dictation on` asks for, though dictation itself may be off;
+`callbox clone` checks both before it counts down. As a dictation does, it
 stops what an agent is saying and turns the Mac's sound down while it
 records, and agents stay quiet until it is done; while a dictation
 runs, it says a dictation is already running. `--from` needs neither
-voice nor the grant.
+callbox nor the grant.
 
 On a Mac with all 7 languages' packs fetched, a clone takes about 20 s:
 1 to 2 s to hear the recording, and the rest to load each pack and make
@@ -803,7 +803,7 @@ its state.
 
 A voice cloned from 10 s of speech reads 10 English sentences with
 0.6% of their words misheard by dictation's Parakeet TDT v3, as does the
-state Kyutai's own package makes of the same 10 s. voice's encoder makes
+state Kyutai's own package makes of the same 10 s. callbox's encoder makes
 the same latents as Kyutai's PyTorch, to within a millionth of their
 level.
 
@@ -828,19 +828,19 @@ elsewhere needs its own entry. When entries nest, the nearest directory
 wins.
 
 Agents in 2 different repositories can speak in different voices. If
-an entry's voice fails to download, the one voice started with speaks
+an entry's voice fails to download, the one callbox started with speaks
 instead.
 
-Run `voice config` inside a project and its Project tab edits the
+Run `callbox config` inside a project and its Project tab edits the
 nearest entry, else one for the repository's root. Its Voice row reads
 `default (Charles)`, or whichever voice is yours, while the entry
 leaves it out; setting it writes the entry, and ⌫ sets it back to
-default. `voice status` shows each agent's voice and project directory.
+default. `callbox status` shows each agent's voice and project directory.
 
 ### Per agent
 
 An agent can sound the same wherever it works. Give it an entry keyed by
-its name, exactly as `voice status` shows it (the MCP client name, else
+its name, exactly as `callbox status` shows it (the MCP client name, else
 the command's, else its process name):
 
     [speech]
@@ -856,24 +856,24 @@ An entry sets `voice`, by the same rules as a project's, and is not
 nested inside one. Precedence: the agent's own entry, then its
 project's, then yours.
 
-The Per agent tab in `voice config` lists the agents connected now and any
+The Per agent tab in `callbox config` lists the agents connected now and any
 named in the file, those not connected dim. Enter opens one's Voice
 row, which works like a project's, and Esc goes back to the list.
 
 ### Other languages
 
-Agents speak in the language you write in when voice speaks it, and in
+Agents speak in the language you write in when callbox speaks it, and in
 English otherwise: the instructions have them pass the language's code
 to `say` as `language`, and the written reply stays in the
-conversation's language. `voice say --language es` does the same from
+conversation's language. `callbox say --language es` does the same from
 the command line.
 
-voice speaks 7 languages, each from a Pocket TTS pack of its own,
+callbox speaks 7 languages, each from a Pocket TTS pack of its own,
 Kyutai's model of that language. Every voice speaks each of them:
 `charles` speaks German with an English speaker's accent, `juergen` with
 his own. Portuguese is Brazilian.
 
-The first time an agent speaks a language other than English, voice
+The first time an agent speaks a language other than English, callbox
 fetches its pack in the background, about 360 MB on a Mac and 170 MB
 elsewhere. Until it is there, what is said in that language is left
 unspoken, and the written reply carries on; a fetch that fails is tried
@@ -884,7 +884,7 @@ to free its memory. Its files stay in the cache, so the next time that
 language is spoken it loads from there, without a fetch.
 
 The table shows how many words dictation's Parakeet TDT v3, its model
-for any language, mishears when voice speaks each language's test
+for any language, mishears when callbox speaks each language's test
 sentences, as the round trips hold them: everyday ones, and hard ones
 with versions, acronyms and numbers, in the voice named, through Core ML
 on a Mac and through ONNX Runtime elsewhere, as measured on Linux. Much
@@ -909,23 +909,23 @@ language.
   400 ms apart. Consecutive calls play in order, and a reply that
   follows another agent's, or another session's, waits 800 ms, so you
   hear a new speaker start.
-- `voice hush` stops speech in progress and clears the queue. Nothing is
+- `callbox hush` stops speech in progress and clears the queue. Nothing is
   muted: the next `say` plays.
-- `voice mute` silences agents, for when other sound should play
+- `callbox mute` silences agents, for when other sound should play
   instead: speech in progress stops, and `say` keeps succeeding but
-  plays nothing until `voice unmute`. `voice mute 1h` unmutes by itself
-  after the hour, and `voice mute 7:00` the next time the clock reads
+  plays nothing until `callbox unmute`. `callbox mute 1h` unmutes by itself
+  after the hour, and `callbox mute 7:00` the next time the clock reads
   7:00, today or tomorrow; `23:30`, `7am` and `7:30pm` work too. A mute
-  holds through voice restarting. `voice status` shows it, with how long
+  holds through callbox restarting. `callbox status` shows it, with how long
   is left for a span, as in `Muted, 25 min left`, or the time it ends,
   as in `Muted until 07:00`, or `Quiet hours until 07:00` in the quiet
-  hours you set (see [Configuration](#configuration)). `voice say` still
+  hours you set (see [Configuration](#configuration)). `callbox say` still
   plays. The last 5 timed
   mutes you set are kept in `mutes.json`, for the menu bar's Mute.
-- Agents only reconnect on their next request, so voice remembers them
+- Agents only reconnect on their next request, so callbox remembers them
   across restarts in `agents.json` in the cache. An agent that exits is
   forgotten within 2 s.
-- voice reads digits as words itself in French, German, Spanish,
+- callbox reads digits as words itself in French, German, Spanish,
   Portuguese, Italian and Dutch, whose packs read them astray, and
   leaves English's to Pocket, which reads them well.
 - A word your vocabulary respells is said as the respelling (see
@@ -934,7 +934,7 @@ language.
 
 ## You
 
-voice types what you say into whatever has focus, once you stop.
+callbox types what you say into whatever has focus, once you stop.
 NVIDIA's Parakeet hears you, on your own machine: on a Mac it runs on
 the Neural Engine through Core ML, elsewhere on the CPU through ONNX
 Runtime.
@@ -968,15 +968,15 @@ The key is Right Command unless you set another.
 
 Either way nothing is typed while you speak. Your words are typed
 once, about 0.4 seconds after you stop. A long pause doesn't lose the
-word after it: voice hears its first 2.5 seconds and its last 0.3, and
+word after it: callbox hears its first 2.5 seconds and its last 0.3, and
 skips the rest.
 
-voice hears 0.3 seconds past the stop, and while you're still talking,
+callbox hears 0.3 seconds past the stop, and while you're still talking,
 on until you stop, up to 0.8 seconds, so a word you're still finishing
 as you let go isn't cut off. The stop sound still plays at once, and
-voice doesn't take it for you talking.
+callbox doesn't take it for you talking.
 
-On a Mac, voice hears a dictation twice: as you speak, for the words
+On a Mac, callbox hears a dictation twice: as you speak, for the words
 shown meanwhile, and again whole once it ends, each word with
 everything after it in view, which is what's typed. Up to 15 seconds
 that takes under 0.1 seconds; a longer one is heard in pieces of up to
@@ -986,7 +986,7 @@ A sentence said over 2 presses comes out as 2: the first ends with a
 full stop and the second starts with a capital. So a dictation that
 starts within 10 seconds of the last one is also heard after it, the 2
 as one stretch, if together they fit the 15 seconds. Where the sentence
-runs on, voice takes back the first's full stop and types the second
+runs on, callbox takes back the first's full stop and types the second
 without its capital, unless the word is a name. Where it hears 2
 sentences, or isn't sure, the second is typed as it is.
 
@@ -1008,14 +1008,14 @@ the next one follows on.
 
 Pressing the key holds what agents say next, and once the press is a
 dictation rather than a shortcut, it stops what an agent is saying, as
-`voice hush` does, so speech never talks over you. What agents say while
-you dictate waits, and plays in order once the dictation ends; `voice
+`callbox hush` does, so speech never talks over you. What agents say while
+you dictate waits, and plays in order once the dictation ends; `callbox
 hush` drops it.
 
 ### Settings
 
 Dictation's settings are in the same `config.toml`, under
-`[dictation]`, and on the You tab of `voice config`. These are the
+`[dictation]`, and on the You tab of `callbox config`. These are the
 defaults:
 
     [dictation]
@@ -1034,11 +1034,11 @@ microphone. It fades back up as you stop, before the stop sound, unless
 you changed it meanwhile.
 
 A `background.volume` of 0 mutes it, and 100 leaves it alone. Linux
-and Windows leave it alone for now. voice also reads it as a table of
+and Windows leave it alone for now. callbox also reads it as a table of
 its own, `[dictation.background]`, with `volume = 50` in it.
 
 On a Mac one model, Parakeet Ultra, about 630 MB, hears every
-language, so there is no `language` to set: `voice config` and the menu
+language, so there is no `language` to set: `callbox config` and the menu
 bar show none, and one in the file picks nothing. The same model hears
 a dictation again with `fix` on, fetching nothing more.
 
@@ -1047,51 +1047,51 @@ Unified for `"english"`, about 660 MB, or v3 for `"any"`, about 670 MB.
 Changing it starts dictation again with the other model, fetching it
 first if it isn't there yet.
 
-A change applies in place: voice reads the file again within 2 seconds
+A change applies in place: callbox reads the file again within 2 seconds
 and starts dictation again with the new settings, once any dictation
-in progress has ended, while your agents carry on. `voice config`
+in progress has ended, while your agents carry on. `callbox config`
 restarts nothing. A bad value is logged and its default used.
 
 ### History
 
-voice keeps your last 10 dictations, as it typed them, and those it
+callbox keeps your last 10 dictations, as it typed them, and those it
 didn't type because another window was in front.
 
-    voice history [--json]   the last 10 dictations, newest first and numbered
-    voice history copy [N]   copy the last dictation to the clipboard, or the Nth
-    voice history clear      forget them all
+    callbox history [--json]   the last 10 dictations, newest first and numbered
+    callbox history copy [N]   copy the last dictation to the clipboard, or the Nth
+    callbox history clear      forget them all
 
-They are kept in `~/.local/share/voice/history.txt` (or under
+They are kept in `~/.local/share/callbox/history.txt` (or under
 `$XDG_DATA_HOME`), readable by you alone, until newer ones push them
 out. A dictation canceled with Esc is not kept. `history = false`
 keeps none and forgets those kept.
 
-`voice history --json` prints them as JSON instead, one object each with
-the number `voice history copy` takes, the time in Unix seconds, how
+`callbox history --json` prints them as JSON instead, one object each with
+the number `callbox history copy` takes, the time in Unix seconds, how
 long ago that was and the text:
 
     [{"number":1,"at":1761580000,"ago":"4 min ago","text":"the words"}]
 
 ### Transcribing
 
-    voice transcribe
+    callbox transcribe
 
 hears you once and prints what you said as you say it, instead of
 typing it. Enter stops it, as a second tap of the key would, and so do
 Ctrl+C and 2 minutes of silence.
 
 Nothing is typed anywhere: the words go only to your terminal, over
-voice's socket, and are never logged. Otherwise it is a dictation like
+callbox's socket, and are never logged. Otherwise it is a dictation like
 any other: it stops what an agent is saying, plays the sounds, and is
 kept in history if history is on.
 
-It needs dictation on, and says so when it isn't: `voice dictation on`
+It needs dictation on, and says so when it isn't: `callbox dictation on`
 turns it on. While another dictation runs, it says a dictation is
 already running.
 
-    voice transcribe WAV [--timings] [--chunk-ms MS]
+    callbox transcribe WAV [--timings] [--chunk-ms MS]
 
-hears a WAV file instead, as dictation would, and prints the text; voice
+hears a WAV file instead, as dictation would, and prints the text; callbox
 needn't be running. `--timings` adds, on stderr, how fast it heard, how
 long the model took to load and warm up, and how long after the audio
 ended the last words came. `--chunk-ms` is how much audio is pushed at a
@@ -1100,67 +1100,67 @@ time, 80 ms as a microphone would deliver it.
 ### The key on Linux
 
 Wayland lets no app see global keys, so bind one in your compositor to
-`voice key`, which reaches voice over its socket:
+`callbox key`, which reaches callbox over its socket:
 
-    voice key press|release|toggle|cancel    press, release, tap or cancel dictation's key
+    callbox key press|release|toggle|cancel    press, release, tap or cancel dictation's key
 
 `toggle` taps the key, starting a dictation or stopping the one
-running, and `cancel` cancels one, as Esc does. Run voice from the
-compositor's session, and turn dictation on in it once with `voice
+running, and `cancel` cancels one, as Esc does. Run callbox from the
+compositor's session, and turn dictation on in it once with `callbox
 dictation on`. In sway:
 
-    exec voice run
-    bindsym --no-repeat F9 exec voice key press
-    bindsym --release F9 exec voice key release
+    exec callbox run
+    bindsym --no-repeat F9 exec callbox key press
+    bindsym --release F9 exec callbox key release
 
-voice types through the compositor's virtual keyboard (sway, Hyprland),
+callbox types through the compositor's virtual keyboard (sway, Hyprland),
 a keyboard of its own with a keymap for each burst, an input method such
 as fcitx5 in between or not; or through X11. Wayland doesn't say which
 app is in front, so a dictation is typed into whichever is when you
 stop.
 
 Hyprland matches its binds against the modifiers held on any keyboard,
-so a Super still down after Super+D would turn the letters voice types
-into shortcuts: Super+W closes the window. Before each burst, voice has
-Hyprland match no bind against its keyboard, `hl-virtual-keyboard-voice`,
+so a Super still down after Super+D would turn the letters callbox types
+into shortcuts: Super+W closes the window. Before each burst, callbox has
+Hyprland match no bind against its keyboard, `hl-virtual-keyboard-callbox`,
 over Hyprland's socket, so Super+D goes on working while it types. The
 release needs 3 flags: it ignores modifiers, so it fires whichever key
 comes up first; it is transparent, or Hyprland would drop it once Super
 came up before D; and it is non-consuming, so a plain d still reaches
-apps. voice ignores a release with no dictation on. In `hyprland.conf`:
+apps. callbox ignores a release with no dictation on. In `hyprland.conf`:
 
-    exec-once = voice run
-    bind = SUPER, D, exec, voice key press
-    bindrtin = SUPER, D, exec, voice key release
+    exec-once = callbox run
+    bind = SUPER, D, exec, callbox key press
+    bindrtin = SUPER, D, exec, callbox key release
 
 Or in Omarchy's `~/.config/hypr/bindings.lua`, whose `o.bind_hold` sets
 those flags and runs the release only after its own press:
 
-    o.bind_hold("SUPER + D", "Start dictation", "voice key press", "Stop dictation", "voice key release")
+    o.bind_hold("SUPER + D", "Start dictation", "callbox key press", "Stop dictation", "callbox key release")
 
 Hold Super+D and speak, or tap it to start and tap again to stop. Should
-voice's log say Hyprland did not exempt its keyboard, declare the rule
+callbox's log say Hyprland did not exempt its keyboard, declare the rule
 yourself, in `hyprland.conf`:
 
     device {
-        name = hl-virtual-keyboard-voice
+        name = hl-virtual-keyboard-callbox
         keybinds = false
     }
 
 or in Lua:
 
-    hl.device({ name = "hl-virtual-keyboard-voice", keybinds = false })
+    hl.device({ name = "hl-virtual-keyboard-callbox", keybinds = false })
 
 ### The key on Windows
 
-voice watches its key with a keyboard hook, so it needs no binding:
+callbox watches its key with a keyboard hook, so it needs no binding:
 Right Command in the config is the right Windows key there, Right
 Option is Right Alt, and `fn`, which Windows doesn't see, acts as Right
 Control.
 
 ## Vocabulary
 
-One file, `~/.config/voice/vocabulary.txt` (or under
+One file, `~/.config/callbox/vocabulary.txt` (or under
 `$XDG_CONFIG_HOME`), lists the names and jargon both parts get wrong.
 A line holds terms split by commas, or one term, a colon, and the ways
 it is said, split by commas:
@@ -1236,7 +1236,7 @@ each. The term is typed as you wrote it, even with a letter Parakeet
 can't write, like İ or ğ.
 
 Speech checks the file each time it speaks and dictation reads it each
-time you dictate, so an edit needs no restart. `voice status --json`
+time you dictate, so an edit needs no restart. `callbox status --json`
 shows how many terms say how they are pronounced, as
 `vocabulary_pronunciations`.
 
@@ -1267,9 +1267,9 @@ focused terminal. Herdr takes about 20 ms to answer and gets 150 ms at
 most; a window that names nothing, a terminal on another machine, and
 Linux and Windows leave a dictation with your vocabulary alone.
 
-To ask Herdr, voice runs Herdr's own commands, and only where they are
-signed by Herdr's developer: whatever voice runs can use the microphone
-as voice can.
+To ask Herdr, callbox runs Herdr's own commands, and only where they are
+signed by Herdr's developer: whatever callbox runs can use the microphone
+as callbox can.
 
 It is a list in `config.toml` and not a file in the repository, so a
 repository you clone cannot change what you type. There is no command
@@ -1284,41 +1284,41 @@ logs.
 The only network traffic is fetching the models from Hugging Face, each
 once: Pocket's English pack and your voice on the first start, another
 language's pack the first time it is spoken, a voice the first time it
-speaks, and Parakeet on the first `voice dictation on`, for the
-language dictation is set to. `voice clone`
+speaks, and Parakeet on the first `callbox dictation on`, for the
+language dictation is set to. `callbox clone`
 adds Mimi's encoder on the first clone, and 66 KB of each language's
 model the first time a voice of yours needs it.
 
-On a Mac, voice holds the Microphone and Accessibility for dictation,
-and the Microphone for `voice clone`'s recording too; speech uses
+On a Mac, callbox holds the Microphone and Accessibility for dictation,
+and the Microphone for `callbox clone`'s recording too; speech uses
 neither. It checks them without asking, and asks macOS for them only
-when `voice dictation on` tells it to, never on its own.
+when `callbox dictation on` tells it to, never on its own.
 
-`voice clone` reads your Hugging Face token to fetch the encoder, and
+`callbox clone` reads your Hugging Face token to fetch the encoder, and
 sends it to Hugging Face alone, never on a command line, in the log or
 on screen.
 
-Its recording is kept nowhere: it goes from voice to the command over
-the socket, and voice writes only the latents Mimi's encoder hears in
+Its recording is kept nowhere: it goes from callbox to the command over
+the socket, and callbox writes only the latents Mimi's encoder hears in
 it, and the states made of them, to the voice's folder, readable by you
-alone. The log says only that voice recorded, and for how long.
+alone. The log says only that callbox recorded, and for how long.
 
 The fact that an agent replied is kept for 7 days and then deleted
-outright: when, how long it played, in what voice and language, and how
+outright: when, how long it played, in what callbox and language, and how
 many characters. An agent's own words are never kept as text at all.
 
 Daily totals, never text, are kept indefinitely, for the Stats tab in
-`voice config`. The replies and the totals live in one SQLite database,
-`voice.db`, under `$XDG_DATA_HOME/voice` (`~/.local/share/voice` by
+`callbox config`. The replies and the totals live in one SQLite database,
+`callbox.db`, under `$XDG_DATA_HOME/callbox` (`~/.local/share/callbox` by
 default; mode 0600, its directory 0700).
 
-voice keeps your last 10 dictations, unless you turn that off (see
-[History](#history)). voice's socket answers only you.
+callbox keeps your last 10 dictations, unless you turn that off (see
+[History](#history)). callbox's socket answers only you.
 
-What you dictate goes, as voice hears it, to a panel of your own that
-asks for it on `/words`, as Voice Menu Bar does (see [Running
+What you dictate goes, as callbox hears it, to a panel of your own that
+asks for it on `/words`, as Callbox Menu Bar does (see [Running
 it](#running-it)), and only on this machine: never through a port `ssh`
-forwards, nor to a process voice can't name. voice holds the last of
+forwards, nor to a process callbox can't name. callbox holds the last of
 your words in memory only while such a panel listens, and keeps them
 nowhere.
 
@@ -1333,25 +1333,25 @@ read.
 
 ## Uninstall
 
-    voice stop
+    callbox stop
 
-stops voice and takes it out of launchd, so it no longer starts at
+stops callbox and takes it out of launchd, so it no longer starts at
 login:
 
-    voice stopped; it no longer starts at login
+    callbox stopped; it no longer starts at login
 
-Running it again just says `voice is not running`. It keeps the app and
+Running it again just says `callbox is not running`. It keeps the app and
 your files.
 
     scripts/uninstall.sh
 
-does the same, quits Voice Menu Bar and takes it out of your login
-items, then removes both apps and `~/.local/bin/voice` and lists what
+does the same, quits Callbox Menu Bar and takes it out of your login
+items, then removes both apps and `~/.local/bin/callbox` and lists what
 it kept, with sizes: your config, data, models and logs. Delete those
 directories to remove them too.
 
-With Homebrew, `brew uninstall --cask voice` takes voice out of launchd
-and removes both apps, and `brew uninstall --zap --cask voice` removes
+With Homebrew, `brew uninstall --cask callbox` takes callbox out of launchd
+and removes both apps, and `brew uninstall --zap --cask callbox` removes
 those directories as well.
 
 ## Credits
@@ -1364,7 +1364,7 @@ tap-or-hold key follows VoiceInk's hybrid mode.
 is Kyutai's, under CC BY 4.0, with terms in its model card that forbid,
 among other things, voice impersonation or cloning without consent and
 passing speech off as a real recording (quoted in
-[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)). voice speaks Kyutai's
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)). callbox speaks Kyutai's
 6-layer model of each language, from lineofflight's conversions:
 [pocket-tts-coreml](https://huggingface.co/lineofflight/pocket-tts-coreml)
 on a Mac, made with FluidInference's
@@ -1372,7 +1372,7 @@ on a Mac, made with FluidInference's
 and [pocket-tts-onnx](https://huggingface.co/lineofflight/pocket-tts-onnx)
 elsewhere, made with lomotron's
 [pocket-tts-onnx-export](https://github.com/lomotron/pocket-tts-onnx-export)
-(MIT). voice runs them as [FluidAudio](https://github.com/FluidInference/FluidAudio)'s
+(MIT). callbox runs them as [FluidAudio](https://github.com/FluidInference/FluidAudio)'s
 Swift runs Pocket (Apache-2.0), and as KevinAHM's
 [pocket-tts-onnx](https://huggingface.co/KevinAHM/pocket-tts-onnx) runs
 its bundles (Apache-2.0).
@@ -1383,7 +1383,7 @@ ship: 12 speakers from VCTK, `alba` from Alba MacKenna, `marius` and
 `giovanni` from Common Voice, and `daan` from CML-TTS. Kyutai states no
 source for `juergen` or `rafael`, which it offers under CC BY 4.0.
 
-`voice clone` hears a recording through Mimi's encoder, from Kyutai's
+`callbox clone` hears a recording through Mimi's encoder, from Kyutai's
 gated [pocket-tts](https://huggingface.co/kyutai/pocket-tts), which it
 fetches with your own token under Kyutai's terms. The encoder is ported
 to Rust from Kyutai's
@@ -1416,7 +1416,7 @@ shared under that license.
 
 Every model's and native library's license is in
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), which also says where
-none is stated; `scripts/notices.sh` adds every Rust crate's. voice
+none is stated; `scripts/notices.sh` adds every Rust crate's. callbox
 itself is MIT-licensed ([LICENSE](LICENSE)).
 
 ## Development
@@ -1431,8 +1431,8 @@ itself is MIT-licensed ([LICENSE](LICENSE)).
                                                                 # the stop sound, heard past the stop, types nothing
     cargo test --release -p listen --test tail -- --ignored     # a word said as the key comes up early is heard whole
     cargo test --release -p listen --test pauses -- --ignored   # the word after a long pause is heard
-    cargo test --release -p voice --test daemon -- --ignored    # voice end to end, with speech's models
-    cargo test --release -p voice --test listen -- --ignored    # dictation end to end, through voice's socket
+    cargo test --release -p callbox --test daemon -- --ignored    # callbox end to end, with speech's models
+    cargo test --release -p callbox --test listen -- --ignored    # dictation end to end, through callbox's socket
     cargo run --release -p say --example pocket_bench -- --only en,de
                                                                 # what Pocket costs on a Mac
     cargo run --release -p listen --example sweep -- crates/listen/tests/fixtures
@@ -1446,20 +1446,20 @@ itself is MIT-licensed ([LICENSE](LICENSE)).
 A language's round trip speaks its test sentences through Pocket and
 hears them back through dictation's Parakeet TDT v3, as speech plays
 them, and fails if more words are misheard than it last measured on that
-engine. It reads the models from voice's cache and fetches nothing:
-`voice models --fetch` gets English's pack and dictation's model for the
+engine. It reads the models from callbox's cache and fetches nothing:
+`callbox models --fetch` gets English's pack and dictation's model for the
 language set, `scripts/fetch-models.sh` both of dictation's models, and
-another language's pack lands there the first time voice speaks it.
+another language's pack lands there the first time callbox speaks it.
 
 Pocket's own checks read the packs from the same cache: English's once
-fetched, another language's once voice has spoken it. The level check,
+fetched, another language's once callbox has spoken it. The level check,
 `the_reference_audio_matches_by_level`, also needs Kyutai's own clips in
 `target/pocket-parakeet/reference/`, which `scripts/pocket-reference.sh`
 makes.
 
 The clone's check, and the encoder's among Pocket's, read Mimi's
-encoder from the cache, where a `voice clone` puts it, and the prompts
+encoder from the cache, where a `callbox clone` puts it, and the prompts
 in `target/emma-clone/`, 10 s of speech with Kyutai's own state of it
 and 20 s with its latents. Neither has a token to fetch with.
 
-[AGENTS.md](AGENTS.md) covers how to change voice.
+[AGENTS.md](AGENTS.md) covers how to change callbox.

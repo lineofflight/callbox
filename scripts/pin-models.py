@@ -1,4 +1,4 @@
-"""Pin files of a Hugging Face model repository at a revision, for voice.
+"""Pin files of a Hugging Face model repository at a revision, for callbox.
 
 Prints a Rust table of `(path, sha256, size)`, one row per file, for the
 files under each path given: a directory's files all, recursively, or one
@@ -40,13 +40,13 @@ and checked.
 
 The pins of lineofflight's repositories,
 `crates/say/src/tts/pocket/lineofflight_files.rs`, are made from the
-repositories at the revisions voice pins: the files of each pack say
+repositories at the revisions callbox pins: the files of each pack say
 fetches (a Core ML pack's four models, its tokenizer, embeddings, BOS
 latent and Kyutai's voices, and Mimi's initial state, which the packs
 share; an ONNX bundle's graphs, tokenizer and manifest), and Kyutai's
 states of the voices for the models Task 4b-iii converted. Each pack
 repository's history was squashed to one commit in November 2026,
-tagged `2026-11`; voice pins that commit.
+tagged `2026-11`; callbox pins that commit.
 
     packs=(dutch french english_2026-10 spanish portuguese german italian)
     coreml=(constants_bin/mimi_init_state) onnx=() states=()

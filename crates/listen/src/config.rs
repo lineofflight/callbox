@@ -135,7 +135,7 @@ pub struct Config {
     pub sounds: bool,
     /// The Mac's other sound while you dictate.
     pub background: Background,
-    /// Keep the last few dictations, for `voice history`.
+    /// Keep the last few dictations, for `callbox history`.
     pub history: bool,
     /// Hear a dictation again whole as it ends, and type it as heard so
     /// (`fix`), where that is offered.
@@ -389,7 +389,7 @@ mod tests {
         for text in [
             "[dictation]\nvolume = 20\n",
             "[dictation]\nlatency = 320\n",
-            "[dictation]\non_start = \"voice hush\"\n",
+            "[dictation]\non_start = \"callbox hush\"\n",
         ] {
             let (config, warnings) = Config::parse(text);
             assert_eq!(config, Config::default(), "{text}");

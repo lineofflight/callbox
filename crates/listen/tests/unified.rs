@@ -1,7 +1,7 @@
 //! Parakeet Unified, the recogniser for English off the Mac, on the test
 //! recordings, through ONNX Runtime: in the Linux VM, as a Mac hears
 //! through Parakeet Ultra and builds none of it. They need the model
-//! (`scripts/fetch-models.sh`, or `voice models dictation --fetch` with
+//! (`scripts/fetch-models.sh`, or `callbox models dictation --fetch` with
 //! `language = "english"`), so they are ignored: `cargo test --release -p
 //! listen --test unified -- --ignored`.
 #![cfg(not(target_os = "macos"))]

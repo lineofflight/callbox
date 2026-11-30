@@ -21,7 +21,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 pub const FILE: &str = "vocabulary.txt";
 
-/// `vocabulary.txt` in voice's config directory (see `common::paths`).
+/// `vocabulary.txt` in callbox's config directory (see `common::paths`).
 pub fn path() -> Option<PathBuf> {
     Some(common::paths::vocabulary_file())
 }

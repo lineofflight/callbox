@@ -6,9 +6,9 @@ use std::path::PathBuf;
 use windows_sys::Win32::System::SystemInformation::GetSystemDirectoryW;
 
 /// The system directory, `C:\Windows\System32` as a rule, as Windows
-/// gives it and not as the environment does. A program voice runs is named
+/// gives it and not as the environment does. A program callbox runs is named
 /// by its full path under here, `schtasks.exe` or `tar.exe`, so that it is
-/// the system's own whatever PATH holds or sits beside voice.
+/// the system's own whatever PATH holds or sits beside callbox.
 pub fn system_dir() -> Option<PathBuf> {
     let mut dir = [0u16; 260];
     // SAFETY: `dir` is valid for writes of `dir.len()` UTF-16 units, the

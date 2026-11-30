@@ -74,8 +74,8 @@ pub fn target(dir: &str) -> PathBuf {
 /// A cache of links, read and never written: lineofflight's packs from
 /// `target/pocket-packs/`, where they were converted, their ONNX bundles'
 /// voices Kyutai's files the conversion fetched; or, where that tree is
-/// not, from voice's own cache, English's once `voice models speech
-/// --fetch` has fetched it and another language's once voice has spoken
+/// not, from callbox's own cache, English's once `callbox models speech
+/// --fetch` has fetched it and another language's once callbox has spoken
 /// it.
 pub fn linked() -> tempfile::TempDir {
     linked_from(
@@ -132,7 +132,7 @@ pub fn whole(cache: &Path, language: Language) {
         .join(dir.strip_prefix(there).unwrap());
     assert!(
         super::packs::all_in(cache, &super::packs::pack(language)),
-        "Pocket's {} pack is missing from {}: voice fetches it the first time it speaks {0}",
+        "Pocket's {} pack is missing from {}: callbox fetches it the first time it speaks {0}",
         language.name(),
         real.display()
     );

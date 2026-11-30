@@ -1,18 +1,18 @@
-# Working on voice
+# Working on callbox
 
-voice is a Rust workspace, MIT-licensed, macOS first, that builds one
-binary, `voice`, with 2 parts: `say`, an MCP server coding agents speak
+callbox is a Rust workspace, MIT-licensed, macOS first, that builds one
+binary, `callbox`, with 2 parts: `say`, an MCP server coding agents speak
 through, in Kyutai's Pocket TTS, and `listen`, a key that types what you
 say into an agent's prompt, heard on a Mac by Parakeet Ultra,
 Moondream's post-trained Parakeet TDT v3, in any language, and
 elsewhere by NVIDIA's Parakeet Unified in English, the default, or
 Parakeet TDT v3 in any language. Every model runs on Core ML on a Mac
 and through ONNX Runtime elsewhere. Both
-parts run in one daemon, `voice run`, which launchd runs as one job: say
+parts run in one daemon, `callbox run`, which launchd runs as one job: say
 is on whenever it runs, listen turns on and off inside it, and the
 commands reach it over its socket or say's port. It merges PSST, which
 was say, and dictation, which was listen. Beside the binary, on a Mac, a
-small Swift app, Voice Menu Bar, in `macos/menubar/`, runs its commands
+small Swift app, Callbox Menu Bar, in `macos/menubar/`, runs its commands
 from the menu bar. The README describes what it does; this file is how
 to change it.
 
@@ -32,9 +32,9 @@ to change it.
   that calls Windows is `cfg(windows)`. `scripts/check-windows.sh`
   type-checks that shell on a Mac with mingw, clippy and all, without
   running it.
-- Code for Linux is checked in the Lima VM `voice`:
+- Code for Linux is checked in the Lima VM `callbox`:
   `scripts/check-linux.sh` builds and tests there, transcribes a
-  fixture, and drives a run of listen alone through voice's socket.
+  fixture, and drives a run of listen alone through callbox's socket.
 - Tests that need the models or hardware are `#[ignore]`d. Run them one
   target at a time, never as a bare `cargo test -- --ignored`: for
   example `cargo test --release -p say --test <language> -- --ignored`,
@@ -42,8 +42,8 @@ to change it.
   on a Mac), `cargo test --release -p listen --test unified -- --ignored`
   (Unified, off the Mac), `cargo
   test --release -p listen --test coreml -- --ignored` (v3 on a Mac),
-  `cargo test --release -p voice --test daemon
-  -- --ignored` and `cargo test --release -p voice --test listen --
+  `cargo test --release -p callbox --test daemon
+  -- --ignored` and `cargo test --release -p callbox --test listen --
   --ignored`. say also has ignored
   tests in `tests/speech.rs` and in its lib's `tts::pocket` (`cargo test
   --release -p say --lib tts::pocket -- --ignored --test-threads=1`),
@@ -64,17 +64,17 @@ to change it.
   `tests/joins.rs` hears pairs of recordings as two presses, one
   sentence over both or two, and holds how many are joined, and that
   two sentences never are (`cargo test --release -p listen --test joins
-  -- --ignored`). `voice models speech --fetch` gets English's
-  pack and the default voice, `voice models dictation --fetch` the Parakeet
+  -- --ignored`). `callbox models speech --fetch` gets English's
+  pack and the default voice, `callbox models dictation --fetch` the Parakeet
   of the language set, and `scripts/fetch-models.sh` every Parakeet,
   which the tests need; another language's pack lands in the cache
-  the first time voice speaks it, and the tests fetch nothing. The
+  the first time callbox speaks it, and the tests fetch nothing. The
   `tts::pocket` checks read the packs in the cache, or the conversion
   tree under `target/pocket-packs` where it exists, and its level check,
   `the_reference_audio_matches_by_level`, also needs the reference clips
   `scripts/pocket-reference.sh` makes in `target/pocket-parakeet/reference/`.
   Among them the encoder's, `the_encoder_matches_kyutai_s_latents`, reads
-  Mimi's encoder from the cache, where a `voice clone` puts it, and
+  Mimi's encoder from the cache, where a `callbox clone` puts it, and
   Kyutai's latents in `target/emma-clone/reference/`. `cargo test
   --release -p say --test clone -- --ignored` clones the 10 s prompt
   in `target/emma-clone/` with no token and hears it back beside
@@ -95,43 +95,43 @@ to change it.
 
 - Contact port 7778 or 8642: 7778 is the user's live PSST, 8642 their
   own say. Tests point `HOME` at a temporary directory, remove the
-  `XDG_*` variables, as `crates/voice/tests/cli.rs`'s `XDG` list does,
-  and point `VOICE_PORT` at a free port: a server a test starts binds
-  port 0, and a `voice` binary a test runs gets `VOICE_PORT` set to a
+  `XDG_*` variables, as `crates/callbox/tests/cli.rs`'s `XDG` list does,
+  and point `CALLBOX_PORT` at a free port: a server a test starts binds
+  port 0, and a `callbox` binary a test runs gets `CALLBOX_PORT` set to a
   port nothing answers on.
 - Read or write the user's config, data, cache, models or logs in a
   test. `HOME` at a temporary directory (on Windows also `USERPROFILE`
   and `LOCALAPPDATA`) moves every one of them once the `XDG_*`
   variables are removed: `XDG_CONFIG_HOME` and `XDG_DATA_HOME` win over
   it everywhere, and `XDG_CACHE_HOME` and `XDG_RUNTIME_DIR`, which
-  places voice's socket, on Linux. voice reads no variable of its own
+  places callbox's socket, on Linux. callbox reads no variable of its own
   for a path. The ignored model tests alone read the models, and never
   write there.
 - Log or print what was said, typed or spoken: log that a dictation
   started or stopped and how long it took, or that an agent spoke,
   never the words.
-- Start or stop the user's voice, turn listen on or off in it, load
-  anything into launchd, run `scripts/install.sh`, run `voice config`
+- Start or stop the user's callbox, turn listen on or off in it, load
+  anything into launchd, run `scripts/install.sh`, run `callbox config`
   interactively, play sound, type into apps, turn the volume down, or
   run the eval scripts, unless the user asks.
 - Prompt for a grant. The daemon checks the Microphone and
   Accessibility through `listen::grants::Granter`, so a test gives it
-  `grants::Fake`; nor does a test run `voice start` or `voice dictation
+  `grants::Fake`; nor does a test run `callbox start` or `callbox dictation
   on`, which register a job with the real launchd and fetch a model.
 - Run `ps aux` or `pgrep -fl`: a process listing on this Mac prints a
   live token.
 - Run the menu bar from an Applications folder, or install it, unless
   the user asks: from `/Applications` or `~/Applications` it adds itself
   to the login items. A run from a build directory (`scripts/bundle.sh
-  <dir>`, then `<dir>/Voice Menu Bar.app/Contents/MacOS/VoiceMenuBar`)
+  <dir>`, then `<dir>/Callbox Menu Bar.app/Contents/MacOS/CallboxMenuBar`)
   registers nothing, and its `--settings` opens the window at once, on
   General, and `--agents`, `--you` and `--about` on theirs.
-- Run `voice clone` against the real microphone, or print or log the
+- Run `callbox clone` against the real microphone, or print or log the
   user's Hugging Face token. `hub::Token` never shows it and curl reads
   it on stdin; a test gives a clone a WAV file or a fake daemon's
   samples, and no token.
 - Add a GPL, LGPL or AGPL dependency, or link one, unless the user
-  agrees: voice is MIT, and would only change for a strong software
+  agrees: callbox is MIT, and would only change for a strong software
   reason. Measuring against one locally, as against espeak-ng, is fine.
   Agreed so far: the system's libasound, which the Linux build links.
 - Add a dependency without a reason the change can't do without.
@@ -140,8 +140,8 @@ to change it.
 
 - Match the code around you: short doc comments on public items that
   say why, and terse names.
-- Write the name as voice, lower case, in prose and in text users see,
-  except in the menu bar app, which writes it Voice, as the apps are
+- Write the name as callbox, lower case, in prose and in text users see,
+  except in the menu bar app, which writes it Callbox, as the apps are
   named; the parts are say and listen in the code, and users see them
   as speech and dictation: commands, settings, status, logs, the README
   and the menu bar name them so. "A dictation" is one spoken stretch.
@@ -160,13 +160,13 @@ to change it.
 
 ### common
 
-What say, listen and voice share, in `crates/common/src/`.
+What say, listen and callbox share, in `crates/common/src/`.
 
-- `lib.rs`: `Os`, say's port: `VOICE_PORT`, else 8642, `Changed`,
-  how say and listen tell the daemon that what voice is doing may have
-  changed, for `voice now`, and `Feeds`, the level and the words, which
+- `lib.rs`: `Os`, say's port: `CALLBOX_PORT`, else 8642, `Changed`,
+  how say and listen tell the daemon that what callbox is doing may have
+  changed, for `callbox now`, and `Feeds`, the level and the words, which
   the daemon hands both parts.
-- `level.rs`: how loud what voice hears is now, the microphone's and
+- `level.rs`: how loud what callbox hears is now, the microphone's and
   speech's, noted by their audio callbacks in one atomic, only while a
   client of say's `/level` listens, and read there as 0 to 1, in
   decibels from -60 to -15.
@@ -200,10 +200,10 @@ What say, listen and voice share, in `crates/common/src/`.
 PSST's speech, in `crates/say/`.
 
 - `src/part.rs`: say inside the daemon: on, it serves agents at once and
-  loads the models behind the server; off, as voice ends, it lets go of
+  loads the models behind the server; off, as callbox ends, it lets go of
   all of it.
 - `src/settings.rs`: every user setting, declared once; parsing, writing
-  and `voice config` read it.
+  and `callbox config` read it.
 - `src/config.rs`: say's settings from `config.toml`'s `[speech]`
   table, past the `[dictation]` table; `src/project.rs`: the file, re-read when it changes,
   and its `[projects."<dir>"]` and `[agents.<name>]` entries. A
@@ -249,7 +249,7 @@ PSST's speech, in `crates/say/`.
   projection from the open one; `clone_files.rs` pins those tensors,
   made by `scripts/pin-tensors.py`; and `state.rs` is a voice of the
   user's own as files, its latents and a state a pack.
-- `src/clone.rs`: `voice clone`'s steps: the prompt heard as latents,
+- `src/clone.rs`: `callbox clone`'s steps: the prompt heard as latents,
   kept in the voice's folder, and a state made for each pack in the
   cache. Another pack's is made the first time the voice speaks its
   language, in `tts/pocket/mod.rs`.
@@ -269,17 +269,17 @@ PSST's speech, in `crates/say/`.
   as it ends, to a client on this machine alone: `here` refuses one whose
   process carries another machine's connections, `ssh`'s, or can't be
   named.
-  `track_agents` reads an agent's `X-Voice-Agent` header, its label, on
+  `track_agents` reads an agent's `X-Callbox-Agent` header, its label, on
   every request, the protocol without sessions included.
   The instructions carry `PERSONA`, or the user's `character` in its
   place, read as each session starts.
 - `src/mute.rs`: the user's mute, for a span, until a time of day or
   until unmuted, kept in `mute.json` beside `parts.toml` so it outlasts
-  voice restarting; quiet hours, the `quiet_hours` setting, a window of
+  callbox restarting; quiet hours, the `quiet_hours` setting, a window of
   every day read off the local clock, which `part.rs` hands it once a
   second, and an unmute in them, kept there too until they end; a
   hold, as for a recording, in memory alone; and
-  the last 5 timed mutes asked for, in `mutes.json`, which `voice
+  the last 5 timed mutes asked for, in `mutes.json`, which `callbox
   status --json` lists for the menu bar.
 - `src/speech.rs`: the queue an utterance waits in, synthesized and
   played a sentence at a time, what interrupts it, and the gate it
@@ -295,10 +295,10 @@ PSST's speech, in `crates/say/`.
   only while a request carried its label in the last 10 minutes.
   `carrier` says whether a process only carries other machines'
   connections, as `ssh` and `sshd` do.
-- `src/models.rs`: what `voice models` lists, and the download that
+- `src/models.rs`: what `callbox models` lists, and the download that
   fetches a pack or a voice into the cache, resumed when cut off and
   verified against its pin. `prune`, as the daemon starts, removes from
-  the cache what an older voice fetched that nothing fetches or reads
+  the cache what an older callbox fetched that nothing fetches or reads
   now, `RETIRED` and the Kokoro voices' paths, never through a link.
 - Windows' answers, each beside what it stands in for:
   `src/agents/os/win.rs` (processes, and whose a connection is) and
@@ -315,7 +315,7 @@ dictation's key, in `crates/listen/`.
   Microphone, checked without prompting; `Granter` asks only when told
   to, and `Fake` stands in for it in tests. macOS answers a process's
   Accessibility as it was when the process started, so a grant given
-  since is checked in a fresh one, the hidden `voice trusted`, once a
+  since is checked in a fresh one, the hidden `callbox trusted`, once a
   second while listen waits for it.
 - `src/session.rs`: a dictation from key to typed text: when it records,
   holds say as the key goes down and hushes it once the press is a
@@ -343,7 +343,7 @@ dictation's key, in `crates/listen/`.
   on until 160 ms without speech, up to 0.8 s; speech by level, and
   never the stop sound, told by its pitch.
 - `src/pauses.rs`: long pauses cut to their first 2.5 s and last 0.3 s
-  before the recogniser hears them, the session's and `voice
+  before the recogniser hears them, the session's and `callbox
   transcribe`'s: past about 5 s of the room, Unified drops the first
   word after one, and v3 now and then past 14.
 - `src/trigger.rs`: the key's tap-or-hold state machine.
@@ -385,7 +385,7 @@ dictation's key, in `crates/listen/`.
   in: the document its window names, or in Herdr the focused terminal's
   directory, asked of `herdr-app status` and `ls` and of `hc get`, never
   `hc ls`, which asks every machine; all of it within 150 ms, or the
-  dictation goes on with the user's vocabulary alone. What voice runs
+  dictation goes on with the user's vocabulary alone. What callbox runs
   has its grants, so each of Herdr's commands is run only where its
   signature is Herdr's developer's (`focus::signed`), checked once a
   build: run no other program there without such a check. It reaches the
@@ -411,48 +411,48 @@ dictation's key, in `crates/listen/`.
   picker shows it on a Mac. `src/models.rs`: each language's Parakeet, fetched with
   `curl` and pinned file by file, only the one the language set needs:
   on a Mac Ultra, whatever it is.
-- `src/tui/`: listen's tab in `voice config`, You.
+- `src/tui/`: listen's tab in `callbox config`, You.
 
-### voice
+### callbox
 
-The one binary, in `crates/voice/`.
+The one binary, in `crates/callbox/`.
 
 - `src/main.rs`: the command line.
-- `src/part.rs`: say and listen as `voice models` and `voice run` name
+- `src/part.rs`: say and listen as `callbox models` and `callbox run` name
   them, speech and dictation.
-- `src/daemon/`: `voice run`, the one daemon (`mod.rs`): it serves the
+- `src/daemon/`: `callbox run`, the one daemon (`mod.rs`): it serves the
   socket, runs say for as long as it runs, turns listen on and off,
   holds listen back until its grants are there, starts itself again
   once for Accessibility, starts listen again when its settings
-  change, records a client for `voice clone` with its own
-  Microphone grant, and answers `voice now`: at once, or for a client
+  change, records a client for `callbox clone` with its own
+  Microphone grant, and answers `callbox now`: at once, or for a client
   waiting on a change once one comes, which say and listen tell it of,
   or after 5 minutes, and a client gone meanwhile is let go at once.
   `parts.rs` is `parts.toml`, whether listen is on; `protocol.rs` what
   is asked and answered over the socket.
-- `src/service/`: `voice start`, `voice stop` and `voice dictation`,
+- `src/service/`: `callbox start`, `callbox stop` and `callbox dictation`,
   clients of the daemon: `macos.rs` registers its one launchd job,
   `windows.rs` its one Task Scheduler task and the supervisor that
   starts a crashed daemon again, as launchd does, and `mod.rs` holds
   what they share, and Linux, where nothing registers it.
-- `src/checklist.rs`: `voice dictation on` in a terminal, walking you
+- `src/checklist.rs`: `callbox dictation on` in a terminal, walking you
   through the grants; a pure state machine `service` drives.
-- `src/hear.rs`: `voice transcribe` without a file, a dictation whose
+- `src/hear.rs`: `callbox transcribe` without a file, a dictation whose
   words come back over the socket.
-- `src/clone.rs`: `voice clone`, a voice made of a WAV file, or of you
+- `src/clone.rs`: `callbox clone`, a voice made of a WAV file, or of you
   reading a passage, recorded by the daemon and sent back over the
   socket.
-- `src/logging.rs`: the daemon's one daily `voice.log`, and what
+- `src/logging.rs`: the daemon's one daily `callbox.log`, and what
   `RUST_LOG` lets through.
-- `src/status.rs`: what `voice status` says.
-- `src/tui/`: `voice config`, a pure state machine (`app.rs`) drawn by
+- `src/status.rs`: what `callbox status` says.
+- `src/tui/`: `callbox config`, a pure state machine (`app.rs`) drawn by
   `view.rs` and driven by `mod.rs`.
-- `src/settings.rs`: `voice config get` and `set`, say's three user-wide
+- `src/settings.rs`: `callbox config get` and `set`, say's three user-wide
   settings and the character agents speak in, as `speech.<key>`, and
   listen's five, as `dictation.<key>`, `fix` among them on a Mac and
   `language` elsewhere, without the screen, and the JSON the menu bar
   app reads.
-- `tests/config_tui.rs` drives `voice config` in a real pseudo-terminal;
+- `tests/config_tui.rs` drives `callbox config` in a real pseudo-terminal;
   `tests/daemon.rs` runs the daemon end to end, and `tests/listen.rs`
   listen; `tests/cli.rs` the commands.
 
@@ -461,14 +461,14 @@ The one binary, in `crates/voice/`.
 - `macos/`: the app bundle's Info.plist, entitlements and icon
   (`icon.png` is the source of `AppIcon.icns`; it is CC BY-SA 3.0, see
   THIRD_PARTY_NOTICES.md).
-- `macos/menubar/`: Voice Menu Bar, a Swift package with no dependency,
-  wrapped by `scripts/bundle.sh` in its own bundle beside Voice.app, so
-  nothing the grants hang on changes. It runs `voice` and reads only its
+- `macos/menubar/`: Callbox Menu Bar, a Swift package with no dependency,
+  wrapped by `scripts/bundle.sh` in its own bundle beside Callbox.app, so
+  nothing the grants hang on changes. It runs `callbox` and reads only its
   JSON: `status --json`, `history --json`, `config get --json`, `now
   --json`; and, for the window shown while you dictate, `/level` and
   `/words` on speech's port.
-  `Sources/VoiceMenuBarKit/` has no AppKit in it and is what `swift
-  test` checks: `Locate.swift`, where `voice` is, and whether the app
+  `Sources/CallboxMenuBarKit/` has no AppKit in it and is what `swift
+  test` checks: `Locate.swift`, where `callbox` is, and whether the app
   registers itself to start at login; `Status.swift`,
   `History.swift` and `Settings.swift`, what its JSON says, and the
   history line ported from OpenWhisperer; `Menu.swift`, what the
@@ -481,20 +481,20 @@ The one binary, in `crates/voice/`.
   where they start, and its setting, which the menu bar keeps in its
   own defaults;
   `Screen.swift`, where windows go.
-  `Sources/VoiceMenuBar/` is the app: `AppDelegate.swift`, the item, the
+  `Sources/CallboxMenuBar/` is the app: `AppDelegate.swift`, the item, the
   dropdown rebuilt as it opens, its actions and the login item;
   `SettingsView.swift` and `SettingsModel.swift`, the window, whose
   state lives in the model: under this SDK `@State` and `@FocusState`
   expand through a macro plugin the Command Line Tools lack (`plugin
   for module 'SwiftUIMacros' not found`); `Icon.swift`, the template
-  image, the app icon's microphone, which `VoiceMenuBar --icon out.png`
+  image, the app icon's microphone, which `CallboxMenuBar --icon out.png`
   renders at 4x on a light menu bar and a dark one for a look;
   `Hud.swift`, what shows the window while you dictate, on a thread of
   its own and two WebSockets, and `HudPanel.swift`, the window, which
-  `VoiceMenuBar --hud-preview "some words"` shows until it is quit.
+  `CallboxMenuBar --hud-preview "some words"` shows until it is quit.
 - `scripts/bundle.sh`, `install.sh`, `uninstall.sh`, `release.sh`: the
   signed app bundle, installed to `~/Applications`, or notarized for a
-  release; `packaging/homebrew/voice.rb` is the cask.
+  release; `packaging/homebrew/callbox.rb` is the cask.
 - `scripts/install.ps1` and `scripts/uninstall.ps1`: what
   `scripts/install.sh` and `scripts/uninstall.sh` are on the Mac, for
   Windows. On Windows on ARM the install script asks for Visual Studio's
@@ -508,13 +508,13 @@ The one binary, in `crates/voice/`.
   table of `(path, sha256, size)`, the tables `tts/pocket/` reads.
 - `scripts/pin-tensors.py`: tensors of Kyutai's safetensors files pinned
   by their place in the file, `tts/pocket/clone_files.rs`, which
-  `voice clone` fetches by range.
+  `callbox clone` fetches by range.
 - `scripts/notices.sh`, `about.toml` and `about.hbs`: the release's
   THIRD_PARTY_NOTICES.md.
 - `integrations/agy/`: the Antigravity plugin, the one agent that needs
   files; every other agent's setup is a few lines in the README.
-- `integrations/herdr/voice-speaking/`: a Herdr mod, a kept window,
-  empty and 0 by 0, that waits on `voice now --json --after <n>`, matches
+- `integrations/herdr/callbox-speaking/`: a Herdr mod, a kept window,
+  empty and 0 by 0, that waits on `callbox now --json --after <n>`, matches
   its `speaker` to Herdr's agents by its label, a terminal's address or
   the end of one, else by process id, and while one speaks, not while
   you dictate, opens a card like Herdr's own "finished" toast in the
@@ -527,20 +527,20 @@ The one binary, in `crates/voice/`.
 ## Evals
 
 `scripts/eval.sh` runs `evals/cases/` through `claude plugin eval`:
-fresh Claude Code sessions with only a throwaway plugin named voice,
-talking to `voice run speech --serve-only --speak-log` on a free port, so
+fresh Claude Code sessions with only a throwaway plugin named callbox,
+talking to `callbox run speech --serve-only --speak-log` on a free port, so
 nothing is heard and neither 7778 nor 8642 is touched. There is one
 case, a failing command to run and explain; each grader is one rule of
 the instructions, the default persona one of them: the empty home sets
 no `character`. The tool is
-`mcp__plugin_voice_voice__say`.
+`mcp__plugin_callbox_callbox__say`.
 
 - Run it after changing the instructions in `crates/say/src/mcp.rs`
   (`BEFORE_PERSONA`, `PERSONA`, `AFTER_PERSONA`, `rule()`) or `say`'s
   description, and before a release; compare with the last run. Only
   when the user asks: runs are real Claude Code sessions.
 - 3 runs on sonnet, with the plugin only; `--runs` and `--model` pass
-  through. `VOICE_EVAL_OUT` sets the results directory.
+  through. `CALLBOX_EVAL_OUT` sets the results directory.
 - Reading it: `target/evals/<timestamp>/report.html`, each grader's
   verdict per run; `speak.jsonl` beside it holds every `say` the daemon
   saw.
@@ -552,7 +552,7 @@ no `character`. The tool is
 ## Releasing
 
 `scripts/release.sh <version>` checks the code (fmt, clippy, tests),
-builds `Voice.app`, signs it with the Developer ID, has Apple notarize
+builds `Callbox.app`, signs it with the Developer ID, has Apple notarize
 it, staples the ticket, zips it for a GitHub release and renders the
 Homebrew cask for lineofflight/homebrew-tap. It refuses unless it runs
 on Apple Silicon macOS, the tree is clean, Cargo.toml and
@@ -563,12 +563,12 @@ one in the repo, after its `## Rust crates` heading.
 
 - `--dry-run`: signs with whichever identity `scripts/bundle.sh` finds
   and skips notarizing and stapling. Produces
-  `dist/Voice-<version>-macos-arm64.zip`, its `.sha256` and
-  `dist/voice.rb` for review; touches nothing outside `dist/` and
+  `dist/Callbox-<version>-macos-arm64.zip`, its `.sha256` and
+  `dist/callbox.rb` for review; touches nothing outside `dist/` and
   `target/`, and never GitHub.
 - No flag: the real build. Needs a Developer ID Application identity in
-  Keychain, `VOICE_SIGN_IDENTITY` or the first there is, and a stored
-  `notarytool` keychain profile, `VOICE_NOTARY_PROFILE`, `lineofflight`
+  Keychain, `CALLBOX_SIGN_IDENTITY` or the first there is, and a stored
+  `notarytool` keychain profile, `CALLBOX_NOTARY_PROFILE`, `lineofflight`
   unless set (`xcrun notarytool store-credentials lineofflight` once);
   or, for CI or a locked screen, an App Store Connect key in
   `NOTARY_KEY`, `NOTARY_KEY_ID` and `NOTARY_ISSUER`.
@@ -576,7 +576,7 @@ one in the repo, after its `## Rust crates` heading.
   once Apple accepts it.
 - `--publish`: also tags, pushes the tag and runs `gh release create`
   (needs `gh auth login`). A human runs this by hand; nothing here runs
-  it for you. It prints the steps to copy `dist/voice.rb` into the tap
+  it for you. It prints the steps to copy `dist/callbox.rb` into the tap
   afterwards.
 
 ## Network

@@ -1,5 +1,5 @@
 //! listen's settings' state and what each key does to it. No terminal and
-//! no I/O: `update` returns effects for `voice config` to carry out.
+//! no I/O: `update` returns effects for `callbox config` to carry out.
 
 use crate::config::{Config, Key as Hotkey, Language};
 use crate::fix;
@@ -72,7 +72,7 @@ impl Row {
         }
     }
 
-    /// One line on what it does, whatever its value, for `voice config
+    /// One line on what it does, whatever its value, for `callbox config
     /// get --json`; the screen words some by their value instead.
     pub fn help(self) -> &'static str {
         match self {
@@ -85,7 +85,7 @@ impl Row {
             Row::Fix => {
                 "as a dictation ends, it is heard again whole, and the words heard differently are put right before it is typed"
             }
-            Row::History => "keeps the last 10 for voice history; off forgets them",
+            Row::History => "keeps the last 10 for callbox history; off forgets them",
         }
     }
 }
@@ -118,7 +118,7 @@ pub enum Mode {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct App {
-    /// Whether voice watches the key itself; where the compositor binds
+    /// Whether callbox watches the key itself; where the compositor binds
     /// it, the Key row only says so.
     pub own_key: bool,
     pub key: Hotkey,
@@ -148,7 +148,7 @@ impl App {
         App::keyed(config, crate::keys::OWN)
     }
 
-    /// As `new`, with whether the key is voice's own given.
+    /// As `new`, with whether the key is callbox's own given.
     pub fn keyed(config: &Config, own_key: bool) -> App {
         App {
             own_key,
@@ -257,7 +257,7 @@ impl App {
 mod tests {
     use super::*;
 
-    /// With a key of voice's own, as on a Mac, whatever system runs the
+    /// With a key of callbox's own, as on a Mac, whatever system runs the
     /// tests.
     fn app() -> App {
         App::keyed(&Config::default(), true)
@@ -331,7 +331,7 @@ mod tests {
         );
     }
 
-    /// What `voice config get --json` shows under each setting, the same
+    /// What `callbox config get --json` shows under each setting, the same
     /// whatever its value.
     #[test]
     fn each_row_has_help_of_its_own() {
@@ -344,7 +344,7 @@ mod tests {
                 "a sound as dictation starts and stops",
                 "how loud the Mac's other sound plays while you dictate, as a percentage of your volume",
                 "as a dictation ends, it is heard again whole, and the words heard differently are put right before it is typed",
-                "keeps the last 10 for voice history; off forgets them",
+                "keeps the last 10 for callbox history; off forgets them",
             ]
         );
     }

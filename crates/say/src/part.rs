@@ -68,7 +68,7 @@ impl Say {
     /// takes seconds: an agent that connects meanwhile keeps say for its
     /// session, and what it says plays once they have loaded. A voice the
     /// user clones meanwhile is found the first time it is asked for, and
-    /// a mute the user set before voice last stopped holds until it ends.
+    /// a mute the user set before callbox last stopped holds until it ends.
     /// `changed` is told whenever what is being said may have changed,
     /// and what plays is heard in `feeds`' level, which `/level` sends,
     /// as `/words` sends its words. Fails when say or another service
@@ -293,8 +293,8 @@ async fn evict_idle(tts: Arc<dyn Tts>, shutdown: CancellationToken) {
 }
 
 /// Waits on the `server`'s task. One that ends unasked, by a panic, an
-/// error or none, is kept in `failed`, so voice reads say as failed and
-/// runs on, rather than as a `/shutdown`, which would end voice.
+/// error or none, is kept in `failed`, so callbox reads say as failed and
+/// runs on, rather than as a `/shutdown`, which would end callbox.
 async fn watch(
     server: JoinHandle<anyhow::Result<()>>,
     shutdown: CancellationToken,

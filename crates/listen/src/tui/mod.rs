@@ -1,4 +1,4 @@
-//! listen's settings, as `voice config` shows them. They are saved into
+//! listen's settings, as `callbox config` shows them. They are saved into
 //! `config.toml`'s `[dictation]` table in place, keeping its comments and
 //! every other line.
 

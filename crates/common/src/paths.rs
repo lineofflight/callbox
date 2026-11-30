@@ -1,4 +1,4 @@
-//! Where voice keeps its files. voice reads no variable of its own for a
+//! Where callbox keeps its files. callbox reads no variable of its own for a
 //! path: a test moves every file by pointing `HOME` (on Windows also
 //! `USERPROFILE` and `LOCALAPPDATA`) at a temporary directory and
 //! removing the `XDG_*` variables, which win over it where they apply.
@@ -7,25 +7,25 @@ use crate::Os;
 use std::ffi::OsString;
 use std::path::PathBuf;
 
-const NAME: &str = "voice";
+const NAME: &str = "callbox";
 
-/// Every directory voice uses, and the daemon's socket.
+/// Every directory callbox uses, and the daemon's socket.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Paths {
-    /// `$XDG_CONFIG_HOME/voice`, else `~/.config/voice`, on every system,
+    /// `$XDG_CONFIG_HOME/callbox`, else `~/.config/callbox`, on every system,
     /// so a dotfiles repository can carry it.
     pub config: PathBuf,
-    /// `$XDG_DATA_HOME/voice`, else `~/.local/share/voice`, on every
+    /// `$XDG_DATA_HOME/callbox`, else `~/.local/share/callbox`, on every
     /// system: history and stats, out of Caches, which a Mac may clear.
     pub data: PathBuf,
     /// `voices` in the data directory: a directory for each of the user's
     /// own voices, which say lists beside its own.
     pub voices: PathBuf,
-    /// The system's cache directory: `~/Library/Caches/voice` on a Mac,
-    /// `$XDG_CACHE_HOME/voice` on Linux, `%LOCALAPPDATA%\voice\cache` on
+    /// The system's cache directory: `~/Library/Caches/callbox` on a Mac,
+    /// `$XDG_CACHE_HOME/callbox` on Linux, `%LOCALAPPDATA%\callbox\cache` on
     /// Windows.
     pub cache: PathBuf,
-    /// `~/Library/Logs/voice` on a Mac, `logs` beside the cache elsewhere.
+    /// `~/Library/Logs/callbox` on a Mac, `logs` beside the cache elsewhere.
     pub logs: PathBuf,
     /// The daemon's socket: in `$XDG_RUNTIME_DIR` on Linux where there is
     /// one, else in the cache directory.
@@ -70,10 +70,10 @@ impl Paths {
             }
         };
         let socket = match os {
-            Os::Linux => xdg("XDG_RUNTIME_DIR").map(|dir| dir.join("voice.sock")),
+            Os::Linux => xdg("XDG_RUNTIME_DIR").map(|dir| dir.join("callbox.sock")),
             Os::Mac | Os::Windows => None,
         }
-        .unwrap_or_else(|| cache.join("voice.sock"));
+        .unwrap_or_else(|| cache.join("callbox.sock"));
 
         Paths {
             config,
@@ -128,7 +128,7 @@ pub fn voices_dir() -> PathBuf {
 }
 
 pub fn db_file() -> PathBuf {
-    data_dir().join("voice.db")
+    data_dir().join("callbox.db")
 }
 
 pub fn history_file() -> PathBuf {
@@ -177,12 +177,12 @@ mod tests {
     fn a_mac_keeps_its_files_where_the_two_tools_did() {
         let p = Paths::resolve(Os::Mac, env(&[("HOME", "/Users/me")]));
         let home = Path::new("/Users/me");
-        assert_eq!(p.config, home.join(".config").join("voice"));
-        assert_eq!(p.data, home.join(".local").join("share").join("voice"));
+        assert_eq!(p.config, home.join(".config").join("callbox"));
+        assert_eq!(p.data, home.join(".local").join("share").join("callbox"));
         assert_eq!(p.voices, p.data.join("voices"));
-        assert_eq!(p.cache, home.join("Library").join("Caches").join("voice"));
-        assert_eq!(p.logs, home.join("Library").join("Logs").join("voice"));
-        assert_eq!(p.socket, p.cache.join("voice.sock"));
+        assert_eq!(p.cache, home.join("Library").join("Caches").join("callbox"));
+        assert_eq!(p.logs, home.join("Library").join("Logs").join("callbox"));
+        assert_eq!(p.socket, p.cache.join("callbox.sock"));
     }
 
     #[test]
@@ -197,15 +197,18 @@ mod tests {
                 ("XDG_RUNTIME_DIR", &abs("/run/user/1")),
             ]),
         );
-        assert_eq!(p.config, Path::new(&abs("/x/config")).join("voice"));
-        assert_eq!(p.data, Path::new(&abs("/x/data")).join("voice"));
+        assert_eq!(p.config, Path::new(&abs("/x/config")).join("callbox"));
+        assert_eq!(p.data, Path::new(&abs("/x/data")).join("callbox"));
         assert_eq!(
             p.voices,
-            Path::new(&abs("/x/data")).join("voice").join("voices")
+            Path::new(&abs("/x/data")).join("callbox").join("voices")
         );
-        assert_eq!(p.cache, Path::new(&abs("/x/cache")).join("voice"));
+        assert_eq!(p.cache, Path::new(&abs("/x/cache")).join("callbox"));
         assert_eq!(p.logs, p.cache.join("logs"));
-        assert_eq!(p.socket, Path::new(&abs("/run/user/1")).join("voice.sock"));
+        assert_eq!(
+            p.socket,
+            Path::new(&abs("/run/user/1")).join("callbox.sock")
+        );
     }
 
     #[test]
@@ -218,13 +221,13 @@ mod tests {
                 ("XDG_CACHE_HOME", &abs("/x/cache")),
             ]),
         );
-        assert_eq!(p.config, Path::new(&abs("/x/config")).join("voice"));
+        assert_eq!(p.config, Path::new(&abs("/x/config")).join("callbox"));
         assert_eq!(
             p.cache,
             Path::new("/Users/me")
                 .join("Library")
                 .join("Caches")
-                .join("voice")
+                .join("callbox")
         );
     }
 
@@ -239,8 +242,8 @@ mod tests {
             ]),
         );
         let home = Path::new("/home/me");
-        assert_eq!(p.config, home.join(".config").join("voice"));
-        assert_eq!(p.data, home.join(".local").join("share").join("voice"));
+        assert_eq!(p.config, home.join(".config").join("callbox"));
+        assert_eq!(p.data, home.join(".local").join("share").join("callbox"));
     }
 
     #[test]
@@ -255,18 +258,18 @@ mod tests {
         assert_eq!(
             p.cache,
             Path::new(r"C:\Users\me\AppData\Local")
-                .join("voice")
+                .join("callbox")
                 .join("cache")
         );
         assert_eq!(
             p.logs,
             Path::new(r"C:\Users\me\AppData\Local")
-                .join("voice")
+                .join("callbox")
                 .join("logs")
         );
         assert_eq!(
             p.config,
-            Path::new(r"C:\Users\me").join(".config").join("voice")
+            Path::new(r"C:\Users\me").join(".config").join("callbox")
         );
     }
 }

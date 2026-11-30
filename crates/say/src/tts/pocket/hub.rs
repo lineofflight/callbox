@@ -1,4 +1,4 @@
-//! What `voice clone` fetches from Kyutai's repositories on Hugging Face,
+//! What `callbox clone` fetches from Kyutai's repositories on Hugging Face,
 //! by range: Mimi's encoder from the gated one, with the user's own
 //! token under Kyutai's terms, and each pack's projection from the open
 //! one, each tensor checked against its pin (`clone_files`). `curl`
@@ -192,7 +192,7 @@ fn run(fetch: &Fetch, part: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Where `voice clone` keeps Mimi's encoder in the cache: the 42 tensors
+/// Where `callbox clone` keeps Mimi's encoder in the cache: the 42 tensors
 /// of the gated file and the downsampling, under their names without
 /// `mimi.`, BF16 as fetched.
 pub const ENCODER_DIR: &str = "pocket-tts-encoder";
@@ -333,14 +333,14 @@ impl Source<'_> {
     }
 }
 
-/// A tensor's name in voice's files: its model's prefix, `mimi.` or
+/// A tensor's name in callbox's files: its model's prefix, `mimi.` or
 /// `flow_lm.`, dropped.
 fn unprefixed(name: &str) -> &str {
     name.split_once('.').map_or(name, |(_, rest)| rest)
 }
 
 /// Whether the file at `path` holds each of `pins`, under its name in
-/// voice's files, as pinned.
+/// callbox's files, as pinned.
 fn holds(path: &Path, pins: &[&Pin]) -> bool {
     let Ok(bytes) = std::fs::read(path) else {
         return false;
@@ -359,7 +359,7 @@ fn holds(path: &Path, pins: &[&Pin]) -> bool {
 }
 
 /// A scratch file in `dir` for a range of `what`, named for this process
-/// and this fetch, so `voice clone` and the daemon fetching the same
+/// and this fetch, so `callbox clone` and the daemon fetching the same
 /// pack's at once never share one.
 fn scratch(dir: &Path, what: &str) -> PathBuf {
     static FETCHES: AtomicU64 = AtomicU64::new(0);

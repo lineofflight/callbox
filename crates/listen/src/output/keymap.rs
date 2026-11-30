@@ -1,5 +1,5 @@
 #![cfg_attr(not(target_os = "linux"), allow(dead_code))]
-//! The keymap voice's virtual keyboard uploads for a burst: a keycode for
+//! The keymap callbox's virtual keyboard uploads for a burst: a keycode for
 //! each distinct character of the text, named by its code point, so that
 //! no keymap changes while the keys are sent. Hyprland tells an input
 //! method such as fcitx5 a keyboard's keymap once, as the keyboard

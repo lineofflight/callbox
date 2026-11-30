@@ -1,4 +1,4 @@
-//! How loud what voice hears or plays is now, for a client to show: the
+//! How loud what callbox hears or plays is now, for a client to show: the
 //! microphone while a dictation records, speech while it plays. Each
 //! audio callback notes its buffer's mean square, one atomic store, and
 //! only while a client listens; the client reads it as 0 to 1, in

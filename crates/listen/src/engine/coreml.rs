@@ -91,7 +91,7 @@ impl CoreMl {
     pub(crate) fn open(dir: &Path, joint: &str, label: &'static str) -> Result<CoreMl> {
         if !dir.join(ENCODER).join("weights/weight.bin").exists() {
             anyhow::bail!(
-                "the Core ML model is not in {}; run `voice models dictation --fetch`",
+                "the Core ML model is not in {}; run `callbox models dictation --fetch`",
                 dir.display()
             );
         }

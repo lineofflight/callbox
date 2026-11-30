@@ -1,6 +1,6 @@
 #!/bin/sh
 # Run the eval of say's speak prompt, evals/cases, with `claude plugin
-# eval`, against a silent speech on a free port and never a live one: `voice
+# eval`, against a silent speech on a free port and never a live one: `callbox
 # run speech --serve-only` serves the MCP instructions and `say` as usual,
 # but loads no models and plays nothing.
 #
@@ -15,12 +15,12 @@
 # and speak.jsonl, every say call the daemon saw. Exits with the eval's
 # code: 0 when the case meets the threshold, 1 when it falls short.
 #
-# VOICE_EVAL_OUT sets the results directory.
+# CALLBOX_EVAL_OUT sets the results directory.
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
-out=${VOICE_EVAL_OUT:-"$root/target/evals/$(date -u +%Y-%m-%dT%H-%M-%SZ)"}
-work=$(mktemp -d "${TMPDIR:-/tmp}/voice-eval.XXXXXX")
+out=${CALLBOX_EVAL_OUT:-"$root/target/evals/$(date -u +%Y-%m-%dT%H-%M-%SZ)"}
+work=$(mktemp -d "${TMPDIR:-/tmp}/callbox-eval.XXXXXX")
 daemon=
 
 # shellcheck disable=SC2329 # run by the trap
@@ -52,7 +52,7 @@ free_port() {
 }
 
 mkdir -p "$out"
-cargo build --quiet --manifest-path "$root/Cargo.toml" --bin voice
+cargo build --quiet --manifest-path "$root/Cargo.toml" --bin callbox
 
 # An empty home and XDG directories, so nothing of the user's is read.
 mkdir -p "$work/home" "$work/config" "$work/data" "$work/cache" "$work/state"
@@ -60,7 +60,7 @@ mkdir -p "$work/home" "$work/config" "$work/data" "$work/cache" "$work/state"
 port=$(free_port)
 HOME="$work/home" XDG_CONFIG_HOME="$work/config" XDG_DATA_HOME="$work/data" \
   XDG_CACHE_HOME="$work/cache" XDG_STATE_HOME="$work/state" \
-  VOICE_PORT="$port" "$root/target/debug/voice" run speech --serve-only \
+  CALLBOX_PORT="$port" "$root/target/debug/callbox" run speech --serve-only \
   --speak-log "$out/speak.jsonl" >"$out/daemon.log" 2>&1 &
 daemon=$!
 
@@ -77,12 +77,12 @@ until curl -sf "http://127.0.0.1:$port/health" 2>/dev/null |
 done
 
 # `claude plugin eval` tests a plugin, so the case goes in a throwaway one
-# whose only server is this daemon. Named voice, with a server named
-# voice, its tool is mcp__plugin_voice_voice__say, as the graders expect.
-# Users never install it: they add voice with their agent's own `mcp add`.
+# whose only server is this daemon. Named callbox, with a server named
+# callbox, its tool is mcp__plugin_callbox_callbox__say, as the graders expect.
+# Users never install it: they add callbox with their agent's own `mcp add`.
 mkdir -p "$work/plugin/.claude-plugin"
-printf '{"name": "voice", "version": "0.0.0"}\n' >"$work/plugin/.claude-plugin/plugin.json"
-printf '{"mcpServers": {"voice": {"type": "http", "url": "http://127.0.0.1:%s/mcp"}}}\n' \
+printf '{"name": "callbox", "version": "0.0.0"}\n' >"$work/plugin/.claude-plugin/plugin.json"
+printf '{"mcpServers": {"callbox": {"type": "http", "url": "http://127.0.0.1:%s/mcp"}}}\n' \
   "$port" >"$work/plugin/.mcp.json"
 cp -R "$root/evals/cases" "$work/plugin/evals"
 
@@ -96,6 +96,6 @@ claude plugin eval "$work/plugin" \
   --runs 3 --concurrency 3 --ablation none --model sonnet --judge-model opus \
   --output-dir "$out" --report "$out/report.html" \
   "$@" \
-  --allow-tools mcp__plugin_voice_voice__say Bash Edit Write || status=$?
+  --allow-tools mcp__plugin_callbox_callbox__say Bash Edit Write || status=$?
 echo "Results: $out"
 exit "$status"

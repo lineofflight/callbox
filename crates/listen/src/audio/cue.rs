@@ -311,7 +311,7 @@ mod tests {
         );
     }
 
-    /// The cache directory voice would use with `HOME` at `home`.
+    /// The cache directory callbox would use with `HOME` at `home`.
     fn cache(home: &Path) -> PathBuf {
         let home = OsString::from(home);
         Paths::resolve(Os::HERE, |name| (name == "HOME").then(|| home.clone())).cache

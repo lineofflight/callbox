@@ -9,7 +9,7 @@
 //! An agent that names itself, with a label on its requests, is an agent
 //! of its own, apart from its process's others: every agent on another
 //! machine reaches say through the one `ssh`. Its process says nothing of
-//! when it ends, so it is listed only while voice hears from it.
+//! when it ends, so it is listed only while callbox hears from it.
 
 pub mod os;
 
@@ -165,7 +165,7 @@ pub struct Agent {
     pub started: u64,
     /// MCP client name, else the process name.
     pub name: String,
-    /// What it calls itself, as its requests' `X-Voice-Agent` header says.
+    /// What it calls itself, as its requests' `X-Callbox-Agent` header says.
     #[serde(skip)]
     pub label: Option<String>,
     /// Labelled and come through one of `CARRIERS`: an agent on another
@@ -334,7 +334,7 @@ impl AgentHosts {
             .collect()
     }
 
-    /// A request carried this agent's label: voice heard from it.
+    /// A request carried this agent's label: callbox heard from it.
     pub fn heard(&self, id: impl Into<Id>) {
         self.heard_at(id, Instant::now());
     }
@@ -788,7 +788,7 @@ mod tests {
     #[test]
     fn saved_agents_survive_a_restart_unless_they_exited() {
         let dir = tempfile::tempdir().unwrap();
-        let store = dir.path().join("voice").join("agents.json");
+        let store = dir.path().join("callbox").join("agents.json");
         let fake = Fake::new();
         let before = AgentHosts::build(fake.clone(), Some(store.clone()));
         before.add(13, Some("claude-code".into()));

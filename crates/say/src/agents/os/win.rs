@@ -1155,7 +1155,7 @@ mod tests {
     }
 
     /// Visual Studio Code's terminal, and a console that is no window, as
-    /// `voice start` runs say under: the terminal is found as the shell's
+    /// `callbox start` runs say under: the terminal is found as the shell's
     /// parent there, or there is none.
     #[test]
     fn a_pseudoconsole_no_window_owns_says_nothing_of_where_its_shell_is_seen() {

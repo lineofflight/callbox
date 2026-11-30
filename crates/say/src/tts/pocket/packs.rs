@@ -278,7 +278,7 @@ impl Format {
     }
 }
 
-/// The name `voice models` and the Status tab show a pack by.
+/// The name `callbox models` and the Status tab show a pack by.
 fn shown(language: Language) -> &'static str {
     match language {
         Language::English => "Pocket TTS, English",

@@ -17,7 +17,7 @@ make question "Moira" "Why does the server return a four hundred error when the 
 make long "Reed (English (US))" "I want to split the project into two halves. One half speaks for the agents, and the other half listens to me. Keep it simple, test it on the Mac first, and then make sure it builds on Linux as well."
 make short "Flo (English (UK))" "Run the tests again."
 # A name with an accent, in a sentence and ending one, beside the word a
-# Turkish voice's saying of it is heard as, said for real.
+# Turkish callbox's saying of it is heard as, said for real.
 make gulsu "Samantha (English (US))" "I told the girls that Gülsu is coming."
 make gulsu-last "Samantha (English (US))" "Send it to Gülsu."
 make girls "Reed (English (US))" "Both girls passed the exam last week."

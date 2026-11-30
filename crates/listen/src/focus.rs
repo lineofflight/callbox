@@ -13,7 +13,7 @@
 //! as it asks every machine, over SSH. A terminal on another machine has
 //! no folder here.
 //!
-//! voice holds the user's grants, the microphone's and Accessibility's,
+//! callbox holds the user's grants, the microphone's and Accessibility's,
 //! and a program it runs has them too. So it runs Herdr's two commands
 //! only where each is Herdr's own: on a Mac, code signed by Herdr's
 //! developer and whole on disk (`signed`), checked once for each build
@@ -492,7 +492,7 @@ mod tests {
     const LS: &str = r#"{"spaces": [
       {"id": "sp1", "name": "agent", "folder": "/Users/me/code/agent", "machine": null,
        "tabs": [{"id": "tb1", "terminals": [{"terminal": "t1", "pane": "p1", "sub_agents": []}]}]},
-      {"id": "sp2", "name": "voice", "folder": "/Users/me/code/voice", "machine": null,
+      {"id": "sp2", "name": "callbox", "folder": "/Users/me/code/callbox", "machine": null,
        "tabs": [
          {"id": "tb2", "terminals": [{"terminal": "t2", "pane": "p2"}]},
          {"id": "tb3", "terminals": [{"terminal": "t3", "pane": "p3"}, {"terminal": "t4", "pane": "p4"}]}
@@ -524,12 +524,12 @@ mod tests {
 
     #[test]
     fn herdr_s_listing_says_which_terminal_a_pane_shows() {
-        let voice = Some(PathBuf::from("/Users/me/code/voice"));
+        let callbox = Some(PathBuf::from("/Users/me/code/callbox"));
         assert_eq!(
             herdr::place(LS, &focused("sp2", "p4")),
             Some(Place {
                 terminal: Some("t4".into()),
-                folder: voice.clone(),
+                folder: callbox.clone(),
             })
         );
         // A pane that shows no terminal, as a mod's, is still in its space.
@@ -537,7 +537,7 @@ mod tests {
             herdr::place(LS, &focused("sp2", "p9")),
             Some(Place {
                 terminal: None,
-                folder: voice,
+                folder: callbox,
             })
         );
         // Another machine's folders are not this one's.
@@ -552,16 +552,16 @@ mod tests {
     #[test]
     fn herdr_s_core_says_where_a_terminal_works() {
         let get = r#"{"address": "t4", "argv": ["claude", "--token", "secret"],
-          "cwd": "/Users/me/code/voice",
-          "foreground": {"argv": ["claude"], "cwd": "/Users/me/code/voice/.worktrees/x", "pid": 7}}"#;
+          "cwd": "/Users/me/code/callbox",
+          "foreground": {"argv": ["claude"], "cwd": "/Users/me/code/callbox/.worktrees/x", "pid": 7}}"#;
         assert_eq!(
             herdr::cwd(get),
-            Some(PathBuf::from("/Users/me/code/voice/.worktrees/x"))
+            Some(PathBuf::from("/Users/me/code/callbox/.worktrees/x"))
         );
-        let started = r#"{"address": "t4", "cwd": "/Users/me/code/voice", "foreground": null}"#;
+        let started = r#"{"address": "t4", "cwd": "/Users/me/code/callbox", "foreground": null}"#;
         assert_eq!(
             herdr::cwd(started),
-            Some(PathBuf::from("/Users/me/code/voice"))
+            Some(PathBuf::from("/Users/me/code/callbox"))
         );
         for get in [
             "",
@@ -598,7 +598,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let app = command(dir.path(), "app", &[("status", STATUS), ("ls", LS)]);
         let get =
-            r#"{"cwd": "/Users/me/code/voice", "foreground": {"cwd": "/Users/me/code/agent"}}"#;
+            r#"{"cwd": "/Users/me/code/callbox", "foreground": {"cwd": "/Users/me/code/agent"}}"#;
         let core = command(dir.path(), "core", &[("get", get)]);
         let soon = || Instant::now() + Duration::from_secs(5);
         let none = dir.path().join("none");
@@ -610,7 +610,7 @@ mod tests {
         // With no core to ask, the space's folder.
         assert_eq!(
             herdr::folder(&app, std::slice::from_ref(&none), &|_| true, soon()),
-            Some(PathBuf::from("/Users/me/code/voice"))
+            Some(PathBuf::from("/Users/me/code/callbox"))
         );
         assert_eq!(
             herdr::folder(&none, &[], &|_| true, soon()),
@@ -619,7 +619,7 @@ mod tests {
         );
     }
 
-    /// What voice runs has its grants, the microphone's among them, so a
+    /// What callbox runs has its grants, the microphone's among them, so a
     /// command it cannot trust to be Herdr's own is never run: these
     /// would hang until the deadline if they were.
     #[test]
@@ -635,7 +635,7 @@ mod tests {
         let only_app = |path: &Path| path == app;
         assert_eq!(
             herdr::folder(&app, std::slice::from_ref(&hung), &only_app, later),
-            Some(PathBuf::from("/Users/me/code/voice"))
+            Some(PathBuf::from("/Users/me/code/callbox"))
         );
         assert!(
             started.elapsed() < Duration::from_secs(2),
@@ -670,7 +670,7 @@ mod tests {
         let deadline = started + Duration::from_millis(300);
         assert_eq!(
             herdr::folder(&app, &[hung], &|_| true, deadline),
-            Some(PathBuf::from("/Users/me/code/voice"))
+            Some(PathBuf::from("/Users/me/code/callbox"))
         );
         assert!(
             started.elapsed() < Duration::from_secs(2),

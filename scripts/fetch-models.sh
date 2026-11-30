@@ -5,16 +5,16 @@
 # trips, which hear through it. Elsewhere the ONNX exports: Parakeet
 # Unified (bobNight's), which hears English, and v3 (istupakov's), which
 # hears any language. The files are the ones crates/listen/src/models.rs
-# pins, each encoder last, or pinned there before Ultra. `voice models
+# pins, each encoder last, or pinned there before Ultra. `callbox models
 # dictation --fetch` fetches only what the settings need; the tests and
-# the Linux VM hear through all. speech's models come with `voice models
+# the Linux VM hear through all. speech's models come with `callbox models
 # speech --fetch`.
 #   scripts/fetch-models.sh [directory]
 set -eu
-# Where voice looks: the directory given, else the system's cache.
+# Where callbox looks: the directory given, else the system's cache.
 if [ -n "${1:-}" ]; then DEST="$1"
-elif [ "$(uname)" = Darwin ]; then DEST="$HOME/Library/Caches/voice"
-else DEST="${XDG_CACHE_HOME:-$HOME/.cache}/voice"; fi
+elif [ "$(uname)" = Darwin ]; then DEST="$HOME/Library/Caches/callbox"
+else DEST="${XDG_CACHE_HOME:-$HOME/.cache}/callbox"; fi
 CM_REV=7dd20fe6b1797d35f5e3307e8b1732d9a178edfe
 OX_REV=8f23f0c03c8761650bdb5b40aaf3e40d2c15f1ce
 UOX_REV=09e9060322d99c5f070010724786e6ee090fd51d

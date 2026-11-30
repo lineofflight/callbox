@@ -98,7 +98,7 @@ fn mimi_pairs(inputs: &[Feature], outputs: &[Feature]) -> Result<(String, Vec<(F
         .iter()
         .find(|i| !MIMI_ORDER.contains(&i.name.as_str()))
     {
-        bail!("Mimi takes {}, which voice does not know", unknown.name);
+        bail!("Mimi takes {}, which callbox does not know", unknown.name);
     }
     let mut rest: Vec<&Feature> = outputs
         .iter()
@@ -389,7 +389,7 @@ impl CoreMl {
 }
 
 /// A chunk's KV cache, layer by layer, and Mimi's state, each the array
-/// the last prediction gave. The cache is two sets of arrays of voice's
+/// the last prediction gave. The cache is two sets of arrays of callbox's
 /// own, each step reading one and writing the other, since the CPU's
 /// kernels read past the end of an input, which Core ML's own outputs
 /// leave no room for (see `common::coreml`'s `SLACK`).
@@ -602,7 +602,7 @@ impl Session for CoreMlSession<'_> {
                 "Mimi gave {} samples, not {FRAME}",
                 audio.len()
             );
-            // Copied into buffers of voice's own, with the slack the CPU's
+            // Copied into buffers of callbox's own, with the slack the CPU's
             // kernels read past an input's end into. An empty state stays.
             for ((_, output), (state, (shape, _))) in names
                 .mimi
@@ -830,7 +830,7 @@ mod tests {
     }
 
     /// A clone's conditioning, 251 rows at most, heard in one call of the
-    /// prefill: as many layers as a catalogue voice's, a position a row.
+    /// prefill: as many layers as a catalogue callbox's, a position a row.
     #[test]
     #[ignore = "needs the Pocket packs"]
     fn prefill_matches_a_catalogue_voice_s_shape() {

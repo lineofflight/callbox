@@ -1,0 +1,124 @@
+import Foundation
+
+/// One line of the dropdown, as the app draws it.
+public enum MenuEntry: Equatable {
+    /// A dictation; clicking it copies it, as `callbox history copy <number>`.
+    case dictation(number: Int, label: String)
+    /// Forget every dictation kept, as `callbox history clear`.
+    case deleteHistory
+    case separator
+    /// A line that says something and does nothing.
+    case disabled(String)
+    /// The Mute submenu.
+    case mute(items: [MuteItem], enabled: Bool)
+    case unmute
+    case settings
+    case quit
+}
+
+/// One way to mute for a while: its title, and what `callbox mute` takes
+/// for it.
+public struct MuteChoice: Equatable {
+    public let title: String
+    public let argument: String
+
+    public init(title: String, argument: String) {
+        self.title = title
+        self.argument = argument
+    }
+
+    /// What the submenu offers before any mute is remembered.
+    static let usual = [
+        MuteChoice(title: "30 minutes", argument: "30m"),
+        MuteChoice(title: "1 hour", argument: "1h"),
+        MuteChoice(title: "Until 7:00", argument: "07:00"),
+    ]
+}
+
+/// One line of the Mute submenu.
+public enum MuteItem: Equatable {
+    case choice(MuteChoice)
+    /// Until…, which asks for a time.
+    case untilTime
+    case separator
+    case untilUnmuted
+}
+
+/// The Mute submenu: the last mutes asked for, `recent`, newest first,
+/// then the usual ones, each once, 5 in all; Until…; and, under a
+/// separator, Until unmuted.
+public func muteItems(recent: [MuteChoice]) -> [MuteItem] {
+    var choices: [MuteChoice] = []
+    for choice in recent + MuteChoice.usual where !choices.contains(where: { $0.argument == choice.argument }) {
+        choices.append(choice)
+    }
+    return choices.prefix(5).map(MuteItem.choice) + [.untilTime, .separator, .untilUnmuted]
+}
+
+/// What the You tab's Dictation switch shows: whether it is on, whether
+/// it can be flipped, and a line under it when there is more to say.
+/// The rest of the tab is grayed out while it is off.
+public struct DictationSwitch: Equatable {
+    public let on: Bool
+    public let enabled: Bool
+    public let note: String?
+
+    public init(on: Bool, enabled: Bool, note: String?) {
+        self.on = on
+        self.enabled = enabled
+        self.note = note
+    }
+}
+
+/// The switch for `status`, nil when `callbox status` did not answer, while
+/// `turning` it on or off, or nil when nothing is: on while dictation is on
+/// or on its way, held while `callbox dictation on` or `off` runs.
+public func dictationSwitch(status: Status?, turning: Bool?) -> DictationSwitch {
+    guard let status, status.running else {
+        return DictationSwitch(on: false, enabled: false, note: "Callbox is not running.")
+    }
+    if let turning {
+        return DictationSwitch(on: turning, enabled: false, note: turning ? "Turning on…" : "Turning off…")
+    }
+    let note: String? = switch status.dictation {
+    case .starting: "Starting…"
+    case .waiting: "Waiting for macOS's permission; run callbox dictation on in a terminal to give it."
+    case .failed: "It could not start; callbox status says why."
+    case .on, .off: nil
+    }
+    return DictationSwitch(on: status.dictation.isOn, enabled: true, note: note)
+}
+
+/// What the dropdown shows for `status`, nil when `callbox status` did not
+/// answer, and `history`: a line saying what clicking one does, the
+/// dictations, newest first, and Delete All History; `pending`, what
+/// an action still running is doing, such as `muting agents…`; then
+/// mute or unmute, under a line saying until when while quiet hours are
+/// what mutes, disabled when callbox is not running, then Settings and
+/// Quit. Dictation's switch is on Settings' You tab. The icon never
+/// changes; the menu says the rest.
+public func menuEntries(status: Status?, history: [Dictation], pending: String? = nil) -> [MenuEntry] {
+    var entries: [MenuEntry] = []
+    if !history.isEmpty {
+        entries.append(contentsOf: [.disabled("Add to clipboard"), .separator])
+        entries.append(contentsOf: history.map { .dictation(number: $0.number, label: menuLabel($0.text)) })
+        entries.append(contentsOf: [.separator, .deleteHistory, .separator])
+    }
+    if let pending {
+        entries.append(.disabled(pending))
+    }
+    let running = status?.running ?? false
+    if !running {
+        entries.append(.disabled("Callbox is not running"))
+    }
+    if running, status?.muted == true {
+        if let until = status?.quietUntil {
+            entries.append(.disabled("Quiet hours until \(until)"))
+        }
+        entries.append(.unmute)
+    } else {
+        entries.append(.mute(items: muteItems(recent: status?.recentMutes ?? []), enabled: running))
+    }
+    entries.append(contentsOf: [.separator, .settings, .quit])
+    return entries
+}

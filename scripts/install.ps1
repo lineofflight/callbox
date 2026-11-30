@@ -1,18 +1,18 @@
-# Install voice for this user, on Windows 11: what scripts/install.sh is on
+# Install callbox for this user, on Windows 11: what scripts/install.sh is on
 # a Mac.
 #
 # Checks that what the build needs is here, and says what is not and how
 # to get it: it installs none of that itself. Then builds the release for
-# this machine, copies voice.exe and the DirectML.dll it loads to
-# %USERPROFILE%\.local\bin, and (unless --no-start) has voice register
+# this machine, copies callbox.exe and the DirectML.dll it loads to
+# %USERPROFILE%\.local\bin, and (unless --no-start) has callbox register
 # itself with Task Scheduler and start.
 #
 # Run again, it updates. Windows will not replace the file of a running
-# program, so a running voice is stopped once the new build is ready, and
+# program, so a running callbox is stopped once the new build is ready, and
 # started again after. A build that fails leaves it running.
 #
 # Usage, from an ordinary terminal: nothing here needs an administrator,
-# and a voice started by one can only be uninstalled by one.
+# and a callbox started by one can only be uninstalled by one.
 #   powershell -ExecutionPolicy Bypass -File scripts\install.ps1 [--no-start]
 #
 # -ExecutionPolicy Bypass, for this one run, because Windows does not run
@@ -33,10 +33,10 @@ foreach ($arg in $args) {
 Set-Location (Split-Path -Parent $PSScriptRoot)
 
 $bin = Join-Path $env:USERPROFILE '.local\bin'
-$logs = Join-Path $env:LOCALAPPDATA 'voice\logs'
+$logs = Join-Path $env:LOCALAPPDATA 'callbox\logs'
 
 # The machine's own architecture, not this PowerShell's: an x64 one runs
-# on ARM64 too, and would build a voice that is emulated ever after.
+# on ARM64 too, and would build a callbox that is emulated ever after.
 $machine = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Session Manager\Environment').PROCESSOR_ARCHITECTURE
 if ($machine -eq 'ARM64') {
     $target = 'aarch64-pc-windows-msvc'
@@ -49,7 +49,7 @@ if ($machine -eq 'ARM64') {
     $msvc = 'x64/x86'
     $tools = 'Microsoft.VisualStudio.Component.VC.Tools.x86.x64'
 } else {
-    [Console]::Error.WriteLine("voice builds for Windows on ARM64 and on x64; this machine is $machine.")
+    [Console]::Error.WriteLine("callbox builds for Windows on ARM64 and on x64; this machine is $machine.")
     exit 1
 }
 
@@ -74,7 +74,7 @@ function Have($program) { [bool](Get-Command $program -ErrorAction SilentlyConti
 $missing = @()
 
 if (Have cargo) {
-    # A Rust for another architecture builds a voice for that one.
+    # A Rust for another architecture builds a callbox for that one.
     $rust = "$(& rustc -vV | Where-Object { $_ -like 'host: *' })" -replace '^host: ', ''
     if (-not $rust) {
         $missing += 'A Rust toolchain. rustup is here and has none:'
@@ -129,31 +129,31 @@ if (-not $vs) {
 }
 
 if ($missing) {
-    [Console]::Error.WriteLine('voice cannot be built here yet. Missing:')
+    [Console]::Error.WriteLine('callbox cannot be built here yet. Missing:')
     $missing | ForEach-Object { [Console]::Error.WriteLine("  $_") }
     exit 1
 }
 
-'Building voice (release)...'
+'Building callbox (release)...'
 & cargo build --release
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
 $built = Join-Path (Get-Location) 'target\release'
-$voice = Join-Path $built 'voice.exe'
-$installed = Join-Path $bin 'voice.exe'
+$callbox = Join-Path $built 'callbox.exe'
+$installed = Join-Path $bin 'callbox.exe'
 
-# The daemon, running, answers with its status; `voice stop` then stops it
-# and deletes its task, which `voice start` makes again below.
-$running = "$(& $voice status --json)" -match '"daemon": \{'
+# The daemon, running, answers with its status; `callbox stop` then stops it
+# and deletes its task, which `callbox start` makes again below.
+$running = "$(& $callbox status --json)" -match '"daemon": \{'
 if ($running) {
-    'voice is running; stopping it to replace it.'
-    & $voice stop
+    'callbox is running; stopping it to replace it.'
+    & $callbox stop
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
 }
 
 New-Item -ItemType Directory -Force $bin | Out-Null
-foreach ($file in 'voice.exe', 'DirectML.dll') {
-    # voice, just stopped, holds its files a moment longer.
+foreach ($file in 'callbox.exe', 'DirectML.dll') {
+    # callbox, just stopped, holds its files a moment longer.
     for ($try = 1; ; $try++) {
         try {
             Copy-Item -LiteralPath (Join-Path $built $file) -Destination (Join-Path $bin $file) -Force -ErrorAction Stop
@@ -161,7 +161,7 @@ foreach ($file in 'voice.exe', 'DirectML.dll') {
         } catch {
             if ($try -eq 20) {
                 [Console]::Error.WriteLine("Could not replace $(Join-Path $bin $file): $($_.Exception.Message)")
-                [Console]::Error.WriteLine('If voice is still running from it, stop it and run this again.')
+                [Console]::Error.WriteLine('If callbox is still running from it, stop it and run this again.')
                 exit 1
             }
             Start-Sleep -Milliseconds 500
@@ -173,7 +173,7 @@ if ($start) {
     & $installed start
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
 } else {
-    '--no-start: installed {0}. Run `voice start` to register voice with Task Scheduler and start it.' -f $installed
+    '--no-start: installed {0}. Run `callbox start` to register callbox with Task Scheduler and start it.' -f $installed
     if ($running) { 'What was running is stopped.' }
 }
 
@@ -181,10 +181,10 @@ if ($start) {
 $paths = "$env:PATH;$([Environment]::GetEnvironmentVariable('Path', 'User'))" -split ';' | ForEach-Object { $_.TrimEnd('\') }
 if ($paths -notcontains $bin) {
     ''
-    "$bin is not on your PATH, so ``voice`` alone is not found yet. To put it there, for new terminals:"
+    "$bin is not on your PATH, so ``callbox`` alone is not found yet. To put it there, for new terminals:"
     "    [Environment]::SetEnvironmentVariable('Path', [Environment]::GetEnvironmentVariable('Path', 'User') + ';$bin', 'User')"
 }
 
 ''
-'For dictation, run `voice dictation on`: it fetches dictation''s model, about 0.7 GB.'
+'For dictation, run `callbox dictation on`: it fetches dictation''s model, about 0.7 GB.'
 "Logs: $logs"

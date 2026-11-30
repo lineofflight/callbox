@@ -1,4 +1,4 @@
-# Nobody has tested voice below the macOS this pins the release binary
+# Nobody has tested callbox below the macOS this pins the release binary
 # to: 14.0 (Sonoma), as macos/Info.plist's LSMinimumSystemVersion and the
 # Homebrew cask's `depends_on macos:` say too. Harmless on other
 # platforms, which ignore it.

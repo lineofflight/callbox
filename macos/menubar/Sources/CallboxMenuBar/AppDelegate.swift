@@ -1,0 +1,406 @@
+import AppKit
+import ServiceManagement
+import CallboxMenuBarKit
+
+/// The item in the menu bar and its dropdown. The dropdown is rebuilt
+/// from the last status and history as it opens, and again once `callbox
+/// status --json` and `callbox history --json` have answered, off the main
+/// thread, when they changed anything; each action runs its `callbox`
+/// command on a queue of its own, so the reads keep landing while one
+/// takes long, shows as a line meanwhile, and refreshes after. The icon
+/// never changes.
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
+    /// `callbox`, beside this app or wherever it is installed; nil when it
+    /// is nowhere.
+    let callboxPath: String?
+    let client: Client?
+    let settings: SettingsModel
+    /// Whether the app runs from an Applications folder, where it starts
+    /// at login.
+    let installed = installedInApplications(Bundle.main.bundlePath, home: NSHomeDirectory())
+    private var statusItem: NSStatusItem?
+    private let menu = NSMenu()
+    private var status: Status?
+    private var history: [Dictation] = []
+    /// The dropdown as last drawn, so a refresh that changes nothing
+    /// leaves an open menu alone.
+    private var shown: [MenuEntry] = []
+    /// What the action running is doing, shown as a line until it ends.
+    private var pending: String?
+    /// Where `callbox` is asked how it is: one read at a time, never on
+    /// the main thread.
+    private let queue = DispatchQueue(label: "ht.lineofflig.callbox.menubar.reads")
+    /// Where an action runs, so the reads never wait behind one.
+    private let actions = DispatchQueue(label: "ht.lineofflig.callbox.menubar.actions")
+    /// The window shown while you dictate, and what shows it.
+    private var hud: Hud?
+    /// The window alone, shown by `--hud-preview`.
+    private var preview: HudPanel?
+
+    override init() {
+        let appDirectory = Bundle.main.bundleURL.deletingLastPathComponent().path
+        callboxPath = locateCallbox(appDirectory: appDirectory, home: NSHomeDirectory()) {
+            FileManager.default.isExecutableFile(atPath: $0)
+        }
+        client = callboxPath.map { Client(runner: Shell(path: $0)) }
+        settings = SettingsModel(client: client, installed: installed)
+        super.init()
+        client?.failed = { log($0) }
+    }
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        let arguments = CommandLine.arguments
+        if arguments.contains("--unregister") {
+            unregister()
+            exit(0)
+        }
+        if let at = arguments.firstIndex(of: "--icon"), at + 1 < arguments.count {
+            writeIcon(to: arguments[at + 1])
+            exit(0)
+        }
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        log("callbox menu bar \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] ?? "") started; callbox is \(callboxPath ?? "not installed")")
+        // `--hud-preview TEXT [LEVEL]`: the window shown while you
+        // dictate, with TEXT as your words, none for "", and its glow at
+        // LEVEL, 0 to 1, else resting, until the app is quit; nothing else.
+        let arguments = CommandLine.arguments
+        if let at = arguments.firstIndex(of: "--hud-preview") {
+            let panel = HudPanel()
+            panel.show(at + 1 < arguments.count ? arguments[at + 1] : "")
+            panel.level(at + 2 < arguments.count ? Double(arguments[at + 2]) : nil)
+            preview = panel
+            log("showing the dictation window, window \(panel.windowNumber), as a preview until quit")
+            return
+        }
+        menu.delegate = self
+        menu.autoenablesItems = false
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        item.button?.image = Icon.template()
+        item.button?.toolTip = "Callbox"
+        item.menu = menu
+        statusItem = item
+        rebuild()
+        refresh()
+        registerAtLogin()
+        if let callboxPath {
+            let hud = Hud(callboxPath: callboxPath, enabled: settings.showHud)
+            settings.onHudSettingChanged = { [weak hud] in hud?.enabled = $0 }
+            hud.start()
+            self.hud = hud
+        }
+        if let tab = settingsTab(arguments: CommandLine.arguments) {
+            DispatchQueue.main.async { self.showSettings(on: tab) }
+        }
+    }
+
+    /// Ends the window's wait on callbox, so quitting is at once.
+    func applicationWillTerminate(_ notification: Notification) {
+        hud?.stop()
+    }
+
+    // MARK: The dropdown
+
+    func menuWillOpen(_ menu: NSMenu) {
+        rebuild()
+        refresh()
+    }
+
+    /// Asks callbox how it is and what was dictated, then draws the
+    /// dropdown again.
+    private func refresh() {
+        guard let client else { return }
+        queue.async {
+            let status = client.status()
+            let history = client.history()
+            DispatchQueue.main.async {
+                self.status = status
+                self.history = history
+                self.rebuild()
+                let state = status.map { "\($0.running ? "running" : "not running"), \($0.muted ? "muted" : "not muted"), dictation \($0.dictation.rawValue)" } ?? "no status"
+                log("callbox \(state); \(history.count) dictations")
+            }
+        }
+    }
+
+    /// The dropdown, from the last status and history, drawn again only
+    /// when something changed.
+    private func rebuild() {
+        let entries: [MenuEntry] = if client == nil {
+            [.disabled("Callbox is not installed"), .separator, .quit]
+        } else {
+            menuEntries(status: status, history: history, pending: pending)
+        }
+        guard entries != shown || menu.items.isEmpty else { return }
+        shown = entries
+        menu.removeAllItems()
+        for entry in entries {
+            switch entry {
+            case .dictation(let number, let label):
+                let item = NSMenuItem(title: label, action: #selector(copyDictation(_:)), keyEquivalent: "")
+                item.target = self
+                item.tag = number
+                menu.addItem(item)
+            case .deleteHistory:
+                let item = NSMenuItem(title: "Delete All History", action: #selector(deleteHistory), keyEquivalent: "")
+                item.target = self
+                menu.addItem(item)
+            case .separator:
+                menu.addItem(.separator())
+            case .disabled(let text):
+                menu.addItem(disabled(text))
+            case .mute(let items, let enabled):
+                let item = NSMenuItem(title: "Mute", action: nil, keyEquivalent: "")
+                let submenu = NSMenu(title: "Mute")
+                submenu.autoenablesItems = false
+                for entry in items {
+                    switch entry {
+                    case .choice(let choice):
+                        let span = NSMenuItem(title: choice.title, action: #selector(mute(_:)), keyEquivalent: "")
+                        span.target = self
+                        span.representedObject = choice.argument
+                        submenu.addItem(span)
+                    case .untilTime:
+                        let until = NSMenuItem(title: "Until…", action: #selector(muteUntil), keyEquivalent: "")
+                        until.target = self
+                        submenu.addItem(until)
+                    case .separator:
+                        submenu.addItem(.separator())
+                    case .untilUnmuted:
+                        let untimed = NSMenuItem(title: "Until unmuted", action: #selector(mute(_:)), keyEquivalent: "")
+                        untimed.target = self
+                        submenu.addItem(untimed)
+                    }
+                }
+                item.submenu = submenu
+                item.isEnabled = enabled
+                menu.addItem(item)
+            case .unmute:
+                let item = NSMenuItem(title: "Unmute", action: #selector(unmute), keyEquivalent: "")
+                item.target = self
+                menu.addItem(item)
+            case .settings:
+                let item = NSMenuItem(title: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
+                item.target = self
+                menu.addItem(item)
+            case .quit:
+                menu.addItem(quit())
+            }
+        }
+        hideImages(menu)
+    }
+
+    /// No icons beside the items, as macOS adds to some, such as a gear
+    /// to Settings…: the dropdown is words alone.
+    private func hideImages(_ menu: NSMenu) {
+        guard #available(macOS 27, *) else { return }
+        for item in menu.items {
+            item.preferredImageVisibility = .hidden
+            if let submenu = item.submenu {
+                hideImages(submenu)
+            }
+        }
+    }
+
+    private func disabled(_ text: String) -> NSMenuItem {
+        let item = NSMenuItem(title: text, action: nil, keyEquivalent: "")
+        item.isEnabled = false
+        return item
+    }
+
+    private func quit() -> NSMenuItem {
+        NSMenuItem(title: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    }
+
+    // MARK: Actions
+
+    @objc private func copyDictation(_ sender: NSMenuItem) {
+        let number = sender.tag
+        run("copy dictation \(number)", doing: "copying dictation \(number)…") { $0.copy(number) }
+    }
+
+    @objc private func deleteHistory() {
+        run("delete the history", doing: "deleting the history…") { $0.deleteHistory() }
+    }
+
+    @objc private func mute(_ sender: NSMenuItem) {
+        let span = sender.representedObject as? String
+        run("mute agents", doing: "muting agents…") { $0.mute(span) }
+    }
+
+    /// Until…: asks for a time of day, the next hour to start with, and
+    /// mutes until the clock next reads it.
+    @objc private func muteUntil() {
+        let picker = NSDatePicker()
+        picker.datePickerStyle = .textFieldAndStepper
+        picker.datePickerElements = .hourMinute
+        picker.dateValue = Calendar.current.nextDate(
+            after: Date(), matching: DateComponents(minute: 0), matchingPolicy: .nextTime
+        ) ?? Date()
+        picker.sizeToFit()
+        let alert = NSAlert()
+        alert.messageText = "Mute agents until"
+        alert.accessoryView = picker
+        alert.addButton(withTitle: "Mute")
+        alert.addButton(withTitle: "Cancel")
+        NSApp.activate(ignoringOtherApps: true)
+        alert.window.initialFirstResponder = picker
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let time = Calendar.current.dateComponents([.hour, .minute], from: picker.dateValue)
+        let argument = String(format: "%02d:%02d", time.hour ?? 0, time.minute ?? 0)
+        run("mute agents", doing: "muting agents…") { $0.mute(argument) }
+    }
+
+    @objc private func unmute() {
+        run("unmute agents", doing: "unmuting agents…") { $0.unmute() }
+    }
+
+    /// Opens Settings on the tab last shown, General at first.
+    @objc func openSettings() {
+        showSettings(on: settings.tab)
+    }
+
+    /// Opens Settings on `tab`, read afresh: the file may have changed
+    /// since, by `callbox config` or by hand, and on the screen the menu
+    /// was used on, the one under the pointer.
+    func showSettings(on tab: SettingsTab) {
+        settings.tab = tab
+        settings.load()
+        let pointer = NSEvent.mouseLocation
+        let screen = NSScreen.screens.first { NSMouseInRect(pointer, $0.frame, false) } ?? NSScreen.main
+        settingsWindow().map(joinActiveSpace)
+        NSApp.activate()
+        NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
+        guard let window = settingsWindow() else { return }
+        joinActiveSpace(window)
+        if let screen, let frame = moved(window.frame, to: screen.frame, visible: screen.visibleFrame) {
+            window.setFrameOrigin(frame.origin)
+        }
+        window.makeKeyAndOrderFront(nil)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+            let shown = NSApp.windows.filter(\.isVisible).map { "\($0.title) (\($0.identifier?.rawValue ?? "no id"))" }
+            log("settings opened; windows showing: \(shown)")
+        }
+    }
+
+    /// The Settings window, once SwiftUI has made it.
+    private func settingsWindow() -> NSWindow? {
+        NSApp.windows.first { $0.identifier?.rawValue == "com_apple_SwiftUI_Settings_window" }
+    }
+
+    /// Opens `window` in the Space you are in, over an app in full screen
+    /// too, rather than in the Space it was last in: a menu bar app has
+    /// no Space of its own, and macOS would show it in another, on
+    /// another screen or out of sight.
+    private func joinActiveSpace(_ window: NSWindow) {
+        window.collectionBehavior.insert([.moveToActiveSpace, .fullScreenAuxiliary])
+    }
+
+    /// Runs `action`, to `what`, off the main thread, the dropdown
+    /// saying it is `doing` so meanwhile; says so if it failed, and
+    /// refreshes the dropdown either way.
+    private func run(_ what: String, doing: String, _ action: @escaping (Client) -> String?) {
+        guard let client else { return }
+        pending = doing
+        rebuild()
+        actions.async {
+            let failed = action(client)
+            DispatchQueue.main.async {
+                self.pending = nil
+                if let failed {
+                    self.report(what, failed)
+                } else {
+                    log("did \(what)")
+                }
+                self.refresh()
+            }
+        }
+    }
+
+    /// Says `what` could not be done, and why callbox said so.
+    private func report(_ what: String, _ why: String) {
+        log("could not \(what): \(why)")
+        let alert = NSAlert()
+        alert.messageText = "Could not \(what)"
+        alert.informativeText = why
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
+    }
+
+    // MARK: Starting at login
+
+    /// Set once the app has registered itself to start at login, or found
+    /// it was, so it never does again: Launch at login turned off, in
+    /// Settings or in System Settings, stays off.
+    private static let offered = "offeredLaunchAtLogin"
+
+    /// Registers the app to start at login the first time it runs from an
+    /// Applications folder, where `install.sh` and Homebrew put it; never
+    /// from a build directory. Settings' General tab turns it off, as
+    /// System Settings > General > Login Items does.
+    private func registerAtLogin() {
+        guard installed else {
+            log("not in an Applications folder, so not starting at login")
+            return
+        }
+        let service = SMAppService.mainApp
+        let defaults = UserDefaults.standard
+        let register = registersAtLogin(
+            installed: installed,
+            offered: defaults.bool(forKey: Self.offered),
+            registered: service.status != .notRegistered
+        )
+        defaults.set(true, forKey: Self.offered)
+        guard register else {
+            log("start at login: \(service.status.word)")
+            return
+        }
+        do {
+            try service.register()
+            log("registered to start at login")
+        } catch {
+            log("could not register to start at login: \(error.localizedDescription)")
+        }
+    }
+
+    /// `--unregister`: no longer starts at login. What `uninstall.sh`
+    /// runs before it removes the app, so an install after registers it
+    /// again.
+    private func unregister() {
+        UserDefaults.standard.removeObject(forKey: Self.offered)
+        do {
+            try SMAppService.mainApp.unregister()
+            log("no longer starts at login")
+        } catch {
+            log("could not unregister: \(error.localizedDescription)")
+        }
+    }
+
+    /// `--icon PATH`: the icon as a PNG at 4x, black on white, for a look.
+    private func writeIcon(to path: String) {
+        guard let png = Icon.png(scale: 4) else {
+            log("could not draw the icon")
+            return
+        }
+        do {
+            try png.write(to: URL(fileURLWithPath: path))
+            log("wrote \(path)")
+        } catch {
+            log("could not write \(path): \(error.localizedDescription)")
+        }
+    }
+}
+
+extension SMAppService.Status {
+    /// As the log says it.
+    var word: String {
+        switch self {
+        case .notRegistered: return "not registered"
+        case .enabled: return "enabled"
+        case .requiresApproval: return "turned off in System Settings"
+        case .notFound: return "not found"
+        @unknown default: return "unknown"
+        }
+    }
+}

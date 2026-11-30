@@ -19,13 +19,13 @@ mod macos;
 #[cfg(windows)]
 mod windows;
 
-/// Whether voice watches the key itself, as on a Mac and on Windows. On
-/// Linux the compositor binds it to `voice key`, so the key set is not
-/// read there, and the screen, `voice config` and the status say so.
+/// Whether callbox watches the key itself, as on a Mac and on Windows. On
+/// Linux the compositor binds it to `callbox key`, so the key set is not
+/// read there, and the screen, `callbox config` and the status say so.
 pub const OWN: bool = !cfg!(target_os = "linux");
 
 /// The key as the status names it: the one set, or, where the key is
-/// not voice's `own`, the compositor's bind.
+/// not callbox's `own`, the compositor's bind.
 pub fn named(key: Key, own: bool) -> String {
     if own {
         key.name().to_string()
@@ -34,13 +34,13 @@ pub fn named(key: Key, own: bool) -> String {
     }
 }
 
-/// What `voice dictation on` says once dictation is on: which key to hold, or
-/// where the key is not voice's `own`, that the compositor binds it.
+/// What `callbox dictation on` says once dictation is on: which key to hold, or
+/// where the key is not callbox's `own`, that the compositor binds it.
 pub fn ready(key: Key, own: bool) -> String {
     if own {
         format!("dictation ready: hold {} to dictate", key.label())
     } else {
-        "dictation ready: hold the key your compositor binds to voice key".to_string()
+        "dictation ready: hold the key your compositor binds to callbox key".to_string()
     }
 }
 
@@ -109,7 +109,7 @@ mod tests {
         );
         assert_eq!(
             ready(Key::F19, false),
-            "dictation ready: hold the key your compositor binds to voice key"
+            "dictation ready: hold the key your compositor binds to callbox key"
         );
     }
 }

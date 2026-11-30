@@ -24,7 +24,7 @@ jobs:
       - run: cargo test --workspace
 
   # say built and passed its tests on Windows 11 for ARM, natively and
-  # for x64, in a VM, before it joined voice. voice has not yet done so on
+  # for x64, in a VM, before it joined callbox. callbox has not yet done so on
   # these runners, whose images may differ from that VM: so this job
   # reports without failing the run until it has once been green; then it
   # joins the matrix above.
@@ -53,6 +53,6 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace
       # The way a user installs: the script, under the Windows PowerShell
-      # every Windows has, short of starting voice.
+      # every Windows has, short of starting callbox.
       - run: powershell -ExecutionPolicy Bypass -File scripts\install.ps1 --no-start
-      - run: '& "$env:USERPROFILE\.local\bin\voice.exe" --version'
+      - run: '& "$env:USERPROFILE\.local\bin\callbox.exe" --version'

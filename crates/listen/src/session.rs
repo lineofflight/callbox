@@ -96,7 +96,7 @@ fn sound_first(os: Os) -> bool {
 /// Plays a cue: the system's player, or a test's.
 type Player = Arc<dyn Fn(Cue) + Send + Sync>;
 
-/// What `voice status` reports.
+/// What `callbox status` reports.
 #[derive(Debug, Clone, Default)]
 pub struct Status {
     pub engine: String,
@@ -470,8 +470,8 @@ impl Session {
             || self.current.as_ref().is_some_and(|d| d.client.is_some())
     }
 
-    /// Whether a dictation holds Esc, and so records, as `voice status`
-    /// and `voice now` read it; a change is told.
+    /// Whether a dictation holds Esc, and so records, as `callbox status`
+    /// and `callbox now` read it; a change is told.
     fn publish(&self, recording: bool) {
         let was = self.recording.swap(recording, Ordering::SeqCst);
         self.status.lock().unwrap().recording = recording;

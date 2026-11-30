@@ -229,7 +229,7 @@ impl Listen {
         let _ = self.send(Event::ClientDone(id));
     }
 
-    /// What `voice status` shows, even once a panic in the session has
+    /// What `callbox status` shows, even once a panic in the session has
     /// poisoned the lock.
     pub fn status(&self) -> Status {
         self.status
@@ -246,7 +246,7 @@ impl Listen {
     /// Cancels any dictation, as Esc does, stops watching the key, and
     /// waits up to 5 s for the session to end, letting go of the
     /// recogniser and the microphone with it; then for the speakers to
-    /// come back up, as voice may end once this returns.
+    /// come back up, as callbox may end once this returns.
     pub fn off(self) {
         let _ = self.events.send(Event::Off);
         drop(self.tap);
@@ -381,7 +381,7 @@ mod tests {
         assert!(started.elapsed() < Duration::from_secs(5));
     }
 
-    /// A dictation starting and stopping is told, for `voice now`, and
+    /// A dictation starting and stopping is told, for `callbox now`, and
     /// nothing else is.
     #[test]
     fn a_dictation_starting_and_stopping_is_told() {
@@ -437,7 +437,7 @@ mod tests {
             raised.store(true, Ordering::SeqCst);
         }));
         listen.off();
-        assert!(up.load(Ordering::SeqCst), "voice may end as off returns");
+        assert!(up.load(Ordering::SeqCst), "callbox may end as off returns");
     }
 
     #[test]

@@ -304,7 +304,7 @@ pub struct Totals {
 
 /// Before any real day: `totals_since` this counts every rollup ever
 /// written, for an all-time total. `pub` so the Stats tab's "All time"
-/// range, in `voice`, can use the same sentinel.
+/// range, in `callbox`, can use the same sentinel.
 pub const EPOCH_DAY: &str = "0000-01-01";
 
 /// Totals from `since` (`YYYY-MM-DD`, inclusive) to now.
@@ -496,7 +496,7 @@ mod tests {
     }
 
     fn open(dir: &tempfile::TempDir) -> (PathBuf, Connection) {
-        let path = dir.path().join("voice.db");
+        let path = dir.path().join("callbox.db");
         let conn = crate::db::open(&path).unwrap();
         (path, conn)
     }
@@ -512,7 +512,7 @@ mod tests {
     #[test]
     fn a_missing_database_reads_as_empty() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("voice.db");
+        let path = dir.path().join("callbox.db");
         assert_eq!(
             daily_reply_totals(&path, "2024-01-01", "2024-01-31"),
             Vec::new()
@@ -762,7 +762,7 @@ mod tests {
     #[test]
     fn a_writer_queues_and_resolves_a_reply_it_is_given() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("voice.db");
+        let path = dir.path().join("callbox.db");
         let writer = Writer::spawn(path.clone());
         let key = next_reply_key();
         writer.queue_reply(key, reply(crate::db::now(), "claude", 5));
@@ -789,7 +789,7 @@ mod tests {
     #[test]
     fn a_missing_home_gives_a_silent_recorder() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("voice.db");
+        let path = dir.path().join("callbox.db");
         let recorder = spawn(Some(path.clone()));
         recorder.queue_reply(next_reply_key(), reply(1_000, "claude", 1));
         for _ in 0..300 {

@@ -67,7 +67,7 @@ impl Onnx {
         let dir = models.join(DIR);
         if !dir.join(ENCODER.file).exists() {
             bail!(
-                "the ONNX model is not in {}; run `voice models dictation --fetch`",
+                "the ONNX model is not in {}; run `callbox models dictation --fetch`",
                 dir.display()
             );
         }

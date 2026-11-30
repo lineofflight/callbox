@@ -1,5 +1,5 @@
 #!/bin/sh
-# On a Mac: type-checks voice for Windows, the code under `cfg(windows)`
+# On a Mac: type-checks callbox for Windows, the code under `cfg(windows)`
 # included. Run it from the repository's root. With no arguments it is
 # what CI asks of Windows short of running anything: clippy on every
 # target, warnings denied.
@@ -8,7 +8,7 @@
 #
 # What it proves: the Rust compiles for a Windows target and clippy is
 # clean. What it does not: nothing is linked or run, and the target is
-# x86_64-pc-windows-gnu, not the msvc targets voice is built for, so code
+# x86_64-pc-windows-gnu, not the msvc targets callbox is built for, so code
 # under `target_env = "msvc"` or `target_arch = "aarch64"` goes unchecked.
 #
 # Needs, once:
@@ -19,7 +19,7 @@
 # The first run takes a minute or two; after that, seconds. It builds
 # into target/win-check, 1.6 GB, apart from the Mac's own build, so
 # neither disturbs the other. Checkouts can share one such directory by
-# setting VOICE_WIN_CHECK_DIR to it: cargo then makes them take turns.
+# setting CALLBOX_WIN_CHECK_DIR to it: cargo then makes them take turns.
 set -eu
 target=x86_64-pc-windows-gnu
 command -v x86_64-w64-mingw32-gcc >/dev/null || {
@@ -34,4 +34,4 @@ shift
 # fetch.
 export DOCS_RS=1
 exec cargo "$subcommand" --target "$target" \
-  --target-dir "${VOICE_WIN_CHECK_DIR:-target/win-check}" "$@"
+  --target-dir "${CALLBOX_WIN_CHECK_DIR:-target/win-check}" "$@"

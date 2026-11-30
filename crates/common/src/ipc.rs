@@ -170,7 +170,7 @@ fn accepted<S>(stream: std::io::Result<S>) -> Option<S> {
 pub fn unanswered(e: std::io::Error, within: Duration) -> anyhow::Error {
     match e.kind() {
         std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => {
-            anyhow::anyhow!("voice did not answer within {} s", within.as_secs_f32())
+            anyhow::anyhow!("callbox did not answer within {} s", within.as_secs_f32())
         }
         _ => e.into(),
     }
@@ -222,7 +222,7 @@ mod unix {
     ) -> Result<()> {
         if UnixStream::connect(path).is_ok() {
             anyhow::bail!(
-                "voice is already running (its socket {} answers)",
+                "callbox is already running (its socket {} answers)",
                 path.display()
             );
         }
@@ -240,7 +240,7 @@ mod unix {
             .with_context(|| format!("cannot listen on {}", path.display()))?;
         std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
         std::thread::Builder::new()
-            .name("voice-socket".into())
+            .name("callbox-socket".into())
             .spawn(move || {
                 for stream in listener.incoming().filter_map(accepted) {
                     let _ = stream.set_read_timeout(Some(READ_SLICE));
@@ -265,7 +265,7 @@ mod unix {
     ) -> Result<Box<dyn Connection>> {
         let mut stream = UnixStream::connect(path).with_context(|| {
             format!(
-                "voice is not running; `voice start` starts it (nothing answers on {})",
+                "callbox is not running; `callbox start` starts it (nothing answers on {})",
                 path.display()
             )
         })?;
@@ -317,7 +317,7 @@ mod tcp {
         if contact(path).is_some_and(|(p, _)| TcpStream::connect((Ipv4Addr::LOCALHOST, p)).is_ok())
         {
             anyhow::bail!(
-                "voice is already running (its socket {} answers)",
+                "callbox is already running (its socket {} answers)",
                 path.display()
             );
         }
@@ -332,7 +332,7 @@ mod tcp {
         )
         .with_context(|| format!("cannot write {}", path.display()))?;
         std::thread::Builder::new()
-            .name("voice-socket".into())
+            .name("callbox-socket".into())
             .spawn(move || {
                 for stream in listener.incoming().filter_map(accepted) {
                     let _ = stream.set_read_timeout(Some(READ_SLICE));
@@ -355,7 +355,7 @@ mod tcp {
     ) -> Result<Box<dyn Connection>> {
         let not_running = || {
             format!(
-                "voice is not running; `voice start` starts it (nothing answers on {})",
+                "callbox is not running; `callbox start` starts it (nothing answers on {})",
                 path.display()
             )
         };
@@ -503,7 +503,7 @@ mod tests {
         let kept = held.clone();
         serve(&path, move |_, conn| kept.lock().unwrap().push(conn)).unwrap();
         let e = send_within(&path, "status", Duration::from_millis(100)).unwrap_err();
-        assert_eq!(e.to_string(), "voice did not answer within 0.1 s");
+        assert_eq!(e.to_string(), "callbox did not answer within 0.1 s");
     }
 
     #[cfg(unix)]
@@ -549,7 +549,7 @@ mod tests {
         serve(&path, echo).unwrap();
         let error = serve(&path, echo).unwrap_err();
         assert!(
-            error.to_string().contains("voice is already running"),
+            error.to_string().contains("callbox is already running"),
             "{error:#}"
         );
     }

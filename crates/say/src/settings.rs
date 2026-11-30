@@ -1,5 +1,5 @@
 //! The settings a user can change, declared once. The config file parser,
-//! the file writer, and `voice config` all read `SETTINGS`, so a new setting
+//! the file writer, and `callbox config` all read `SETTINGS`, so a new setting
 //! of an existing kind needs no screen code.
 
 use crate::config::{
@@ -13,7 +13,7 @@ use std::ops::Range;
 use std::path::Path;
 use toml_edit::{DocumentMut, Item, Table, TableLike};
 
-/// The system voice runs on, which decides the words that name it.
+/// The system callbox runs on, which decides the words that name it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Os {
     Mac,
@@ -35,7 +35,7 @@ impl Os {
 /// What a setting holds, and so how it is parsed and shown.
 #[derive(Debug, Clone, Copy)]
 pub enum Kind {
-    /// A Pocket TTS voice's id (see `voices`).
+    /// A Pocket TTS callbox's id (see `voices`).
     Voice,
     /// A number from `min` to `max`, changed on screen by `step`.
     Number { min: f64, max: f64, step: f64 },
@@ -218,7 +218,7 @@ impl Setting {
 
 /// The voice `id` names, or why none does.
 pub fn voice(id: &str) -> Result<&'static Voice, String> {
-    voices::find(id).ok_or_else(|| format!("voice: {id:?} is not a voice (see `voice config`)"))
+    voices::find(id).ok_or_else(|| format!("voice: {id:?} is not a voice (see `callbox config`)"))
 }
 
 /// `n` to 2 decimal places, as numbers are written.
@@ -448,14 +448,14 @@ mod tests {
 
     #[test]
     fn saving_keeps_comments_other_keys_and_their_order() {
-        let before = "# voice\n\n[speech]\n# The voice.\nvoice = \"charles\"  # English\n\n# Volume.\nvolume = 0.8\nextra = true\n";
+        let before = "# callbox\n\n[speech]\n# The voice.\nvoice = \"charles\"  # English\n\n# Volume.\nvolume = 0.8\nextra = true\n";
         assert_eq!(
             saved(before, "volume", Value::Number(0.5)),
-            "# voice\n\n[speech]\n# The voice.\nvoice = \"charles\"  # English\n\n# Volume.\nvolume = 0.5\nextra = true\n"
+            "# callbox\n\n[speech]\n# The voice.\nvoice = \"charles\"  # English\n\n# Volume.\nvolume = 0.5\nextra = true\n"
         );
         assert_eq!(
             saved(before, "voice", voice_named("vera")),
-            "# voice\n\n[speech]\n# The voice.\nvoice = \"vera\"  # English\n\n# Volume.\nvolume = 0.8\nextra = true\n"
+            "# callbox\n\n[speech]\n# The voice.\nvoice = \"vera\"  # English\n\n# Volume.\nvolume = 0.8\nextra = true\n"
         );
     }
 
@@ -540,7 +540,7 @@ mod tests {
     #[test]
     fn saving_creates_a_missing_file_and_directory() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("voice/config.toml");
+        let path = dir.path().join("callbox/config.toml");
         save(&path, "volume", Value::Number(0.5)).unwrap();
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),

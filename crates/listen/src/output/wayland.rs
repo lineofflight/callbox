@@ -1,4 +1,4 @@
-//! Wayland: voice types through a virtual keyboard of its own, which sway
+//! Wayland: callbox types through a virtual keyboard of its own, which sway
 //! and Hyprland offer, made anew for each burst with a keymap of just that
 //! burst's characters. Anew, since Hyprland tells an input method such as
 //! fcitx5 a keyboard's keymap only as the keyboard changes: with one
@@ -111,7 +111,7 @@ impl super::Output for Keyboard {
 /// its size with the NUL.
 fn memfd(keymap: &str) -> Result<(File, u32)> {
     // SAFETY: a C string literal, and a flag; the fd returned is ours.
-    let fd = unsafe { libc::memfd_create(c"voice-keymap".as_ptr(), libc::MFD_CLOEXEC) };
+    let fd = unsafe { libc::memfd_create(c"callbox-keymap".as_ptr(), libc::MFD_CLOEXEC) };
     if fd < 0 {
         bail!(
             "typing failed: no memory file for the keymap: {}",

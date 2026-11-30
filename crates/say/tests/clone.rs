@@ -20,10 +20,10 @@ fn emma(file: &str) -> PathBuf {
         .join(file)
 }
 
-/// A cache of links to voice's own, which a test reads and never writes:
+/// A cache of links to callbox's own, which a test reads and never writes:
 /// lineofflight's packs, as `clips::linked` links them, and each file of
 /// Mimi's encoder and the projections, so a file fetched would land here;
-/// their directories empty where voice's cache has none.
+/// their directories empty where callbox's cache has none.
 fn linked() -> tempfile::TempDir {
     let cache = say::models::cache_dir().unwrap();
     let linked = tempfile::tempdir().unwrap();
@@ -88,7 +88,7 @@ fn apart(ours: &Path, theirs: &Path) -> (usize, usize, f64) {
 }
 
 #[test]
-#[ignore = "needs Mimi's encoder and English's projection in the cache, as a voice clone leaves them, English's pack and listen's model"]
+#[ignore = "needs Mimi's encoder and English's projection in the cache, as a callbox clone leaves them, English's pack and listen's model"]
 fn a_clone_of_emma_is_heard_about_as_well_as_kyutai_s_state() {
     let cache = linked();
     let voices = tempfile::tempdir().unwrap();
@@ -144,7 +144,7 @@ fn a_clone_of_emma_is_heard_about_as_well_as_kyutai_s_state() {
         read,
     );
     eprintln!(
-        "Emma cloned by voice: {:.2}% of words misheard; by Kyutai's package: {:.2}%",
+        "Emma cloned by callbox: {:.2}% of words misheard; by Kyutai's package: {:.2}%",
         100.0 * ours,
         100.0 * kyutai
     );

@@ -4,8 +4,8 @@
 //! 80 ms pieces as a microphone delivers them. Each clip is written to
 //! `$TMPDIR/say-<code>/` to listen to.
 //!
-//! The ear reads listen's model from voice's cache and Pocket its packs,
-//! and nothing is fetched: `voice models --fetch` puts listen's model,
+//! The ear reads listen's model from callbox's cache and Pocket its packs,
+//! and nothing is fetched: `callbox models --fetch` puts listen's model,
 //! English's pack and the configured voice there, and a daemon fetches
 //! each other pack and voice the first time it speaks in it.
 
@@ -38,7 +38,7 @@ const RUNS: [u64; 2] = [1, 2];
 pub struct Ear(Box<dyn Recognizer>);
 
 impl Ear {
-    /// This system's Parakeet TDT v3, from voice's cache, which every
+    /// This system's Parakeet TDT v3, from callbox's cache, which every
     /// round trip's rates were held to, whichever model hears any
     /// language for dictation now.
     pub fn load() -> Ear {
@@ -58,7 +58,7 @@ impl Ear {
     }
 }
 
-/// Pocket from voice's cache, fetching nothing: a pack or voice not
+/// Pocket from callbox's cache, fetching nothing: a pack or voice not
 /// there as pinned fails.
 pub fn pocket() -> Pocket {
     let cache = say::models::cache_dir().unwrap();
@@ -173,7 +173,7 @@ pub fn voice(language: Language) -> &'static Voice {
     }
 }
 
-/// Pocket from voice's cache, loaded once for every round trip of a test.
+/// Pocket from callbox's cache, loaded once for every round trip of a test.
 fn loaded() -> &'static Pocket {
     static POCKET: OnceLock<Pocket> = OnceLock::new();
     POCKET.get_or_init(pocket)

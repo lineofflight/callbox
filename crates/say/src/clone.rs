@@ -1,4 +1,4 @@
-//! `voice clone`'s steps: a recording made a prompt, heard by Mimi's
+//! `callbox clone`'s steps: a recording made a prompt, heard by Mimi's
 //! encoder as latents, which are kept in the voice's directory, and each
 //! pack in the cache told them through its projection, its state kept
 //! beside them. A pack fetched later gets its state the first time the
@@ -13,7 +13,7 @@ use crate::voices;
 use anyhow::{Context, Result, anyhow, ensure};
 use std::path::{Path, PathBuf};
 
-/// What `voice clone` says before it records or reads anything.
+/// What `callbox clone` says before it records or reads anything.
 pub const CONSENT: &str =
     "Clone only your own voice, or one you have explicit consent to use (Kyutai's terms).";
 
@@ -296,7 +296,7 @@ mod tests {
             .unwrap()
             .map(|e| e.unwrap().file_name())
             .collect();
-        assert_eq!(left, ["notes.txt"], "only what voice writes goes");
+        assert_eq!(left, ["notes.txt"], "only what callbox writes goes");
     }
 
     #[test]

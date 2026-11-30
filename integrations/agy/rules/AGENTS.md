@@ -1,3 +1,3 @@
-# voice
+# callbox
 
-Before your first reply, read the voice_voice MCP server's instructions and follow them.
+Before your first reply, read the callbox_callbox MCP server's instructions and follow them.

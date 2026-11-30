@@ -132,7 +132,7 @@ mod mac {
 
     /// The volume coming back up, waited for before it goes down again, so
     /// a dictation started meanwhile finds it where it was, and before
-    /// listen turns off, so voice ending does not leave it halfway.
+    /// listen turns off, so callbox ending does not leave it halfway.
     pub(crate) static RAISING: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
 
     /// Step the volume from `from` to `to` over `FADE`, unless `stop`.

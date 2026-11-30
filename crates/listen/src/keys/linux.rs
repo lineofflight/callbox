@@ -1,5 +1,5 @@
 //! Linux: Wayland lets no app see global keys, so the key is bound in the
-//! compositor to `voice key press` and `voice key release`, which reach
+//! compositor to `callbox key press` and `callbox key release`, which reach
 //! the daemon over its socket. Nothing to watch here.
 
 use super::KeyEvent;
@@ -18,7 +18,7 @@ pub fn listen(
     _tx: Sender<(KeyEvent, Instant)>,
 ) -> Result<Nothing> {
     tracing::info!(
-        "bind a key in your compositor to `voice key press` and, on release, `voice key release`"
+        "bind a key in your compositor to `callbox key press` and, on release, `callbox key release`"
     );
     Ok(Nothing)
 }

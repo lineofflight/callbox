@@ -1,5 +1,5 @@
 //! The sqlite database every say record lives in:
-//! `$XDG_DATA_HOME/voice/voice.db` (`~/.local/share/voice/voice.db` when
+//! `$XDG_DATA_HOME/callbox/callbox.db` (`~/.local/share/callbox/callbox.db` when
 //! unset, macOS included, matching how `config.toml` follows XDG for
 //! settings).
 //! Its directory is mode 0700, the file 0600. Windows has no modes: both
@@ -76,7 +76,7 @@ CREATE TABLE daily_replies (
 );
 ";
 
-/// `voice.db` in voice's data directory (see `common::paths`).
+/// `callbox.db` in callbox's data directory (see `common::paths`).
 pub fn path() -> Option<PathBuf> {
     Some(common::paths::db_file())
 }
@@ -143,7 +143,7 @@ pub fn open(path: &Path) -> Result<Connection> {
     Ok(conn)
 }
 
-/// Forces every page still sitting in the WAL back into `voice.db` and
+/// Forces every page still sitting in the WAL back into `callbox.db` and
 /// truncates the WAL file to nothing. `secure_delete` already zeroes a
 /// deleted row where it lived when it was deleted; a page written
 /// earlier, before the delete, can otherwise still sit in the WAL until
@@ -338,7 +338,7 @@ mod tests {
     #[test]
     fn opening_creates_the_schema_and_records_its_version() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("voice/voice.db");
+        let path = dir.path().join("callbox/callbox.db");
         let conn = open(&path).unwrap();
         let version: i64 = conn
             .query_row("PRAGMA user_version", [], |r| r.get(0))
@@ -355,7 +355,7 @@ mod tests {
     #[test]
     fn opening_twice_is_idempotent() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("voice.db");
+        let path = dir.path().join("callbox.db");
         open(&path).unwrap();
         let conn = open(&path).unwrap();
         let version: i64 = conn
@@ -367,7 +367,7 @@ mod tests {
     #[test]
     fn journal_mode_is_wal() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("voice.db");
+        let path = dir.path().join("callbox.db");
         let conn = open(&path).unwrap();
         let mode: String = conn
             .query_row("PRAGMA journal_mode", [], |r| r.get(0))
@@ -378,7 +378,7 @@ mod tests {
     #[test]
     fn secure_delete_is_on() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("voice.db");
+        let path = dir.path().join("callbox.db");
         let conn = open(&path).unwrap();
         let on: i64 = conn
             .query_row("PRAGMA secure_delete", [], |r| r.get(0))
@@ -389,7 +389,7 @@ mod tests {
     #[test]
     fn checkpoint_truncates_the_wal_file() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("voice.db");
+        let path = dir.path().join("callbox.db");
         let conn = open(&path).unwrap();
         conn.execute_batch(
             "INSERT INTO dictations (started, ended, words, language, app, agent, text) \
@@ -407,7 +407,7 @@ mod tests {
     fn the_directory_and_file_are_created_private() {
         use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("voice/voice.db");
+        let path = dir.path().join("callbox/callbox.db");
         open(&path).unwrap();
         let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
         assert_eq!(mode(path.parent().unwrap()), 0o700);
@@ -423,7 +423,7 @@ mod tests {
     #[test]
     fn a_read_only_connection_sees_what_a_writer_committed() {
         let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("voice.db");
+        let path = dir.path().join("callbox.db");
         let writer = open(&path).unwrap();
         writer
             .execute(

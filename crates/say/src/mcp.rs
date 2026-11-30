@@ -7,7 +7,7 @@
 //! Each agent speaks in its effective voice: its project's settings over
 //! the user's; every agent gets the same instructions. `say` and `/say`
 //! take the language of their text, English unless they name another say
-//! speaks. An agent may name itself with an `X-Voice-Agent` header on
+//! speaks. An agent may name itself with an `X-Callbox-Agent` header on
 //! each request, which tells it apart from others of its process.
 
 use crate::agents::{AgentHosts, Id, Pid};
@@ -95,7 +95,7 @@ const PI: &str = "pi";
 
 /// What Pi is given in place of the instructions: that one line, pointing
 /// at `guide`, which returns them.
-const PI_POINTER: &str = "Before your first reply, run `return await tools.mcp__voice__guide({})` in codemode and follow what it returns.";
+const PI_POINTER: &str = "Before your first reply, run `return await tools.mcp__callbox__guide({})` in codemode and follow what it returns.";
 
 #[derive(Debug, serde::Deserialize, schemars::JsonSchema)]
 pub struct SpeakArgs {
@@ -131,7 +131,7 @@ fn language(code: Option<&str>) -> Language {
     Language::from_code(&primary.to_ascii_lowercase())
         .filter(|l| l.ready())
         .unwrap_or_else(|| {
-            tracing::warn!("speech: {code:?} is not a language voice speaks; speaking English");
+            tracing::warn!("speech: {code:?} is not a language callbox speaks; speaking English");
             Language::English
         })
 }
@@ -153,11 +153,11 @@ fn agent_id(extensions: &Extensions) -> Option<Id> {
 /// The most of a label kept, in characters.
 const LABEL_MAX: usize = 64;
 
-/// The label an agent gives itself in its requests' `X-Voice-Agent`
+/// The label an agent gives itself in its requests' `X-Callbox-Agent`
 /// header: any short text, trimmed and cut to `LABEL_MAX` characters;
 /// `None` for none.
 fn label(headers: &HeaderMap) -> Option<String> {
-    let text = headers.get("x-voice-agent")?.to_str().ok()?.trim();
+    let text = headers.get("x-callbox-agent")?.to_str().ok()?.trim();
     (!text.is_empty()).then(|| text.chars().take(LABEL_MAX).collect())
 }
 
@@ -292,7 +292,7 @@ impl ServerHandler for Speaker {
     /// With the instructions.
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
-            .with_server_info(Implementation::new("voice", env!("CARGO_PKG_VERSION")))
+            .with_server_info(Implementation::new("callbox", env!("CARGO_PKG_VERSION")))
             .with_instructions(self.instructions())
     }
 
@@ -561,9 +561,9 @@ pub fn starting(health: &serde_json::Value) -> Option<String> {
 /// `vocabulary_pronunciations` its terms that say how they are pronounced,
 /// respellings and phoneme forms alike, though speech uses the respellings
 /// alone. `config` is the absolute path of the user config file this
-/// daemon watches, `null` when it watches none: `voice config` and the
+/// daemon watches, `null` when it watches none: `callbox config` and the
 /// daemon can end up reading different files when `XDG_CONFIG_HOME`
-/// differs between the shell that launched it and the one running `voice
+/// differs between the shell that launched it and the one running `callbox
 /// config`, and this is how that shows up. `port` is the port say
 /// answers on, for a client to find `/level` at.
 async fn health(State(state): State<AppState>) -> Response {
@@ -610,7 +610,7 @@ async fn health(State(state): State<AppState>) -> Response {
         .map(|p| p.display().to_string());
     let speaking = state.speech.speaking();
     let mut health = serde_json::json!({
-        "name": "voice",
+        "name": "callbox",
         "version": env!("CARGO_PKG_VERSION"),
         "pid": std::process::id(),
         "state": if speaking { "speaking" } else { "idle" },
@@ -959,7 +959,7 @@ fn gate(pid: Option<Pid>) -> Result<Pid, Box<Response>> {
 
 /// Every route needs a peer this daemon can attribute to a process of
 /// this user, checked once per connection and cached on it (`Peer`'s
-/// `pid`), since `voice config` polls `/health` every second. An `/mcp`
+/// `pid`), since `callbox config` polls `/health` every second. An `/mcp`
 /// connection is additionally traced to that process and registered as
 /// an agent, before the request that first sends `initialize` is
 /// answered: one of its own for each label its requests give. A labelled
@@ -1127,7 +1127,7 @@ pub async fn probe(port: u16) -> Probe {
 /// a say daemon, or something else, a PSST among them.
 fn probe_reply(health: Option<serde_json::Value>) -> Probe {
     match health {
-        Some(v) if v.get("name").and_then(|n| n.as_str()) == Some("voice") => Probe::Running(v),
+        Some(v) if v.get("name").and_then(|n| n.as_str()) == Some("callbox") => Probe::Running(v),
         _ => Probe::Foreign,
     }
 }
@@ -1188,7 +1188,7 @@ mod tests {
             Probe::Foreign
         );
         assert!(matches!(
-            probe_reply(Some(json!({ "name": "voice", "state": "idle" }))),
+            probe_reply(Some(json!({ "name": "callbox", "state": "idle" }))),
             Probe::Running(_)
         ));
     }
@@ -1310,7 +1310,10 @@ mod tests {
     #[test]
     fn a_starting_daemon_is_put_in_words() {
         use serde_json::json;
-        assert_eq!(starting(&json!({ "name": "voice", "state": "idle" })), None);
+        assert_eq!(
+            starting(&json!({ "name": "callbox", "state": "idle" })),
+            None
+        );
         assert_eq!(
             starting(&json!({ "state": "starting" })).as_deref(),
             Some("loading the models")
@@ -1361,7 +1364,7 @@ mod tests {
         let label_of = |value: &[u8]| {
             let mut headers = HeaderMap::new();
             let value = axum::http::HeaderValue::from_bytes(value).unwrap();
-            headers.insert("X-Voice-Agent", value);
+            headers.insert("X-Callbox-Agent", value);
             label(&headers)
         };
         assert_eq!(label_of(b"rig/t3").as_deref(), Some("rig/t3"));

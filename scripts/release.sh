@@ -1,5 +1,5 @@
 #!/bin/sh
-# Check the code, build Voice.app and Voice Menu Bar.app signed with the
+# Check the code, build Callbox.app and Callbox Menu Bar.app signed with the
 # Developer ID, have Apple notarise them, staple the tickets and zip both
 # for a GitHub release, and render the Homebrew cask for the tap. Apple
 # Silicon macOS only.
@@ -8,8 +8,8 @@
 #
 #   --dry-run   signs with whichever identity scripts/bundle.sh finds and
 #               skips notarising and stapling. Produces
-#               dist/Voice-<version>-macos-arm64.zip, its .sha256 and
-#               dist/voice.rb, touching nothing outside dist/ and target/,
+#               dist/Callbox-<version>-macos-arm64.zip, its .sha256 and
+#               dist/callbox.rb, touching nothing outside dist/ and target/,
 #               and never GitHub. Safe to run any time.
 #   --no-wait   submits to Apple and stops there, printing how to finish
 #               once Apple accepts it.
@@ -18,16 +18,16 @@
 #               zip and the cask have been reviewed.
 #
 # Requires, for a real (non---dry-run) release:
-#   - a Developer ID Application identity in Keychain: VOICE_SIGN_IDENTITY,
+#   - a Developer ID Application identity in Keychain: CALLBOX_SIGN_IDENTITY,
 #     else the first there is (see scripts/bundle.sh).
-#   - Apple reached with the notarytool profile VOICE_NOTARY_PROFILE, by
+#   - Apple reached with the notarytool profile CALLBOX_NOTARY_PROFILE, by
 #     default `lineofflight` (see `xcrun notarytool store-credentials`),
 #     or, for CI or a locked screen, which hides that profile, with an
 #     App Store Connect key: NOTARY_KEY (the .p8 file), NOTARY_KEY_ID and
 #     NOTARY_ISSUER.
 #   - `gh auth login`, for --publish.
 #
-# VOICE_RELEASE_SKIP_CHANGELOG_CHECK=1 skips the CHANGELOG.md check.
+# CALLBOX_RELEASE_SKIP_CHANGELOG_CHECK=1 skips the CHANGELOG.md check.
 set -eu
 
 usage() {
@@ -73,9 +73,9 @@ fi
 dist="dist"
 # The two apps, and nothing else, so the zip holds them at its root.
 apps="$dist/apps"
-app="$apps/Voice.app"
-menubar="$apps/Voice Menu Bar.app"
-zip="$dist/Voice-$version-macos-arm64.zip"
+app="$apps/Callbox.app"
+menubar="$apps/Callbox Menu Bar.app"
+zip="$dist/Callbox-$version-macos-arm64.zip"
 
 step "Checking release prerequisites for $version"
 
@@ -111,7 +111,7 @@ if ! command -v cargo-about >/dev/null 2>&1; then
 	exit 1
 fi
 
-if [ "${VOICE_RELEASE_SKIP_CHANGELOG_CHECK:-0}" != "1" ]; then
+if [ "${CALLBOX_RELEASE_SKIP_CHANGELOG_CHECK:-0}" != "1" ]; then
 	if [ ! -f CHANGELOG.md ] || ! grep -qF "## $version" CHANGELOG.md; then
 		echo "release: CHANGELOG.md has no '## $version' entry" >&2
 		exit 1
@@ -130,7 +130,7 @@ cargo test --workspace
 step "cargo build --release"
 cargo build --release
 
-version_output=$(target/release/voice --version)
+version_output=$(target/release/callbox --version)
 case "$version_output" in
 *"$version"*) ;;
 *)
@@ -166,13 +166,13 @@ else
 	if [ -n "${NOTARY_KEY:-}" ]; then
 		set -- --key "$NOTARY_KEY" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER"
 	else
-		set -- --keychain-profile "${VOICE_NOTARY_PROFILE:-lineofflight}"
+		set -- --keychain-profile "${CALLBOX_NOTARY_PROFILE:-lineofflight}"
 	fi
 
 	if [ "$mode" = --no-wait ]; then
 		xcrun notarytool submit "$zip" "$@"
 		echo "when Apple accepts it: xcrun stapler staple $app and \"$menubar\", zip them again with ditto -c -k $apps $zip,"
-		echo "and fill in packaging/homebrew/voice.rb with its shasum -a 256"
+		echo "and fill in packaging/homebrew/callbox.rb with its shasum -a 256"
 		exit 0
 	fi
 
@@ -214,9 +214,9 @@ echo "Wrote $checksum_file"
 step "Rendering the Homebrew cask"
 
 # The template's opening comment is for this repo, not the tap.
-cask="$dist/voice.rb"
+cask="$dist/callbox.rb"
 sed -e '/^#/d' -e "s/@@VERSION@@/$version/" -e "s/@@SHA256@@/$sha256/" \
-	packaging/homebrew/voice.rb >"$cask"
+	packaging/homebrew/callbox.rb >"$cask"
 echo "Wrote $cask"
 
 if [ "$mode" = --publish ]; then
@@ -238,10 +238,10 @@ if [ "$mode" = --publish ]; then
 	cat <<EOT
 
 Release published. Now copy the cask into the tap and push it:
-  cp $cask ../homebrew-tap/Casks/voice.rb
+  cp $cask ../homebrew-tap/Casks/callbox.rb
   cd ../homebrew-tap
-  git add Casks/voice.rb
-  git commit -m "voice $version"
+  git add Casks/callbox.rb
+  git commit -m "callbox $version"
   git push
 EOT
 else

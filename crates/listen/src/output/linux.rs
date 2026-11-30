@@ -1,4 +1,4 @@
-//! Linux: on Wayland a virtual keyboard of voice's own, in `wayland.rs`;
+//! Linux: on Wayland a virtual keyboard of callbox's own, in `wayland.rs`;
 //! on X11, enigo. Neither says which app is in front, so the focus guard
 //! has nothing to compare here.
 

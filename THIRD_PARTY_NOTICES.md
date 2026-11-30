@@ -1,6 +1,6 @@
 # Acknowledgements
 
-voice is MIT-licensed and uses the open source models, voices and code
+callbox is MIT-licensed and uses the open source models, voices and code
 below, none of it GPL, LGPL or AGPL. Models and voices download as
 they're needed; the app ships only spaCy's small English tagger.
 
@@ -22,7 +22,7 @@ they're needed; the app ships only spaCy's small English tagger.
 ## Voices
 
 21 from Kyutai's [tts-voices](https://huggingface.co/kyutai/tts-voices).
-A voice you make with `voice clone` is your own.
+A voice you make with `callbox clone` is your own.
 
  - `alba`: Alba MacKenna ([CC BY 4.0])
  - `anna`: [VCTK] p228 ([CC BY 4.0])
