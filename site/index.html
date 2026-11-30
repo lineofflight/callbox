@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>callbox</title>
+  <meta name="description" content="Voice in, voice out for agents. All runs locally.">
+  <meta name="color-scheme" content="light dark">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Line of Flight">
+  <meta property="og:title" content="callbox">
+  <meta property="og:description" content="Voice in, voice out for agents. All runs locally.">
+  <meta property="og:url" content="https://lineofflight.dev/callbox/">
+  <meta property="og:image" content="https://lineofflight.dev/callbox/icon.png">
+  <link rel="canonical" href="https://lineofflight.dev/callbox/">
+  <link rel="icon" type="image/png" href="icon.png">
+  <!-- Privacy-friendly analytics by Plausible -->
+  <script async src="https://plausible.io/js/pa-_tIHrhpirWMRRafUxsufj.js"></script>
+  <script>
+    window.plausible=window.plausible||function(){(plausible.q=plausible.q||[]).push(arguments)},plausible.init=window.plausible.init||function(i){plausible.o=i||{}};
+    plausible.init()
+  </script>
+  <style>
+    @font-face {
+      font-family: "iA Writer Quattro";
+      font-weight: 400;
+      font-display: swap;
+      src: url("/fonts/iAWriterQuattroS-Regular.woff2") format("woff2");
+    }
+
+    @font-face {
+      font-family: "iA Writer Quattro";
+      font-weight: 700;
+      font-display: swap;
+      src: url("/fonts/iAWriterQuattroS-Bold.woff2") format("woff2");
+    }
+
+    @font-face {
+      font-family: "iA Writer Mono";
+      font-weight: 400;
+      font-display: swap;
+      src: url("/fonts/iAWriterMonoS-Regular.woff2") format("woff2");
+    }
+
+    :root {
+      color-scheme: light dark;
+      --muted: color-mix(in srgb, CanvasText 55%, transparent);
+      --line: color-mix(in srgb, CanvasText 14%, transparent);
+      --sans: "iA Writer Quattro", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      --mono: "iA Writer Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
+    html {
+      -webkit-text-size-adjust: 100%;
+      text-size-adjust: 100%;
+    }
+
+    body {
+      margin: 0;
+      background: Canvas;
+      color: CanvasText;
+      font: 400 1.0625rem/1.6 var(--sans);
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+    }
+
+    .page {
+      display: flex;
+      flex-direction: column;
+      min-height: 100vh;
+      min-height: 100svh;
+      max-width: 46rem;
+      margin: 0 auto;
+      padding: 0 clamp(1.25rem, 3vw, 2.5rem);
+    }
+
+    main {
+      flex: 1;
+      padding-top: clamp(2rem, 7vh, 4rem);
+    }
+
+    /* The icon carries macOS's margin: pull it back so the tile lines up
+       with the text. */
+    .icon {
+      display: block;
+      margin: 0 0 1rem -12px;
+    }
+
+    h1 {
+      margin: 0 0 0.5rem;
+      font-size: clamp(1.75rem, 3.5vw, 2.25rem);
+      line-height: 1.2;
+      letter-spacing: -0.02em;
+    }
+
+    p {
+      margin: 0;
+      text-wrap: pretty;
+    }
+
+    .lede {
+      color: var(--muted);
+      margin-bottom: clamp(2rem, 5vh, 3rem);
+    }
+
+    pre {
+      margin: 0;
+      padding: 0.95rem 0;
+      overflow-x: auto;
+      border-block: 1px solid var(--line);
+      font: 400 0.875rem/1.8 var(--mono);
+    }
+
+    code { font: inherit; }
+
+    .note {
+      margin-top: 0.75rem;
+      color: var(--muted);
+      font-size: 0.98rem;
+    }
+
+    a {
+      color: inherit;
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
+
+    a:focus-visible, pre:focus-visible {
+      outline: 2px solid CanvasText;
+      outline-offset: 2px;
+    }
+
+    nav {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem 0.75ch;
+      margin-top: clamp(2rem, 5vh, 3rem);
+      padding-bottom: clamp(1.25rem, 3vw, 2rem);
+      font: 0.875rem/1.6 var(--mono);
+      color: var(--muted);
+    }
+
+    @media (hover: hover) {
+      nav a:hover {
+        color: CanvasText;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <main>
+      <img class="icon" src="icon.svg" width="128" height="128" alt="">
+      <h1>callbox</h1>
+      <p class="lede">Voice in, voice out for agents. All runs locally.</p>
+
+      <pre tabindex="0"><code>brew install --cask lineofflight/tap/callbox
+open -a Callbox</code></pre>
+      <p class="note">For macOS 14 (Sonoma) or later on Apple Silicon.</p>
+
+      <nav aria-label="Links">
+        <a href="https://github.com/lineofflight/callbox/releases/latest">Download</a>
+        <span aria-hidden="true">|</span>
+        <a href="https://github.com/lineofflight/callbox">Source</a>
+        <span aria-hidden="true">|</span>
+        <a href="https://lineofflight.dev">Line of Flight</a>
+      </nav>
+    </main>
+  </div>
+</body>
+</html>
