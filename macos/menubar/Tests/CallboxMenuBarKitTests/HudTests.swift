@@ -42,6 +42,17 @@ import Testing
         #expect(words(#"{"level":0.42}"#) == nil)
     }
 
+    /// The glow shows a quarter of its strength with no level, so the
+    /// window looks lit while you pause, and follows the level to full.
+    @Test func theGlowRestsAQuarterLitAndFollowsTheLevelToFull() {
+        #expect(hudGlow(nil) == 0.25)
+        #expect(hudGlow(0) == 0.25)
+        #expect(hudGlow(0.5) == 0.625)
+        #expect(hudGlow(1) == 1)
+        #expect(hudGlow(-1) == 0.25)
+        #expect(hudGlow(3) == 1)
+    }
+
     /// Spotlight's bar: a pill of one size whatever the words, its ends
     /// round, the words well inside them.
     @Test func theWindowIsOnePillOfOneSize() {

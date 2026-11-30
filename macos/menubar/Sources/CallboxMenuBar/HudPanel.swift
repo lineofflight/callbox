@@ -3,10 +3,11 @@ import CallboxMenuBarKit
 
 /// The window shown while you dictate, after Spotlight's bar: a pill of
 /// smoked glass, dark in light mode too, what is behind it frosted
-/// through, lit softly from within at its edge, over everything and
-/// every Space, never taking a click or the keyboard. It shows empty the
-/// moment the key goes down, then your words on one line, the newest
-/// always in view, the oldest running off to the left.
+/// through, lit from within at its edge in the accent color, brighter as
+/// you speak, over everything and every Space, never taking a click or
+/// the keyboard. It shows empty the moment the key goes down, then your
+/// words on one line, the newest always in view, the oldest running off
+/// to the left.
 final class HudPanel {
     static let font = NSFont.systemFont(ofSize: 30, weight: .regular)
 
@@ -55,6 +56,7 @@ final class HudPanel {
         guard let screen = NSScreen.screens.first(where: { NSMouseInRect(pointer, $0.frame, false) }) ?? NSScreen.main else { return }
         self.words = words
         view.words.show(words, sliding: false)
+        view.glow.tint()
         let frame = hudFrame(size: hudSize, in: screen.visibleFrame)
         panel.setFrame(frame, display: true)
         panel.orderFrontRegardless()
@@ -194,28 +196,45 @@ private final class WordsView: NSView {
     }
 }
 
-/// The glass's light: a soft glow in from every side, which brightens a
-/// little as you speak, and no line anywhere. It comes from a ring just
-/// outside the glass, clipped away, whose white shadow falls inward. Over
-/// the glass and under the words.
+/// The glass's light: the accent color, as a focus ring glows, in from
+/// every side, which lights up as you speak and dims in the pauses, and
+/// no line anywhere. It comes from a ring just outside the glass, clipped
+/// away, whose shadows fall inward: a tight one at the edge and a softer
+/// one past it. Over the glass and under the words. White light was lost
+/// on the glass: a faint one barely showed, and a bright one fogged it
+/// over a light page.
 private final class GlowView: NSView {
-    /// How bright the glow is with no level, and at the loudest: faint at
-    /// rest, so the glass stays clear.
-    private static let resting: Float = 0.12
-    private static let loudest: Float = 0.6
-    /// How wide the ring is, all of it outside the glass.
-    private static let ring: CGFloat = 6
+    /// How far the accent is lightened toward white: over a light page the
+    /// glass is mid-grey, and the accent as it is, as dark as that grey,
+    /// reads as a line rather than light.
+    private static let lightened: CGFloat = 0.35
+    /// How wide the ring is, all of it outside the glass: wider than the
+    /// shadows' blur, so they fall in at full strength.
+    private static let ring: CGFloat = 30
+    /// How long it takes to light up as the level rises, and to dim as it
+    /// falls: quick to follow a word, slow to let go of it, so it doesn't
+    /// flicker between syllables.
+    private static let rise: CFTimeInterval = 0.08
+    private static let fall: CFTimeInterval = 0.4
+    /// How strong the softer shadow is beside the tight one.
+    private static let bloomed: Float = 0.6
 
     private let edge = CALayer()
+    private let bloom = CALayer()
+    private var strength = Float(hudGlow(nil))
 
     /// How loud what callbox hears is, 0 to 1; nil while none comes.
     var level: Double? {
         didSet {
             guard level != oldValue else { return }
-            let level = Float(min(max(level ?? 0, 0), 1))
-            // Eased by the layer's own quarter-second animation, as the
-            // level comes 20 times a second.
-            edge.shadowOpacity = Self.resting + (Self.loudest - Self.resting) * level
+            let to = Float(hudGlow(level))
+            CATransaction.begin()
+            CATransaction.setAnimationDuration(to > strength ? Self.rise : Self.fall)
+            CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeOut))
+            edge.shadowOpacity = to
+            bloom.shadowOpacity = to * Self.bloomed
+            CATransaction.commit()
+            strength = to
         }
     }
 
@@ -225,14 +244,33 @@ private final class GlowView: NSView {
         layer?.cornerRadius = hudRadius
         layer?.masksToBounds = true
         wantsLayer = true
-        edge.borderWidth = Self.ring
-        edge.borderColor = NSColor.white.withAlphaComponent(0.5).cgColor
-        edge.cornerRadius = hudRadius + Self.ring
-        edge.shadowColor = NSColor.white.cgColor
-        edge.shadowOffset = .zero
-        edge.shadowRadius = 12
-        edge.shadowOpacity = Self.resting
-        layer?.addSublayer(edge)
+        for (shadow, blur) in [(bloom, 14.0), (edge, 5.0)] {
+            shadow.borderWidth = Self.ring
+            shadow.borderColor = NSColor.white.cgColor
+            shadow.cornerRadius = hudRadius + Self.ring
+            shadow.shadowOffset = .zero
+            shadow.shadowRadius = blur
+            layer?.addSublayer(shadow)
+        }
+        edge.shadowOpacity = strength
+        bloom.shadowOpacity = strength * Self.bloomed
+        tint()
+    }
+
+    /// Takes the accent color as it is now, as the window appears, in case
+    /// it was changed since.
+    func tint() {
+        var color = NSColor.controlAccentColor
+        // The window is always dark.
+        NSAppearance(named: .darkAqua)?.performAsCurrentDrawingAppearance {
+            color = color.usingColorSpace(.sRGB) ?? color
+        }
+        let light = (color.blended(withFraction: Self.lightened, of: .white) ?? color).cgColor
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        edge.shadowColor = light
+        bloom.shadowColor = light
+        CATransaction.commit()
     }
 
     required init?(coder: NSCoder) {
@@ -244,6 +282,7 @@ private final class GlowView: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         edge.frame = bounds.insetBy(dx: -Self.ring, dy: -Self.ring)
+        bloom.frame = edge.frame
         CATransaction.commit()
     }
 }
