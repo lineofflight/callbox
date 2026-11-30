@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+	Hardened runtime entitlements for the callbox binary: one. say plays
+	audio and serves a port on 127.0.0.1, and the hardened runtime asks
+	nothing for either; listen opens the microphone, which it does ask
+	for. Keep it so; an addition needs a note here saying what was
+	verified to need it.
+
+	Present:
+
+	- com.apple.security.device.audio-input: listen records from the
+	  microphone while you hold or tap its key. Without it the hardened
+	  runtime refuses the capture, whatever the user has granted.
+
+	Deliberately absent:
+
+	- com.apple.security.cs.allow-jit /
+	  com.apple.security.cs.allow-unsigned-executable-memory: the
+	  hardened runtime's W^X restriction is about a process mapping and
+	  executing its own pages (MAP_JIT, or writing then jumping into
+	  memory, as a classic JIT does). ONNX Runtime's CoreML execution
+	  provider, and Core ML itself for listen's recogniser, hand the
+	  model to the CoreML framework, which compiles it (via its own
+	  ANE/GPU compiler processes) and loads a compiled artefact, outside
+	  callbox's process.
+	- com.apple.security.cs.disable-library-validation: this entitlement
+	  relaxes dlopen/dlsym so a process can load code signed by another
+	  team, e.g. third-party plugins. ort is statically linked into the
+	  single callbox binary: `otool -L` on the release binary lists only
+	  Apple system frameworks, so there is no separately-signed library
+	  for the hardened runtime to reject.
+-->
+<plist version="1.0">
+<dict>
+	<key>com.apple.security.device.audio-input</key>
+	<true/>
+</dict>
+</plist>

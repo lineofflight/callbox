@@ -1,0 +1,281 @@
+//! The speakers turned down while dictating, so an agent speaking aloud,
+//! or music, neither talks over you nor reaches the microphone.
+
+/// What runs once the speakers are back up.
+pub type Then = Box<dyn FnOnce() + Send>;
+
+/// The speakers turned down for a dictation. `raise` turns them back up;
+/// dropping it does so at once.
+pub struct Lowered(Option<Box<dyn FnOnce(Option<Then>) + Send>>);
+
+impl Lowered {
+    /// Nothing was turned down.
+    pub fn none() -> Lowered {
+        Lowered(None)
+    }
+
+    /// `restore` turns the speakers back up: given what follows, in its own
+    /// time and then that; given nothing, at once.
+    pub fn new(restore: impl FnOnce(Option<Then>) + Send + 'static) -> Lowered {
+        Lowered(Some(Box::new(restore)))
+    }
+
+    /// Turn the speakers back up, then run `then`.
+    pub fn raise(mut self, then: impl FnOnce() + Send + 'static) {
+        match self.0.take() {
+            Some(restore) => restore(Some(Box::new(then))),
+            None => then(),
+        }
+    }
+}
+
+impl Drop for Lowered {
+    fn drop(&mut self) {
+        if let Some(restore) = self.0.take() {
+            restore(None);
+        }
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+pub(crate) use mac::RAISING;
+#[cfg(target_os = "macos")]
+pub use mac::{lower, settle};
+
+/// Elsewhere the speakers are left alone, for now.
+#[cfg(not(target_os = "macos"))]
+pub fn lower(_to: f32) -> Lowered {
+    Lowered::none()
+}
+
+/// Nothing comes back up where nothing went down.
+#[cfg(not(target_os = "macos"))]
+pub fn settle() {}
+
+#[cfg(target_os = "macos")]
+mod mac {
+    use super::Lowered;
+    use std::ffi::c_void;
+    use std::ptr::null;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex};
+    use std::thread::JoinHandle;
+    use std::time::Duration;
+
+    #[repr(C)]
+    struct Address {
+        selector: u32,
+        scope: u32,
+        element: u32,
+    }
+
+    const fn code(c: &[u8; 4]) -> u32 {
+        u32::from_be_bytes(*c)
+    }
+
+    /// kAudioObjectSystemObject.
+    const SYSTEM: u32 = 1;
+    const DEFAULT_OUTPUT: Address = Address {
+        selector: code(b"dOut"),
+        scope: code(b"glob"),
+        element: 0,
+    };
+    /// The volume the menu bar sets, on a device with one volume or one a
+    /// channel.
+    const VOLUME: Address = Address {
+        selector: code(b"vmvc"),
+        scope: code(b"outp"),
+        element: 0,
+    };
+
+    #[link(name = "CoreAudio", kind = "framework")]
+    unsafe extern "C" {
+        fn AudioObjectGetPropertyData(
+            id: u32,
+            address: *const Address,
+            qualifier_size: u32,
+            qualifier: *const c_void,
+            size: *mut u32,
+            data: *mut c_void,
+        ) -> i32;
+        fn AudioObjectSetPropertyData(
+            id: u32,
+            address: *const Address,
+            qualifier_size: u32,
+            qualifier: *const c_void,
+            size: u32,
+            data: *const c_void,
+        ) -> i32;
+    }
+
+    fn get<T: Default>(id: u32, address: &Address) -> Option<T> {
+        let mut value = T::default();
+        let mut size = size_of::<T>() as u32;
+        // SAFETY: `value` is a `T` and `size` says how big it is.
+        let status = unsafe {
+            AudioObjectGetPropertyData(id, address, 0, null(), &mut size, (&raw mut value).cast())
+        };
+        (status == 0).then_some(value)
+    }
+
+    fn set_volume(device: u32, volume: f32) -> bool {
+        // SAFETY: the property is a Float32, and `volume` one.
+        let status = unsafe {
+            AudioObjectSetPropertyData(device, &VOLUME, 0, null(), 4, (&raw const volume).cast())
+        };
+        status == 0
+    }
+
+    /// How long the volume takes to go down or up, in as many steps.
+    pub(super) const FADE: Duration = Duration::from_millis(100);
+    const STEPS: u32 = 10;
+
+    /// The volume coming back up, waited for before it goes down again, so
+    /// a dictation started meanwhile finds it where it was, and before
+    /// listen turns off, so callbox ending does not leave it halfway.
+    pub(crate) static RAISING: Mutex<Option<JoinHandle<()>>> = Mutex::new(None);
+
+    /// Step the volume from `from` to `to` over `FADE`, unless `stop`.
+    fn fade(device: u32, from: f32, to: f32, stop: &AtomicBool) {
+        for step in 1..=STEPS {
+            std::thread::sleep(FADE / STEPS);
+            if stop.load(Ordering::SeqCst) {
+                return;
+            }
+            set_volume(device, from + (to - from) * step as f32 / STEPS as f32);
+        }
+    }
+
+    /// Wait for the volume to come back up, if it is, holding the lock
+    /// meanwhile, so no other caller returns before it is up either.
+    pub fn settle() {
+        let mut raising = RAISING.lock().unwrap();
+        if let Some(raising) = raising.take() {
+            let _ = raising.join();
+        }
+    }
+
+    /// Fade the default output down to `to` of its volume, 0 to 1. A
+    /// device with no volume, as some HDMI and USB outputs, is left alone.
+    pub fn lower(to: f32) -> Lowered {
+        settle();
+        let Some(device) = get::<u32>(SYSTEM, &DEFAULT_OUTPUT).filter(|&d| d != 0) else {
+            return Lowered::none();
+        };
+        let Some(was) = get::<f32>(device, &VOLUME) else {
+            return Lowered::none();
+        };
+        let low = was * to;
+        if low >= was {
+            return Lowered::none();
+        }
+        let stop = Arc::new(AtomicBool::new(false));
+        let down = {
+            let stop = stop.clone();
+            std::thread::spawn(move || {
+                fade(device, was, low, &stop);
+                // As the device has it: it may round to its own steps.
+                get::<f32>(device, &VOLUME)
+            })
+        };
+        Lowered::new(move |then| {
+            // From wherever the fade down had got to.
+            stop.store(true, Ordering::SeqCst);
+            let left = down.join().ok().flatten();
+            let now = get::<f32>(device, &VOLUME);
+            // Changed meanwhile, the volume is yours to keep.
+            let ours = match (left, now) {
+                (Some(left), Some(now)) if (now - left).abs() < 0.01 => Some(now),
+                _ => None,
+            };
+            let Some(then) = then else {
+                if ours.is_some() {
+                    set_volume(device, was);
+                }
+                return;
+            };
+            let raising = std::thread::spawn(move || {
+                if let Some(now) = ours {
+                    fade(device, now, was, &AtomicBool::new(false));
+                }
+                then();
+            });
+            *RAISING.lock().unwrap() = Some(raising);
+        })
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        #[ignore = "turns this Mac's volume down for a moment"]
+        fn the_volume_fades_down_and_comes_back() {
+            let device = get::<u32>(SYSTEM, &DEFAULT_OUTPUT).unwrap();
+            let volume = || get::<f32>(device, &VOLUME).unwrap();
+            let was = volume();
+            assert!(was > 0.2, "turn the volume up to test this");
+            let lowered = lower(0.1);
+            std::thread::sleep(FADE / 2);
+            let halfway = volume();
+            std::thread::sleep(FADE);
+            let low = volume();
+            drop(lowered);
+            let back = volume();
+            assert!(
+                halfway < was - 0.01 && halfway > was * 0.1 + 0.01,
+                "{was} was {halfway} halfway"
+            );
+            assert!((low - was * 0.1).abs() < 0.05, "{was} went to {low}");
+            assert!((back - was).abs() < 0.01, "{was} came back as {back}");
+        }
+
+        #[test]
+        #[ignore = "turns this Mac's volume down for a moment"]
+        fn raised_the_volume_fades_up_before_what_follows() {
+            let device = get::<u32>(SYSTEM, &DEFAULT_OUTPUT).unwrap();
+            let volume = move || get::<f32>(device, &VOLUME).unwrap();
+            let was = volume();
+            assert!(was > 0.2, "turn the volume up to test this");
+            let lowered = lower(0.1);
+            std::thread::sleep(FADE * 2);
+            let (tx, rx) = std::sync::mpsc::channel();
+            lowered.raise(move || tx.send(volume()).unwrap());
+            std::thread::sleep(FADE / 2);
+            let halfway = volume();
+            let then = rx.recv_timeout(Duration::from_secs(1)).unwrap();
+            assert!(
+                halfway > was * 0.1 + 0.01 && halfway < was - 0.01,
+                "{was} was {halfway} halfway up"
+            );
+            assert!((then - was).abs() < 0.01, "{was} was {then} after");
+        }
+
+        #[test]
+        #[ignore = "turns this Mac's volume down for a moment"]
+        fn lowered_again_while_coming_up_it_ends_where_it_was() {
+            let device = get::<u32>(SYSTEM, &DEFAULT_OUTPUT).unwrap();
+            let was = get::<f32>(device, &VOLUME).unwrap();
+            let lowered = lower(0.1);
+            std::thread::sleep(FADE * 2);
+            lowered.raise(|| {});
+            let again = lower(0.1);
+            std::thread::sleep(FADE * 2);
+            drop(again);
+            let back = get::<f32>(device, &VOLUME).unwrap();
+            assert!((back - was).abs() < 0.01, "{was} came back as {back}");
+        }
+
+        #[test]
+        #[ignore = "turns this Mac's volume down for a moment"]
+        fn stopped_mid_fade_the_volume_comes_back() {
+            let device = get::<u32>(SYSTEM, &DEFAULT_OUTPUT).unwrap();
+            let was = get::<f32>(device, &VOLUME).unwrap();
+            let lowered = lower(0.1);
+            std::thread::sleep(FADE / 3);
+            drop(lowered);
+            let back = get::<f32>(device, &VOLUME).unwrap();
+            assert!((back - was).abs() < 0.01, "{was} came back as {back}");
+        }
+    }
+}

@@ -1,0 +1,33 @@
+[package]
+name = "common"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+audioadapter-buffers.workspace = true
+rubato.workspace = true
+sha2.workspace = true
+tracing.workspace = true
+
+# The one ONNX Runtime environment, which say's Pocket and listen's
+# Parakeet run on everywhere but the Mac.
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+ort.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
+# Core ML, which say's Pocket and listen's Parakeet both run through on a
+# Mac.
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2.workspace = true
+objc2-core-ml = "0.3.2"
+objc2-foundation = "0.3"
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -1,0 +1,6 @@
+{
+  "$schema": "https://antigravity.google/schemas/v1/plugin.json",
+  "name": "callbox",
+  "description": "Speech for Antigravity through callbox's local MCP server",
+  "version": "0.1.0"
+}

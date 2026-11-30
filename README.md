@@ -1,0 +1,73 @@
+# callbox
+
+Voice in, voice out, for your agents.
+
+Your agents tell you out loud what they're doing: a few words when they start on something, and a sentence or two when they're wrapping up. The longer reply stays on screen, in full.
+
+Kyutai's Pocket TTS speaks and NVIDIA's Parakeet hears, both on your own machine. Nothing you or your agents say leaves it.
+
+## Install
+
+callbox needs a Mac with Apple Silicon and macOS 14 (Sonoma) or later. It also builds on [Linux](docs/linux.md) and [Windows](docs/windows.md), though it doesn't ship for them.
+
+With Homebrew:
+
+    brew install --cask lineofflight/tap/callbox
+    callbox start
+
+Or build from a clone of the repository (needs Rust 1.92+ and Xcode command line tools):
+
+    scripts/install.sh
+
+The first start downloads the speech model, about 370 MB.
+
+Dictation stays off until you turn it on:
+
+    callbox dictation on
+
+The first time, that downloads Parakeet (about 630 MB) and walks you through macOS Microphone and Accessibility permissions.
+
+## Connect your agents
+
+callbox serves an MCP server at `http://127.0.0.1:2255/mcp` with one tool, `say`.
+
+    claude mcp add -s user --transport http callbox http://127.0.0.1:2255/mcp
+
+Any other MCP client that speaks streamable HTTP can connect to the same URL (`callbox prompt` prints the agent instructions). Antigravity has a small plugin in [integrations/agy](integrations/agy/README.md).
+
+For agents running over SSH, forward port 2255.
+
+## Using it
+
+Hold Right Command while you speak and let go when you're done, or tap it, speak, and tap again. Your words are typed into whatever has focus.
+
+- Esc cancels.
+- Pressed with another key, as in ⌘C, it's a normal shortcut.
+- Agents pause while you dictate, and the Mac's other audio ducks automatically.
+
+Run `callbox --help` for the full command list.
+
+A [Herdr](https://github.com/lineofflight/herdr) mod in [integrations/herdr/callbox](integrations/herdr/callbox) shows which agent is speaking and lets you jump to it.
+
+## Privacy
+
+Everything runs locally on your Mac. Nothing you say or type, and nothing your agents say, leaves your machine or is written to a log. The only network traffic is downloading the models from Hugging Face once.
+
+## Uninstall
+
+    brew uninstall --zap --cask callbox
+
+Or from a source checkout, `scripts/uninstall.sh`. `callbox stop` alone stops the daemon and removes it from login items.
+
+## Credits
+
+The idea of agents speaking came from a conversation with [PerIPan](https://github.com/PerIPan).
+
+Full model, voice, and library attributions live in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). callbox is licensed under GPLv3 ([LICENSE](LICENSE)).
+
+## Development
+
+    cargo test --workspace
+    scripts/check-menubar.sh
+
+See [AGENTS.md](AGENTS.md) for architecture and test notes.

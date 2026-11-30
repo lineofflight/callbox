@@ -1,0 +1,1 @@
+I want to split the project into two halves. One half speaks for the agents, and the other half listens to me. Keep it simple, test it on the Mac first, and then make sure it builds on Linux as well.

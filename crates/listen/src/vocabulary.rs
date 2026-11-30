@@ -1,0 +1,270 @@
+//! `vocabulary.txt`, which say reads too, in `common::vocabulary`'s
+//! format: words the recogniser has never heard, each with the ways it
+//! mishears them.
+//!
+//! ```text
+//! # comments start with a hash
+//! Herdr: herder, hurder
+//! VoiceInk: voice ink, voice sync
+//! Ghostty, Kokoro
+//! Gülsu: goolsu, ~girls
+//! ```
+//!
+//! Each alias, and the term itself, is replaced by the term as written
+//! wherever it is heard as a whole word, whatever its case. Agents read a
+//! misheard word in context, so only names with no English look-alike are
+//! worth listing so. A way marked `~` is a sound: a word of its own the
+//! term is misheard as, which is never replaced outright. Where the
+//! recogniser hears it, it scores the term on the same audio
+//! (`engine::bias`), and the audio decides.
+//!
+//! A project's own lines, from its entry in the config file (see
+//! `project`), go before the user's: its terms and its ways of hearing a
+//! word stand where both list one.
+
+use common::vocabulary::{Entry, entries};
+use std::path::Path;
+
+/// One replacement: the lowercased words heard, and what to type instead.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rule {
+    pub heard: Vec<String>,
+    pub term: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Vocabulary {
+    rules: Vec<Rule>,
+    /// The ways marked `~`: what a term is misheard as, for the recogniser
+    /// to score, never replaced.
+    sounds: Vec<Rule>,
+    /// Every term, in the order listed.
+    terms: Vec<String>,
+}
+
+impl Vocabulary {
+    pub fn parse(text: &str) -> Vocabulary {
+        let mut rules: Vec<Rule> = Vec::new();
+        let mut sounds: Vec<Rule> = Vec::new();
+        let mut terms = Vec::new();
+        for entry in entries(text).entries {
+            let Entry {
+                term,
+                said,
+                sounds: misheard,
+            } = entry;
+            let listed = std::iter::once(&term).chain(&said);
+            for heard in listed.filter_map(|way| heard(way)) {
+                // The first listing of a heard form wins.
+                if !rules.iter().any(|r| r.heard == heard) {
+                    let term = term.clone();
+                    rules.push(Rule { heard, term });
+                }
+            }
+            for heard in misheard.iter().filter_map(|way| heard(way)) {
+                if !sounds.iter().any(|r| r.heard == heard) {
+                    let term = term.clone();
+                    sounds.push(Rule { heard, term });
+                }
+            }
+            terms.push(term);
+        }
+        // Listed as a replacement too, it is one.
+        sounds.retain(|s| !rules.iter().any(|r| r.heard == s.heard));
+        // Longest first, so "clawed code" is tried before "clawed".
+        rules.sort_by_key(|r| std::cmp::Reverse(r.heard.len()));
+        Vocabulary {
+            rules,
+            sounds,
+            terms,
+        }
+    }
+
+    /// `project`'s lines, then `user`'s, as one vocabulary: where both
+    /// list a term or a way of hearing a word, the project's stands, and
+    /// its terms come first where only so many count.
+    pub fn over(project: &str, user: &str) -> Vocabulary {
+        Vocabulary::parse(&format!("{project}\n{user}"))
+    }
+
+    /// Read `path`; a missing file is an empty vocabulary.
+    pub fn load(path: &Path) -> Vocabulary {
+        Vocabulary::load_under("", path)
+    }
+
+    /// `path` read, under `project`'s lines (see `over`).
+    pub fn load_under(project: &str, path: &Path) -> Vocabulary {
+        let user = std::fs::read_to_string(path).unwrap_or_default();
+        Vocabulary::over(project, &user)
+    }
+
+    /// What is replaced, the rules of the most words first.
+    pub fn rules(&self) -> &[Rule] {
+        &self.rules
+    }
+
+    /// What a term is misheard as and never replaced outright: the ways
+    /// marked `~`, less any that is a rule's too.
+    pub fn sounds(&self) -> &[Rule] {
+        &self.sounds
+    }
+
+    /// Every term, in the order listed.
+    pub fn terms(&self) -> &[String] {
+        &self.terms
+    }
+
+    /// The most words any rule spans.
+    pub fn longest(&self) -> usize {
+        self.rules.first().map_or(1, |r| r.heard.len())
+    }
+}
+
+/// `way` as its words are heard, or `None` for one never heard as
+/// written. A form with punctuation around its letters, as C++ or .NET
+/// has, is such: stripped, it would take over the plain word ("plan C"
+/// typed "plan C++"). A pronunciation for say, /ˌɛnʤɪnˈɛks/, is another.
+fn heard(way: &str) -> Option<Vec<String>> {
+    if way
+        .split_whitespace()
+        .any(|w| normalise(w) != w.to_lowercase())
+    {
+        return None;
+    }
+    let heard: Vec<String> = way.split_whitespace().map(normalise).collect();
+    (!heard.is_empty() && !heard.iter().any(String::is_empty)).then_some(heard)
+}
+
+/// A word as matched: lowercased, without the punctuation around it.
+pub fn normalise(word: &str) -> String {
+    word.trim_matches(|c: char| !c.is_alphanumeric())
+        .to_lowercase()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn terms_and_aliases() {
+        let v = Vocabulary::parse("# names\nHerdr: herder, hurder\nGhostty\n\n");
+        let mut got: Vec<(String, String)> = v
+            .rules()
+            .iter()
+            .map(|r| (r.heard.join(" "), r.term.clone()))
+            .collect();
+        got.sort();
+        assert_eq!(
+            got,
+            [
+                ("ghostty".into(), "Ghostty".into()),
+                ("herder".into(), "Herdr".into()),
+                ("herdr".into(), "Herdr".into()),
+                ("hurder".into(), "Herdr".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn longest_rules_come_first() {
+        let v = Vocabulary::parse("Claude: clawed\nClaude Code: cloud code, clawed code\n");
+        assert_eq!(v.longest(), 2);
+        assert_eq!(v.rules()[0].heard.len(), 2);
+    }
+
+    #[test]
+    fn empty_and_missing() {
+        assert_eq!(Vocabulary::parse("").longest(), 1);
+        assert!(
+            Vocabulary::load(Path::new("/nonexistent/vocabulary.txt"))
+                .rules()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_heard_form_listed_twice_keeps_the_first() {
+        let v = Vocabulary::parse("Herdr: herder\nHerder\n");
+        let herder: Vec<_> = v.rules().iter().filter(|r| r.heard == ["herder"]).collect();
+        assert_eq!(herder.len(), 1);
+        assert_eq!(herder[0].term, "Herdr");
+    }
+
+    #[test]
+    fn a_term_with_symbols_is_matched_only_by_its_aliases() {
+        let v = Vocabulary::parse("C++: see plus plus\n.NET: dot net\n");
+        let heard: Vec<String> = v.rules().iter().map(|r| r.heard.join(" ")).collect();
+        assert!(heard.contains(&"see plus plus".to_string()), "{heard:?}");
+        assert!(heard.contains(&"dot net".to_string()), "{heard:?}");
+        assert!(!heard.iter().any(|h| h == "c" || h == "net"), "{heard:?}");
+    }
+
+    #[test]
+    fn normalise_strips_punctuation_and_case() {
+        assert_eq!(normalise("Herder,"), "herder");
+        assert_eq!(normalise("\"Anti-Gravity!\""), "anti-gravity");
+    }
+
+    /// What each rule or sound is heard as, and its term.
+    fn pairs(rules: &[Rule]) -> Vec<(String, &str)> {
+        rules
+            .iter()
+            .map(|r| (r.heard.join(" "), r.term.as_str()))
+            .collect()
+    }
+
+    #[test]
+    fn a_way_marked_with_a_tilde_is_a_sound_and_no_replacement() {
+        let v = Vocabulary::parse("Gülsu: goolsu, ~girls, ~Gilisuo\nVoiceInk: ~voice ink\n");
+        assert_eq!(
+            pairs(v.rules()),
+            [
+                ("gülsu".to_string(), "Gülsu"),
+                ("goolsu".to_string(), "Gülsu"),
+                ("voiceink".to_string(), "VoiceInk"),
+            ]
+        );
+        assert_eq!(
+            pairs(v.sounds()),
+            [
+                ("girls".to_string(), "Gülsu"),
+                ("gilisuo".to_string(), "Gülsu"),
+                ("voice ink".to_string(), "VoiceInk"),
+            ]
+        );
+        assert_eq!(v.longest(), 1, "a sound holds no word back");
+    }
+
+    #[test]
+    fn a_sound_listed_as_a_replacement_too_is_the_replacement() {
+        let v = Vocabulary::parse("Herdr: ~herder, ~C++\nHerder\nGülsu: ~girls, ~girls\n");
+        assert_eq!(pairs(v.sounds()), [("girls".to_string(), "Gülsu")]);
+    }
+
+    #[test]
+    fn the_terms_keep_the_order_they_are_listed_in() {
+        let v = Vocabulary::parse("Ghostty\nClaude Code: cloud code\nC++: see plus plus\nKokoro\n");
+        assert_eq!(v.terms(), ["Ghostty", "Claude Code", "C++", "Kokoro"]);
+        assert_eq!(v.rules()[0].term, "C++", "the rules, longest first");
+    }
+
+    #[test]
+    fn a_project_s_lines_go_before_the_user_s() {
+        let user = "Herdr: herder\nGülsu: goolsu\nKokoro\n";
+        let v = Vocabulary::over("Gülsu: ~girls\nHerta: herder\n", user);
+        assert_eq!(v.terms(), ["Gülsu", "Herta", "Herdr", "Kokoro"]);
+        // The project's listing of a term stands for it, and its way of
+        // hearing a word wins over the user's.
+        assert!(!pairs(v.rules()).contains(&("goolsu".to_string(), "Gülsu")));
+        assert!(pairs(v.rules()).contains(&("herder".to_string(), "Herta")));
+        assert_eq!(pairs(v.sounds()), [("girls".to_string(), "Gülsu")]);
+        assert_eq!(Vocabulary::over("", user), Vocabulary::parse(user));
+    }
+
+    #[test]
+    fn a_line_of_terms_is_each_of_them() {
+        let v = Vocabulary::parse("Ghostty, Kokoro\nnginx: /ˌɛnʤɪnˈɛks/\n");
+        let terms: Vec<&str> = v.rules().iter().map(|r| r.term.as_str()).collect();
+        assert_eq!(terms, ["Ghostty", "Kokoro", "nginx"]);
+    }
+}

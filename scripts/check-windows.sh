@@ -1,0 +1,37 @@
+#!/bin/sh
+# On a Mac: type-checks callbox for Windows, the code under `cfg(windows)`
+# included. Run it from the repository's root. With no arguments it is
+# what CI asks of Windows short of running anything: clippy on every
+# target, warnings denied.
+#   scripts/check-windows.sh                clippy --all-targets -- -D warnings
+#   scripts/check-windows.sh check --lib    any other cargo subcommand, with its arguments
+#
+# What it proves: the Rust compiles for a Windows target and clippy is
+# clean. What it does not: nothing is linked or run, and the target is
+# x86_64-pc-windows-gnu, not the msvc targets callbox is built for, so code
+# under `target_env = "msvc"` or `target_arch = "aarch64"` goes unchecked.
+#
+# Needs, once:
+#   rustup target add x86_64-pc-windows-gnu
+#   brew install mingw-w64
+# mingw-w64's gcc compiles ring, SQLite and, for the tests, aws-lc.
+#
+# The first run takes a minute or two; after that, seconds. It builds
+# into target/win-check, 1.6 GB, apart from the Mac's own build, so
+# neither disturbs the other. Checkouts can share one such directory by
+# setting CALLBOX_WIN_CHECK_DIR to it: cargo then makes them take turns.
+set -eu
+target=x86_64-pc-windows-gnu
+command -v x86_64-w64-mingw32-gcc >/dev/null || {
+  echo "no mingw-w64: brew install mingw-w64" >&2
+  exit 1
+}
+[ $# -gt 0 ] || set -- clippy --all-targets -- -D warnings
+subcommand=$1
+shift
+# DOCS_RS makes ort-sys skip fetching ONNX Runtime, as it does on
+# docs.rs: a type-check needs none, and there is none for this target to
+# fetch.
+export DOCS_RS=1
+exec cargo "$subcommand" --target "$target" \
+  --target-dir "${CALLBOX_WIN_CHECK_DIR:-target/win-check}" "$@"
