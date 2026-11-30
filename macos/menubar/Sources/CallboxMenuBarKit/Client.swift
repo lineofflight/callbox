@@ -138,6 +138,12 @@ public final class Client {
         failure(["unmute"])
     }
 
+    /// `callbox start`, which waits while speech starts, fetching its
+    /// model the first time.
+    public func start() -> String? {
+        failure(["start"])
+    }
+
     /// `callbox dictation on` or `callbox dictation off`.
     public func dictation(on: Bool) -> String? {
         failure(["dictation", on ? "on" : "off"])

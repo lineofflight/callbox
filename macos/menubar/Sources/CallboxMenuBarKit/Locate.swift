@@ -33,3 +33,23 @@ public func installedInApplications(_ bundlePath: String, home: String) -> Bool 
 public func registersAtLogin(installed: Bool, offered: Bool, registered: Bool) -> Bool {
     installed && !offered && !registered
 }
+
+/// Whether the app runs `callbox start` as it starts: installed, opened
+/// with none of the flags that only do or show one thing, and when the
+/// first status check finds callbox not running. That check alone
+/// decides, so `callbox stop` afterwards stays stopped.
+public struct Autostart {
+    private var armed: Bool
+
+    public init(installed: Bool, arguments: [String]) {
+        let flags = ["--icon", "--hud-preview", "--unregister"]
+        armed = installed && !arguments.contains(where: flags.contains)
+    }
+
+    /// Told each status read, nil when `callbox status` did not answer:
+    /// true at most once, and only for the first.
+    public mutating func starts(status: Status?) -> Bool {
+        defer { armed = false }
+        return armed && status?.running == false
+    }
+}

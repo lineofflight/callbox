@@ -6,7 +6,7 @@
 # login, and open the app, the menu bar, which registers itself to start
 # at login. With --no-start neither happens: callbox stays stopped, and
 # the menu bar, quit for the install, stays quit until `open -a Callbox`
-# or the next login.
+# or the next login, either of which starts callbox too.
 #
 # macOS gives Accessibility and the Microphone to the bundle by its
 # identifier and your team, so the grants survive each reinstall. Signed

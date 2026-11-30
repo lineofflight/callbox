@@ -27,6 +27,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var shown: [MenuEntry] = []
     /// What the action running is doing, shown as a line until it ends.
     private var pending: String?
+    /// What `callbox start`, run as the app opens, is doing, shown while
+    /// no action is.
+    private var starting: String?
+    private var autostart: Autostart
     /// Where `callbox` is asked how it is: one read at a time, never on
     /// the main thread.
     private let queue = DispatchQueue(label: "ht.lineofflig.callbox.menubar.reads")
@@ -44,6 +48,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         client = callboxPath.map { Client(runner: Shell(path: $0)) }
         settings = SettingsModel(client: client, installed: installed)
+        autostart = Autostart(installed: installed, arguments: CommandLine.arguments)
         super.init()
         client?.failed = { log($0) }
     }
@@ -119,6 +124,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self.rebuild()
                 let state = status.map { "\($0.running ? "running" : "not running"), \($0.muted ? "muted" : "not muted"), dictation \($0.dictation.rawValue)" } ?? "no status"
                 log("callbox \(state); \(history.count) dictations")
+                if self.autostart.starts(status: status) {
+                    self.start()
+                }
             }
         }
     }
@@ -129,7 +137,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let entries: [MenuEntry] = if client == nil {
             [.disabled("Callbox is not installed"), .separator, .quit]
         } else {
-            menuEntries(status: status, history: history, pending: pending)
+            menuEntries(status: status, history: history, pending: pending ?? starting)
         }
         guard entries != shown || menu.items.isEmpty else { return }
         shown = entries
@@ -313,6 +321,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                     log("did \(what)")
                 }
                 self.refresh()
+            }
+        }
+    }
+
+    /// Runs `callbox start` off the main thread, apart from the actions,
+    /// so none waits out a first start's download; then reads the status
+    /// and the settings again.
+    private func start() {
+        guard let client else { return }
+        starting = "starting callbox…"
+        rebuild()
+        log("callbox is not running, so starting it")
+        DispatchQueue.global().async {
+            let failed = client.start()
+            DispatchQueue.main.async {
+                self.starting = nil
+                if let failed {
+                    self.report("start callbox", failed)
+                } else {
+                    log("did start callbox")
+                }
+                self.refresh()
+                self.settings.load()
             }
         }
     }

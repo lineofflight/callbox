@@ -35,13 +35,13 @@ cask "callbox" do
   ]
 
   caveats <<~EOS
-    Start callbox; the first start downloads speech's Pocket TTS, about 370 MB:
-      callbox start
-    For dictation, turn it on too: it downloads Parakeet, about 630 MB,
-    and walks you through the Microphone and Accessibility:
-      callbox dictation on
-    For Callbox in the menu bar, with your last dictations and
-    settings, open Callbox once; it starts at login from then on:
+    Open Callbox to start it; it sits in the menu bar, with your last
+    dictations and settings, and starts at login from then on. The first
+    start downloads speech's Pocket TTS, about 370 MB:
       open -a Callbox
+    For dictation, turn it on in Settings, on the You tab, or run this,
+    which also walks you through the Microphone and Accessibility. The
+    first time, it downloads Parakeet, about 630 MB:
+      callbox dictation on
   EOS
 end

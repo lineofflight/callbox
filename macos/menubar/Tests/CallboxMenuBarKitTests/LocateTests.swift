@@ -55,3 +55,43 @@ import Testing
         #expect(!registersAtLogin(installed: false, offered: false, registered: false))
     }
 }
+
+@Suite struct AutostartTests {
+    let stopped = Status(running: false, muted: false, dictation: .off)
+    let running = Status(running: true, muted: false, dictation: .off)
+    let app = ["/Applications/Callbox.app/Contents/MacOS/CallboxMenuBar"]
+
+    @Test func startsAnInstalledAppsCallboxThatIsNotRunning() {
+        #expect(first(installed: true, app, stopped))
+    }
+
+    @Test func neverFromABuildDirectory() {
+        #expect(!first(installed: false, app, stopped))
+    }
+
+    @Test(arguments: ["--icon", "--hud-preview", "--unregister"])
+    func neverForAPreviewFlag(flag: String) {
+        #expect(!first(installed: true, app + [flag], stopped))
+    }
+
+    @Test func notWhenRunningNorWhenStatusDidNotAnswer() {
+        #expect(!first(installed: true, app, running))
+        #expect(!first(installed: true, app, nil))
+    }
+
+    /// Only the first status check decides: `callbox stop` later stays
+    /// stopped.
+    @Test(arguments: [true, false, nil] as [Bool?])
+    func onlyOnceALaunch(running: Bool?) {
+        var autostart = Autostart(installed: true, arguments: app)
+        _ = autostart.starts(status: running.map { Status(running: $0, muted: false, dictation: .off) })
+        let again = autostart.starts(status: stopped)
+        #expect(!again)
+    }
+
+    /// What the first status read decides.
+    private func first(installed: Bool, _ arguments: [String], _ status: Status?) -> Bool {
+        var autostart = Autostart(installed: installed, arguments: arguments)
+        return autostart.starts(status: status)
+    }
+}
