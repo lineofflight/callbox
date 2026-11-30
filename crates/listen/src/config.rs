@@ -8,8 +8,7 @@ use common::Os;
 use serde::Deserialize;
 use std::path::Path;
 
-/// The one key that dictates: a modifier pressed alone, on the side named,
-/// or a function key that types nothing.
+/// The one key that dictates: a modifier pressed alone, on the side named.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Key {
@@ -18,29 +17,15 @@ pub enum Key {
     RightControl,
     RightShift,
     Fn,
-    F13,
-    F14,
-    F15,
-    F16,
-    F17,
-    F18,
-    F19,
 }
 
 impl Key {
-    pub const ALL: [Key; 12] = [
+    pub const ALL: [Key; 5] = [
         Key::RightCommand,
         Key::RightOption,
         Key::RightControl,
         Key::RightShift,
         Key::Fn,
-        Key::F13,
-        Key::F14,
-        Key::F15,
-        Key::F16,
-        Key::F17,
-        Key::F18,
-        Key::F19,
     ];
 
     /// The name people say, for menus.
@@ -51,13 +36,6 @@ impl Key {
             Key::RightControl => "Right Control",
             Key::RightShift => "Right Shift",
             Key::Fn => "Fn",
-            Key::F13 => "F13",
-            Key::F14 => "F14",
-            Key::F15 => "F15",
-            Key::F16 => "F16",
-            Key::F17 => "F17",
-            Key::F18 => "F18",
-            Key::F19 => "F19",
         }
     }
 
@@ -68,23 +46,7 @@ impl Key {
             Key::RightControl => "right-control",
             Key::RightShift => "right-shift",
             Key::Fn => "fn",
-            Key::F13 => "f13",
-            Key::F14 => "f14",
-            Key::F15 => "f15",
-            Key::F16 => "f16",
-            Key::F17 => "f17",
-            Key::F18 => "f18",
-            Key::F19 => "f19",
         }
-    }
-
-    /// A modifier changes what other keys do while it is down, so text is
-    /// held back until it is up; a function key changes nothing.
-    pub fn is_modifier(self) -> bool {
-        matches!(
-            self,
-            Key::RightCommand | Key::RightOption | Key::RightControl | Key::RightShift | Key::Fn
-        )
     }
 }
 
@@ -335,6 +297,33 @@ mod tests {
         assert!(!config.sounds);
         assert_eq!(warnings.len(), 1);
         assert!(warnings[0].contains("key"), "{warnings:?}");
+    }
+
+    /// The key is one of the 5 modifiers, each pressed alone; a function
+    /// key, F13 to F19, is none.
+    #[test]
+    fn the_keys_are_the_five_modifiers() {
+        let names = [
+            "right-command",
+            "right-option",
+            "right-control",
+            "right-shift",
+            "fn",
+        ];
+        assert_eq!(Key::ALL.map(Key::name).to_vec(), names);
+        for key in Key::ALL {
+            let (config, warnings) =
+                Config::parse(&format!("[dictation]\nkey = \"{}\"\n", key.name()));
+            assert!(warnings.is_empty(), "{warnings:?}");
+            assert_eq!(config.key, key);
+        }
+        let (config, warnings) = Config::parse("[dictation]\nkey = \"f13\"\n");
+        assert_eq!(config.key, Key::RightCommand);
+        assert_eq!(warnings.len(), 1);
+        assert!(
+            warnings[0].contains("unknown variant `f13`"),
+            "{warnings:?}"
+        );
     }
 
     #[test]

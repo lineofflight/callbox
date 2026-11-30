@@ -97,18 +97,18 @@ mod tests {
 
     #[test]
     fn the_key_is_named_as_set_or_as_the_compositor_s() {
-        assert_eq!(named(Key::F19, true), "f19");
-        assert_eq!(named(Key::F19, false), "your compositor's bind");
+        assert_eq!(named(Key::RightShift, true), "right-shift");
+        assert_eq!(named(Key::RightShift, false), "your compositor's bind");
     }
 
     #[test]
     fn dictation_on_says_which_key_to_hold_or_that_the_compositor_binds_it() {
         assert_eq!(
-            ready(Key::F19, true),
-            "dictation ready: hold F19 to dictate"
+            ready(Key::RightShift, true),
+            "dictation ready: hold Right Shift to dictate"
         );
         assert_eq!(
-            ready(Key::F19, false),
+            ready(Key::RightShift, false),
             "dictation ready: hold the key your compositor binds to callbox key"
         );
     }

@@ -576,14 +576,14 @@ mod tests {
     #[test]
     fn get_prints_a_setting_bare() {
         let (_dir, path) = file(
-            "[speech]\nvoice = \"vera\"\ncharacter = \"Calm.\"\n\n[dictation]\nkey = \"f13\"\nbackground.volume = 0\n",
+            "[speech]\nvoice = \"vera\"\ncharacter = \"Calm.\"\n\n[dictation]\nkey = \"right-shift\"\nbackground.volume = 0\n",
         );
         for (key, want) in [
             ("speech.voice", "vera\n"),
             ("speech.volume", "0.8\n"),
             ("speech.quiet_hours", "off\n"),
             ("speech.character", "Calm.\n"),
-            ("dictation.key", "f13\n"),
+            ("dictation.key", "right-shift\n"),
             ("dictation.sounds", "true\n"),
             ("dictation.background.volume", "0\n"),
             ("dictation.history", "true\n"),
@@ -752,12 +752,12 @@ mod tests {
 
         let listen = &json["dictation"];
         let key_choices = listen["key"]["choices"].as_array().unwrap();
-        assert_eq!(key_choices.len(), 12);
+        assert_eq!(key_choices.len(), 5);
         assert_eq!(
             key_choices[0],
             json!({"id": "right-command", "label": "Right Command"})
         );
-        assert_eq!(key_choices[11], json!({"id": "f19", "label": "F19"}));
+        assert_eq!(key_choices[4], json!({"id": "fn", "label": "Fn"}));
         assert_eq!(listen["key"]["value"], "right-command");
         assert_eq!(listen["key"]["help"], "tap or hold to dictate");
         if languages() {
@@ -917,13 +917,13 @@ mod tests {
     fn set_creates_a_missing_file() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("callbox").join("config.toml");
-        write(&path, "dictation.key", "f13").unwrap();
+        write(&path, "dictation.key", "right-shift").unwrap();
         write(&path, "speech.volume", "0.5").unwrap();
-        assert_eq!(get(&path, Some("dictation.key"), false), "f13\n");
+        assert_eq!(get(&path, Some("dictation.key"), false), "right-shift\n");
         assert_eq!(get(&path, Some("speech.volume"), false), "0.5\n");
         assert_eq!(
             text(&path),
-            "[dictation]\nkey = \"f13\"\n\n[speech]\nvolume = 0.5\n"
+            "[dictation]\nkey = \"right-shift\"\n\n[speech]\nvolume = 0.5\n"
         );
     }
 
@@ -955,7 +955,12 @@ mod tests {
             (
                 "dictation.key",
                 "space",
-                "dictation.key: \"space\" is not a key; the keys are right-command, right-option, right-control, right-shift, fn, f13, f14, f15, f16, f17, f18, f19",
+                "dictation.key: \"space\" is not a key; the keys are right-command, right-option, right-control, right-shift, fn",
+            ),
+            (
+                "dictation.key",
+                "f13",
+                "dictation.key: \"f13\" is not a key; the keys are right-command, right-option, right-control, right-shift, fn",
             ),
             (
                 "dictation.sounds",

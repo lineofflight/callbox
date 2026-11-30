@@ -23,7 +23,6 @@ use std::time::{Duration, Instant};
 unsafe extern "C" {
     fn CGEventTapEnable(tap: CFMachPortRef, enable: bool);
     fn CGEventSourceFlagsState(state: i32) -> u64;
-    fn CGEventSourceKeyState(state: i32, key: u16) -> bool;
 }
 
 /// `kCGEventSourceStateHIDSystemState`: what the hardware says is held.
@@ -46,50 +45,31 @@ const MODIFIERS: [(u16, u64); 9] = [
     (63, 0x800000), // Fn
 ];
 
-/// What the key is, by keycode.
+/// The key, a modifier seen in flags-changed events, by its keycode,
+/// down while `mask` is set.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Watched {
-    /// A modifier, seen in flags-changed events, down while `mask` is set.
-    Modifier { code: u16, mask: u64 },
-    /// A function key, seen as an ordinary key.
-    Function { code: u16 },
+struct Watched {
+    code: u16,
+    mask: u64,
 }
 
 impl Watched {
     fn of(key: Key) -> Watched {
-        let modifier = |code| Watched::Modifier {
-            code,
-            mask: MODIFIERS.iter().find(|m| m.0 == code).unwrap().1,
+        let code = match key {
+            Key::RightCommand => 54,
+            Key::RightOption => 61,
+            Key::RightControl => 62,
+            Key::RightShift => 60,
+            Key::Fn => 63,
         };
-        match key {
-            Key::RightCommand => modifier(54),
-            Key::RightOption => modifier(61),
-            Key::RightControl => modifier(62),
-            Key::RightShift => modifier(60),
-            Key::Fn => modifier(63),
-            Key::F13 => Watched::Function { code: 105 },
-            Key::F14 => Watched::Function { code: 107 },
-            Key::F15 => Watched::Function { code: 113 },
-            Key::F16 => Watched::Function { code: 106 },
-            Key::F17 => Watched::Function { code: 64 },
-            Key::F18 => Watched::Function { code: 79 },
-            Key::F19 => Watched::Function { code: 80 },
-        }
+        let mask = MODIFIERS.iter().find(|m| m.0 == code).unwrap().1;
+        Watched { code, mask }
     }
-}
 
-impl Watched {
     /// Whether the hardware says the key is held right now.
     fn physically_down(self) -> bool {
-        // SAFETY: both only read the system's input state.
-        unsafe {
-            match self {
-                Watched::Modifier { mask, .. } => {
-                    CGEventSourceFlagsState(HID_SYSTEM_STATE) & mask != 0
-                }
-                Watched::Function { code } => CGEventSourceKeyState(HID_SYSTEM_STATE, code),
-            }
-        }
+        // SAFETY: it only reads the system's input state.
+        unsafe { CGEventSourceFlagsState(HID_SYSTEM_STATE) & self.mask != 0 }
     }
 }
 
@@ -106,12 +86,11 @@ enum Kind {
 
 /// Whether the user's event may have typed or moved the text cursor, so
 /// a dictation no longer joins the last (`crate::fix`): any key going
-/// down but the dictation key itself, and a click. A modifier alone, a
-/// scroll or a key coming up moves nothing.
-fn touches(watched: Watched, kind: Kind, code: u16) -> bool {
+/// down, and a click. A modifier, the dictation key among them, a scroll
+/// or a key coming up moves nothing.
+fn touches(kind: Kind) -> bool {
     match kind {
-        Kind::Click => true,
-        Kind::KeyDown => watched != Watched::Function { code },
+        Kind::Click | Kind::KeyDown => true,
         Kind::Scroll | Kind::FlagsChanged | Kind::KeyUp => false,
     }
 }
@@ -139,10 +118,8 @@ fn decide(
     match kind {
         Kind::Click | Kind::Scroll => (state.down.then_some(KeyEvent::Other), false),
         Kind::FlagsChanged => {
-            if let Watched::Modifier { code: own, mask } = watched
-                && code == own
-            {
-                let held = flags & mask != 0;
+            if code == watched.code {
+                let held = flags & watched.mask != 0;
                 return match (held, state.down) {
                     (true, false) => {
                         state.down = true;
@@ -162,13 +139,6 @@ fn decide(
             ((state.down && went_down).then_some(KeyEvent::Other), false)
         }
         Kind::KeyDown => {
-            if watched == (Watched::Function { code }) {
-                if state.down || repeat {
-                    return (None, true);
-                }
-                state.down = true;
-                return (Some(KeyEvent::Down), true);
-            }
             if recording && code == ESCAPE {
                 state.esc_swallowed = true;
                 return ((!repeat).then_some(KeyEvent::Escape), true);
@@ -179,10 +149,6 @@ fn decide(
             ((state.down || recording).then_some(KeyEvent::Other), false)
         }
         Kind::KeyUp => {
-            if watched == (Watched::Function { code }) {
-                let was_down = std::mem::take(&mut state.down);
-                return (was_down.then_some(KeyEvent::Up), true);
-            }
             if code == ESCAPE && std::mem::take(&mut state.esc_swallowed) {
                 return (None, true);
             }
@@ -282,7 +248,7 @@ fn install(
             else {
                 return CallbackResult::Keep;
             };
-            if touches(watched, kind, code) {
+            if touches(kind) {
                 touched.fetch_add(1, Ordering::SeqCst);
             }
             let (send, swallow) = decide(
@@ -413,21 +379,15 @@ mod tests {
         }
     }
 
-    /// What may move the text a dictation typed: a key, any but the
-    /// dictation key, and a click; not a modifier, a scroll or a release.
+    /// What may move the text a dictation typed: a key and a click; not a
+    /// modifier, the dictation key among them, a scroll or a release.
     #[test]
-    fn keys_and_clicks_but_the_dictation_key_touch_the_text() {
-        let command = Watched::of(Key::RightCommand);
-        assert!(touches(command, KeyDown, 8));
-        assert!(touches(command, KeyDown, ESCAPE));
-        assert!(touches(command, Click, 0));
-        assert!(!touches(command, Scroll, 0));
-        assert!(!touches(command, FlagsChanged, 54));
-        assert!(!touches(command, FlagsChanged, 56));
-        assert!(!touches(command, KeyUp, 8));
-        let f13 = Watched::of(Key::F13);
-        assert!(!touches(f13, KeyDown, 105), "the key itself");
-        assert!(touches(f13, KeyDown, 107));
+    fn keys_and_clicks_touch_the_text() {
+        assert!(touches(KeyDown));
+        assert!(touches(Click));
+        assert!(!touches(Scroll));
+        assert!(!touches(FlagsChanged));
+        assert!(!touches(KeyUp));
     }
 
     #[test]
@@ -539,49 +499,6 @@ mod tests {
         r.recording = true;
         assert_eq!(r.go(KeyDown, 0, 0), (Some(KeyEvent::Other), false));
         assert_eq!(r.repeat(KeyDown, 0, 0), (None, false));
-    }
-
-    #[test]
-    fn function_key_hold_is_swallowed() {
-        let mut r = Rig::new(Key::F13);
-        assert_eq!(r.go(KeyDown, 105, 0), (Some(KeyEvent::Down), true));
-        assert_eq!(r.repeat(KeyDown, 105, 0), (None, true));
-        assert_eq!(r.repeat(KeyDown, 105, 0), (None, true));
-        assert_eq!(r.go(KeyUp, 105, 0), (Some(KeyEvent::Up), true));
-    }
-
-    #[test]
-    fn function_key_tap_twice() {
-        let mut r = Rig::new(Key::F19);
-        for _ in 0..2 {
-            assert_eq!(r.go(KeyDown, 80, 0), (Some(KeyEvent::Down), true));
-            assert_eq!(r.go(KeyUp, 80, 0), (Some(KeyEvent::Up), true));
-        }
-    }
-
-    #[test]
-    fn function_key_codes() {
-        for (key, code) in [
-            (Key::F13, 105),
-            (Key::F14, 107),
-            (Key::F15, 113),
-            (Key::F16, 106),
-            (Key::F17, 64),
-            (Key::F18, 79),
-            (Key::F19, 80),
-        ] {
-            let mut r = Rig::new(key);
-            assert_eq!(r.go(KeyDown, code, 0), (Some(KeyEvent::Down), true));
-            // Another function key is not it.
-            let other = if code == 105 { 107 } else { 105 };
-            assert_eq!(r.go(KeyDown, other, 0), (Some(KeyEvent::Other), false));
-        }
-    }
-
-    #[test]
-    fn function_key_release_without_a_press_passes_nothing_on_to_us() {
-        let mut r = Rig::new(Key::F13);
-        assert_eq!(r.go(KeyUp, 105, 0), (None, true));
     }
 
     #[test]

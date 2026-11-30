@@ -151,12 +151,12 @@ mod tests {
             "[dictation]\n# my keys\nkey = \"fn\" # hold it\nengine = \"onnx\"\nsounds = true\n",
         )
         .unwrap();
-        save(&path, &Setting::Key(Hotkey::F13)).unwrap();
+        save(&path, &Setting::Key(Hotkey::RightShift)).unwrap();
         save(&path, &Setting::History(false)).unwrap();
         save(&path, &Setting::Fix(false)).unwrap();
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
-            "[dictation]\n# my keys\nkey = \"f13\" # hold it\nengine = \"onnx\"\nsounds = true\nhistory = false\nfix = false\n"
+            "[dictation]\n# my keys\nkey = \"right-shift\" # hold it\nengine = \"onnx\"\nsounds = true\nhistory = false\nfix = false\n"
         );
         assert!(!Config::load(&path).0.fix);
     }

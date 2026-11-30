@@ -290,7 +290,7 @@ mod tests {
     fn left_wraps_round() {
         let mut a = app();
         a.update(Key::Left);
-        assert_eq!(a.key, Hotkey::F19);
+        assert_eq!(a.key, Hotkey::Fn);
     }
 
     /// Down from the first row to `row`, which this system offers.

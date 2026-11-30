@@ -202,7 +202,7 @@ mod tests {
         let mut app = App::keyed(&Config::default(), true);
         app.mode = Mode::Picker(0);
         let text = render(&app);
-        for want in ["Right Option", "Right Shift", "F19"] {
+        for want in ["Right Option", "Right Shift", "Fn"] {
             assert!(text.contains(want), "no {want:?} in\n{text}");
         }
     }
