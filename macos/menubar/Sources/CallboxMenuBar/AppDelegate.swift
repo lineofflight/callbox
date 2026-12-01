@@ -7,8 +7,8 @@ import CallboxMenuBarKit
 /// status --json` and `callbox history --json` have answered, off the main
 /// thread, when they changed anything; each action runs its `callbox`
 /// command on a queue of its own, so the reads keep landing while one
-/// takes long, shows as a line meanwhile, and refreshes after. The icon
-/// follows what `Hud` hears callbox doing.
+/// takes long, shows as a line meanwhile, or Live Mode's switch held, and
+/// refreshes after. The icon follows what `Hud` hears callbox doing.
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// `callbox`, beside this app's executable or wherever it is
     /// installed; nil when it is nowhere.
@@ -32,6 +32,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// no action is.
     private var starting: String?
     private var autostart: Autostart
+    /// What Live Mode is being turned to while `callbox live` runs, the
+    /// switch held there until it ends.
+    private var turningLive: Bool?
+    /// Live Mode's line, the same one each rebuild.
+    private let liveView = LiveView()
+    private lazy var liveItem: NSMenuItem = {
+        let item = NSMenuItem()
+        item.view = liveView
+        return item
+    }()
     /// Where `callbox` is asked how it is: one read at a time, never on
     /// the main thread.
     private let queue = DispatchQueue(label: "ht.lineofflig.callbox.menubar.reads")
@@ -101,6 +111,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         menu.delegate = self
         menu.autoenablesItems = false
+        liveView.onFlip = { [weak self] in self?.turnLive($0) }
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
         item.button?.toolTip = "Callbox"
         item.menu = menu
@@ -146,7 +157,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self.status = status
                 self.history = history
                 self.rebuild()
-                let state = status.map { "\($0.running ? "running" : "not running"), \($0.muted ? "muted" : "not muted"), dictation \($0.dictation.rawValue)" } ?? "no status"
+                let state = status.map { "\($0.running ? "running" : "not running"), \($0.muted ? "muted" : "not muted"), dictation \($0.dictation.rawValue)\($0.live ? ", live" : "")" } ?? "no status"
                 log("callbox \(state); \(history.count) dictations")
                 if self.autostart.starts(status: status) {
                     self.start()
@@ -161,13 +172,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let entries: [MenuEntry] = if client == nil {
             [.disabled("Callbox is not installed"), .separator, .quit]
         } else {
-            menuEntries(status: status, history: history, pending: pending ?? starting)
+            menuEntries(status: status, history: history, pending: pending ?? starting, turningLive: turningLive)
         }
         guard entries != shown || menu.items.isEmpty else { return }
         shown = entries
         menu.removeAllItems()
         for entry in entries {
             switch entry {
+            case .live(let state):
+                liveView.show(state)
+                menu.addItem(liveItem)
             case .dictation(let number, let label):
                 let item = NSMenuItem(title: label, action: #selector(copyDictation(_:)), keyEquivalent: "")
                 item.target = self
@@ -287,6 +301,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         run("unmute agents", doing: "unmuting agents…") { $0.unmute() }
     }
 
+    /// Live Mode's switch, flipped: the menu stays open, the switch held
+    /// until `callbox live` has answered.
+    private func turnLive(_ on: Bool) {
+        turningLive = on
+        run("turn live mode \(on ? "on" : "off")", { $0.live(on: on) }) { self.turningLive = nil }
+    }
+
     /// Opens Settings on the tab last shown, General at first.
     @objc func openSettings() {
         showSettings(on: settings.tab)
@@ -329,16 +350,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// Runs `action`, to `what`, off the main thread, the dropdown
-    /// saying it is `doing` so meanwhile; says so if it failed, and
-    /// refreshes the dropdown either way.
+    /// saying it is `doing` so meanwhile.
     private func run(_ what: String, doing: String, _ action: @escaping (Client) -> String?) {
-        guard let client else { return }
         pending = doing
+        run(what, action) { self.pending = nil }
+    }
+
+    /// Runs `action`, to `what`, off the main thread, and `ended` once it
+    /// has; says so if it failed, and refreshes the dropdown either way.
+    private func run(_ what: String, _ action: @escaping (Client) -> String?, ended: @escaping () -> Void) {
+        guard let client else { return ended() }
         rebuild()
         actions.async {
             let failed = action(client)
             DispatchQueue.main.async {
-                self.pending = nil
+                ended()
                 if let failed {
                     self.report(what, failed)
                 } else {
@@ -372,9 +398,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    /// Says `what` could not be done, and why callbox said so.
+    /// Says `what` could not be done, and why callbox said so, the
+    /// dropdown closed first: Live Mode's switch leaves it open, and an
+    /// alert under it could not be clicked.
     private func report(_ what: String, _ why: String) {
         log("could not \(what): \(why)")
+        menu.cancelTracking()
         let alert = NSAlert()
         alert.messageText = "Could not \(what)"
         alert.informativeText = why

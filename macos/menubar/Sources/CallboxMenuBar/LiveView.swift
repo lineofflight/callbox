@@ -1,0 +1,65 @@
+import AppKit
+import CallboxMenuBarKit
+
+/// Live Mode's line at the top of the dropdown, as Tailscale draws its
+/// own: the title in the menu's font, a smaller line under it saying how
+/// it is, and a switch on the right, inset as a menu's words are. The app
+/// keeps one, so a flipped switch finishes sliding across a rebuild.
+final class LiveView: NSView {
+    /// Told the switch's new position when it is flipped.
+    var onFlip: (Bool) -> Void = { _ in }
+    private let title = NSTextField(labelWithString: "Live Mode")
+    private let subtitle = NSTextField(labelWithString: "")
+    private let toggle = NSSwitch()
+
+    /// A menu item's words sit 16 points in from either side.
+    private static let inset: CGFloat = 16
+
+    init() {
+        super.init(frame: .zero)
+        title.font = .menuFont(ofSize: 0)
+        subtitle.font = .menuFont(ofSize: NSFont.smallSystemFontSize)
+        subtitle.textColor = .secondaryLabelColor
+        subtitle.lineBreakMode = .byTruncatingTail
+        toggle.target = self
+        toggle.action = #selector(flip)
+        toggle.setAccessibilityLabel("Live Mode")
+        let words = NSStackView(views: [title, subtitle])
+        words.orientation = .vertical
+        words.alignment = .leading
+        words.spacing = 0
+        for view in [words, toggle] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(view)
+        }
+        NSLayoutConstraint.activate([
+            words.leadingAnchor.constraint(equalTo: leadingAnchor, constant: Self.inset),
+            words.topAnchor.constraint(equalTo: topAnchor, constant: 3),
+            words.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -3),
+            toggle.leadingAnchor.constraint(greaterThanOrEqualTo: words.trailingAnchor, constant: 20),
+            toggle.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -Self.inset),
+            toggle.centerYAnchor.constraint(equalTo: centerYAnchor),
+        ])
+        autoresizingMask = .width
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    /// Shows `state`: the title grayed out as a disabled item's is when
+    /// the switch cannot be flipped, the line under it saying why. As wide
+    /// as it needs; the menu stretches it to its own width.
+    func show(_ state: LiveSwitch) {
+        toggle.state = state.on ? .on : .off
+        toggle.isEnabled = state.enabled
+        title.textColor = state.enabled ? .labelColor : .disabledControlTextColor
+        subtitle.stringValue = state.subtitle
+        setFrameSize(fittingSize)
+    }
+
+    @objc private func flip() {
+        onFlip(toggle.state == .on)
+    }
+}

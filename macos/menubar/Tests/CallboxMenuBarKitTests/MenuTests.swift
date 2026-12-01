@@ -3,9 +3,11 @@ import Testing
 @testable import CallboxMenuBarKit
 
 @Suite struct MenuTests {
-    func status(running: Bool = true, muted: Bool = false, dictation: DictationState = .on, recent: [MuteChoice] = [], quietUntil: String? = nil, mutedUntil: String? = nil) -> Status {
-        Status(running: running, muted: muted, dictation: dictation, recentMutes: recent, quietUntil: quietUntil, mutedUntil: mutedUntil)
+    func status(running: Bool = true, muted: Bool = false, dictation: DictationState = .on, live: Bool = false, recent: [MuteChoice] = [], quietUntil: String? = nil, mutedUntil: String? = nil) -> Status {
+        Status(running: running, muted: muted, dictation: dictation, live: live, recentMutes: recent, quietUntil: quietUntil, mutedUntil: mutedUntil)
     }
+
+    let off = MenuEntry.live(LiveSwitch(on: false, enabled: true, subtitle: "Off"))
 
     /// A calendar no machine's settings move.
     let calendar: Calendar = {
@@ -19,8 +21,8 @@ import Testing
     }
 
     /// The dropdown at noon.
-    func dropdown(status: Status?, history: [Dictation], pending: String? = nil) -> [MenuEntry] {
-        menuEntries(status: status, history: history, pending: pending, now: at(12), calendar: calendar)
+    func dropdown(status: Status?, history: [Dictation], pending: String? = nil, turningLive: Bool? = nil) -> [MenuEntry] {
+        menuEntries(status: status, history: history, pending: pending, turningLive: turningLive, now: at(12), calendar: calendar)
     }
 
     var plain: [MuteItem] { muteItems(recent: [], now: at(12), calendar: calendar) }
@@ -31,9 +33,11 @@ import Testing
     ]
 
     /// Dictation's switch is on Settings' You tab, not here.
-    @Test func historyComesFirstThenMuteThenSettingsAndQuit() {
+    @Test func liveModeComesFirstThenHistoryThenMuteThenSettingsAndQuit() {
         let entries = dropdown(status: status(), history: two)
         #expect(entries == [
+            off,
+            .separator,
             .disabled("Add to clipboard"),
             .separator,
             .dictation(number: 1, label: "fix the test"),
@@ -50,13 +54,13 @@ import Testing
 
     @Test func noHistoryShowsNothingOfIt() {
         let entries = dropdown(status: status(), history: [])
-        #expect(entries.first == .mute(items: plain, enabled: true))
+        #expect(entries.prefix(3) == [off, .separator, .mute(items: plain, enabled: true)])
     }
 
     @Test func aLabelIsTheDictationOnOneLineCutShort() {
         let long = Dictation(number: 1, at: 0, ago: "", text: String(repeating: "word ", count: 20))
         let entries = dropdown(status: status(), history: [long])
-        guard case .dictation(_, let label) = entries[2] else {
+        guard case .dictation(_, let label) = entries[4] else {
             Issue.record("no dictation")
             return
         }
@@ -66,35 +70,35 @@ import Testing
 
     @Test func mutedOffersUnmute() {
         let entries = dropdown(status: status(muted: true), history: [])
-        #expect(entries.prefix(2) == [.disabled("Muted"), .unmute])
+        #expect(entries[2...3] == [.disabled("Muted"), .unmute])
     }
 
     @Test func aTimedMuteSaysUntilWhenAboveUnmute() {
         let entries = dropdown(status: status(muted: true, mutedUntil: "14:30"), history: [])
-        #expect(entries.prefix(2) == [.disabled("Muted until 14:30"), .unmute])
+        #expect(entries[2...3] == [.disabled("Muted until 14:30"), .unmute])
     }
 
     @Test func quietHoursSayUntilWhenAboveUnmute() {
         let entries = dropdown(status: status(muted: true, quietUntil: "07:00"), history: [])
-        #expect(entries.prefix(2) == [.disabled("Quiet hours until 07:00"), .unmute])
+        #expect(entries[2...3] == [.disabled("Quiet hours until 07:00"), .unmute])
     }
 
     @Test func notRunningDisablesMuteAndSaysSo() {
         for status in [status(running: false), nil] {
             let entries = dropdown(status: status, history: two)
-            #expect(entries[7] == .disabled("Callbox is not running"))
-            #expect(entries[8] == .mute(items: plain, enabled: false))
+            #expect(entries[9] == .disabled("Callbox is not running"))
+            #expect(entries[10] == .mute(items: plain, enabled: false))
             #expect(entries.suffix(3) == [.separator, .settings, .quit])
         }
     }
 
     @Test func anActionStillRunningShowsAsALineAboveMute() {
         let entries = dropdown(status: status(), history: two, pending: "deleting the history…")
-        #expect(entries[6] == .separator)
-        #expect(entries[7] == .disabled("deleting the history…"))
-        #expect(entries[8] == .mute(items: plain, enabled: true))
+        #expect(entries[8] == .separator)
+        #expect(entries[9] == .disabled("deleting the history…"))
+        #expect(entries[10] == .mute(items: plain, enabled: true))
         let none = dropdown(status: status(), history: [], pending: "muting agents…")
-        #expect(none[0] == .disabled("muting agents…"))
+        #expect(none[2] == .disabled("muting agents…"))
     }
 
     /// Before any is remembered, by day: 5 minutes and 1 hour, then one
@@ -125,7 +129,7 @@ import Testing
             #expect(muteItems(recent: [], now: now, calendar: calendar) == plain)
         }
         let menu = menuEntries(status: status(), history: [], now: at(1), calendar: calendar)
-        #expect(menu[0] == .mute(items: muteItems(recent: [], now: at(1), calendar: calendar), enabled: true))
+        #expect(menu[2] == .mute(items: muteItems(recent: [], now: at(1), calendar: calendar), enabled: true))
     }
 
     /// The last ones asked for come first, the usual ones after, each
@@ -146,7 +150,7 @@ import Testing
         let five = ["2h", "3h", "4h", "5h", "6h"].map { MuteChoice(title: $0, argument: $0) }
         #expect(Array(muteItems(recent: five, now: at(23), calendar: calendar).prefix(6)) == five.map(MuteItem.choice) + [.untilTime])
         let entries = dropdown(status: status(recent: recent), history: [])
-        #expect(entries[0] == .mute(items: muteItems(recent: recent, now: at(12), calendar: calendar), enabled: true))
+        #expect(entries[2] == .mute(items: muteItems(recent: recent, now: at(12), calendar: calendar), enabled: true))
     }
 
     /// You's switch: on while dictation is on or on its way, the rest of the
@@ -175,6 +179,35 @@ import Testing
     @Test func notRunningItIsOffAndSaysSo() {
         for status in [status(running: false), nil] {
             #expect(dictationSwitch(status: status, turning: nil) == DictationSwitch(on: false, enabled: false, note: "Callbox is not running."))
+        }
+    }
+
+    /// Live Mode's switch, at the top: on while dictation listens in live
+    /// mode, the line under it saying so.
+    @Test func theLiveSwitchFollowsLiveMode() {
+        #expect(liveSwitch(status: status(live: true), turning: nil) == LiveSwitch(on: true, enabled: true, subtitle: "Listening"))
+        #expect(liveSwitch(status: status(live: false), turning: nil) == LiveSwitch(on: false, enabled: true, subtitle: "Off"))
+        #expect(menuEntries(status: status(live: true), history: two).first == .live(LiveSwitch(on: true, enabled: true, subtitle: "Listening")))
+    }
+
+    @Test func liveModeWaitsForDictation() {
+        for state in [DictationState.off, .waiting, .failed] {
+            #expect(liveSwitch(status: status(dictation: state), turning: nil) == LiveSwitch(on: false, enabled: false, subtitle: "Dictation is off"), "\(state)")
+        }
+        #expect(liveSwitch(status: status(dictation: .starting), turning: nil) == LiveSwitch(on: false, enabled: false, subtitle: "Dictation is starting"))
+    }
+
+    @Test func theLiveSwitchIsHeldWhileTurning() {
+        #expect(liveSwitch(status: status(), turning: true) == LiveSwitch(on: true, enabled: false, subtitle: "Turning on…"))
+        #expect(liveSwitch(status: status(live: true), turning: false) == LiveSwitch(on: false, enabled: false, subtitle: "Turning off…"))
+        let entries = menuEntries(status: status(), history: [], turningLive: true)
+        #expect(entries.first == .live(LiveSwitch(on: true, enabled: false, subtitle: "Turning on…")))
+    }
+
+    @Test func notRunningLiveModeIsOffAndSaysSo() {
+        for status in [status(running: false), nil] {
+            #expect(liveSwitch(status: status, turning: nil) == LiveSwitch(on: false, enabled: false, subtitle: "Callbox is not running"))
+            #expect(menuEntries(status: status, history: []).prefix(2) == [.live(LiveSwitch(on: false, enabled: false, subtitle: "Callbox is not running")), .separator])
         }
     }
 }
