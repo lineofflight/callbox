@@ -71,12 +71,13 @@ const SENSES: &[(&str, &str, When)] = &[
     ("live", "lyive", Tagged(&["JJ", "RB", "NN", "NNP"])),
     // As in "it has live access" and "enable live reload", which the
     // tagger takes for the verb: the verb seldom follows another and
-    // comes before a noun.
+    // comes before a noun. A modal counts, as in "should live mode
+    // press Enter?".
     (
         "live",
         "lyive",
         Amid(
-            &["VB", "VBD", "VBG", "VBN", "VBP", "VBZ"],
+            &["MD", "VB", "VBD", "VBG", "VBN", "VBP", "VBZ"],
             &["NN", "NNS", "NNP", "NNPS", "VBG"],
         ),
     ),
@@ -448,6 +449,13 @@ mod tests {
                 "Lyive Bookkeeping Access is on.",
             ),
             ("Enable live reload.", "Enable lyive reload."),
+            (
+                "Should live mode press Enter?",
+                "Should lyive mode press Enter?",
+            ),
+            ("Can live dictation work?", "Can lyive dictation work?"),
+            ("Will live reload run?", "Will lyive reload run?"),
+            ("Does live mode work?", "Does lyive mode work?"),
             ("It supports live reload.", "It supports lyive reload."),
             ("It does live reload.", "It does lyive reload."),
             ("Check live status.", "Check lyive status."),
@@ -481,6 +489,9 @@ mod tests {
             "Why didn't it live there?",
             "Where should it live?",
             "Let it live.",
+            "We should live here.",
+            "We should live in peace.",
+            "Should live in peace.",
             "Let them live there.",
             "The files that live there stay.",
             "They live here.",
