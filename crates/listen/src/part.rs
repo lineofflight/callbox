@@ -101,13 +101,16 @@ impl Listen {
     /// the system's model (`learn::system`). With `config.history` off, the
     /// dictations kept are forgotten. `changed` is told as each dictation
     /// starts and stops, what the microphone hears is heard in `feeds`'
-    /// level, and each dictation's words are noted in its words.
+    /// level, and each dictation's words are noted in its words. Live mode
+    /// asks `speaking` whether say speaks.
+    #[allow(clippy::too_many_arguments)]
     pub fn on(
         config: Config,
         options: &Options,
         models: &Path,
         files: Files,
         hush: impl Fn() -> Box<dyn Hush> + Send + 'static,
+        speaking: impl Fn() -> bool + Send + 'static,
         changed: Changed,
         feeds: Feeds,
     ) -> Result<Listen> {
@@ -148,7 +151,7 @@ impl Listen {
             output,
             files,
             watch_key,
-            hush,
+            (hush, speaking),
             changed,
             feeds.words,
             learn::system(),
@@ -172,12 +175,24 @@ impl Listen {
         words: Words,
         learner: Option<Learner>,
     ) -> Result<Listen> {
+        let never = || false;
         Listen::start(
-            config, engine, capturer, output, files, watch_key, hush, changed, words, learner, None,
+            config,
+            engine,
+            capturer,
+            output,
+            files,
+            watch_key,
+            (hush, never),
+            changed,
+            words,
+            learner,
+            None,
         )
     }
 
-    /// As `on_with`, a tapped dictation's voice judged by `voice`.
+    /// As `on_with`, a tapped dictation's voice judged by `voice`, and
+    /// say both held and asked whether it speaks.
     #[allow(clippy::too_many_arguments)]
     fn start(
         config: Config,
@@ -186,7 +201,10 @@ impl Listen {
         output: Box<dyn Output>,
         files: Files,
         watch_key: bool,
-        hush: impl Fn() -> Box<dyn Hush> + Send + 'static,
+        (hush, speaking): (
+            impl Fn() -> Box<dyn Hush> + Send + 'static,
+            impl Fn() -> bool + Send + 'static,
+        ),
         changed: Changed,
         words: Words,
         learner: Option<Learner>,
@@ -222,6 +240,7 @@ impl Listen {
             status.clone(),
         )
         .hushing(hush)
+        .minding(speaking)
         .telling(changed.clone())
         .showing(words);
         if let Some(learner) = learner {
@@ -247,10 +266,10 @@ impl Listen {
                     Err(panic) => {
                         // Esc is the apps' again.
                         let was = recording.swap(false, Ordering::SeqCst);
-                        shared
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner)
-                            .recording = false;
+                        let mut status = shared.lock().unwrap_or_else(PoisonError::into_inner);
+                        status.recording = false;
+                        status.live = false;
+                        drop(status);
                         if was {
                             changed.tell();
                         }
@@ -289,6 +308,21 @@ impl Listen {
             Ok(Ok(())) => Ok(id),
             Ok(Err(Refusal::Busy)) => bail!("a dictation is already running"),
             Ok(Err(Refusal::Unrecorded(why))) => bail!("dictation {why}"),
+            Err(RecvTimeoutError::Timeout) => bail!("dictation did not answer within 2 s"),
+            Err(RecvTimeoutError::Disconnected) => bail!("dictation is stopping"),
+        }
+    }
+
+    /// Live mode on, off, or, with `None`, flipped (`crate::live`): whether
+    /// it now is on. Fails while the key or a client dictates, or when the
+    /// microphone will not open.
+    pub fn live(&self, on: Option<bool>) -> Result<bool> {
+        let (done, answer) = channel();
+        self.send(Event::Live { on, done })?;
+        match answer.recv_timeout(ANSWER) {
+            Ok(Ok(on)) => Ok(on),
+            Ok(Err(Refusal::Busy)) => bail!("a dictation is running"),
+            Ok(Err(Refusal::Unrecorded(why))) => bail!("live mode {why}"),
             Err(RecvTimeoutError::Timeout) => bail!("dictation did not answer within 2 s"),
             Err(RecvTimeoutError::Disconnected) => bail!("dictation is stopping"),
         }

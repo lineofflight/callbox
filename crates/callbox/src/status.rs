@@ -69,7 +69,8 @@ pub fn part_word(part: &PartStatus) -> String {
 }
 
 /// dictation's rows under `dictation: on`, indented: the recogniser, the key,
-/// what it is doing, how many dictations, and the last error if any.
+/// what it is doing, live mode if on, how many dictations, and the last
+/// error if any.
 /// None for a listen that is not on.
 pub fn listen_lines(listen: &PartStatus) -> Vec<String> {
     let mut rows = Vec::new();
@@ -82,6 +83,9 @@ pub fn listen_lines(listen: &PartStatus) -> Vec<String> {
     if let Some(recording) = listen.recording {
         let now = if recording { "recording" } else { "idle" };
         rows.push(format!("now         {now}"));
+    }
+    if listen.live == Some(true) {
+        rows.push("live mode   on: each turn said is sent".to_string());
     }
     if let Some(dictations) = listen.dictations {
         rows.push(format!("dictations  {dictations}"));
@@ -324,6 +328,25 @@ mod tests {
              \x20\x20last error  the key is not watched"
         );
         assert_eq!(listen_lines(&PartStatus::default()), Vec::<String>::new());
+    }
+
+    /// Live mode, when on, says so under what dictation is doing.
+    #[test]
+    fn live_mode_is_listed_when_on() {
+        let mut listen = listening();
+        listen.live = Some(false);
+        assert!(!listen_lines(&listen).iter().any(|row| row.contains("live")));
+        listen.live = Some(true);
+        assert_eq!(
+            listen_lines(&listen),
+            [
+                "  recogniser  Core ML",
+                "  key         right-command",
+                "  now         idle",
+                "  live mode   on: each turn said is sent",
+                "  dictations  3",
+            ]
+        );
     }
 
     /// listen waiting for a grant is on, as saved, and says which grant,

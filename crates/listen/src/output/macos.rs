@@ -58,6 +58,7 @@ const CHUNK: usize = 20;
 /// The Delete key, which takes back the character before the cursor
 /// (`kVK_Delete`).
 const DELETE: u16 = 51;
+const RETURN: u16 = 36;
 
 pub struct Keyboard;
 
@@ -296,6 +297,12 @@ impl super::Output for Keyboard {
             }
         }
         Ok(())
+    }
+
+    /// Return, after a pause so the app has the text typed before it.
+    fn enter(&mut self) -> Result<()> {
+        std::thread::sleep(Duration::from_millis(30));
+        press(&source()?, RETURN, |_| {})
     }
 }
 

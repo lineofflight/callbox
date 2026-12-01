@@ -45,6 +45,7 @@ Hold Right Command while you speak and let go when you're done, or tap it and sp
 
 - Esc cancels.
 - Pressed with another key, as in ⌘C, it's a normal shortcut.
+- Double-tap it, or flip Live Mode in the menu bar or run `callbox live`, to keep the mic open: each thing you say is typed and sent with Return into the window that was in front, while it still is. A tap sends what you're saying now; a double tap, Esc, 5 minutes of silence or locking the screen ends it. On speakers it doesn't listen while an agent speaks.
 - Agents pause while you dictate, and the Mac's other audio ducks automatically.
 
 Run `callbox --help` for the full command list.

@@ -60,6 +60,12 @@ pub trait Output: Send {
     fn erase(&mut self, _chars: usize) -> Result<()> {
         anyhow::bail!("this output cannot take back what it typed")
     }
+
+    /// Press Return, marked as its own as typed text is: live mode sends
+    /// each turn so. Key dictations never press it.
+    fn enter(&mut self) -> Result<()> {
+        anyhow::bail!("this output cannot press Return")
+    }
 }
 
 /// The system's own keyboard.
