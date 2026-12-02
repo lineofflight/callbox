@@ -38,7 +38,6 @@ final class PillSwitch: NSView {
     static let size = NSSize(width: 36, height: 20)
     /// How far the knob sits in from the track's edge.
     private static let inset: CGFloat = 2
-    private var pressed = false
 
     init() {
         super.init(frame: NSRect(origin: .zero, size: Self.size))
@@ -89,16 +88,15 @@ final class PillSwitch: NSView {
         NSGraphicsContext.restoreGraphicsState()
     }
 
-    override func mouseDown(with event: NSEvent) {
-        pressed = isEnabled
-    }
+    /// Taken, so the menu doesn't act on it; the click flips the switch
+    /// as it comes up, the one event a menu always hands its views.
+    override func mouseDown(with event: NSEvent) {}
 
     override func mouseUp(with event: NSEvent) {
         let inside = bounds.contains(convert(event.locationInWindow, from: nil))
-        if pressed && inside {
+        if isEnabled && inside {
             flip()
         }
-        pressed = false
     }
 
     override func accessibilityPerformPress() -> Bool {

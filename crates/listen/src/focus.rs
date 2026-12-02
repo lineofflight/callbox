@@ -254,23 +254,33 @@ pub mod herdr {
     }
 
     /// Where the pane with focus is, asked of `app`, Herdr's command,
-    /// until `deadline`, if `trusted`.
-    fn focused(app: &Path, trusted: Trusted, deadline: Instant) -> Option<Place> {
+    /// until `deadline`, if `trusted`; else why it is not known.
+    fn focused(app: &Path, trusted: Trusted, deadline: Instant) -> Result<Place, &'static str> {
         if !trusted(app) {
-            return None;
+            return Err("it is not signed as Herdr's");
         }
         // Both at once: neither needs the other's answer.
         let status = start(app, &["status"]);
         let ls = start(app, &["ls"]);
         let status = status.and_then(|status| status.finish(deadline));
         let ls = ls.and_then(|ls| ls.finish(deadline));
-        place(&ls?, &focus(&status?)?)
+        let status = status.ok_or("its status did not come in time")?;
+        let ls = ls.ok_or("its list did not come in time")?;
+        let focus = focus(&status).ok_or("its status names no pane with focus")?;
+        place(&ls, &focus).ok_or("its space with focus is on another machine, or unlisted")
     }
 
     /// The terminal with focus in Herdr, on this machine, asked of `app`,
-    /// its command, until `deadline`, if `trusted`.
-    pub fn terminal(app: &Path, trusted: Trusted, deadline: Instant) -> Option<String> {
-        focused(app, trusted, deadline)?.terminal
+    /// its command, until `deadline`, if `trusted`; else why there is
+    /// none.
+    pub fn terminal(
+        app: &Path,
+        trusted: Trusted,
+        deadline: Instant,
+    ) -> Result<String, &'static str> {
+        focused(app, trusted, deadline)?
+            .terminal
+            .ok_or("its pane with focus shows no terminal of this machine")
     }
 
     /// The folder Herdr's focused terminal works in, asked of `app`,
@@ -283,7 +293,7 @@ pub mod herdr {
         trusted: Trusted,
         deadline: Instant,
     ) -> Option<PathBuf> {
-        let place = focused(app, trusted, deadline)?;
+        let place = focused(app, trusted, deadline).ok()?;
         let asked = place.terminal.as_deref().and_then(|terminal| {
             let core = core.iter().find(|core| core.exists())?;
             if !trusted(core) {

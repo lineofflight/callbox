@@ -1,7 +1,7 @@
 //! Live mode: the microphone stays open, and each turn you say is sent
-//! where live mode began, until you leave: into the window then in front,
-//! callbox's own passed over, typed and sent with Return while it is in
-//! front, no turn heard while another is; or, begun in Herdr, to the
+//! where you said the first, until you leave: into the window then in
+//! front, callbox's own passed over, typed and sent with Return while it
+//! is in front, no turn heard while another is; or, in Herdr, to the
 //! terminal with focus there, through Herdr's core (`crate::herdr`),
 //! whatever is in front. A double tap of the key, the menu bar's switch or
 //! `callbox live` turn it on; a double tap, Esc, the switch, `callbox live

@@ -45,7 +45,7 @@ Hold Right Command while you speak and let go when you're done, or tap it and sp
 
 - Esc cancels.
 - Pressed with another key, as in ⌘C, it's a normal shortcut.
-- Double-tap it, or flip Live Mode in the menu bar or run `callbox live`, to keep the mic open (two rising notes say it's on, two falling ones that it's off): each thing you say is typed and sent with Return into the window that was in front as it began, while that window is in front; it doesn't listen while another is. Begun in Herdr, it goes to the terminal that had focus, through Herdr, whatever you switch to, once the agent there is done working. A tap sends what you're saying now; a double tap, Esc, 5 minutes of silence or locking the screen ends it. On speakers you can talk over an agent to stop it, where the microphone has voice detection (macOS 14 and later); elsewhere it doesn't listen while an agent speaks.
+- Double-tap it, or flip Live Mode in the menu bar or run `callbox live`, to keep the mic open (two rising notes say it's on, two falling ones that it's off): each thing you say is typed and sent with Return into the window where you said the first, while that window is in front; it doesn't listen while another is. Said first in Herdr, each goes to the terminal that had focus, through Herdr, whatever you switch to, once the agent there is done working. A tap sends what you're saying now; a double tap, Esc, 5 minutes of silence or locking the screen ends it. On speakers you can talk over an agent to stop it, where the microphone has voice detection (macOS 14 and later); elsewhere it doesn't listen while an agent speaks.
 - Agents pause while you dictate, and the Mac's other audio ducks automatically.
 
 Run `callbox --help` for the full command list.

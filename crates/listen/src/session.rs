@@ -240,7 +240,8 @@ type Opens = Box<dyn Fn(&str) -> Option<herdr::Turns> + Send>;
 /// heard between turns.
 struct Live {
     recording: Box<dyn Recorded>,
-    pin: Pin,
+    /// Where its turns go, from its first on.
+    pin: Option<Pin>,
     /// Its window was not in front when a turn last would have started.
     away: bool,
     onset: live::Onset,
@@ -258,7 +259,9 @@ struct Live {
     checked: Instant,
 }
 
-/// Where live mode sends each turn, pinned as it began.
+/// Where live mode sends each turn, pinned where its first is said: not
+/// as it begins, when the menu bar's menu that turned it on may be in
+/// front, or the dictation window of a double tap's first tap.
 enum Pin {
     /// Typed into this window, and sent with Return, while it is in
     /// front: no turn is heard while another is.
@@ -799,23 +802,9 @@ impl Session {
                 "the microphone has no voice detection"
             }
         );
-        let target = self.output.target();
-        let terminal = target
-            .terminal
-            .and_then(|id| (self.herdr)(&id).map(|send| (id, send)));
-        let pin = match terminal {
-            Some((id, send)) => {
-                tracing::info!("live mode sends to Herdr's {id}");
-                Pin::Terminal(id, send)
-            }
-            None => {
-                tracing::info!("live mode sends to the window in front");
-                Pin::Window(target.window)
-            }
-        };
         self.live = Some(Live {
             recording,
-            pin,
+            pin: None,
             away: false,
             onset: live::Onset::default(),
             ring: live::Ring::default(),
@@ -927,16 +916,19 @@ impl Session {
         }
     }
 
-    /// Whether a turn of live mode may start now: pinned to a window, only
-    /// while it is in front, as a turn said elsewhere would not be typed.
-    /// Each change is logged.
+    /// Whether a turn of live mode may start now: the first, pinning live
+    /// mode where it is said; later ones, pinned to a window, only while
+    /// it is in front, as a turn said elsewhere would not be typed. Each
+    /// change is logged.
     fn may_start(&mut self) -> bool {
-        let Some(Live {
-            pin: Pin::Window(window),
-            ..
-        }) = self.live
-        else {
-            return true;
+        let window = match self.live.as_ref().map(|live| &live.pin) {
+            None => return false,
+            Some(None) => {
+                self.pin();
+                return true;
+            }
+            Some(Some(Pin::Terminal(..))) => return true,
+            Some(Some(Pin::Window(window))) => *window,
         };
         let here = self.output.front() == window;
         let Some(live) = self.live.as_mut() else {
@@ -959,6 +951,29 @@ impl Session {
         here
     }
 
+    /// Pin live mode where its first turn is said: in Herdr, to the
+    /// terminal with focus there, where Herdr's core takes turns; else to
+    /// the window in front.
+    fn pin(&mut self) {
+        let target = self.output.target();
+        let terminal = target
+            .terminal
+            .and_then(|id| (self.herdr)(&id).map(|send| (id, send)));
+        let pin = match terminal {
+            Some((id, send)) => {
+                tracing::info!("live mode sends to Herdr's {id}");
+                Pin::Terminal(id, send)
+            }
+            None => {
+                tracing::info!("live mode sends to the window in front");
+                Pin::Window(target.window)
+            }
+        };
+        if let Some(live) = self.live.as_mut() {
+            live.pin = Some(pin);
+        }
+    }
+
     /// Speech in live mode: a turn starts, heard from the audio kept
     /// before it, with say held and hushed.
     fn start_turn(&mut self) {
@@ -975,8 +990,8 @@ impl Session {
         live.relay.push(&live.ring.take());
         let relay = live.relay.clone();
         let front = match live.pin {
-            Pin::Window(window) => window,
-            Pin::Terminal(..) => None,
+            Some(Pin::Window(window)) => window,
+            _ => None,
         };
         self.engine.reset();
         let vocabulary = self.vocabulary();
@@ -1009,7 +1024,7 @@ impl Session {
     /// Return, while that window is in front.
     fn send_line(&mut self, front: Option<i64>, text: &str) {
         if let Some(Live {
-            pin: Pin::Terminal(id, send),
+            pin: Some(Pin::Terminal(id, send)),
             ..
         }) = self.live.as_mut()
         {
@@ -2654,40 +2669,45 @@ pub(crate) mod tests {
         assert_eq!(room.opened(), 1, "the microphone stays open");
     }
 
-    /// Live mode is pinned to the window in front as it began, passing
-    /// over the menu bar's menu it was turned on from: no turn is heard
-    /// while another window is in front, and they are again once it is.
+    /// Live mode is pinned where its first turn is said, not where it was
+    /// turned on: from the menu bar, its menu was in front then. No turn
+    /// is heard while another window is in front, and they are again
+    /// once it is.
     #[test]
-    fn live_mode_is_pinned_to_the_window_it_began_in() {
+    fn live_mode_is_pinned_where_its_first_turn_is_said() {
         let (room, typed, say) = (OpenMic::default(), Typed::default(), Say::default());
-        room.then(600, 400).then(1500, 400);
-        let engine = Box::new(Turns(vec!["Change the port. "], false));
+        room.then(600, 400);
+        let engine = Box::new(Turns(vec!["One. ", "Two. "], false));
         let mut s = live(engine, &room, &typed, &System::default(), &say);
         *typed.front.lock().unwrap() = Some(9);
-        *typed.target.lock().unwrap() = Some(Target {
-            window: Some(1),
-            terminal: None,
-        });
         turn_live(&mut s, Some(true)).unwrap();
+        *typed.front.lock().unwrap() = Some(1);
+        until_typed(&mut s, &typed, 100).expect("never typed");
+        assert_eq!(typed_now(&typed), "One.\n");
         *typed.front.lock().unwrap() = Some(2);
+        room.then(500, 400);
         let started = (0..20).any(|_| {
             s.tick();
             s.current.is_some()
         });
         assert!(!started, "a turn heard with another window in front");
         *typed.front.lock().unwrap() = Some(1);
-        until_typed(&mut s, &typed, 100).expect("never typed");
-        assert_eq!(typed_now(&typed), "Change the port.\n");
+        room.then(500, 400);
+        let sent = (0..100).any(|_| {
+            s.tick();
+            typed_now(&typed) == "One.\nTwo.\n"
+        });
+        assert!(sent, "{:?}", typed_now(&typed));
     }
 
-    /// Live mode begun in Herdr is pinned to its terminal with focus:
-    /// each turn is handed to it, whatever window is in front, and
-    /// nothing is typed.
+    /// Live mode whose first turn is said in Herdr is pinned to its
+    /// terminal with focus: each turn is handed to it, whatever window is
+    /// in front then, and nothing is typed.
     #[test]
     fn live_mode_begun_in_herdr_hands_its_terminal_each_turn() {
         let (room, typed, say) = (OpenMic::default(), Typed::default(), Say::default());
-        room.then(600, 400);
-        let engine = Box::new(Turns(vec!["Change the port. "], false));
+        room.then(600, 400).then(3500, 400);
+        let engine = Box::new(Turns(vec!["Change the port. ", "Run it. "], false));
         let mut s = live(engine, &room, &typed, &System::default(), &say);
         *typed.target.lock().unwrap() = Some(Target {
             window: Some(1),
@@ -2702,12 +2722,13 @@ pub(crate) mod tests {
             }))
         });
         turn_live(&mut s, Some(true)).unwrap();
+        ticks(&mut s, 12);
         *typed.front.lock().unwrap() = Some(2);
-        ticks(&mut s, 80);
-        assert_eq!(
-            *handed.lock().unwrap(),
-            [("t7".to_string(), "Change the port.".to_string())]
-        );
+        *typed.target.lock().unwrap() = None;
+        ticks(&mut s, 150);
+        let handed = handed.lock().unwrap();
+        let to = |text: &str| ("t7".to_string(), text.to_string());
+        assert_eq!(*handed, [to("Change the port."), to("Run it.")]);
         assert_eq!(typed_now(&typed), "");
         assert!(is_live(&s));
     }

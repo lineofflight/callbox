@@ -132,23 +132,45 @@ fn ours(program: &Path, own: &Path) -> bool {
         .is_some_and(|folder| own.parent() == Some(folder))
 }
 
-/// The app in front, passing over callbox's own, as its menu bar is while
-/// its menu is open: then the app with the frontmost ordinary window.
+/// The app in front for live mode to be pinned to (`pick`), as an element
+/// and its pid.
 fn front_other() -> Option<(CFType, i32)> {
     let own = std::env::current_exe().ok()?;
-    let theirs = |pid: i32| executable(pid).is_some_and(|program| !ours(&program, &own));
-    if let Some((app, pid)) = focused_app()
-        && theirs(pid)
+    let focused = focused_app();
+    let windows = on_screen()?;
+    let ours = |pid: i32| executable(pid).is_none_or(|program| ours(&program, &own));
+    let pid = pick(focused.as_ref().map(|&(_, pid)| pid), &windows, ours)?;
+    if let Some((app, focused)) = focused
+        && focused == pid
     {
         return Some((app, pid));
     }
-    let pid = owners(&on_screen()?).into_iter().find(|&pid| theirs(pid))?;
     // SAFETY: the element is ours, released by wrapping it under the
     // create rule.
     unsafe {
         let app = AXUIElementCreateApplication(pid);
         (!app.is_null()).then(|| (CFType::wrap_under_create_rule(app as CFTypeRef), pid))
     }
+}
+
+/// Of `focused`, the app Accessibility says has focus, and `windows`, on
+/// screen front to back as (layer, pid), the app live mode is pinned to:
+/// the focused one, if it has an ordinary window (layer 0) and is not
+/// callbox's own (`ours`); else the one with the frontmost such window.
+/// While the menu bar's menu is open, focus is said to be on callbox's
+/// menu bar, or on the system's, which has none.
+fn pick(focused: Option<i32>, windows: &[(i32, i32)], ours: impl Fn(i32) -> bool) -> Option<i32> {
+    let mut ordinary = windows
+        .iter()
+        .filter(|&&(layer, _)| layer == 0)
+        .map(|&(_, pid)| pid);
+    if let Some(pid) = focused
+        && ordinary.clone().any(|owner| owner == pid)
+        && !ours(pid)
+    {
+        return Some(pid);
+    }
+    ordinary.find(|&pid| !ours(pid))
 }
 
 /// The app Accessibility says has focus, as an element and its pid.
@@ -296,21 +318,41 @@ impl super::Output for Keyboard {
     }
 
     /// Off this thread, as `folder` is, for at most `PIN`: after that, the
-    /// window in front, as it would be anyway.
+    /// window in front, as it would be anyway. What it found, and why not
+    /// Herdr's terminal where Herdr is in front, is logged, by the app's
+    /// name.
     fn target(&self) -> Target {
-        let deadline = Instant::now() + PIN;
+        let asked = Instant::now();
+        let deadline = asked + PIN;
         let found = focus::within(PIN, move || {
             let (app, pid) = front_other()?;
             let window = Some(window_of(&app, pid));
             let program = executable(pid)?;
-            let terminal = focus::herdr::is(&program)
-                .then(|| focus::herdr::terminal(&program, &focus::signed::herdr, deadline))
-                .flatten();
+            let name = program
+                .file_name()
+                .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
+            let terminal = if focus::herdr::is(&program) {
+                focus::herdr::terminal(&program, &focus::signed::herdr, deadline)
+                    .inspect_err(|why| tracing::info!("Herdr's terminal with focus unknown: {why}"))
+                    .ok()
+            } else {
+                None
+            };
+            tracing::info!(
+                "{name} in front, found in {} ms",
+                asked.elapsed().as_millis()
+            );
             Some(Target { window, terminal })
         });
-        found.unwrap_or_else(|| Target {
-            window: self.front(),
-            terminal: None,
+        found.unwrap_or_else(|| {
+            tracing::info!(
+                "the app in front unknown after {} ms",
+                asked.elapsed().as_millis()
+            );
+            Target {
+                window: self.front(),
+                terminal: None,
+            }
         })
     }
 
@@ -390,8 +432,26 @@ fn press(source: &CGEventSource, code: u16, make: impl Fn(&CGEvent)) -> Result<(
 
 #[cfg(test)]
 mod tests {
-    use super::{chunks, ours, owners};
+    use super::{chunks, ours, owners, pick};
     use std::path::Path;
+
+    /// Live mode is pinned to an app with an ordinary window, not to
+    /// callbox's own menu bar or the system's that hosts its menu, which
+    /// Accessibility may say has focus while the menu is open.
+    #[test]
+    fn live_mode_pins_an_app_with_an_ordinary_window() {
+        // Front to back, as (layer, pid): the menu bar (720), the window
+        // server (439), callbox's dictation window (25), Herdr (60), then
+        // Safari (21).
+        let windows = [(25, 720), (24, 439), (0, 25), (0, 60), (0, 60), (0, 21)];
+        let ours = |pid| pid == 25;
+        assert_eq!(pick(Some(60), &windows, ours), Some(60));
+        assert_eq!(pick(Some(21), &windows, ours), Some(21), "behind Herdr");
+        assert_eq!(pick(Some(720), &windows, ours), Some(60), "the menu bar");
+        assert_eq!(pick(Some(25), &windows, ours), Some(60), "callbox's");
+        assert_eq!(pick(None, &windows, ours), Some(60));
+        assert_eq!(pick(Some(720), &[(25, 720), (0, 25)], ours), None);
+    }
 
     /// The menu bar, beside callbox in its app, is callbox's own; an app
     /// elsewhere is not.
