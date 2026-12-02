@@ -634,6 +634,12 @@ async fn health(State(state): State<AppState>) -> Response {
         let at = end.duration_since(UNIX_EPOCH).unwrap_or_default();
         health["unmute_at"] = at.as_secs().into();
     }
+    // Only for a mute with an end, a span's too, or quiet hours, in
+    // seconds since 1970.
+    if let Some(end) = state.speech.mute_ends() {
+        let at = end.duration_since(UNIX_EPOCH).unwrap_or_default();
+        health["mute_until"] = at.as_secs().into();
+    }
     // Only while quiet hours are what mutes.
     if state.speech.quiet() {
         health["quiet_hours"] = true.into();

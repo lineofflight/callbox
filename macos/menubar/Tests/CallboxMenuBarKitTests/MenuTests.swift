@@ -2,8 +2,8 @@ import Testing
 @testable import CallboxMenuBarKit
 
 @Suite struct MenuTests {
-    func status(running: Bool = true, muted: Bool = false, dictation: DictationState = .on, recent: [MuteChoice] = [], quietUntil: String? = nil) -> Status {
-        Status(running: running, muted: muted, dictation: dictation, recentMutes: recent, quietUntil: quietUntil)
+    func status(running: Bool = true, muted: Bool = false, dictation: DictationState = .on, recent: [MuteChoice] = [], quietUntil: String? = nil, mutedUntil: String? = nil) -> Status {
+        Status(running: running, muted: muted, dictation: dictation, recentMutes: recent, quietUntil: quietUntil, mutedUntil: mutedUntil)
     }
 
     let plain = muteItems(recent: [])
@@ -49,7 +49,22 @@ import Testing
 
     @Test func mutedOffersUnmute() {
         let entries = menuEntries(status: status(muted: true), history: [])
-        #expect(entries[0] == .unmute)
+        #expect(entries.prefix(2) == [.disabled("Muted"), .unmute])
+    }
+
+    @Test func aTimedMuteSaysUntilWhenAboveUnmute() {
+        let entries = menuEntries(status: status(muted: true, mutedUntil: "14:30"), history: [])
+        #expect(entries.prefix(2) == [.disabled("Muted until 14:30"), .unmute])
+    }
+
+    /// The icon is dimmed while a running callbox is muted, by the user
+    /// or by quiet hours.
+    @Test func theIconIsDimmedWhileMuted() {
+        #expect(iconDimmed(status: status(muted: true)))
+        #expect(iconDimmed(status: status(muted: true, quietUntil: "07:00")))
+        #expect(!iconDimmed(status: status()))
+        #expect(!iconDimmed(status: status(running: false, muted: true)))
+        #expect(!iconDimmed(status: nil))
     }
 
     @Test func quietHoursSayUntilWhenAboveUnmute() {

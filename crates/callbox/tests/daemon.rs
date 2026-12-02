@@ -296,7 +296,7 @@ fn now_says_what_callbox_is_doing_and_waits_for_it_to_change() {
     assert!(json.ok, "{}", json.stderr);
     assert_eq!(
         json.stdout,
-        "{\"n\":0,\"dictating\":false,\"speaking\":false,\"speaker\":null}\n"
+        "{\"n\":0,\"dictating\":false,\"speaking\":false,\"speaker\":null,\"muted\":false}\n"
     );
     let ahead = daemon.cli(&["now", "--json", "--after", "5"]);
     assert_eq!(ahead.stdout, json.stdout, "answered at once");

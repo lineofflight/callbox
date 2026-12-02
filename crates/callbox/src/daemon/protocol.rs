@@ -231,12 +231,15 @@ pub const WAIT: Duration = Duration::from_secs(300);
 /// rest since the daemon started. `dictating` is listen's `recording`,
 /// `speaking` anything queued or playing, and `speaker` the agent whose
 /// reply is heard: none for `/say`, nor while a dictation holds speech.
+/// `muted` is whether agent speech is.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Now {
     pub n: u64,
     pub dictating: bool,
     pub speaking: bool,
     pub speaker: Option<Speaker>,
+    #[serde(default)]
+    pub muted: bool,
 }
 
 impl Now {
@@ -400,11 +403,12 @@ mod tests {
                 project: Some("/path".into()),
                 label: None,
             }),
+            muted: false,
         };
         let line = serde_json::to_string(&now).unwrap();
         assert_eq!(
             line,
-            r#"{"n":43,"dictating":false,"speaking":true,"speaker":{"pid":22192,"name":"claude","project":"/path"}}"#
+            r#"{"n":43,"dictating":false,"speaking":true,"speaker":{"pid":22192,"name":"claude","project":"/path"},"muted":false}"#
         );
         assert_eq!(serde_json::from_str::<Now>(&line).unwrap(), now);
         let labelled = Now {
@@ -419,13 +423,13 @@ mod tests {
         let line = serde_json::to_string(&labelled).unwrap();
         assert_eq!(
             line,
-            r#"{"n":43,"dictating":false,"speaking":true,"speaker":{"pid":22192,"name":"claude-code","project":null,"label":"rig/t3"}}"#
+            r#"{"n":43,"dictating":false,"speaking":true,"speaker":{"pid":22192,"name":"claude-code","project":null,"label":"rig/t3"},"muted":false}"#
         );
         assert_eq!(serde_json::from_str::<Now>(&line).unwrap(), labelled);
         let idle = serde_json::to_string(&Now::default()).unwrap();
         assert_eq!(
             idle,
-            r#"{"n":0,"dictating":false,"speaking":false,"speaker":null}"#
+            r#"{"n":0,"dictating":false,"speaking":false,"speaker":null,"muted":false}"#
         );
     }
 
@@ -449,6 +453,7 @@ mod tests {
             dictating,
             speaking,
             speaker,
+            muted: false,
         };
         assert_eq!(now(false, false, None).words(), "idle");
         assert_eq!(now(true, false, None).words(), "dictating");

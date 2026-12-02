@@ -88,14 +88,18 @@ public func dictationSwitch(status: Status?, turning: Bool?) -> DictationSwitch 
     return DictationSwitch(on: status.dictation.isOn, enabled: true, note: note)
 }
 
+/// Whether the menu bar icon is dimmed: a running callbox is muted.
+public func iconDimmed(status: Status?) -> Bool {
+    status.map { $0.running && $0.muted } ?? false
+}
+
 /// What the dropdown shows for `status`, nil when `callbox status` did not
 /// answer, and `history`: a line saying what clicking one does, the
 /// dictations, newest first, and Delete All History; `pending`, what
 /// an action still running is doing, such as `muting agents…`; then
-/// mute or unmute, under a line saying until when while quiet hours are
-/// what mutes, disabled when callbox is not running, then Settings and
-/// Quit. Dictation's switch is on Settings' You tab. The icon never
-/// changes; the menu says the rest.
+/// mute or unmute, under a line saying it is muted, and until when,
+/// disabled when callbox is not running, then Settings and
+/// Quit. Dictation's switch is on Settings' You tab.
 public func menuEntries(status: Status?, history: [Dictation], pending: String? = nil) -> [MenuEntry] {
     var entries: [MenuEntry] = []
     if !history.isEmpty {
@@ -113,6 +117,10 @@ public func menuEntries(status: Status?, history: [Dictation], pending: String? 
     if running, status?.muted == true {
         if let until = status?.quietUntil {
             entries.append(.disabled("Quiet hours until \(until)"))
+        } else if let until = status?.mutedUntil {
+            entries.append(.disabled("Muted until \(until)"))
+        } else {
+            entries.append(.disabled("Muted"))
         }
         entries.append(.unmute)
     } else {

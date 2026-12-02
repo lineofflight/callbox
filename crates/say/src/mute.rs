@@ -193,6 +193,19 @@ impl Mute {
         }
     }
 
+    /// When a timed mute, by a span or until a time of day, or quiet
+    /// hours, end; `None` when off, untimed, or already past.
+    pub fn ends(&self) -> Option<SystemTime> {
+        let now = SystemTime::now();
+        if let Some(end) = self.quiet_at(now) {
+            return Some(end);
+        }
+        match *self.state() {
+            State::Until(end) | State::At(end) if now < end => Some(end),
+            _ => None,
+        }
+    }
+
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }

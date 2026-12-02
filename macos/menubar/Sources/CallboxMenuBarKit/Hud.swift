@@ -6,11 +6,14 @@ public struct Now: Equatable, Decodable {
     public let n: UInt64
     public let dictating: Bool
     public let speaking: Bool
+    /// Whether agents are muted; nil from a callbox that does not say.
+    public let muted: Bool?
 
-    public init(n: UInt64, dictating: Bool, speaking: Bool) {
+    public init(n: UInt64, dictating: Bool, speaking: Bool, muted: Bool? = nil) {
         self.n = n
         self.dictating = dictating
         self.speaking = speaking
+        self.muted = muted
     }
 
     public static func decode(_ json: String) throws -> Now {

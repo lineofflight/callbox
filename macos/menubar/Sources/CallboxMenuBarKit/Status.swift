@@ -15,8 +15,7 @@ public enum DictationState: String, Equatable {
 
 /// What the menu needs of `callbox status --json`: whether the daemon
 /// answers, whether agents are muted, dictation's state, the last mutes
-/// asked for, newest first, and, while quiet hours are what mutes, when
-/// they end.
+/// asked for, newest first, and when quiet hours or a timed mute end.
 public struct Status: Equatable {
     public let running: Bool
     public let muted: Bool
@@ -25,16 +24,20 @@ public struct Status: Equatable {
     /// When quiet hours end, as the clock reads it, `07:00`, while they
     /// are what mutes; else nil.
     public let quietUntil: String?
+    /// When a timed mute of the user's own ends, as `quietUntil` is
+    /// read; nil for one until unmuted.
+    public let mutedUntil: String?
     /// The port speech answers on, where the window's words are sent;
     /// nil while it does not answer.
     public let speechPort: Int?
 
-    public init(running: Bool, muted: Bool, dictation: DictationState, recentMutes: [MuteChoice] = [], quietUntil: String? = nil, speechPort: Int? = nil) {
+    public init(running: Bool, muted: Bool, dictation: DictationState, recentMutes: [MuteChoice] = [], quietUntil: String? = nil, mutedUntil: String? = nil, speechPort: Int? = nil) {
         self.running = running
         self.muted = muted
         self.dictation = dictation
         self.recentMutes = recentMutes
         self.quietUntil = quietUntil
+        self.mutedUntil = mutedUntil
         self.speechPort = speechPort
     }
 
@@ -42,19 +45,22 @@ public struct Status: Equatable {
     /// a time is read as a clock in `zone` reads it.
     public static func decode(_ json: String, zone: TimeZone = .current) throws -> Status {
         let raw = try JSONDecoder().decode(Raw.self, from: Data(json.utf8))
-        let quietUntil: String? = raw.speech.flatMap { speech in
-            guard speech.quiet_hours == true, let end = speech.unmute_at else { return nil }
+        func clock(_ seconds: Double) -> String {
             var calendar = Calendar(identifier: .gregorian)
             calendar.timeZone = zone
-            let time = calendar.dateComponents([.hour, .minute], from: Date(timeIntervalSince1970: end))
+            let time = calendar.dateComponents([.hour, .minute], from: Date(timeIntervalSince1970: seconds))
             return String(format: "%02d:%02d", time.hour ?? 0, time.minute ?? 0)
         }
+        let quiet = raw.speech?.quiet_hours == true
+        let quietUntil = quiet ? raw.speech?.unmute_at.map(clock) : nil
+        let mutedUntil = !quiet && raw.speech?.muted == true ? raw.speech?.mute_until.map(clock) : nil
         return Status(
             running: raw.daemon != nil,
             muted: raw.speech?.muted ?? false,
             dictation: raw.daemon.flatMap { DictationState(rawValue: $0.dictation.state) } ?? .off,
             recentMutes: (raw.recent_mutes ?? []).map { MuteChoice(title: $0.title, argument: $0.when) },
             quietUntil: quietUntil,
+            mutedUntil: mutedUntil,
             speechPort: raw.speech?.port
         )
     }
@@ -84,6 +90,8 @@ public struct Status: Equatable {
         /// When a mute until a time, or quiet hours, end, in seconds
         /// since 1970.
         let unmute_at: Double?
+        /// When any mute with an end does, a span's too.
+        let mute_until: Double?
         let port: Int?
     }
 }
