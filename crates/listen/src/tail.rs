@@ -23,8 +23,8 @@
 //! was said before the key came up: the tail is measured from no later
 //! than the release, and a word said up to it is heard.
 
-use crate::audio::cue::Cue;
-use crate::audio::speech::{self, FRAME, Floor, level_db, share};
+use crate::audio::cue;
+use crate::audio::speech::{self, FRAME, Floor, level_db};
 use crate::engine::SAMPLE_RATE;
 use std::time::Duration;
 
@@ -41,9 +41,6 @@ const TALKING: usize = 5;
 const GAP: usize = 2;
 /// Frames without speech in a row that end a tail grown, 160 ms.
 const QUIET: usize = 8;
-/// A frame with more than this share of its energy at either sound's
-/// pitch is that sound.
-const NOTE: f32 = 0.5;
 
 /// A dictation's audio, told speech or not a frame at a time as it comes,
 /// and where the key came up in it.
@@ -75,9 +72,7 @@ impl Tail {
             self.part.extend_from_slice(&samples[..take]);
             samples = &samples[take..];
             if self.part.len() == FRAME {
-                let note = [Cue::Start, Cue::Stop]
-                    .iter()
-                    .any(|cue| share(&self.part, cue.pitch(), SAMPLE_RATE) > NOTE);
+                let note = cue::sounding(&self.part);
                 let speech = self.floor.level(&self.part).speech && !note;
                 self.speech.push(speech);
                 let db = (!note).then(|| level_db(&self.part));
@@ -204,6 +199,7 @@ fn samples(time: Duration) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::audio::cue::Cue;
     use crate::audio::speech::tests::noise;
 
     /// 80 ms, as the session takes it.

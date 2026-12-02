@@ -1,10 +1,14 @@
 //! The sounds a dictation starts and stops with: a soft note, struck and
-//! struck again faintly, the stop's a tone lower. Made here from plain
-//! tones, so every system plays the same ones and nothing ships but code.
+//! struck again faintly, the stop's a tone lower; and live mode's, two
+//! such notes, rising as it begins and falling as it ends. Made here from
+//! plain tones, so every system plays the same ones and nothing ships but
+//! code.
 //! Each system's player wants a file, so they are written into the cache
 //! as WAV files, and played without waiting: by the sound server on a
 //! Mac, `pw-play` on Linux and `PlaySoundW` on Windows.
 
+use crate::audio::speech::share;
+use crate::engine::SAMPLE_RATE;
 use std::f64::consts::PI;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -14,19 +18,51 @@ use std::sync::OnceLock;
 const RATE: u32 = 48_000;
 /// A cue at its loudest, of full scale: quiet.
 const PEAK: f64 = 0.13;
+/// The notes: C6, the B flat below, and the G below that.
+const C6: f64 = 1047.0;
+const B_FLAT5: f64 = 932.0;
+const G5: f64 = 784.0;
+/// A frame with more than this share of its energy at a note's pitch is a
+/// cue.
+const NOTE: f32 = 0.5;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Cue {
     Start,
     Stop,
+    LiveOn,
+    LiveOff,
 }
 
 impl Cue {
-    /// Its note: C6 to start, the B flat below to stop.
-    pub fn pitch(self) -> f64 {
+    /// Every cue, in order.
+    pub const ALL: [Cue; 4] = [Cue::Start, Cue::Stop, Cue::LiveOn, Cue::LiveOff];
+
+    /// Its notes, each when it is struck and how long it rings in ms, how
+    /// loud, and its pitch: a dictation's one, C6 to start and B flat to
+    /// stop, struck again faintly at 115 ms like an echo; live mode's G5
+    /// and C6, a fourth and 120 ms apart, rising to begin and falling to
+    /// end, the second echoed.
+    fn notes(self) -> Vec<(f64, f64, f64, f64)> {
+        let echoed = |at: f64, pitch| [(at, 200.0, 1.0, pitch), (at + 115.0, 180.0, 0.18, pitch)];
+        let two = |first, second| {
+            let mut notes = vec![(0.0, 200.0, 1.0, first)];
+            notes.extend(echoed(120.0, second));
+            notes
+        };
         match self {
-            Cue::Start => 1047.0,
-            Cue::Stop => 932.0,
+            Cue::Start => echoed(0.0, C6).to_vec(),
+            Cue::Stop => echoed(0.0, B_FLAT5).to_vec(),
+            Cue::LiveOn => two(G5, C6),
+            Cue::LiveOff => two(C6, G5),
+        }
+    }
+
+    /// How long it lasts, in ms.
+    fn length(self) -> f64 {
+        match self {
+            Cue::Start | Cue::Stop => 300.0,
+            Cue::LiveOn | Cue::LiveOff => 420.0,
         }
     }
 
@@ -34,6 +70,8 @@ impl Cue {
         match self {
             Cue::Start => "start.wav",
             Cue::Stop => "stop.wav",
+            Cue::LiveOn => "live-on.wav",
+            Cue::LiveOff => "live-off.wav",
         }
     }
 
@@ -45,7 +83,15 @@ impl Cue {
     }
 }
 
-/// Writes and loads both cues now, so the first isn't late.
+/// Whether `frame`, at `SAMPLE_RATE`, is mostly a cue's note: what the
+/// microphone hears of one is no speech.
+pub fn sounding(frame: &[f32]) -> bool {
+    [C6, B_FLAT5, G5]
+        .into_iter()
+        .any(|pitch| share(frame, pitch, SAMPLE_RATE) > NOTE)
+}
+
+/// Writes and loads every cue now, so the first isn't late.
 pub fn ready() {
     loaded();
 }
@@ -60,13 +106,13 @@ pub fn sound(cue: Cue) {
     }
 }
 
-/// Both cues, by `Cue` order, written and loaded once; `None` where one
+/// Every cue, by `Cue` order, written and loaded once; `None` where one
 /// could not be.
-fn loaded() -> &'static [Option<system::Sound>; 2] {
-    static SOUNDS: OnceLock<[Option<system::Sound>; 2]> = OnceLock::new();
+fn loaded() -> &'static [Option<system::Sound>; 4] {
+    static SOUNDS: OnceLock<[Option<system::Sound>; 4]> = OnceLock::new();
     SOUNDS.get_or_init(|| {
         let cache = common::paths::cache_dir();
-        [Cue::Start, Cue::Stop].map(|cue| {
+        Cue::ALL.map(|cue| {
             written(&cache, cue)
                 .map_err(|e| e.to_string())
                 .and_then(|path| system::load(&path))
@@ -102,16 +148,11 @@ fn strike(freq: f64, ms: f64, tau: f64) -> Vec<f64> {
     note
 }
 
-/// The cue's samples, mono at `RATE`: its note, and at 115 ms the note
-/// again, faintly, like an echo, in 300 ms peaking at `PEAK`.
+/// The cue's samples, mono at `RATE`: its notes, peaking at `PEAK`.
 fn samples(cue: Cue) -> Vec<f64> {
-    let mut track = vec![0.0; at(300.0)];
-    let notes = [
-        (0.0, 1.0, strike(cue.pitch(), 200.0, 28.0)),
-        (115.0, 0.18, strike(cue.pitch(), 180.0, 28.0)),
-    ];
-    for (offset, gain, note) in notes {
-        for (s, n) in track[at(offset)..].iter_mut().zip(note) {
+    let mut track = vec![0.0; at(cue.length())];
+    for (offset, ms, gain, pitch) in cue.notes() {
+        for (s, n) in track[at(offset)..].iter_mut().zip(strike(pitch, ms, 28.0)) {
             *s += gain * n;
         }
     }
@@ -260,21 +301,49 @@ mod tests {
 
     /// The pitch heard over the first 100 ms, from its zero crossings.
     fn pitch(samples: &[f64]) -> f64 {
-        let crossings = samples[..at(100.0)]
+        pitch_at(samples, 0.0)
+    }
+
+    /// The pitch heard over 100 ms from `ms`.
+    fn pitch_at(samples: &[f64], ms: f64) -> f64 {
+        let crossings = samples[at(ms)..at(ms + 100.0)]
             .windows(2)
             .filter(|w| (w[0] < 0.0) != (w[1] < 0.0))
             .count();
         crossings as f64 / 2.0 / 0.1
     }
 
+    /// A dictation's cues last 300 ms, live mode's 420; all peak quietly
+    /// and end in silence.
     #[test]
-    fn a_cue_lasts_300_ms_and_peaks_quietly() {
-        for cue in [Cue::Start, Cue::Stop] {
+    fn a_cue_is_short_and_peaks_quietly() {
+        for (cue, ms) in [
+            (Cue::Start, 300.0),
+            (Cue::Stop, 300.0),
+            (Cue::LiveOn, 420.0),
+            (Cue::LiveOff, 420.0),
+        ] {
             let samples = samples(cue);
-            assert_eq!(samples.len(), at(300.0));
+            assert_eq!(samples.len(), at(ms), "{cue:?}");
             assert!((peak(&samples) - 0.13).abs() < 1e-9);
             assert_eq!(samples.last(), Some(&0.0));
         }
+    }
+
+    /// Live mode's are two notes 120 ms apart, a fourth: rising as it
+    /// begins, falling as it ends.
+    #[test]
+    fn live_mode_rises_on_and_falls_off() {
+        let on = samples(Cue::LiveOn);
+        let (first, second) = (pitch(&on), pitch_at(&on, 130.0));
+        assert!((first - 784.0).abs() < 10.0, "{first}");
+        assert!((second - 1047.0).abs() < 10.0, "{second}");
+        let off = samples(Cue::LiveOff);
+        let (first, second) = (pitch(&off), pitch_at(&off, 130.0));
+        assert!((first - 1047.0).abs() < 10.0, "{first}");
+        assert!((second - 784.0).abs() < 10.0, "{second}");
+        let struck = peak(&on[at(120.0)..at(140.0)]) / peak(&on[at(100.0)..at(120.0)]);
+        assert!(struck > 10.0, "the second note is struck: {struck}");
     }
 
     #[test]
@@ -321,7 +390,12 @@ mod tests {
     fn each_cue_is_written_into_the_cache_and_rewritten_when_changed() {
         let home = tempfile::tempdir().unwrap();
         let cache = cache(home.path());
-        for (cue, name) in [(Cue::Start, "start.wav"), (Cue::Stop, "stop.wav")] {
+        for (cue, name) in [
+            (Cue::Start, "start.wav"),
+            (Cue::Stop, "stop.wav"),
+            (Cue::LiveOn, "live-on.wav"),
+            (Cue::LiveOff, "live-off.wav"),
+        ] {
             let path = written(&cache, cue).unwrap();
             assert_eq!(path, cache.join("sounds").join(name));
             assert_eq!(std::fs::read(&path).unwrap(), wav(cue));
@@ -397,11 +471,11 @@ mod tests {
         }
     }
 
-    /// On a Mac the sound server loads both, as it would before playing.
+    /// On a Mac the sound server loads each, as it would before playing.
     #[test]
     fn the_written_cues_load() {
         let home = tempfile::tempdir().unwrap();
-        for cue in [Cue::Start, Cue::Stop] {
+        for cue in Cue::ALL {
             let path = written(&cache(home.path()), cue).unwrap();
             assert!(system::load(&path).is_ok(), "{cue:?}");
         }

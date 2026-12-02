@@ -3,7 +3,7 @@
 //! while it still is, until you leave. A double tap of the key,
 //! the menu bar's switch or `callbox live` turn it on; a double tap, Esc,
 //! the switch, `callbox live off`, 5 minutes without a turn or the screen
-//! locking turn it off.
+//! locking turn it off, each with its own two-note cue.
 //!
 //! Between turns only the level is heard (`Onset`): a turn starts once
 //! speech has run over the room's floor for `ONSET`, and the recogniser
@@ -19,8 +19,8 @@
 //! starting stops it. say is held only while a turn is said, so agents
 //! speak between turns.
 
-use crate::audio::Recorded;
 use crate::audio::speech::{FRAME, Floor};
+use crate::audio::{Recorded, cue};
 use crate::engine::SAMPLE_RATE;
 use anyhow::Result;
 use std::collections::VecDeque;
@@ -67,7 +67,9 @@ impl Onset {
             if self.part.len() < FRAME {
                 break;
             }
-            if self.floor.level(&self.part).speech {
+            // Its own chime, as it begins, is no speech.
+            let speech = self.floor.level(&self.part).speech && !cue::sounding(&self.part);
+            if speech {
                 self.run += 1;
                 self.gap = 0;
             } else {
@@ -221,6 +223,7 @@ pub fn locked() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::audio::cue::Cue;
     use crate::audio::speech::tests::noise;
 
     fn ms(ms: u64) -> Duration {
@@ -277,6 +280,22 @@ mod tests {
             speech.extend(noise(40, -60.0, &mut seed));
         }
         assert!(started(&mut onset, &speech));
+    }
+
+    /// Live mode's own chime, which the microphone hears as it begins,
+    /// and the others, start no turn.
+    #[test]
+    fn a_cue_starts_no_turn() {
+        let mut seed = 5;
+        let mut onset = Onset::default();
+        started(&mut onset, &noise(1000, -60.0, &mut seed));
+        for cue in Cue::ALL {
+            let mut audio = noise(500, -60.0, &mut seed);
+            for (s, c) in audio.iter_mut().zip(cue.heard()) {
+                *s += c;
+            }
+            assert!(!started(&mut onset, &audio), "{cue:?}");
+        }
     }
 
     #[test]

@@ -718,7 +718,7 @@ impl Session {
             return Err(Refusal::Busy);
         }
         if self.config.sounds && self.sound_first {
-            (self.play)(Cue::Start);
+            (self.play)(Cue::LiveOn);
         }
         let recording = self.capturer.start().map_err(|e| {
             let why = format!("cannot record: {e:#}");
@@ -726,7 +726,7 @@ impl Session {
             Refusal::Unrecorded(why)
         })?;
         if self.config.sounds && !self.sound_first {
-            (self.play)(Cue::Start);
+            (self.play)(Cue::LiveOn);
         }
         self.begin_live(recording);
         Ok(true)
@@ -747,6 +747,9 @@ impl Session {
             },
         };
         self.engine.reset();
+        if self.config.sounds {
+            (self.play)(Cue::LiveOn);
+        }
         self.begin_live(recording);
     }
 
@@ -798,7 +801,7 @@ impl Session {
             self.trigger.set_live(false);
         }
         if self.config.sounds {
-            (self.play)(Cue::Stop);
+            (self.play)(Cue::LiveOff);
         }
         tracing::info!("live mode off: {why}");
         self.publish(false);
@@ -2460,6 +2463,45 @@ pub(crate) mod tests {
         assert_eq!(room.closed(), 1);
         assert!(!s.recording.load(Ordering::SeqCst));
         assert_eq!(typed_now(&typed), "");
+    }
+
+    /// Live mode chimes on and off, two notes where a dictation has one,
+    /// however it is turned; with sounds off, it doesn't.
+    #[test]
+    fn live_mode_chimes_on_and_off() {
+        for sounds in [true, false] {
+            let (room, typed, say) = (OpenMic::default(), Typed::default(), Say::default());
+            let engine = Box::new(Turns(vec![], false));
+            let mut s = live(engine, &room, &typed, &System::default(), &say);
+            // Past `new`, which would write the sounds to the cache.
+            s.config.sounds = sounds;
+            let cues = Arc::new(Mutex::new(Vec::new()));
+            let played = cues.clone();
+            s.play = Arc::new(move |cue| played.lock().unwrap().push(cue));
+            turn_live(&mut s, Some(true)).unwrap();
+            turn_live(&mut s, Some(false)).unwrap();
+            for _ in 0..2 {
+                let t = Instant::now();
+                for (down, up) in [(0, 80), (200, 280)] {
+                    s.key(KeyEvent::Down, t + Duration::from_millis(down));
+                    s.key(KeyEvent::Up, t + Duration::from_millis(up));
+                }
+                ticks(&mut s, 3);
+            }
+            assert!(!is_live(&s));
+            let want = match sounds {
+                // The double tap's first is a tap, as yet.
+                true => vec![
+                    Cue::LiveOn,
+                    Cue::LiveOff,
+                    Cue::Start,
+                    Cue::LiveOn,
+                    Cue::LiveOff,
+                ],
+                false => vec![],
+            };
+            assert_eq!(*cues.lock().unwrap(), want);
+        }
     }
 
     /// A turn starts as speech does, and ends a second later than a
