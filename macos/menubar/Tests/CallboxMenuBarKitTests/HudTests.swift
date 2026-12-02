@@ -20,6 +20,13 @@ import Testing
         #expect(try Now.decode(#"{"n": 3, "dictating": false, "speaking": false}"#).muted == nil)
     }
 
+    /// Whether live mode is on, which the menu's switch follows; a daemon
+    /// from before live mode does not say, and it is off.
+    @Test func nowSaysWhetherLiveModeIsOn() throws {
+        #expect(try Now.decode(#"{"n": 7, "dictating": false, "speaking": false, "speaker": null, "live": true}"#) == Now(n: 7, dictating: false, speaking: false, live: true))
+        #expect(try Now.decode(#"{"n": 7, "dictating": false, "speaking": false}"#).live == false)
+    }
+
     @Test func nowIsAskedAtOnceThenAfterTheLastChange() {
         let runner = FakeRunner()
         runner.replies["now --json"] = Outcome(status: 0, stdout: #"{"n": 4, "dictating": false, "speaking": false, "speaker": null}"#, stderr: "")

@@ -190,6 +190,22 @@ import Testing
         #expect(menuEntries(status: status(live: true), history: two).first == .live(LiveSwitch(on: true, enabled: true, subtitle: "Listening")))
     }
 
+    /// Turned on or off by the key or `callbox live`, as `callbox now`
+    /// says, with the menu open: the status changes in that alone, and
+    /// so does the menu, which redraws the switch in place.
+    @Test func liveModeTurnedElsewhereChangesTheSwitchAlone() {
+        let recent = [MuteChoice(title: "45 minutes", argument: "45m")]
+        let was = status(recent: recent)
+        let now = was.with(live: true)
+        #expect(now == status(live: true, recent: recent))
+        let before = menuEntries(status: was, history: two)
+        let after = menuEntries(status: now, history: two)
+        #expect(after.first == .live(LiveSwitch(on: true, enabled: true, subtitle: "Listening")))
+        #expect(onlyLiveChanged(before, after))
+        #expect(!onlyLiveChanged(before, before), "nothing changed")
+        #expect(!onlyLiveChanged(before, menuEntries(status: now, history: [])))
+    }
+
     @Test func liveModeWaitsForDictation() {
         for state in [DictationState.off, .waiting, .failed] {
             #expect(liveSwitch(status: status(dictation: state), turning: nil) == LiveSwitch(on: false, enabled: false, subtitle: "Dictation is off"), "\(state)")

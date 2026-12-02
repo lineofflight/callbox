@@ -46,6 +46,12 @@ public struct Status: Equatable {
         self.speechPort = speechPort
     }
 
+    /// This status with live mode on or off, as `callbox now` says it
+    /// turned since, by the key or `callbox live`.
+    public func with(live: Bool) -> Status {
+        Status(running: running, muted: muted, dictation: dictation, live: live, recentMutes: recentMutes, quietUntil: quietUntil, mutedUntil: mutedUntil, speechPort: speechPort)
+    }
+
     /// `{"daemon": ..., "speech": ...}`, each null when it does not answer;
     /// a time is read as a clock in `zone` reads it.
     public static func decode(_ json: String, zone: TimeZone = .current) throws -> Status {

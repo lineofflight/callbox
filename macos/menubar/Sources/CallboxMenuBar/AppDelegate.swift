@@ -126,6 +126,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             hud.onMuteChanged = { [weak self] in self?.refresh() }
             hud.onNow = { [weak self] in self?.icon?.show($0) }
             hud.onLevel = { [weak self] in self?.icon?.heard($0) }
+            hud.onLive = { [weak self] in self?.liveTurned($0) }
             hud.start()
             self.hud = hud
         }
@@ -166,13 +167,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    /// Live mode on or off as `callbox now` says, which may have turned by
+    /// the key or `callbox live` while the menu is open: its switch follows.
+    private func liveTurned(_ live: Bool) {
+        guard let status, status.live != live else { return }
+        self.status = status.with(live: live)
+        rebuild()
+    }
+
     /// The dropdown, from the last status and history, drawn again only
-    /// when something changed.
+    /// when something changed: Live Mode's line alone, in place.
     private func rebuild() {
         let entries: [MenuEntry] = if client == nil {
             [.disabled("Callbox is not installed"), .separator, .quit]
         } else {
             menuEntries(status: status, history: history, pending: pending ?? starting, turningLive: turningLive)
+        }
+        if !menu.items.isEmpty && onlyLiveChanged(shown, entries) {
+            for case .live(let state) in entries {
+                liveView.show(state)
+            }
+            shown = entries
+            return
         }
         guard entries != shown || menu.items.isEmpty else { return }
         shown = entries

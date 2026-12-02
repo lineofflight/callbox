@@ -172,3 +172,16 @@ public func menuEntries(status: Status?, history: [Dictation], pending: String? 
     entries.append(contentsOf: [.separator, .settings, .quit])
     return entries
 }
+
+/// Whether the dropdown went from `before` to `after` in Live Mode's line
+/// alone, which is then drawn again in place, so its switch slides, and
+/// the open menu is left as it is.
+public func onlyLiveChanged(_ before: [MenuEntry], _ after: [MenuEntry]) -> Bool {
+    guard before != after, before.count == after.count else { return false }
+    return zip(before, after).allSatisfy { was, now in
+        switch (was, now) {
+        case (.live, .live): true
+        default: was == now
+        }
+    }
+}

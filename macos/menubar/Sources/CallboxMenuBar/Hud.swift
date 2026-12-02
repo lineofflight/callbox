@@ -49,6 +49,11 @@ final class Hud {
     /// as it goes.
     var onLevel: (Double) -> Void = { _ in }
 
+    /// Told, on the main thread, whether live mode is on, each time
+    /// callbox says what it is doing: the menu's switch follows it, open
+    /// too, as the main queue runs while a menu tracks.
+    var onLive: (Bool) -> Void = { _ in }
+
     private var dictating = false
     private var words = ""
 
@@ -107,7 +112,12 @@ final class Hud {
             if !answered { log("hud: callbox answers") }
             answered = true
             n = now.n
-            DispatchQueue.main.async { self.dictating = now.dictating; self.update(); self.onNow(now) }
+            DispatchQueue.main.async {
+                self.dictating = now.dictating
+                self.update()
+                self.onNow(now)
+                self.onLive(now.live)
+            }
             if muted != now.muted {
                 muted = now.muted
                 DispatchQueue.main.async { self.onMuteChanged() }

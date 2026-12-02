@@ -8,12 +8,29 @@ public struct Now: Equatable, Decodable {
     public let speaking: Bool
     /// Whether agents are muted; nil from a callbox that does not say.
     public let muted: Bool?
+    /// Whether dictation is in live mode: false from a daemon older than
+    /// live mode, which does not say.
+    public let live: Bool
 
-    public init(n: UInt64, dictating: Bool, speaking: Bool, muted: Bool? = nil) {
+    public init(n: UInt64, dictating: Bool, speaking: Bool, muted: Bool? = nil, live: Bool = false) {
         self.n = n
         self.dictating = dictating
         self.speaking = speaking
         self.muted = muted
+        self.live = live
+    }
+
+    public init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        n = try values.decode(UInt64.self, forKey: .n)
+        dictating = try values.decode(Bool.self, forKey: .dictating)
+        speaking = try values.decode(Bool.self, forKey: .speaking)
+        muted = try values.decodeIfPresent(Bool.self, forKey: .muted)
+        live = try values.decodeIfPresent(Bool.self, forKey: .live) ?? false
+    }
+
+    private enum CodingKeys: String, CodingKey {
+        case n, dictating, speaking, muted, live
     }
 
     public static func decode(_ json: String) throws -> Now {
