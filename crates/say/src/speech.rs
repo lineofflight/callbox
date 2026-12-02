@@ -24,7 +24,7 @@ use common::Changed;
 use std::collections::VecDeque;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
@@ -115,8 +115,10 @@ pub struct Speech {
     recorder: Arc<dyn Recorder>,
     /// Where every agent reply is also written out, if anywhere.
     log: Option<Transcript>,
-    /// Told when the line or the gate changes.
+    /// Told when the line or the gate changes, or whether speech is muted.
     changed: Changed,
+    /// Whether it was muted when `changed` was last told of that.
+    told_muted: AtomicBool,
 }
 
 /// Agents' speech kept muted by `Speech::hold`: dropped, it speaks again.
@@ -215,6 +217,7 @@ impl Speech {
             recorder,
             log: None,
             changed: Changed::default(),
+            told_muted: AtomicBool::new(false),
         }
     }
 
@@ -405,6 +408,7 @@ impl Speech {
     pub fn mute(&self, span: Option<Duration>) {
         self.mute.set(span);
         self.interrupt();
+        self.tell_muted();
     }
 
     /// Mutes agent speech as `mute` does until `end`, a time of day the
@@ -412,20 +416,33 @@ impl Speech {
     pub fn mute_until(&self, end: SystemTime) {
         self.mute.set_until(end);
         self.interrupt();
+        self.tell_muted();
     }
 
     /// Unmutes agent speech. Idempotent.
     pub fn unmute(&self) {
         self.mute.clear();
+        self.tell_muted();
     }
 
     /// Sets the quiet hours, in which agent speech is muted every day,
     /// or none. As they begin, stops what is playing and drops what is
     /// queued, as `mute` does. `unmute` in them lets agents speak until
-    /// the next begin.
+    /// the next begin. Called every second, so it also tells of a mute
+    /// or a hold that ended by itself.
     pub fn quiet_hours(&self, window: Option<Window>) {
         if self.mute.quiet_hours(window) {
             self.interrupt();
+        }
+        self.tell_muted();
+    }
+
+    /// Tells `changed` if whether speech is muted differs from what it
+    /// was last told.
+    fn tell_muted(&self) {
+        let muted = self.muted();
+        if self.told_muted.swap(muted, Ordering::SeqCst) != muted {
+            self.changed.tell();
         }
     }
 
@@ -474,6 +491,11 @@ impl Speech {
     /// When a mute until a time of day, or quiet hours, end.
     pub fn unmute_at(&self) -> Option<SystemTime> {
         self.mute.until()
+    }
+
+    /// When a timed mute, or quiet hours, end, however they were set.
+    pub fn mute_ends(&self) -> Option<SystemTime> {
+        self.mute.ends()
     }
 
     /// Interrupts the output, and wakes the player should it wait at the
@@ -2070,6 +2092,32 @@ mod tests {
         assert_eq!(told(), 3, "open");
         wait_until("its place to be given up", || told() == 4);
         assert!(!s.speaking());
+    }
+
+    /// Muting, unmuting, and a mute ending by itself, as the clock that
+    /// sets the quiet hours finds it, are each told, for `callbox now`.
+    #[test]
+    fn a_change_to_whether_speech_is_muted_is_told() {
+        let told = Arc::new(AtomicU64::new(0));
+        let count = told.clone();
+        let (s, _output) = speech(Duration::ZERO);
+        let s = s.telling(common::Changed::new(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+        }));
+        let told = || told.load(Ordering::SeqCst);
+        s.quiet_hours(None);
+        assert_eq!(told(), 0, "still not muted");
+        s.mute(None);
+        assert_eq!(told(), 1, "muted");
+        s.mute(None);
+        assert_eq!(told(), 1, "still muted");
+        s.unmute();
+        assert_eq!(told(), 2, "unmuted");
+        s.mute(Some(Duration::from_millis(30)));
+        assert_eq!(told(), 3);
+        std::thread::sleep(Duration::from_millis(60));
+        s.quiet_hours(None);
+        assert_eq!(told(), 4, "ended by itself");
     }
 
     #[test]

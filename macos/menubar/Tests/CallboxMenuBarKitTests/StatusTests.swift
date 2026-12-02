@@ -61,6 +61,20 @@ import Testing
         #expect(try Status.decode(running).quietUntil == nil)
     }
 
+    /// When a mute of the user's own ends, timed by a span or a time;
+    /// nil for one until unmuted, in quiet hours, or once not muted.
+    @Test func aTimedMuteSaysWhenItEnds() throws {
+        let utc = try #require(TimeZone(identifier: "UTC"))
+        let timed = #"{"daemon": null, "speech": {"muted": true, "unmute_in_secs": 60, "mute_until": 1793163600}}"#
+        #expect(try Status.decode(timed, zone: utc).mutedUntil == "05:00")
+        let untimed = #"{"daemon": null, "speech": {"muted": true}}"#
+        #expect(try Status.decode(untimed, zone: utc).mutedUntil == nil)
+        let quiet = #"{"daemon": null, "speech": {"muted": true, "quiet_hours": true, "unmute_at": 1793163600, "mute_until": 1793163600}}"#
+        #expect(try Status.decode(quiet, zone: utc).mutedUntil == nil)
+        let unmuted = #"{"daemon": null, "speech": {"muted": false, "mute_until": 1793163600}}"#
+        #expect(try Status.decode(unmuted, zone: utc).mutedUntil == nil)
+    }
+
     /// The port speech answers on, where the window's words are sent;
     /// nil while callbox is not running.
     @Test func theSpeechPortIsDecoded() throws {

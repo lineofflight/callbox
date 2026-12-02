@@ -1372,13 +1372,22 @@ async fn a_mute_until_a_time_reports_when_it_ends() {
     let h = health(port).await;
     assert_eq!(h["muted"], true);
     assert_eq!(h["unmute_at"], until);
+    assert_eq!(h["mute_until"], until);
     let left = h["unmute_in_secs"].as_u64().unwrap();
     assert!((3590..=3600).contains(&left), "{left}");
 
     assert_eq!(post(port, "/mute?seconds=60").await, 200);
     let h = health(port).await;
     assert!(h.get("unmute_at").is_none(), "a span names no time");
+    let end = h["mute_until"].as_u64().unwrap();
+    assert!(
+        (now + 59..=now + 90).contains(&end),
+        "a span ends too: {end}"
+    );
+    assert_eq!(post(port, "/mute").await, 200);
+    assert!(health(port).await.get("mute_until").is_none(), "untimed");
     assert_eq!(post(port, "/unmute").await, 200);
+    assert!(health(port).await.get("mute_until").is_none());
     assert!(health(port).await.get("unmute_at").is_none());
     shutdown.cancel();
 }

@@ -8,7 +8,7 @@ import CallboxMenuBarKit
 /// thread, when they changed anything; each action runs its `callbox`
 /// command on a queue of its own, so the reads keep landing while one
 /// takes long, shows as a line meanwhile, and refreshes after. The icon
-/// never changes.
+/// is dimmed while muted, read again as `Hud` hears that change.
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// `callbox`, beside this app's executable or wherever it is
     /// installed; nil when it is nowhere.
@@ -91,6 +91,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if let callboxPath {
             let hud = Hud(callboxPath: callboxPath, enabled: settings.showHud)
             settings.onHudSettingChanged = { [weak hud] in hud?.enabled = $0 }
+            hud.onMuteChanged = { [weak self] in self?.refresh() }
             hud.start()
             self.hud = hud
         }
@@ -121,6 +122,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             DispatchQueue.main.async {
                 self.status = status
                 self.history = history
+                // Dimmed as macOS dims a template icon, light or dark;
+                // it still opens the menu.
+                self.statusItem?.button?.appearsDisabled = iconDimmed(status: status)
                 self.rebuild()
                 let state = status.map { "\($0.running ? "running" : "not running"), \($0.muted ? "muted" : "not muted"), dictation \($0.dictation.rawValue)" } ?? "no status"
                 log("callbox \(state); \(history.count) dictations")

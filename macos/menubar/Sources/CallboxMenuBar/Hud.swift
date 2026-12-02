@@ -3,7 +3,8 @@ import CallboxMenuBarKit
 
 /// Shows the window while you dictate, unless turned off in Settings. It
 /// waits on `callbox now --json --after <n>`, on a thread of its own, for
-/// when a dictation starts and ends, and keeps `/words` open while
+/// when a dictation starts and ends, and when agents are muted or
+/// unmuted, which it tells `onMuteChanged`; and keeps `/words` open while
 /// callbox runs: it sends nothing while you don't dictate, so the first
 /// word of one comes with no connection to make first.
 /// Every ask is retried 5 s after callbox doesn't answer. Never logs the
@@ -33,6 +34,10 @@ final class Hud {
             }
         }
     }
+
+    /// Told on the main thread as agents are muted or unmuted, and as
+    /// callbox starts or stops answering.
+    var onMuteChanged: () -> Void = {}
 
     private var dictating = false
     private var words = ""
@@ -69,12 +74,17 @@ final class Hud {
     private func watch() {
         var n: UInt64?
         var answered = true
+        var muted: Bool?
         while !stopped {
             guard let now = client.now(after: n) else {
                 n = nil
                 if answered { log("hud: callbox does not answer; asking again every 5 s") }
                 answered = false
                 DispatchQueue.main.async { self.dictating = false; self.update() }
+                if muted != nil {
+                    muted = nil
+                    DispatchQueue.main.async { self.onMuteChanged() }
+                }
                 Thread.sleep(forTimeInterval: Self.retry)
                 continue
             }
@@ -82,6 +92,10 @@ final class Hud {
             answered = true
             n = now.n
             DispatchQueue.main.async { self.dictating = now.dictating; self.update() }
+            if muted != now.muted {
+                muted = now.muted
+                DispatchQueue.main.async { self.onMuteChanged() }
+            }
         }
     }
 

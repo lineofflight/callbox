@@ -21,11 +21,12 @@
 //! record the client, whose samples go back the same way, with the
 //! Microphone callbox holds; it logs only that it recorded, and how long.
 //!
-//! `callbox now` asks what callbox is doing: dictating, and whose speech is
-//! heard. Its parts tell the daemon when that may have changed, speech's
-//! line or gate and a dictation starting or stopping, and the daemon
-//! reads them again, numbers a change and answers each client waiting
-//! for one; a client that goes away meanwhile is let go at once.
+//! `callbox now` asks what callbox is doing: dictating, whose speech is
+//! heard, and whether agents are muted. Its parts tell the daemon when
+//! that may have changed, speech's line, gate or mute and a dictation
+//! starting or stopping, and the daemon reads them again, numbers a
+//! change and answers each client waiting for one; a client that goes
+//! away meanwhile is let go at once.
 
 pub mod parts;
 pub mod protocol;
@@ -594,7 +595,8 @@ impl Daemon {
     }
 
     /// What callbox is doing as its parts say now, numbered as last read:
-    /// listen recording, and say's speech, with no part on, nothing.
+    /// listen recording, and say's speech and mute, with no part on,
+    /// nothing.
     fn doing(&self) -> Now {
         let dictating =
             matches!(&self.listen, ListenPart::On { listen, .. } if listen.status().recording);
@@ -607,6 +609,7 @@ impl Daemon {
             n: self.now.n,
             dictating,
             speaking: speech.as_ref().is_some_and(|speech| speech.speaking()),
+            muted: speech.as_ref().is_some_and(|speech| speech.muted()),
             speaker: speech.and_then(|speech| speech.speaker()),
         }
     }
@@ -2264,7 +2267,7 @@ mod tests {
         runtime.block_on(d.answer("now", Box::new(client.clone())));
         assert_eq!(
             sent(&client),
-            "{\"n\":0,\"dictating\":false,\"speaking\":false,\"speaker\":null}\n"
+            "{\"n\":0,\"dictating\":false,\"speaking\":false,\"speaker\":null,\"muted\":false}\n"
         );
         let claude = claude_speaks(&mut d);
         let client = Kept::default();
@@ -2277,6 +2280,7 @@ mod tests {
                 dictating: false,
                 speaking: true,
                 speaker: Some(claude),
+                muted: false,
             }
         );
     }
@@ -2308,6 +2312,20 @@ mod tests {
             let now: Now = serde_json::from_str(&sent(&client)).unwrap();
             assert_eq!(now.n, 1, "{line}");
         }
+    }
+
+    /// Muting and unmuting are changes too, for the menu bar's icon.
+    #[test]
+    fn now_says_whether_agents_are_muted() {
+        let mut d = daemon(ListenPart::Off, Grants::BOTH, true);
+        speaking(&mut d);
+        let speech = d.hush.lock().unwrap().clone().unwrap();
+        speech.mute(None);
+        d.refresh();
+        assert_eq!((d.now.n, d.now.muted), (1, true));
+        speech.unmute();
+        d.refresh();
+        assert_eq!((d.now.n, d.now.muted), (2, false));
     }
 
     /// A dictation recording reads as dictating, and while it holds
@@ -2397,7 +2415,7 @@ mod tests {
         d.expire(Instant::now() + WAIT);
         assert_eq!(
             sent(&waiting),
-            "{\"n\":0,\"dictating\":false,\"speaking\":false,\"speaker\":null}\n"
+            "{\"n\":0,\"dictating\":false,\"speaking\":false,\"speaker\":null,\"muted\":false}\n"
         );
         assert!(d.waiting.is_empty());
         assert!(let_go(&waiting));

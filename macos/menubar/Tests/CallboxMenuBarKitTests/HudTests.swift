@@ -12,6 +12,14 @@ import Testing
         #expect(throws: (any Error).self) { try Now.decode("callbox: callbox is not running") }
     }
 
+    /// Whether agents are muted, so the icon follows it; unsaid by a
+    /// callbox from before.
+    @Test func nowSaysWhetherAgentsAreMuted() throws {
+        let json = #"{"n": 3, "dictating": false, "speaking": false, "speaker": null, "muted": true}"#
+        #expect(try Now.decode(json).muted == true)
+        #expect(try Now.decode(#"{"n": 3, "dictating": false, "speaking": false}"#).muted == nil)
+    }
+
     @Test func nowIsAskedAtOnceThenAfterTheLastChange() {
         let runner = FakeRunner()
         runner.replies["now --json"] = Outcome(status: 0, stdout: #"{"n": 4, "dictating": false, "speaking": false, "speaker": null}"#, stderr: "")
