@@ -6,7 +6,7 @@
 
 use crate::language::Language;
 use crate::tts::tagger;
-use When::{After, AfterUnless, Amid, Before, BeforeAnd, Starting, Tagged};
+use When::{After, AfterUnless, Amid, Before, BeforeAnd, Ending, Starting, Tagged};
 
 /// Each word, then what Pocket reads in its place.
 pub const ENGLISH: &[(&str, &str)] = &[
@@ -81,6 +81,10 @@ const SENSES: &[(&str, &str, When)] = &[
             &["NN", "NNS", "NNP", "NNPS", "VBG"],
         ),
     ),
+    // As in "yes, completely live" and "now live", which the tagger takes
+    // for the verb: the verb has a subject, "to" or a modal before its
+    // adverbs.
+    ("live", "lyive", Ending),
     // As in "done and live", which the tagger takes for the verb, and the
     // verb seldom follows "and" in what agents say.
     ("live", "lyive", After(&["and"])),
@@ -133,6 +137,9 @@ enum When {
     BeforeAnd(&'static [&'static str]),
     /// The first word of a sentence, right before one of these words.
     Starting(&'static [&'static str]),
+    /// Ending its clause, or right before "now" or "yet", after adverbs
+    /// that start the clause or follow a form of be.
+    Ending,
 }
 
 /// The tags of a verb as these words are written: the base form, as in
@@ -231,6 +238,7 @@ pub fn senses(text: &str, language: Language, respellings: &[(String, String)]) 
                 word_before(&text[..at]).0.is_empty()
                     && words.contains(&next(i + 1).to_ascii_lowercase().as_str())
             }
+            Ending => ends(&words, &tags, i),
             After(words) => follows(&text[..at], words),
             AfterUnless(words, unless) => {
                 let (last, rest) = word_before(&text[..at]);
@@ -253,6 +261,26 @@ pub fn senses(text: &str, language: Language, respellings: &[(String, String)]) 
     }
     out.push_str(&text[last..]);
     out
+}
+
+/// Whether `words[i]` is `Ending` as tagged.
+fn ends(words: &[(usize, &str)], tags: &[&str], i: usize) -> bool {
+    let word = |i: usize| words[i].1.to_ascii_lowercase().replace('\u{2019}', "'");
+    let punctuation = |i: usize| !words[i].1.contains(char::is_alphanumeric);
+    let closed =
+        i + 1 == words.len() || punctuation(i + 1) || matches!(word(i + 1).as_str(), "now" | "yet");
+    let start = tags[..i]
+        .iter()
+        .rposition(|&tag| tag != "RB")
+        .map_or(0, |i| i + 1);
+    let be = |i: usize| BE.contains(&word(i).as_str());
+    // As in "is it really live?"
+    let opens = |i: usize| {
+        punctuation(i)
+            || be(i)
+            || i > 0 && be(i - 1) && matches!(word(i).as_str(), "it" | "this" | "that")
+    };
+    closed && start < i && (start == 0 || opens(start - 1))
 }
 
 /// Whether `before`, the text before a word, ends in one of `words`.
@@ -507,6 +535,53 @@ mod tests {
             assert_eq!(prepare(text, English, &respellings), text);
         }
         assert_eq!(prepare("C'est live.", French, &[]), "C'est live.");
+    }
+
+    #[test]
+    fn live_after_an_adverb_that_ends_a_clause_is_said_as_in_go_live() {
+        let respellings = with_built_in(Vec::new(), English);
+        for (text, said) in [
+            ("Yes, completely live.", "Yes, completely lyive."),
+            ("Completely live.", "Completely lyive."),
+            ("It is completely live.", "It is completely lyive."),
+            ("Now live.", "Now lyive."),
+            ("Fully live.", "Fully lyive."),
+            ("Done, now fully live.", "Done, now fully lyive."),
+            ("Not live.", "Not lyive."),
+            ("Not yet live.", "Not yet lyive."),
+            ("Yes, completely live now.", "Yes, completely lyive now."),
+            ("Fully live (and tested).", "Fully lyive (and tested)."),
+            ("Is it really live?", "Is it really lyive?"),
+            ("It\u{2019}s completely live", "It's completely lyive."),
+        ] {
+            assert_eq!(prepare(text, English, &respellings), said);
+        }
+    }
+
+    #[test]
+    fn live_after_an_adverb_with_a_subject_is_left_alone() {
+        let respellings = with_built_in(Vec::new(), English);
+        for text in [
+            "They still live.",
+            "We barely live there.",
+            "People actually live in that building.",
+            "They still live here.",
+            "Where people actually live.",
+            "We only live once.",
+            "Let it simply live.",
+            "They happily live, then die.",
+            "He may well live.",
+            "Where do they actually live?",
+            "Does it really live?",
+            "That's where I currently live.",
+            "The city where they now live.",
+            "They can finally live.",
+            "I could never live.",
+            "To truly live.",
+            "The tests now live.",
+        ] {
+            assert_eq!(prepare(text, English, &respellings), text);
+        }
     }
 
     #[test]
