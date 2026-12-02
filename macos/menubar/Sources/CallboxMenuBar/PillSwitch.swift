@@ -88,27 +88,19 @@ final class PillSwitch: NSView {
         NSGraphicsContext.restoreGraphicsState()
     }
 
-    /// Taken, so the menu doesn't act on it; the click flips the switch
-    /// as it comes up, the one event a menu always hands its views.
-    override func mouseDown(with event: NSEvent) {}
-
-    override func mouseUp(with event: NSEvent) {
-        let inside = bounds.contains(convert(event.locationInWindow, from: nil))
-        if isEnabled && inside {
-            flip()
-        }
-    }
-
-    override func accessibilityPerformPress() -> Bool {
+    /// Flips it, if it can be: clicked, it is the line it is on that
+    /// takes the click (`LiveView`).
+    @discardableResult
+    func press() -> Bool {
         guard isEnabled else { return false }
-        flip()
+        isOn.toggle()
+        onFlip(isOn)
         return true
     }
 
-    override func isAccessibilityEnabled() -> Bool { isEnabled }
-
-    private func flip() {
-        isOn.toggle()
-        onFlip(isOn)
+    override func accessibilityPerformPress() -> Bool {
+        press()
     }
+
+    override func isAccessibilityEnabled() -> Bool { isEnabled }
 }

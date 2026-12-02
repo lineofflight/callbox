@@ -185,3 +185,10 @@ public func onlyLiveChanged(_ before: [MenuEntry], _ after: [MenuEntry]) -> Bool
         }
     }
 }
+
+/// The status once `callbox live` has answered the switch flipped `live`:
+/// turned so, unless it `failed`, so the switch is free again at once,
+/// not after the next read of the status.
+public func answered(_ status: Status?, live: Bool, failed: Bool) -> Status? {
+    failed ? status : status?.with(live: live)
+}

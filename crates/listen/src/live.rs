@@ -2,8 +2,8 @@
 //! where you said the first, until you leave: into the window then in
 //! front, callbox's own passed over, typed and sent with Return while it
 //! is in front, no turn heard while another is; or, in Herdr, to the
-//! terminal with focus there, through Herdr's core (`crate::herdr`),
-//! whatever is in front. A double tap of the key, the menu bar's switch or
+//! terminal with focus there, typed while it is in front, else through
+//! Herdr's core (`crate::herdr`). A double tap of the key, the menu bar's switch or
 //! `callbox live` turn it on; a double tap, Esc, the switch, `callbox live
 //! off`, 5 minutes without a turn or the screen locking turn it off, each
 //! with its own cue.

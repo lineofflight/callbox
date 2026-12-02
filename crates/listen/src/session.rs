@@ -266,7 +266,8 @@ enum Pin {
     /// Typed into this window, and sent with Return, while it is in
     /// front: no turn is heard while another is.
     Window(Option<i64>),
-    /// Handed to this Herdr terminal, whatever is in front.
+    /// Sent to this Herdr terminal, whatever is in front: typed while it
+    /// has focus in Herdr in front, else handed on through Herdr's core.
     Terminal(String, herdr::Turns),
 }
 
@@ -1024,18 +1025,25 @@ impl Session {
         self.publish(false);
     }
 
-    /// Send a turn of live mode's `text` where live mode is pinned: to its
-    /// Herdr terminal, else typed into `front`, its window, and sent with
-    /// Return, while that window is in front.
-    fn send_line(&mut self, front: Option<i64>, text: &str) {
+    /// Send a turn of live mode's `text` where live mode is pinned: typed
+    /// into `front`, its window, and sent with Return, while that window is
+    /// in front; to its Herdr terminal, typed so too while that terminal
+    /// has focus in Herdr in front, at once and whether its agent works or
+    /// not, else handed to it through Herdr's core.
+    fn send_line(&mut self, mut front: Option<i64>, text: &str) {
         if let Some(Live {
             pin: Some(Pin::Terminal(id, send)),
             ..
         }) = self.live.as_mut()
         {
-            tracing::info!("a live turn handed on to Herdr's {id}");
-            send(text.to_string());
-            return;
+            let target = self.output.target();
+            if target.terminal.as_deref() != Some(id.as_str()) {
+                tracing::info!("a live turn handed on to Herdr's {id}");
+                send(text.to_string());
+                return;
+            }
+            tracing::info!("a live turn typed into Herdr's {id}, in front");
+            front = target.window;
         }
         if !self.type_at(front, 0, text) {
             return;
@@ -2631,6 +2639,26 @@ pub(crate) mod tests {
         assert_eq!(typed_now(&typed), "");
     }
 
+    /// A third tap on the heels of the double tap that left live mode
+    /// starts no dictation.
+    #[test]
+    fn a_third_tap_after_leaving_live_mode_starts_no_dictation() {
+        let (room, typed, say) = (OpenMic::default(), Typed::default(), Say::default());
+        let engine = Box::new(Turns(vec![], false));
+        let mut s = live(engine, &room, &typed, &System::default(), &say);
+        turn_live(&mut s, Some(true)).unwrap();
+        ticks(&mut s, 3);
+        let t = Instant::now();
+        for (down, up) in [(0, 80), (200, 280), (420, 500)] {
+            s.key(KeyEvent::Down, t + Duration::from_millis(down));
+            s.key(KeyEvent::Up, t + Duration::from_millis(up));
+        }
+        assert!(!is_live(&s));
+        assert!(s.current.is_none(), "the third tap started a dictation");
+        assert!(!s.recording.load(Ordering::SeqCst));
+        assert_eq!(room.opened(), 1);
+    }
+
     /// Live mode chimes on and off, two notes where a dictation has one,
     /// however it is turned; with sounds off, it doesn't.
     #[test]
@@ -2744,18 +2772,26 @@ pub(crate) mod tests {
     }
 
     /// Live mode whose first turn is said in Herdr is pinned to its
-    /// terminal with focus: each turn is handed to it, whatever window is
-    /// in front then, and nothing is typed.
+    /// terminal with focus. While that terminal is in front, each turn is
+    /// typed into it and sent, at once, whether its agent works or not;
+    /// while another terminal or another app is, the turn is handed to it
+    /// through Herdr's core.
     #[test]
-    fn live_mode_begun_in_herdr_hands_its_terminal_each_turn() {
+    fn live_mode_begun_in_herdr_sends_to_its_terminal_each_turn() {
         let (room, typed, say) = (OpenMic::default(), Typed::default(), Say::default());
-        room.then(600, 400).then(3500, 400);
-        let engine = Box::new(Turns(vec!["Change the port. ", "Run it. "], false));
+        room.then(600, 400);
+        let engine = Box::new(Turns(
+            vec!["Change the port. ", "Run it. ", "Ship it. "],
+            false,
+        ));
         let mut s = live(engine, &room, &typed, &System::default(), &say);
-        *typed.target.lock().unwrap() = Some(Target {
-            window: Some(1),
-            terminal: Some("t7".into()),
-        });
+        let herdr = |terminal: &str| {
+            Some(Target {
+                window: Some(1),
+                terminal: Some(terminal.into()),
+            })
+        };
+        *typed.target.lock().unwrap() = herdr("t7");
         let handed = Arc::new(Mutex::new(Vec::new()));
         let to = handed.clone();
         s.herdr = Box::new(move |id: &str| {
@@ -2765,14 +2801,27 @@ pub(crate) mod tests {
             }))
         });
         turn_live(&mut s, Some(true)).unwrap();
-        ticks(&mut s, 12);
+        until_typed(&mut s, &typed, 100).expect("never typed");
+        assert_eq!(typed_now(&typed), "Change the port.\n");
+        assert!(handed.lock().unwrap().is_empty());
+        let handed_on = |s: &mut Session, n: usize| {
+            (0..100).any(|_| {
+                s.tick();
+                handed.lock().unwrap().len() == n
+            })
+        };
+        // Another terminal in Herdr.
+        *typed.target.lock().unwrap() = herdr("t8");
+        room.then(500, 400);
+        assert!(handed_on(&mut s, 1), "never handed on");
+        // Another app.
         *typed.front.lock().unwrap() = Some(2);
         *typed.target.lock().unwrap() = None;
-        ticks(&mut s, 150);
-        let handed = handed.lock().unwrap();
+        room.then(500, 400);
+        assert!(handed_on(&mut s, 2), "never handed on");
         let to = |text: &str| ("t7".to_string(), text.to_string());
-        assert_eq!(*handed, [to("Change the port."), to("Run it.")]);
-        assert_eq!(typed_now(&typed), "");
+        assert_eq!(*handed.lock().unwrap(), [to("Run it."), to("Ship it.")]);
+        assert_eq!(typed_now(&typed), "Change the port.\n");
         assert!(is_live(&s));
     }
 

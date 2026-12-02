@@ -9,7 +9,8 @@
 //! A double tap, the second press within `DOUBLE` of the first's release,
 //! turns live mode on: the microphone stays open and each turn said is
 //! sent (`live`). There a tap sends the turn being said, and a double tap
-//! or Esc leaves.
+//! or Esc leaves; a third tap on the heels of that double tap is dropped,
+//! not a dictation started.
 
 use std::time::{Duration, Instant};
 
@@ -63,6 +64,11 @@ enum Phase {
     Latched(Instant),
     /// Done, waiting for the key to come up.
     Closing,
+    /// Live mode left by a double tap whose second press is still down.
+    Leaving,
+    /// Live mode left by a double tap that came up then: a press within
+    /// `DOUBLE` is a third tap, and dropped.
+    Left(Instant),
     /// Live mode, just turned on by the press still down.
     Entering,
     /// Live mode: when the key went down, while it is, and when the last
@@ -93,6 +99,13 @@ impl Trigger {
         use Action as A;
         use Input as I;
         use Phase as P;
+        if let P::Left(up) = self.phase {
+            if matches!(input, I::Down(now) if soon(up, now)) {
+                self.phase = P::Closing;
+                return A::None;
+            }
+            self.phase = P::Idle;
+        }
         let (phase, action) = match (self.phase, input) {
             (P::Idle, I::Down(at)) => (P::Pressed(at), A::Start),
             (P::Idle, _) => (P::Idle, A::None),
@@ -117,6 +130,11 @@ impl Trigger {
             (P::Closing, I::Escape) => (P::Closing, A::Cancel),
             (P::Closing, _) => (P::Closing, A::None),
 
+            (P::Leaving, I::Up(now)) => (P::Left(now), A::None),
+            (P::Leaving, _) => (P::Leaving, A::None),
+            // Handled before the match.
+            (P::Left(_), _) => (P::Idle, A::None),
+
             (P::Entering, I::Up(_)) => (
                 P::Live {
                     pressed: None,
@@ -134,7 +152,7 @@ impl Trigger {
                 },
                 I::Down(now),
             ) => match tapped {
-                Some(up) if soon(up, now) => (P::Closing, A::Live(false)),
+                Some(up) if soon(up, now) => (P::Leaving, A::Live(false)),
                 _ => (
                     P::Live {
                         pressed: Some(now),
@@ -180,6 +198,7 @@ impl Trigger {
             self.phase,
             Phase::Pressed(_)
                 | Phase::Closing
+                | Phase::Leaving
                 | Phase::Entering
                 | Phase::Live {
                     pressed: Some(_),
@@ -356,6 +375,34 @@ mod tests {
         assert_eq!(t.on(Input::Up(at(3280, t0))), Action::None);
         assert!(!t.key_down());
         assert_eq!(t.on(Input::Down(at(5000, t0))), Action::Start);
+    }
+
+    /// A third tap on the heels of the double tap that left live mode,
+    /// within `DOUBLE` of its release, starts no dictation; a press after
+    /// that does.
+    #[test]
+    fn a_third_tap_after_leaving_live_mode_starts_nothing() {
+        let t0 = Instant::now();
+        let mut t = Trigger::new();
+        t.set_live(true);
+        t.on(Input::Down(t0));
+        t.on(Input::Up(at(80, t0)));
+        assert_eq!(t.on(Input::Down(at(250, t0))), Action::Live(false));
+        assert_eq!(t.on(Input::Up(at(330, t0))), Action::None);
+        assert_eq!(t.on(Input::Down(at(480, t0))), Action::None);
+        assert!(!t.recording() && t.key_down());
+        assert_eq!(t.on(Input::Up(at(560, t0))), Action::None);
+        assert!(!t.key_down() && !t.live());
+        assert_eq!(t.on(Input::Down(at(1200, t0))), Action::Start);
+        // Left at once by a press later than `DOUBLE` after.
+        let mut t = Trigger::new();
+        t.set_live(true);
+        t.on(Input::Down(t0));
+        t.on(Input::Up(at(80, t0)));
+        t.on(Input::Down(at(250, t0)));
+        t.on(Input::Up(at(330, t0)));
+        let late = 330 + DOUBLE.as_millis() as u64;
+        assert_eq!(t.on(Input::Down(at(late, t0))), Action::Start);
     }
 
     #[test]

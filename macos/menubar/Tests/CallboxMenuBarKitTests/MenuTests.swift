@@ -206,6 +206,18 @@ import Testing
         #expect(!onlyLiveChanged(before, menuEntries(status: now, history: [])))
     }
 
+    /// Flipped, the switch is held until `callbox live` answers, then
+    /// free again at once, where it was flipped to, unless that failed:
+    /// not after the next read of the status.
+    @Test func theLiveSwitchIsFreeOnceCallboxAnswers() {
+        let on = answered(status(), live: true, failed: false)
+        #expect(on == status(live: true))
+        #expect(liveSwitch(status: on, turning: nil) == LiveSwitch(on: true, enabled: true, subtitle: "Listening"))
+        #expect(answered(status(live: true), live: false, failed: false) == status(live: false))
+        #expect(answered(status(), live: true, failed: true) == status())
+        #expect(answered(nil, live: true, failed: false) == nil)
+    }
+
     @Test func liveModeWaitsForDictation() {
         for state in [DictationState.off, .waiting, .failed] {
             #expect(liveSwitch(status: status(dictation: state), turning: nil) == LiveSwitch(on: false, enabled: false, subtitle: "Dictation is off"), "\(state)")

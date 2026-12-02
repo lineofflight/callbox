@@ -48,6 +48,22 @@ final class LiveView: NSView {
         fatalError("init(coder:) has not been implemented")
     }
 
+    /// The whole line takes a click, as a menu item does, not the switch
+    /// alone: one on its words or beside the switch flips it too.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        frame.contains(point) ? self : nil
+    }
+
+    /// Taken, so the menu doesn't act on it; the click flips the switch
+    /// as it comes up, the one event a menu always hands its views.
+    override func mouseDown(with event: NSEvent) {}
+
+    override func mouseUp(with event: NSEvent) {
+        if bounds.contains(convert(event.locationInWindow, from: nil)) {
+            toggle.press()
+        }
+    }
+
     /// Shows `state`: the title grayed out as a disabled item's is when
     /// the switch cannot be flipped, the line under it saying why. As wide
     /// as it needs; the menu stretches it to its own width.

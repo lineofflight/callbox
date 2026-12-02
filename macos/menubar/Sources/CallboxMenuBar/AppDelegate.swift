@@ -192,12 +192,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         guard entries != shown || menu.items.isEmpty else { return }
         shown = entries
-        menu.removeAllItems()
+        // Live Mode's line stays in the menu as the rest is drawn again, as
+        // the status and history come in once it opens: a click on it then
+        // would be lost with it.
+        var keep = false
+        if case .live = entries.first, menu.items.first === liveItem {
+            keep = true
+        }
+        while menu.items.count > (keep ? 1 : 0) {
+            menu.removeItem(at: menu.items.count - 1)
+        }
         for entry in entries {
             switch entry {
             case .live(let state):
                 liveView.show(state)
-                menu.addItem(liveItem)
+                if !keep {
+                    menu.addItem(liveItem)
+                }
             case .dictation(let number, let label):
                 let item = NSMenuItem(title: label, action: #selector(copyDictation(_:)), keyEquivalent: "")
                 item.target = self
@@ -321,7 +332,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// until `callbox live` has answered.
     private func turnLive(_ on: Bool) {
         turningLive = on
-        run("turn live mode \(on ? "on" : "off")", { $0.live(on: on) }) { self.turningLive = nil }
+        run("turn live mode \(on ? "on" : "off")", { $0.live(on: on) }) { failed in
+            self.turningLive = nil
+            self.status = answered(self.status, live: on, failed: failed)
+            self.rebuild()
+        }
     }
 
     /// Opens Settings on the tab last shown, General at first.
@@ -369,18 +384,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// saying it is `doing` so meanwhile.
     private func run(_ what: String, doing: String, _ action: @escaping (Client) -> String?) {
         pending = doing
-        run(what, action) { self.pending = nil }
+        run(what, action) { _ in self.pending = nil }
     }
 
-    /// Runs `action`, to `what`, off the main thread, and `ended` once it
-    /// has; says so if it failed, and refreshes the dropdown either way.
-    private func run(_ what: String, _ action: @escaping (Client) -> String?, ended: @escaping () -> Void) {
-        guard let client else { return ended() }
+    /// Runs `action`, to `what`, off the main thread, and `ended`, told
+    /// whether it failed, once it has; says so if it failed, and refreshes
+    /// the dropdown either way.
+    private func run(_ what: String, _ action: @escaping (Client) -> String?, ended: @escaping (Bool) -> Void) {
+        guard let client else { return ended(true) }
         rebuild()
         actions.async {
             let failed = action(client)
             DispatchQueue.main.async {
-                ended()
+                ended(failed != nil)
                 if let failed {
                     self.report(what, failed)
                 } else {

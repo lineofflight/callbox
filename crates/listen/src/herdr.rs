@@ -2,7 +2,10 @@
 //! began, through Herdr's core: `hc connect`, its API over a pipe, so the
 //! words never go on a command line, where any process listing would
 //! show them. A turn waits while the agent in the terminal works, up to
-//! `HOLD`, and is never typed into a dialog the agent is blocked on.
+//! `HOLD`, and is never typed into a dialog the agent is blocked on; the
+//! core itself waits out a draft you are typing there, up to a minute
+//! after your last key. Live mode hands a turn on so only while the
+//! terminal is not in front: there it types it.
 
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
@@ -39,6 +42,7 @@ pub trait Core {
 /// working, waiting `hold` at most.
 pub fn deliver(core: &mut dyn Core, terminal: &str, text: &str, hold: Duration) -> Outcome {
     let started = Instant::now();
+    let mut told = false;
     loop {
         let got = match core.call("terminal.get", json!({ "terminal": terminal })) {
             Ok(got) => got,
@@ -47,6 +51,10 @@ pub fn deliver(core: &mut dyn Core, terminal: &str, text: &str, hold: Duration) 
         // A program that never says what it does is never working.
         if state(&got) != Some("working") {
             break;
+        }
+        if !told {
+            told = true;
+            tracing::info!("a live turn waits: Herdr's {terminal} is working");
         }
         let left = hold.saturating_sub(started.elapsed());
         if left.is_zero() {
@@ -170,12 +178,16 @@ pub fn start(core: std::path::PathBuf, terminal: String) -> Turns {
         .name("listen-herdr".into())
         .spawn(move || {
             for text in queue {
+                let started = Instant::now();
                 let outcome = match Connection::open(&core) {
                     Ok(mut connection) => deliver(&mut connection, &terminal, &text, HOLD),
                     Err(e) => Outcome::Failed(e.to_string()),
                 };
                 match outcome {
-                    Outcome::Sent => tracing::info!("a live turn sent to Herdr's {terminal}"),
+                    Outcome::Sent => tracing::info!(
+                        "a live turn sent to Herdr's {terminal} in {:.1} s",
+                        started.elapsed().as_secs_f32()
+                    ),
                     Outcome::Held => tracing::info!(
                         "a live turn not sent: Herdr's {terminal} worked on for {} minutes",
                         HOLD.as_secs() / 60
