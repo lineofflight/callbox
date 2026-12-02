@@ -144,6 +144,11 @@ impl Listen {
             tracing::warn!("could not forget the dictations kept: {e:#}");
         }
         let watch_key = !options.no_keys;
+        // The microphone's own, where it is the microphone heard.
+        let vad = match options.input {
+            Some(_) => || None,
+            None => crate::audio::vad::detect,
+        };
         Listen::start(
             config,
             engine,
@@ -155,7 +160,7 @@ impl Listen {
             changed,
             feeds.words,
             learn::system(),
-            voice(models),
+            (voice(models), vad),
         )
     }
 
@@ -187,12 +192,13 @@ impl Listen {
             changed,
             words,
             learner,
-            None,
+            (None, || None),
         )
     }
 
-    /// As `on_with`, a tapped dictation's voice judged by `voice`, and
-    /// say both held and asked whether it speaks.
+    /// As `on_with`, a tapped dictation's voice judged by `voice`, say
+    /// both held and asked whether it speaks, and live mode hearing you
+    /// over it with `vad`.
     #[allow(clippy::too_many_arguments)]
     fn start(
         config: Config,
@@ -208,7 +214,7 @@ impl Listen {
         changed: Changed,
         words: Words,
         learner: Option<Learner>,
-        voice: Option<Voice>,
+        (voice, vad): (Option<Voice>, fn() -> Option<crate::audio::vad::Voice>),
     ) -> Result<Listen> {
         let status = Arc::new(Mutex::new(Status {
             engine: engine.name().to_string(),
@@ -242,7 +248,8 @@ impl Listen {
         .hushing(hush)
         .minding(speaking)
         .telling(changed.clone())
-        .showing(words);
+        .showing(words)
+        .detecting(vad);
         if let Some(learner) = learner {
             session = session.learning(learner);
         }

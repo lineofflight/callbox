@@ -44,7 +44,7 @@ pub use mac::{headphones, lower, settle};
 
 /// A four-character code, as Core Audio's constants are.
 #[cfg(any(target_os = "macos", test))]
-const fn code(c: &[u8; 4]) -> u32 {
+pub(super) const fn code(c: &[u8; 4]) -> u32 {
     u32::from_be_bytes(*c)
 }
 
@@ -80,8 +80,10 @@ pub fn lower(_to: f32) -> Lowered {
 #[cfg(not(target_os = "macos"))]
 pub fn settle() {}
 
+/// Core Audio's properties, which the microphone's voice detection reads
+/// too.
 #[cfg(target_os = "macos")]
-mod mac {
+pub(super) mod mac {
     use super::{Lowered, code, in_ears};
     use std::ffi::c_void;
     use std::ptr::null;
@@ -91,14 +93,14 @@ mod mac {
     use std::time::Duration;
 
     #[repr(C)]
-    struct Address {
-        selector: u32,
-        scope: u32,
-        element: u32,
+    pub(in crate::audio) struct Address {
+        pub(in crate::audio) selector: u32,
+        pub(in crate::audio) scope: u32,
+        pub(in crate::audio) element: u32,
     }
 
     /// kAudioObjectSystemObject.
-    const SYSTEM: u32 = 1;
+    pub(in crate::audio) const SYSTEM: u32 = 1;
     const DEFAULT_OUTPUT: Address = Address {
         selector: code(b"dOut"),
         scope: code(b"glob"),
@@ -144,7 +146,8 @@ mod mac {
         ) -> i32;
     }
 
-    fn get<T: Default>(id: u32, address: &Address) -> Option<T> {
+    /// The property at `address` of object `id`, a `T`.
+    pub(in crate::audio) fn get<T: Default>(id: u32, address: &Address) -> Option<T> {
         let mut value = T::default();
         let mut size = size_of::<T>() as u32;
         // SAFETY: `value` is a `T` and `size` says how big it is.
@@ -154,12 +157,19 @@ mod mac {
         (status == 0).then_some(value)
     }
 
-    fn set_volume(device: u32, volume: f32) -> bool {
-        // SAFETY: the property is a Float32, and `volume` one.
+    /// Set the property at `address` of object `id`, a `T`: whether it
+    /// took.
+    pub(in crate::audio) fn set<T>(id: u32, address: &Address, value: &T) -> bool {
+        let size = size_of::<T>() as u32;
+        // SAFETY: `value` is a `T` and `size` says how big it is.
         let status = unsafe {
-            AudioObjectSetPropertyData(device, &VOLUME, 0, null(), 4, (&raw const volume).cast())
+            AudioObjectSetPropertyData(id, address, 0, null(), size, (&raw const *value).cast())
         };
         status == 0
+    }
+
+    fn set_volume(device: u32, volume: f32) -> bool {
+        set(device, &VOLUME, &volume)
     }
 
     /// The default output is in your ears (`in_ears`).

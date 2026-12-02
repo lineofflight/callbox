@@ -1,6 +1,6 @@
 //! Live mode: the microphone stays open, and each turn you say is typed
-//! and sent with Return into the window that was in front as live mode
-//! began, while it still is, until you leave. A double tap of the key,
+//! and sent with Return into the window in front as you began saying it,
+//! while it still is, until you leave. A double tap of the key,
 //! the menu bar's switch or `callbox live` turn it on; a double tap, Esc,
 //! the switch, `callbox live off`, 5 minutes without a turn or the screen
 //! locking turn it off.
@@ -13,7 +13,9 @@
 //! `CONFIRM` was a noise, and is dropped.
 //!
 //! On speakers the microphone is deaf while say speaks and `ECHO` after
-//! (`Duplex`), so an agent is never heard as you; in headphones, speech
+//! (`Duplex`), so an agent is never heard as you, but for the
+//! microphone's voice detection (`audio::vad`), which cancels say's echo:
+//! talking over say starts a turn and stops it. In headphones, speech
 //! starting stops it. say is held only while a turn is said, so agents
 //! speak between turns.
 

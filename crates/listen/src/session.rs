@@ -220,23 +220,26 @@ pub struct Session {
     speaking: Ask,
     headphones: Ask,
     locked: Ask,
+    /// Turns the microphone's voice detection on, where it has one, for
+    /// live mode: it hears you past say's echo on speakers. Off as what it
+    /// returns is dropped.
+    vad: Box<dyn Fn() -> Option<Ask> + Send>,
 }
 
 /// Asks the system a yes or no.
 type Ask = Box<dyn Fn() -> bool + Send>;
 
-/// Live mode, on: the microphone open, what it heard between turns, and
-/// where turns are sent.
+/// Live mode, on: the microphone open, and what it heard between turns.
 struct Live {
     recording: Box<dyn Recorded>,
-    /// The window in front as it began: turns are typed and sent there
-    /// alone.
-    front: Option<i64>,
     onset: live::Onset,
     ring: live::Ring,
     duplex: live::Duplex,
     /// Hands the microphone on to the turn being said.
     relay: live::Relay,
+    /// The microphone's voice detection, where it has one: whether it
+    /// hears a voice now, the speakers' echo cancelled.
+    vad: Option<Ask>,
     /// When it began, or a turn last started: it ends after `live::IDLE`
     /// without one.
     heard: Instant,
@@ -301,6 +304,13 @@ struct Dictation {
     live: bool,
 }
 
+impl Dictation {
+    /// Whether the recogniser has given a word yet.
+    fn worded(&self) -> bool {
+        self.last_speech > self.started
+    }
+}
+
 impl Session {
     pub fn new(
         config: Config,
@@ -340,6 +350,7 @@ impl Session {
             speaking: Box::new(|| false),
             headphones: Box::new(crate::audio::speakers::headphones),
             locked: Box::new(live::locked),
+            vad: Box::new(|| None),
         }
     }
 
@@ -382,6 +393,17 @@ impl Session {
     /// the microphone hears then is no turn.
     pub fn minding(mut self, speaking: impl Fn() -> bool + Send + 'static) -> Session {
         self.speaking = Box::new(speaking);
+        self
+    }
+
+    /// Turn the microphone's voice detection on with `vad` as live mode
+    /// begins, where it has one (`audio::vad::detect`): on speakers it
+    /// hears you over say.
+    pub fn detecting(
+        mut self,
+        vad: impl Fn() -> Option<crate::audio::vad::Voice> + Send + 'static,
+    ) -> Session {
+        self.vad = Box::new(vad);
         self
     }
 
@@ -565,7 +587,7 @@ impl Session {
         self.trigger.recording()
             || self.waiting.is_some()
             || (self.ending() && !self.may_type())
-            || self.current.as_ref().is_some_and(|d| d.live)
+            || self.current.as_ref().is_some_and(|d| d.live && d.worded())
     }
 
     /// Text may be typed now: the key is up, or doesn't reach the typing,
@@ -728,26 +750,33 @@ impl Session {
         self.begin_live(recording);
     }
 
-    /// Live mode on, hearing `recording`, its turns sent to the window in
-    /// front now.
+    /// Live mode on, hearing `recording`.
     fn begin_live(&mut self, recording: Box<dyn Recorded>) {
         let now = Instant::now();
         // A turn sent goes on from no dictation before it.
         self.forget();
+        let vad = (self.vad)();
+        tracing::info!(
+            "live mode on, {}",
+            if vad.is_some() {
+                "the microphone's voice detection on"
+            } else {
+                "the microphone has no voice detection"
+            }
+        );
         self.live = Some(Live {
             recording,
-            front: self.output.front(),
             onset: live::Onset::default(),
             ring: live::Ring::default(),
             duplex: live::Duplex::default(),
             relay: live::Relay::default(),
+            vad,
             heard: now,
             checked: now,
         });
         if !self.trigger.live() {
             self.trigger.set_live(true);
         }
-        tracing::info!("live mode on");
         self.publish(false);
     }
 
@@ -789,7 +818,8 @@ impl Session {
 
     /// Live mode hears what the microphone took: the turn being said is
     /// handed it; between turns it starts one once speech does, unless
-    /// say is speaking on speakers. It ends after `live::IDLE` without a
+    /// say is speaking on speakers, where only the microphone's voice
+    /// detection tells you from it. It ends after `live::IDLE` without a
     /// turn, or as the screen locks.
     fn listen_live(&mut self) {
         let Some(live) = self.live.as_mut() else {
@@ -825,6 +855,13 @@ impl Session {
         if live.duplex.deaf(now, speaking, headphones) {
             live.onset.reset();
             live.ring.clear();
+            // You, talking over say: the turn starts from this take, as
+            // what came before was say's.
+            if live.vad.as_ref().is_some_and(|vad| vad()) {
+                tracing::info!("live mode heard you over say");
+                live.ring.push(&samples);
+                self.start_turn();
+            }
             return;
         }
         live.ring.push(&samples);
@@ -834,7 +871,8 @@ impl Session {
     }
 
     /// Speech in live mode: a turn starts, heard from the audio kept
-    /// before it, with say held, and hushed should it speak in your ears.
+    /// before it, with say held and hushed, and sent to the window in
+    /// front now.
     fn start_turn(&mut self) {
         let say = self.hush.as_ref().map(|hush| hush());
         if let Some(say) = &say {
@@ -847,14 +885,14 @@ impl Session {
         live.onset.reset();
         live.heard = now;
         live.relay.push(&live.ring.take());
-        let (relay, front) = (live.relay.clone(), live.front);
+        let relay = live.relay.clone();
         self.engine.reset();
         let vocabulary = self.vocabulary();
         self.engine.bias(&vocabulary);
         self.current = Some(Dictation {
             recording: Box::new(relay),
             filter: TextFilter::new(&vocabulary),
-            front,
+            front: self.output.front(),
             said: String::new(),
             sent: 0,
             started: now,
@@ -874,8 +912,8 @@ impl Session {
         self.publish(false);
     }
 
-    /// Type a turn of live mode's `text` where live mode began, and send
-    /// it with Return, while that window is still in front.
+    /// Type a turn of live mode's `text` where it began, and send it with
+    /// Return, while that window is still in front.
     fn send_line(&mut self, front: Option<i64>, text: &str) {
         if !self.type_at(front, 0, text) {
             return;
@@ -993,9 +1031,13 @@ impl Session {
             }
         };
         // Words, not sound: music or a fan keeps no dictation going.
+        let first = d.live && !d.worded();
         if !heard.trim().is_empty() {
             d.last_speech = now;
         }
+        // A turn of live mode shows once it has a word, so a cough never
+        // does.
+        let shown = first && d.worded();
         d.turn.push(&heard);
         let mut text = d.filter.push(&heard);
         // Only a client has its words as they come: what is typed waits
@@ -1023,9 +1065,11 @@ impl Session {
             }
             return;
         }
+        if shown {
+            self.publish(false);
+        }
         // A turn of live mode that gives no word was a noise, not speech.
-        let unheard = d.live && d.last_speech <= d.started;
-        if unheard && now.duration_since(d.started) > live::CONFIRM {
+        if d.live && !d.worded() && now.duration_since(d.started) > live::CONFIRM {
             tracing::info!("live mode heard no word: no turn");
             self.cancel();
             self.publish(false);
@@ -2279,17 +2323,33 @@ pub(crate) mod tests {
     }
 
     /// What live mode is told of the system: whether say speaks, the
-    /// output is in your ears, and the screen is locked.
+    /// output is in your ears, the screen is locked, and the microphone's
+    /// voice detection hears a voice; and how many detections are on.
     #[derive(Clone, Default)]
     struct System {
         speaking: Arc<AtomicBool>,
         headphones: Arc<AtomicBool>,
         locked: Arc<AtomicBool>,
+        voice: Arc<AtomicBool>,
+        detecting: Arc<AtomicUsize>,
     }
 
     impl System {
         fn set(flag: &Arc<AtomicBool>, on: bool) {
             flag.store(on, Ordering::SeqCst);
+        }
+
+        fn detecting(&self) -> usize {
+            self.detecting.load(Ordering::SeqCst)
+        }
+    }
+
+    /// Voice detection, on until dropped.
+    struct Detecting(Arc<AtomicUsize>);
+
+    impl Drop for Detecting {
+        fn drop(&mut self) {
+            self.0.fetch_sub(1, Ordering::SeqCst);
         }
     }
 
@@ -2328,6 +2388,16 @@ pub(crate) mod tests {
         s.speaking = flag(&system.speaking);
         s.headphones = flag(&system.headphones);
         s.locked = flag(&system.locked);
+        let (voice, detecting) = (system.voice.clone(), system.detecting.clone());
+        s.vad = Box::new(move || {
+            detecting.fetch_add(1, Ordering::SeqCst);
+            let on = Detecting(detecting.clone());
+            let voice = voice.clone();
+            Some(Box::new(move || {
+                let _on = &on;
+                voice.load(Ordering::SeqCst)
+            }))
+        });
         s
     }
 
@@ -2433,7 +2503,22 @@ pub(crate) mod tests {
         assert_eq!(room.opened(), 1, "the microphone stays open");
     }
 
-    /// Only into the window in front as live mode began.
+    /// A turn goes to the window in front as it starts, not as live mode
+    /// began: turned on from the menu bar, the menu was in front then.
+    #[test]
+    fn a_turn_goes_to_the_window_in_front_as_it_starts() {
+        let (room, typed, say) = (OpenMic::default(), Typed::default(), Say::default());
+        room.then(600, 400);
+        let engine = Box::new(Turns(vec!["Change the port. "], false));
+        let mut s = live(engine, &room, &typed, &System::default(), &say);
+        *typed.front.lock().unwrap() = Some(9);
+        turn_live(&mut s, Some(true)).unwrap();
+        *typed.front.lock().unwrap() = Some(1);
+        until_typed(&mut s, &typed, 80).expect("never typed");
+        assert_eq!(typed_now(&typed), "Change the port.\n");
+    }
+
+    /// Only into the window in front as the turn started.
     #[test]
     fn a_turn_is_not_sent_into_another_window() {
         let (room, typed, say) = (OpenMic::default(), Typed::default(), Say::default());
@@ -2441,6 +2526,8 @@ pub(crate) mod tests {
         let engine = Box::new(Turns(vec!["Change the port. "], false));
         let mut s = live(engine, &room, &typed, &System::default(), &say);
         turn_live(&mut s, Some(true)).unwrap();
+        ticks(&mut s, 12);
+        assert!(s.current.is_some(), "no turn started");
         *typed.front.lock().unwrap() = Some(2);
         ticks(&mut s, 80);
         assert_eq!(typed_now(&typed), "");
@@ -2468,6 +2555,83 @@ pub(crate) mod tests {
         room.then(200, 400);
         ticks(&mut s, 12);
         assert!(s.current.is_some(), "you, after say");
+    }
+
+    /// On speakers, the microphone's voice detection, which cancels say's
+    /// echo, hears you talk over it: say is hushed and your turn starts.
+    #[test]
+    fn on_speakers_you_are_heard_over_say() {
+        let (room, typed, say) = (OpenMic::default(), Typed::default(), Say::default());
+        room.then(500, 2000);
+        let system = System::default();
+        System::set(&system.speaking, true);
+        let engine = Box::new(Turns(vec!["Wait, stop. "], false));
+        let mut s = live(engine, &room, &typed, &system, &say);
+        turn_live(&mut s, Some(true)).unwrap();
+        ticks(&mut s, 12);
+        assert!(s.current.is_none(), "say heard as a turn");
+        System::set(&system.voice, true);
+        s.tick();
+        assert!(s.current.is_some(), "not heard over say");
+        assert_eq!((say.held(), say.hushes()), (1, 1));
+    }
+
+    /// Where the microphone has no voice detection, say is waited out.
+    #[test]
+    fn without_voice_detection_say_is_waited_out() {
+        let (room, typed, say) = (OpenMic::default(), Typed::default(), Say::default());
+        room.then(500, 2000);
+        let system = System::default();
+        System::set(&system.speaking, true);
+        System::set(&system.voice, true);
+        let engine = Box::new(Turns(vec!["Agent words. "], false));
+        let mut s = live(engine, &room, &typed, &system, &say);
+        s.vad = Box::new(|| None);
+        turn_live(&mut s, Some(true)).unwrap();
+        ticks(&mut s, 20);
+        assert!(s.current.is_none(), "say heard as a turn");
+    }
+
+    /// The microphone's voice detection is on while live mode is alone.
+    #[test]
+    fn voice_detection_is_on_only_in_live_mode() {
+        let (room, typed, say) = (OpenMic::default(), Typed::default(), Say::default());
+        let system = System::default();
+        let mut s = live(Box::new(Turns(vec![], false)), &room, &typed, &system, &say);
+        ticks(&mut s, 2);
+        assert_eq!(system.detecting(), 0);
+        turn_live(&mut s, Some(true)).unwrap();
+        assert_eq!(system.detecting(), 1);
+        turn_live(&mut s, Some(false)).unwrap();
+        assert_eq!(system.detecting(), 0);
+    }
+
+    /// A turn shows as a dictation once it has a word: a cough or a chair
+    /// never shows.
+    #[test]
+    fn a_turn_shows_once_it_has_a_word() {
+        let (room, typed, say) = (OpenMic::default(), Typed::default(), Say::default());
+        room.then(500, 400).then(1000, 400);
+        let engine = Box::new(Turns(vec!["", "Hello. "], false));
+        let mut s = live(engine, &room, &typed, &System::default(), &say);
+        let dictating = |s: &Session| s.status.lock().unwrap().recording;
+        turn_live(&mut s, Some(true)).unwrap();
+        let shown = (0..12).any(|_| {
+            s.tick();
+            dictating(&s)
+        });
+        assert!(s.current.is_some(), "no turn started");
+        assert!(!shown, "shown before a word");
+        let d = s.current.as_mut().unwrap();
+        d.started -= live::CONFIRM;
+        d.last_speech = d.started;
+        s.tick();
+        assert!(s.current.is_none() && !dictating(&s));
+        let shown = (0..30).any(|_| {
+            s.tick();
+            dictating(&s)
+        });
+        assert!(shown, "a turn with a word never shown");
     }
 
     /// In headphones nothing echoes: speech starting hushes say.
