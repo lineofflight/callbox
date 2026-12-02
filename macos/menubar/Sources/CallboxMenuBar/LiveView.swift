@@ -3,14 +3,15 @@ import CallboxMenuBarKit
 
 /// Live Mode's line at the top of the dropdown, as Tailscale draws its
 /// own: the title in the menu's font, a smaller line under it saying how
-/// it is, and a switch on the right, inset as a menu's words are. The app
-/// keeps one, so a flipped switch finishes sliding across a rebuild.
+/// it is, and a switch on the right (`PillSwitch`), inset as a menu's
+/// words are. The app keeps one, so a flipped switch finishes sliding
+/// across a rebuild.
 final class LiveView: NSView {
     /// Told the switch's new position when it is flipped.
     var onFlip: (Bool) -> Void = { _ in }
     private let title = NSTextField(labelWithString: "Live Mode")
     private let subtitle = NSTextField(labelWithString: "")
-    private let toggle = NSSwitch()
+    private let toggle = PillSwitch()
 
     /// A menu item's words sit 16 points in from either side.
     private static let inset: CGFloat = 16
@@ -21,8 +22,7 @@ final class LiveView: NSView {
         subtitle.font = .menuFont(ofSize: NSFont.smallSystemFontSize)
         subtitle.textColor = .secondaryLabelColor
         subtitle.lineBreakMode = .byTruncatingTail
-        toggle.target = self
-        toggle.action = #selector(flip)
+        toggle.onFlip = { [weak self] on in self?.onFlip(on) }
         toggle.setAccessibilityLabel("Live Mode")
         let words = NSStackView(views: [title, subtitle])
         words.orientation = .vertical
@@ -52,14 +52,10 @@ final class LiveView: NSView {
     /// the switch cannot be flipped, the line under it saying why. As wide
     /// as it needs; the menu stretches it to its own width.
     func show(_ state: LiveSwitch) {
-        toggle.state = state.on ? .on : .off
+        toggle.isOn = state.on
         toggle.isEnabled = state.enabled
         title.textColor = state.enabled ? .labelColor : .disabledControlTextColor
         subtitle.stringValue = state.subtitle
         setFrameSize(fittingSize)
-    }
-
-    @objc private func flip() {
-        onFlip(toggle.state == .on)
     }
 }
