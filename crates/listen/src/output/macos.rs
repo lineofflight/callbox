@@ -4,6 +4,7 @@
 //! another, and the app and its window's document, for the folder a
 //! dictation is in (`crate::focus`).
 
+use super::Target;
 use crate::focus::{self, Front};
 use anyhow::{Result, anyhow};
 use core_foundation::base::{Boolean, CFType, CFTypeRef, TCFType};
@@ -16,7 +17,7 @@ use core_graphics::event_source::{CGEventSource, CGEventSourceStateID};
 use core_graphics::window;
 use std::ffi::{OsString, c_int, c_void};
 use std::os::unix::ffi::OsStringExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 #[link(name = "Carbon", kind = "framework")]
@@ -54,6 +55,10 @@ const PATH_MAX: usize = 4096;
 /// UTF-16 units to a keystroke. A few dozen is safe; 20 is what the
 /// system takes reliably.
 const CHUNK: usize = 20;
+
+/// The longest live mode waits, as it begins, to learn what it is pinned
+/// to: Herdr is asked which terminal has focus.
+const PIN: Duration = Duration::from_millis(400);
 
 /// The Delete key, which takes back the character before the cursor
 /// (`kVK_Delete`).
@@ -104,6 +109,11 @@ unsafe fn attribute(element: CFTypeRef, name: &'static str) -> Option<CFType> {
 /// have halted; `None` when Accessibility cannot say.
 fn focused_window() -> Option<i64> {
     let (app, pid) = focused_app()?;
+    Some(window_of(&app, pid))
+}
+
+/// The id of `app`'s focused window, as `focused_window` gives it.
+fn window_of(app: &CFType, pid: i32) -> i64 {
     // An app with no window it will name still has an id, its own: so a
     // switch to it differs from the window the dictation began in.
     // SAFETY: `app` is a valid element, and the window one while held.
@@ -111,7 +121,34 @@ fn focused_window() -> Option<i64> {
         attribute(app.as_CFTypeRef(), "AXFocusedWindow")
             .map_or(0, |window| CFHash(window.as_CFTypeRef()) as u32)
     };
-    Some((i64::from(pid) << 32) | i64::from(hash))
+    (i64::from(pid) << 32) | i64::from(hash)
+}
+
+/// Whether `program` is callbox's own: beside this one, as the menu bar
+/// is in Callbox.app.
+fn ours(program: &Path, own: &Path) -> bool {
+    program
+        .parent()
+        .is_some_and(|folder| own.parent() == Some(folder))
+}
+
+/// The app in front, passing over callbox's own, as its menu bar is while
+/// its menu is open: then the app with the frontmost ordinary window.
+fn front_other() -> Option<(CFType, i32)> {
+    let own = std::env::current_exe().ok()?;
+    let theirs = |pid: i32| executable(pid).is_some_and(|program| !ours(&program, &own));
+    if let Some((app, pid)) = focused_app()
+        && theirs(pid)
+    {
+        return Some((app, pid));
+    }
+    let pid = owners(&on_screen()?).into_iter().find(|&pid| theirs(pid))?;
+    // SAFETY: the element is ours, released by wrapping it under the
+    // create rule.
+    unsafe {
+        let app = AXUIElementCreateApplication(pid);
+        (!app.is_null()).then(|| (CFType::wrap_under_create_rule(app as CFTypeRef), pid))
+    }
 }
 
 /// The app Accessibility says has focus, as an element and its pid.
@@ -144,6 +181,26 @@ fn system_focus() -> Option<(CFType, i32)> {
 /// asked in the order `owners` gives. The window server's list is live
 /// with no main run loop, where `NSWorkspace` would go stale.
 fn frontmost() -> Option<(CFType, i32)> {
+    owners(&on_screen()?).into_iter().find_map(|pid| {
+        // SAFETY: the element is ours, released by wrapping it under the
+        // create rule, and outlives the call on it.
+        let app = unsafe {
+            let app = AXUIElementCreateApplication(pid);
+            if app.is_null() {
+                return None;
+            }
+            CFType::wrap_under_create_rule(app as CFTypeRef)
+        };
+        // SAFETY: `app` is a valid element.
+        let front = unsafe { attribute(app.as_CFTypeRef(), "AXFrontmost") }?
+            .downcast::<CFBoolean>()
+            .is_some_and(bool::from);
+        front.then_some((app, pid))
+    })
+}
+
+/// The windows on screen, front to back, as each one's layer and pid.
+fn on_screen() -> Option<Vec<(i32, i32)>> {
     let list = window::copy_window_info(
         window::kCGWindowListOptionOnScreenOnly | window::kCGWindowListExcludeDesktopElements,
         window::kCGNullWindowID,
@@ -161,22 +218,7 @@ fn frontmost() -> Option<(CFType, i32)> {
             })
             .collect()
     };
-    owners(&windows).into_iter().find_map(|pid| {
-        // SAFETY: the element is ours, released by wrapping it under the
-        // create rule, and outlives the call on it.
-        let app = unsafe {
-            let app = AXUIElementCreateApplication(pid);
-            if app.is_null() {
-                return None;
-            }
-            CFType::wrap_under_create_rule(app as CFTypeRef)
-        };
-        // SAFETY: `app` is a valid element.
-        let front = unsafe { attribute(app.as_CFTypeRef(), "AXFrontmost") }?
-            .downcast::<CFBoolean>()
-            .is_some_and(bool::from);
-        front.then_some((app, pid))
-    })
+    Some(windows)
 }
 
 /// The apps that own `windows`, given front to back as each one's layer
@@ -251,6 +293,25 @@ fn chunks(text: &str) -> Vec<Vec<u16>> {
 impl super::Output for Keyboard {
     fn front(&self) -> Option<i64> {
         focused_window()
+    }
+
+    /// Off this thread, as `folder` is, for at most `PIN`: after that, the
+    /// window in front, as it would be anyway.
+    fn target(&self) -> Target {
+        let deadline = Instant::now() + PIN;
+        let found = focus::within(PIN, move || {
+            let (app, pid) = front_other()?;
+            let window = Some(window_of(&app, pid));
+            let program = executable(pid)?;
+            let terminal = focus::herdr::is(&program)
+                .then(|| focus::herdr::terminal(&program, &focus::signed::herdr, deadline))
+                .flatten();
+            Some(Target { window, terminal })
+        });
+        found.unwrap_or_else(|| Target {
+            window: self.front(),
+            terminal: None,
+        })
     }
 
     /// Off this thread, as an app that does not answer keeps Accessibility
@@ -329,7 +390,21 @@ fn press(source: &CGEventSource, code: u16, make: impl Fn(&CGEvent)) -> Result<(
 
 #[cfg(test)]
 mod tests {
-    use super::{chunks, owners};
+    use super::{chunks, ours, owners};
+    use std::path::Path;
+
+    /// The menu bar, beside callbox in its app, is callbox's own; an app
+    /// elsewhere is not.
+    #[test]
+    fn a_program_beside_callbox_is_its_own() {
+        let own = Path::new("/Applications/Callbox.app/Contents/MacOS/callbox");
+        let menu = Path::new("/Applications/Callbox.app/Contents/MacOS/CallboxMenuBar");
+        let herdr = Path::new("/Applications/Herdr.app/Contents/MacOS/Herdr");
+        assert!(ours(menu, own));
+        assert!(ours(own, own));
+        assert!(!ours(herdr, own));
+        assert!(!ours(Path::new("Herdr"), own));
+    }
 
     #[test]
     fn the_apps_asked_whether_in_front_are_each_asked_once_ordinary_windows_first() {

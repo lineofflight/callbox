@@ -23,10 +23,28 @@ mod windows;
 /// them from the user's.
 pub const TYPED_MARK: i64 = 0x4449_4354; // "DICT"
 
+/// Where live mode is pinned as it begins: a window, as `Output::front`
+/// names it, and, where that is Herdr's, the terminal with focus in it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Target {
+    pub window: Option<i64>,
+    pub terminal: Option<String>,
+}
+
 pub trait Output: Send {
     /// The app in front, by an id that is stable while it runs; `None`
     /// where the system will not say.
     fn front(&self) -> Option<i64>;
+
+    /// What live mode is pinned to as it begins: the window in front,
+    /// passing over callbox's own, as its menu bar's menu that turned it
+    /// on, and in Herdr the terminal with focus (see `crate::focus`).
+    fn target(&self) -> Target {
+        Target {
+            window: self.front(),
+            terminal: None,
+        }
+    }
 
     /// The folder the app in front works in, as a terminal's directory or
     /// that of an editor's open file, for the vocabulary of the project

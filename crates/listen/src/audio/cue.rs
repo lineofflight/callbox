@@ -1,8 +1,9 @@
 //! The sounds a dictation starts and stops with: a soft note, struck and
 //! struck again faintly, the stop's a tone lower; and live mode's, two
-//! such notes, rising as it begins and falling as it ends. Made here from
-//! plain tones, so every system plays the same ones and nothing ships but
-//! code.
+//! such notes, rising as it begins and falling as it ends, or, begun by a
+//! double tap, one rising from the start's note the first tap struck.
+//! Made here from plain tones, so every system plays the same ones and
+//! nothing ships but code.
 //! Each system's player wants a file, so they are written into the cache
 //! as WAV files, and played without waiting: by the sound server on a
 //! Mac, `pw-play` on Linux and `PlaySoundW` on Windows.
@@ -18,7 +19,8 @@ use std::sync::OnceLock;
 const RATE: u32 = 48_000;
 /// A cue at its loudest, of full scale: quiet.
 const PEAK: f64 = 0.13;
-/// The notes: C6, the B flat below, and the G below that.
+/// The notes: C6, the B flat below, the G below that, and the F above.
+const F6: f64 = 1397.0;
 const C6: f64 = 1047.0;
 const B_FLAT5: f64 = 932.0;
 const G5: f64 = 784.0;
@@ -32,17 +34,24 @@ pub enum Cue {
     Stop,
     LiveOn,
     LiveOff,
+    LiveOnTap,
 }
 
 impl Cue {
     /// Every cue, in order.
-    pub const ALL: [Cue; 4] = [Cue::Start, Cue::Stop, Cue::LiveOn, Cue::LiveOff];
+    pub const ALL: [Cue; 5] = [
+        Cue::Start,
+        Cue::Stop,
+        Cue::LiveOn,
+        Cue::LiveOff,
+        Cue::LiveOnTap,
+    ];
 
     /// Its notes, each when it is struck and how long it rings in ms, how
     /// loud, and its pitch: a dictation's one, C6 to start and B flat to
     /// stop, struck again faintly at 115 ms like an echo; live mode's G5
     /// and C6, a fourth and 120 ms apart, rising to begin and falling to
-    /// end, the second echoed.
+    /// end, the second echoed; and after a tap's C6, the F6 a fourth above.
     fn notes(self) -> Vec<(f64, f64, f64, f64)> {
         let echoed = |at: f64, pitch| [(at, 200.0, 1.0, pitch), (at + 115.0, 180.0, 0.18, pitch)];
         let two = |first, second| {
@@ -54,6 +63,7 @@ impl Cue {
             Cue::Start => echoed(0.0, C6).to_vec(),
             Cue::Stop => echoed(0.0, B_FLAT5).to_vec(),
             Cue::LiveOn => two(G5, C6),
+            Cue::LiveOnTap => echoed(0.0, F6).to_vec(),
             Cue::LiveOff => two(C6, G5),
         }
     }
@@ -61,7 +71,7 @@ impl Cue {
     /// How long it lasts, in ms.
     fn length(self) -> f64 {
         match self {
-            Cue::Start | Cue::Stop => 300.0,
+            Cue::Start | Cue::Stop | Cue::LiveOnTap => 300.0,
             Cue::LiveOn | Cue::LiveOff => 420.0,
         }
     }
@@ -72,6 +82,7 @@ impl Cue {
             Cue::Stop => "stop.wav",
             Cue::LiveOn => "live-on.wav",
             Cue::LiveOff => "live-off.wav",
+            Cue::LiveOnTap => "live-on-tap.wav",
         }
     }
 
@@ -86,7 +97,7 @@ impl Cue {
 /// Whether `frame`, at `SAMPLE_RATE`, is mostly a cue's note: what the
 /// microphone hears of one is no speech.
 pub fn sounding(frame: &[f32]) -> bool {
-    [C6, B_FLAT5, G5]
+    [F6, C6, B_FLAT5, G5]
         .into_iter()
         .any(|pitch| share(frame, pitch, SAMPLE_RATE) > NOTE)
 }
@@ -108,8 +119,8 @@ pub fn sound(cue: Cue) {
 
 /// Every cue, by `Cue` order, written and loaded once; `None` where one
 /// could not be.
-fn loaded() -> &'static [Option<system::Sound>; 4] {
-    static SOUNDS: OnceLock<[Option<system::Sound>; 4]> = OnceLock::new();
+fn loaded() -> &'static [Option<system::Sound>; 5] {
+    static SOUNDS: OnceLock<[Option<system::Sound>; 5]> = OnceLock::new();
     SOUNDS.get_or_init(|| {
         let cache = common::paths::cache_dir();
         Cue::ALL.map(|cue| {
@@ -322,6 +333,7 @@ mod tests {
             (Cue::Stop, 300.0),
             (Cue::LiveOn, 420.0),
             (Cue::LiveOff, 420.0),
+            (Cue::LiveOnTap, 300.0),
         ] {
             let samples = samples(cue);
             assert_eq!(samples.len(), at(ms), "{cue:?}");
@@ -363,6 +375,15 @@ mod tests {
         assert!((stop - 932.0).abs() < 10.0, "{stop}");
     }
 
+    /// Live mode turned on by a double tap, whose first tap struck the
+    /// start's note, rises from it a fourth, as its own two notes do.
+    #[test]
+    fn after_a_tap_live_mode_rises_from_its_note() {
+        let up = pitch(&samples(Cue::LiveOnTap));
+        assert!((up - 1397.0).abs() < 10.0, "{up}");
+        assert!((up / pitch(&samples(Cue::Start)) - 4.0 / 3.0).abs() < 0.02);
+    }
+
     #[test]
     fn the_wav_is_16_bit_mono_at_48_khz() {
         let bytes = wav(Cue::Start);
@@ -395,6 +416,7 @@ mod tests {
             (Cue::Stop, "stop.wav"),
             (Cue::LiveOn, "live-on.wav"),
             (Cue::LiveOff, "live-off.wav"),
+            (Cue::LiveOnTap, "live-on-tap.wav"),
         ] {
             let path = written(&cache, cue).unwrap();
             assert_eq!(path, cache.join("sounds").join(name));

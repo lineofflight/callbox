@@ -45,10 +45,10 @@ pub struct Front {
 
 /// What `lookup` finds, if it does within `budget`; it runs on a thread of
 /// its own, left to end by itself where it has not by then.
-pub fn within(
+pub fn within<T: Send + 'static>(
     budget: Duration,
-    lookup: impl FnOnce() -> Option<PathBuf> + Send + 'static,
-) -> Option<PathBuf> {
+    lookup: impl FnOnce() -> Option<T> + Send + 'static,
+) -> Option<T> {
     let (found, answer) = channel();
     std::thread::Builder::new()
         .name("listen-focus".into())
@@ -253,6 +253,26 @@ pub mod herdr {
             .then(|| PathBuf::from(folder))
     }
 
+    /// Where the pane with focus is, asked of `app`, Herdr's command,
+    /// until `deadline`, if `trusted`.
+    fn focused(app: &Path, trusted: Trusted, deadline: Instant) -> Option<Place> {
+        if !trusted(app) {
+            return None;
+        }
+        // Both at once: neither needs the other's answer.
+        let status = start(app, &["status"]);
+        let ls = start(app, &["ls"]);
+        let status = status.and_then(|status| status.finish(deadline));
+        let ls = ls.and_then(|ls| ls.finish(deadline));
+        place(&ls?, &focus(&status?)?)
+    }
+
+    /// The terminal with focus in Herdr, on this machine, asked of `app`,
+    /// its command, until `deadline`, if `trusted`.
+    pub fn terminal(app: &Path, trusted: Trusted, deadline: Instant) -> Option<String> {
+        focused(app, trusted, deadline)?.terminal
+    }
+
     /// The folder Herdr's focused terminal works in, asked of `app`,
     /// Herdr's command, and the first of `core`, its core's, that is
     /// there, until `deadline`: else its space's folder. Neither is run
@@ -263,15 +283,7 @@ pub mod herdr {
         trusted: Trusted,
         deadline: Instant,
     ) -> Option<PathBuf> {
-        if !trusted(app) {
-            return None;
-        }
-        // Both at once: neither needs the other's answer.
-        let status = start(app, &["status"]);
-        let ls = start(app, &["ls"]);
-        let status = status.and_then(|status| status.finish(deadline));
-        let ls = ls.and_then(|ls| ls.finish(deadline));
-        let place = place(&ls?, &focus(&status?)?)?;
+        let place = focused(app, trusted, deadline)?;
         let asked = place.terminal.as_deref().and_then(|terminal| {
             let core = core.iter().find(|core| core.exists())?;
             if !trusted(core) {
@@ -553,7 +565,7 @@ mod tests {
     fn a_lookup_is_given_up_on_after_its_budget() {
         let found = within(BUDGET, || Some(PathBuf::from("/code")));
         assert_eq!(found, Some(PathBuf::from("/code")));
-        assert_eq!(within(BUDGET, || None), None);
+        assert_eq!(within(BUDGET, || None::<PathBuf>), None);
         let started = Instant::now();
         let slow = within(Duration::from_millis(20), || {
             std::thread::sleep(Duration::from_secs(2));
