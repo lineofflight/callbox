@@ -132,6 +132,26 @@ impl Tail {
         ))
     }
 
+    /// Whole frames heard.
+    pub fn frames(&self) -> usize {
+        self.speech.len()
+    }
+
+    /// How long the frames heard after the first `at` last.
+    pub fn since(&self, at: usize) -> Duration {
+        let after = self.speech.len().saturating_sub(at) * FRAME;
+        Duration::from_secs_f64(after as f64 / f64::from(SAMPLE_RATE))
+    }
+
+    /// How loud the audio heard mostly was, in dBFS: its middle frame's
+    /// level, so a noise that went on through it, not a cough or a chair
+    /// scraping, either sound left out; none before a frame.
+    pub fn level(&self) -> Option<f32> {
+        let mut levels: Vec<f32> = self.levels.iter().flatten().copied().collect();
+        levels.sort_by(f32::total_cmp);
+        levels.get(levels.len().saturating_sub(1) / 2).copied()
+    }
+
     /// The key came up `late` after the audio last pushed was taken.
     pub fn stop(&mut self, late: Duration) {
         self.release = Some(self.heard + samples(late));
@@ -508,6 +528,28 @@ mod tests {
             *s += 0.05 * (-(i as f32) / samples(30) as f32).exp();
         }
         assert!(!spoken(&settling), "the microphone settling");
+    }
+
+    /// How loud the audio mostly was: the room's level through a cough,
+    /// a noise's that went on through it, and either sound left out.
+    #[test]
+    fn how_loud_the_audio_mostly_was() {
+        let mut seed = 14;
+        let mut tail = Tail::default();
+        assert_eq!(tail.level(), None);
+        tail.push(&room(1000, &mut seed));
+        tail.push(&noise(400, -20.0, &mut seed));
+        tail.push(&room(1600, &mut seed));
+        let cough = tail.level().unwrap();
+        assert!((cough - -60.0).abs() < 2.0, "a cough: {cough}");
+        tail.push(&noise(3000, -30.0, &mut seed));
+        let mut chimed = noise(500, -30.0, &mut seed);
+        mix(&mut chimed, &Cue::LiveOn.heard(), 0, 1.0);
+        tail.push(&chimed);
+        let noisy = tail.level().unwrap();
+        assert!((noisy - -30.0).abs() < 2.0, "a noise: {noisy}");
+        assert_eq!(tail.frames(), 325);
+        assert_eq!(tail.since(275), Duration::from_secs(1));
     }
 
     /// Speech after the room, as when a dictation starts before the first

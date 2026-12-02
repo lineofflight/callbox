@@ -48,7 +48,7 @@ use crate::project;
 use crate::tail::{self, Tail};
 use crate::text::TextFilter;
 use crate::trigger::{Action, Input, Trigger};
-use crate::turn::Turn;
+use crate::turn::{self, Turn};
 use crate::vocabulary::Vocabulary;
 use common::words::Words;
 use common::{Changed, Os};
@@ -299,6 +299,9 @@ struct Dictation {
     /// When words last came: a dictation with the key up stops once none
     /// have for a while.
     last_speech: Instant,
+    /// The audio's frame they last came on, none before any: a pause is
+    /// heard in them where a noise keeps the audio from going quiet.
+    worded_at: Option<usize>,
     /// What the recogniser gave, which says how long a pause ends a
     /// tapped dictation.
     turn: Turn,
@@ -714,6 +717,7 @@ impl Session {
             sent: 0,
             started,
             last_speech: now,
+            worded_at: None,
             turn: Turn::default(),
             announced: false,
             lowered,
@@ -1004,6 +1008,7 @@ impl Session {
             sent: 0,
             started: now,
             last_speech: now,
+            worded_at: None,
             turn: Turn::default(),
             announced: true,
             lowered: None,
@@ -1151,6 +1156,7 @@ impl Session {
         let first = d.live && !d.worded();
         if !heard.trim().is_empty() {
             d.last_speech = now;
+            d.worded_at = Some(d.tail.frames());
         }
         // A turn of live mode shows once it has a word, so a cough never
         // does.
@@ -1185,9 +1191,19 @@ impl Session {
         if shown {
             self.publish(false);
         }
-        // A turn of live mode that gives no word was a noise, not speech.
+        // A turn of live mode that gives no word was a noise, not speech,
+        // and starts no more while it goes on.
         if d.live && !d.worded() && now.duration_since(d.started) > live::CONFIRM {
-            tracing::info!("live mode heard no word: no turn");
+            let noise = d.tail.level();
+            match (noise, self.live.as_mut()) {
+                (Some(db), Some(live)) => {
+                    tracing::info!(
+                        "live mode heard no word: no turn, its noise at {db:.0} dBFS ignored"
+                    );
+                    live.onset.ignore(db);
+                }
+                _ => tracing::info!("live mode heard no word: no turn"),
+            }
             self.cancel();
             self.publish(false);
             return;
@@ -1223,7 +1239,8 @@ impl Session {
         let Some(d) = self.current.as_mut() else {
             return false;
         };
-        let Some((pause, quiet)) = d.tail.quiet() else {
+        let words = d.worded_at.map(|at| (at, d.tail.since(at)));
+        let Some(pause) = turn::pause(d.tail.quiet(), words, step) else {
             return false;
         };
         let engine = &mut self.engine;
@@ -1237,12 +1254,18 @@ impl Session {
         let judge = |audio: &[f32]| voice.as_mut().and_then(|judge| judge(audio));
         // Nothing takes back a turn of live mode sent too soon.
         let grace = if d.live { live::GRACE } else { Duration::ZERO };
-        match d.turn.verdict(pause, quiet, step, peek, judge) {
+        let quiet = pause.quiet;
+        match d.turn.verdict(pause.at, quiet, step, peek, judge) {
             Some(verdict) if quiet >= verdict.wait + grace => {
                 tracing::info!(
-                    "{} ended itself {:.1} s into a pause, its words {:?}, its voice finished {}",
+                    "{} ended itself {:.1} s into a pause {}, its words {:?}, its voice finished {}",
                     if d.live { "a live turn" } else { "dictation" },
                     quiet.as_secs_f32(),
+                    if pause.by_words {
+                        "heard in its words, the audio not quiet"
+                    } else {
+                        "heard in the audio"
+                    },
                     verdict.ending,
                     verdict
                         .finished
@@ -2392,6 +2415,26 @@ pub(crate) mod tests {
             self
         }
 
+        /// `ms` of music or a room's chatter: 160 ms at -30 dBFS, 40 of
+        /// the room, which rises over the floor as speech does.
+        fn babble(&self, ms: usize) -> &OpenMic {
+            use crate::audio::speech::tests::noise;
+            let mut seed = ms as u32 + 11;
+            let mut audio = Vec::new();
+            while audio.len() < ms * 16 {
+                audio.extend(noise(160, -30.0, &mut seed));
+                audio.extend(noise(40, -60.0, &mut seed));
+            }
+            let mut script = self.script.lock().unwrap();
+            script.extend(audio.chunks(1280).map(<[f32]>::to_vec));
+            self
+        }
+
+        /// Takes left to play.
+        fn left(&self) -> usize {
+            self.script.lock().unwrap().len()
+        }
+
         fn opened(&self) -> usize {
             self.opened.load(Ordering::SeqCst)
         }
@@ -2906,6 +2949,71 @@ pub(crate) mod tests {
         assert!(s.current.is_none() && is_live(&s));
         assert_eq!(say.held(), 0);
         assert_eq!(typed_now(&typed), "");
+    }
+
+    /// Music or chatter keeps the audio from going quiet after a finished
+    /// turn: once the words have stopped as long as the recogniser takes
+    /// to give a pause's last, the turn is judged, and sent.
+    #[test]
+    fn in_a_noisy_room_a_turn_ends_once_its_words_stop() {
+        let (room, typed, say) = (OpenMic::default(), Typed::default(), Say::default());
+        room.then(600, 400).babble(8000);
+        let engine = Box::new(Turns(vec!["One. "], false));
+        let mut s = live(engine, &room, &typed, &System::default(), &say);
+        turn_live(&mut s, Some(true)).unwrap();
+        let started = (0..12).any(|_| {
+            s.tick();
+            s.current.is_some()
+        });
+        assert!(started, "no turn started");
+        let took = until_typed(&mut s, &typed, 60).expect("never typed");
+        assert_eq!(typed_now(&typed), "One.\n");
+        // Its word came on its first take; the words' pause, then the
+        // tail, which the noise grows to its longest.
+        let after = Duration::from_millis(80) * took as u32;
+        let words = turn::heard_out(engine::step(Config::default().language));
+        let at = words.max(turn::FINISHED + live::GRACE) + tail::LONGEST;
+        assert!(
+            after >= at && after < at + Duration::from_millis(240),
+            "{after:?}"
+        );
+    }
+
+    /// Chatter that started a turn with no word starts no more while it
+    /// goes on; speech louder than it does.
+    #[test]
+    fn a_noise_that_gave_no_word_starts_no_more_turns() {
+        let (room, typed, say) = (OpenMic::default(), Typed::default(), Say::default());
+        room.then(500, 0).babble(4000);
+        let mut s = live(
+            Box::new(Turns(vec![], false)),
+            &room,
+            &typed,
+            &System::default(),
+            &say,
+        );
+        turn_live(&mut s, Some(true)).unwrap();
+        let started = (0..12).any(|_| {
+            s.tick();
+            s.current.is_some()
+        });
+        assert!(started, "the chatter started no turn");
+        ticks(&mut s, 30);
+        let d = s.current.as_mut().unwrap();
+        d.started -= live::CONFIRM;
+        d.last_speech = d.started;
+        s.tick();
+        assert!(s.current.is_none(), "a turn with no word kept");
+        room.babble(4000).then(0, 400);
+        while room.left() > 5 {
+            s.tick();
+            assert!(s.current.is_none(), "the chatter started a turn again");
+        }
+        ticks(&mut s, 5);
+        assert!(
+            s.current.is_some(),
+            "speech over the chatter started no turn"
+        );
     }
 
     /// A tap sends the turn at once.

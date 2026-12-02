@@ -13,7 +13,9 @@
 //! agrees with ends the dictation a second into the pause, and one it
 //! doesn't is waited on longer. The pause is measured on the audio
 //! (`Tail::quiet`), not on the words, which come up to two of the
-//! recogniser's steps late.
+//! recogniser's steps late; but where music or a room's chatter keeps the
+//! audio from going quiet, on the words, once none has come for those
+//! steps (`pause`).
 //!
 //! The recogniser holds a pause's last words back for audio after them
 //! until it has heard the pause out, two steps. They are looked at early
@@ -108,6 +110,46 @@ pub fn ending(text: &str) -> Ending {
 /// context, a step's wait at most for that step, and an encoder frame.
 pub fn heard_out(step: Duration) -> Duration {
     step * 2 + Duration::from_millis(80)
+}
+
+/// A pause in a dictation: the frame the speech before it ended on, and
+/// how long it has lasted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Pause {
+    pub at: usize,
+    pub quiet: Duration,
+    /// Heard in the words alone: the audio did not go quiet.
+    pub by_words: bool,
+}
+
+/// The pause a dictation is in, from where the audio went quiet and for
+/// how long (`Tail::quiet`), and where the last word came and how long
+/// ago, from a recogniser that steps each `step`: the audio's, or, once
+/// no word has come for as long as the recogniser takes to give a
+/// pause's last (`heard_out`), the words', whichever is longer. Music or
+/// a room's chatter may keep the audio from ever going quiet; words come
+/// late, so a pause heard in them is never longer than the one said.
+pub fn pause(
+    audio: Option<(usize, Duration)>,
+    words: Option<(usize, Duration)>,
+    step: Duration,
+) -> Option<Pause> {
+    let audio = audio.map(|(at, quiet)| Pause {
+        at,
+        quiet,
+        by_words: false,
+    });
+    let words = words
+        .filter(|&(_, quiet)| quiet >= heard_out(step))
+        .map(|(at, quiet)| Pause {
+            at,
+            quiet,
+            by_words: true,
+        });
+    match (audio, words) {
+        (Some(audio), Some(words)) if words.quiet > audio.quiet => Some(words),
+        (audio, words) => audio.or(words),
+    }
 }
 
 /// What a pause was judged: how the words end, once that is known, how
@@ -314,6 +356,46 @@ mod tests {
     fn a_pause_is_heard_out_two_steps_and_a_frame_in() {
         assert_eq!(heard_out(STEP), ms(2000));
         assert_eq!(heard_out(ms(560)), ms(1200));
+    }
+
+    /// The pause is the audio's, but where a room's noise keeps the audio
+    /// from going quiet, the words' once none has come for as long as the
+    /// recogniser takes to give a pause's last.
+    #[test]
+    fn a_pause_is_heard_in_the_words_where_the_audio_never_goes_quiet() {
+        let out = heard_out(STEP);
+        let audio = |at, quiet| Pause {
+            at,
+            quiet,
+            by_words: false,
+        };
+        assert_eq!(pause(None, None, STEP), None);
+        assert_eq!(
+            pause(Some((10, ms(400))), None, STEP),
+            Some(audio(10, ms(400)))
+        );
+        // Words come late: the audio's pause, longer, is the one said.
+        assert_eq!(
+            pause(Some((10, out + ms(500))), Some((30, out)), STEP),
+            Some(audio(10, out + ms(500)))
+        );
+        // Noise: the audio is never quiet long, nor are the words before
+        // they have been given out.
+        assert_eq!(
+            pause(Some((90, ms(40))), Some((30, out - ms(20))), STEP),
+            Some(audio(90, ms(40)))
+        );
+        assert_eq!(pause(None, Some((30, out - ms(20))), STEP), None);
+        let words = Pause {
+            at: 30,
+            quiet: out,
+            by_words: true,
+        };
+        assert_eq!(
+            pause(Some((90, ms(40))), Some((30, out)), STEP),
+            Some(words)
+        );
+        assert_eq!(pause(None, Some((30, out)), STEP), Some(words));
     }
 
     /// The voice is judged on the last 8 s heard.

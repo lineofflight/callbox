@@ -13,7 +13,8 @@
 //! hears it from `PREROLL` before then, so its first syllable is kept.
 //! It ends as a tapped dictation does (`turn`), a second later, as
 //! nothing takes back a turn sent too soon; one that gives no word within
-//! `CONFIRM` was a noise, and is dropped.
+//! `CONFIRM` was a noise, and is dropped, and while that noise goes on,
+//! only speech louder than it by `OVER` starts a turn.
 //!
 //! On speakers the microphone is deaf while say speaks and `ECHO` after
 //! (`Duplex`), so an agent is never heard as you, but for the
@@ -22,7 +23,7 @@
 //! starting stops it. say is held only while a turn is said, so agents
 //! speak between turns.
 
-use crate::audio::speech::{FRAME, Floor};
+use crate::audio::speech::{FRAME, Floor, level_db};
 use crate::audio::{Recorded, cue};
 use crate::engine::SAMPLE_RATE;
 use anyhow::Result;
@@ -47,6 +48,12 @@ pub const CONFIRM: Duration = Duration::from_secs(3);
 /// How often the screen is checked for a lock, and the output for
 /// headphones.
 pub const CHECK: Duration = Duration::from_secs(1);
+/// How much louder than a noise that started a turn with no word speech
+/// must be.
+const OVER: f32 = 6.0;
+/// How fast that noise, gone quieter, is let go of, a frame: 3 dB a
+/// second, as the floor rises.
+const FALL: f32 = 0.06;
 
 /// Speech starting, told from the room by its level, 20 ms at a time.
 #[derive(Debug, Default)]
@@ -56,9 +63,18 @@ pub struct Onset {
     /// Frames of speech in the run so far, and frames since the last.
     run: usize,
     gap: usize,
+    /// A noise that started a turn with no word, in dBFS: music, a fan
+    /// that rises and falls, the room's chatter.
+    noise: Option<f32>,
 }
 
 impl Onset {
+    /// A turn started by a noise at `db` dBFS gave no word: speech is
+    /// what is louder than it by `OVER`, while it goes on.
+    pub fn ignore(&mut self, db: f32) {
+        self.noise = Some(self.noise.map_or(db, |noise| noise.max(db)));
+    }
+
     /// Hear `samples`: whether speech has now run for `ONSET`.
     pub fn push(&mut self, mut samples: &[f32]) -> bool {
         let onset = frames(ONSET);
@@ -70,8 +86,10 @@ impl Onset {
             if self.part.len() < FRAME {
                 break;
             }
+            let level = self.floor.level(&self.part);
             // Its own chime, as it begins, is no speech.
-            let speech = self.floor.level(&self.part).speech && !cue::sounding(&self.part);
+            let speech =
+                !cue::sounding(&self.part) && self.over_noise(level_db(&self.part)) && level.speech;
             if speech {
                 self.run += 1;
                 self.gap = 0;
@@ -92,6 +110,26 @@ impl Onset {
         self.part.clear();
         self.run = 0;
         self.gap = 0;
+    }
+
+    /// Whether a frame at `db` is louder by `OVER` than the noise ignored,
+    /// if any. The noise follows the frames that are not, held at the
+    /// loudest and falling `FALL` a frame, and is forgotten once under
+    /// the floor: it stopped.
+    fn over_noise(&mut self, db: f32) -> bool {
+        let Some(noise) = self.noise else {
+            return true;
+        };
+        if db > noise + OVER {
+            return true;
+        }
+        let noise = db.max(noise - FALL);
+        self.noise = self
+            .floor
+            .db()
+            .is_some_and(|floor| noise > floor)
+            .then_some(noise);
+        false
     }
 }
 
@@ -299,6 +337,64 @@ mod tests {
             }
             assert!(!started(&mut onset, &audio), "{cue:?}");
         }
+    }
+
+    /// Music or a room's chatter: loud for 160 ms, quiet for 40, which
+    /// rises over the room's floor as speech does.
+    fn babble(ms: usize, db: f32, seed: &mut u32) -> Vec<f32> {
+        let mut audio = Vec::new();
+        while audio.len() < samples(Duration::from_millis(ms as u64)) {
+            audio.extend(noise(160, db, seed));
+            audio.extend(noise(40, -60.0, seed));
+        }
+        audio
+    }
+
+    /// A noise that started a turn with no word starts no more, while it
+    /// goes on, but speech louder than it does.
+    #[test]
+    fn a_noise_that_gave_no_word_starts_no_more_turns() {
+        let mut seed = 6;
+        let mut onset = Onset::default();
+        started(&mut onset, &noise(1000, -60.0, &mut seed));
+        assert!(started(&mut onset, &babble(400, -30.0, &mut seed)));
+        onset.reset();
+        onset.ignore(-30.0);
+        assert!(
+            !started(&mut onset, &babble(10_000, -30.0, &mut seed)),
+            "the noise again"
+        );
+        assert!(
+            !started(&mut onset, &babble(2000, -27.0, &mut seed)),
+            "the noise a little louder"
+        );
+        assert!(
+            started(&mut onset, &noise(300, -18.0, &mut seed)),
+            "speech over it"
+        );
+    }
+
+    /// Once the noise stops, it fades from what speech must be louder
+    /// than: speech as loud as it was starts a turn again.
+    #[test]
+    fn a_noise_that_stops_is_forgotten() {
+        let mut seed = 7;
+        let mut onset = Onset::default();
+        started(&mut onset, &noise(1000, -60.0, &mut seed));
+        onset.ignore(-30.0);
+        assert!(!started(&mut onset, &noise(300, -30.0, &mut seed)));
+        started(&mut onset, &noise(1000, -60.0, &mut seed));
+        assert!(
+            !started(&mut onset, &noise(300, -29.0, &mut seed)),
+            "a second after"
+        );
+        started(&mut onset, &noise(5000, -60.0, &mut seed));
+        assert!(
+            started(&mut onset, &noise(300, -30.0, &mut seed)),
+            "6 s after"
+        );
+        started(&mut onset, &noise(10_000, -60.0, &mut seed));
+        assert_eq!(onset.noise, None);
     }
 
     #[test]
