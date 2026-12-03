@@ -37,7 +37,6 @@ use crate::audio::{Capturer, Lowered, Recorded};
 use crate::config::Config;
 use crate::engine::{self, Recognizer};
 use crate::fix;
-use crate::herdr;
 use crate::history;
 use crate::keys::KeyEvent;
 use crate::learn::Learner;
@@ -225,25 +224,14 @@ pub struct Session {
     /// live mode: it hears you past say's echo on speakers. Off as what it
     /// returns is dropped.
     vad: Box<dyn Fn() -> Option<Ask> + Send>,
-    /// Hands live mode's turns to a Herdr terminal, by its id, where it
-    /// can (`herdr::open`): `None` where it can't, and they are typed.
-    herdr: Opens,
 }
 
 /// Asks the system a yes or no.
 type Ask = Box<dyn Fn() -> bool + Send>;
 
-/// Opens a Herdr terminal, by its id, to hand turns to.
-type Opens = Box<dyn Fn(&str) -> Option<herdr::Turns> + Send>;
-
-/// Live mode, on: the microphone open, where its turns go, and what it
-/// heard between turns.
+/// Live mode, on: the microphone open, and what it heard between turns.
 struct Live {
     recording: Box<dyn Recorded>,
-    /// Where its turns go, from its first on.
-    pin: Option<Pin>,
-    /// Its window was not in front when a turn last would have started.
-    away: bool,
     onset: live::Onset,
     ring: live::Ring,
     duplex: live::Duplex,
@@ -257,18 +245,6 @@ struct Live {
     heard: Instant,
     /// When the screen was last checked for a lock.
     checked: Instant,
-}
-
-/// Where live mode sends each turn, pinned where its first is said: not
-/// as it begins, when the menu bar's menu that turned it on may be in
-/// front, or the dictation window of a double tap's first tap.
-enum Pin {
-    /// Typed into this window, and sent with Return, while it is in
-    /// front: no turn is heard while another is.
-    Window(Option<i64>),
-    /// Sent to this Herdr terminal, whatever is in front: typed while it
-    /// has focus in Herdr in front, else handed on through Herdr's core.
-    Terminal(String, herdr::Turns),
 }
 
 /// Judges how likely a voice has finished, 0 to 1, from its last 8 s.
@@ -378,7 +354,6 @@ impl Session {
             headphones: Box::new(crate::audio::speakers::headphones),
             locked: Box::new(live::locked),
             vad: Box::new(|| None),
-            herdr: Box::new(|_| None),
         }
     }
 
@@ -432,16 +407,6 @@ impl Session {
         vad: impl Fn() -> Option<crate::audio::vad::Voice> + Send + 'static,
     ) -> Session {
         self.vad = Box::new(vad);
-        self
-    }
-
-    /// Hand live mode's turns to a Herdr terminal with what `open` gives
-    /// for its id (`herdr::open`), where live mode begins in it.
-    pub fn herdr(
-        mut self,
-        open: impl Fn(&str) -> Option<herdr::Turns> + Send + 'static,
-    ) -> Session {
-        self.herdr = Box::new(open);
         self
     }
 
@@ -809,8 +774,6 @@ impl Session {
         );
         self.live = Some(Live {
             recording,
-            pin: None,
-            away: false,
             onset: live::Onset::default(),
             ring: live::Ring::default(),
             duplex: live::Duplex::default(),
@@ -905,82 +868,21 @@ impl Session {
             live.ring.clear();
             // You, talking over say: the turn starts from this take, as
             // what came before was say's.
-            let barging = live.vad.as_ref().is_some_and(|vad| vad());
-            if barging && self.may_start() {
+            if live.vad.as_ref().is_some_and(|vad| vad()) {
                 tracing::info!("live mode heard you over say");
-                if let Some(live) = self.live.as_mut() {
-                    live.ring.push(&samples);
-                }
+                live.ring.push(&samples);
                 self.start_turn();
             }
             return;
         }
         live.ring.push(&samples);
-        if live.onset.push(&samples) && self.may_start() {
+        if live.onset.push(&samples) {
             self.start_turn();
         }
     }
 
-    /// Whether a turn of live mode may start now: the first, pinning live
-    /// mode where it is said; later ones, pinned to a window, only while
-    /// it is in front, as a turn said elsewhere would not be typed. Each
-    /// change is logged.
-    fn may_start(&mut self) -> bool {
-        let window = match self.live.as_ref().map(|live| &live.pin) {
-            None => return false,
-            Some(None) => {
-                self.pin();
-                return true;
-            }
-            Some(Some(Pin::Terminal(..))) => return true,
-            Some(Some(Pin::Window(window))) => *window,
-        };
-        let here = self.output.front() == window;
-        let Some(live) = self.live.as_mut() else {
-            return false;
-        };
-        if live.away == here {
-            live.away = !here;
-            tracing::info!(
-                "live mode {}",
-                if here {
-                    "back in its window"
-                } else {
-                    "waits: its window is not in front"
-                }
-            );
-        }
-        if !here {
-            live.onset.reset();
-        }
-        here
-    }
-
-    /// Pin live mode where its first turn is said: in Herdr, to the
-    /// terminal with focus there, where Herdr's core takes turns; else to
-    /// the window in front.
-    fn pin(&mut self) {
-        let target = self.output.target();
-        let terminal = target
-            .terminal
-            .and_then(|id| (self.herdr)(&id).map(|send| (id, send)));
-        let pin = match terminal {
-            Some((id, send)) => {
-                tracing::info!("live mode sends to Herdr's {id}");
-                Pin::Terminal(id, send)
-            }
-            None => {
-                tracing::info!("live mode sends to the window in front");
-                Pin::Window(target.window)
-            }
-        };
-        if let Some(live) = self.live.as_mut() {
-            live.pin = Some(pin);
-        }
-    }
-
     /// Speech in live mode: a turn starts, heard from the audio kept
-    /// before it, with say held and hushed.
+    /// before it, with say held and hushed, for the window now in front.
     fn start_turn(&mut self) {
         let say = self.hush.as_ref().map(|hush| hush());
         if let Some(say) = &say {
@@ -994,10 +896,7 @@ impl Session {
         live.heard = now;
         live.relay.push(&live.ring.take());
         let relay = live.relay.clone();
-        let front = match live.pin {
-            Some(Pin::Window(window)) => window,
-            _ => None,
-        };
+        let front = self.output.front_other();
         self.engine.reset();
         let vocabulary = self.vocabulary();
         self.engine.bias(&vocabulary);
@@ -1025,26 +924,9 @@ impl Session {
         self.publish(false);
     }
 
-    /// Send a turn of live mode's `text` where live mode is pinned: typed
-    /// into `front`, its window, and sent with Return, while that window is
-    /// in front; to its Herdr terminal, typed so too while that terminal
-    /// has focus in Herdr in front, at once and whether its agent works or
-    /// not, else handed to it through Herdr's core.
-    fn send_line(&mut self, mut front: Option<i64>, text: &str) {
-        if let Some(Live {
-            pin: Some(Pin::Terminal(id, send)),
-            ..
-        }) = self.live.as_mut()
-        {
-            let target = self.output.target();
-            if target.terminal.as_deref() != Some(id.as_str()) {
-                tracing::info!("a live turn handed on to Herdr's {id}");
-                send(text.to_string());
-                return;
-            }
-            tracing::info!("a live turn typed into Herdr's {id}, in front");
-            front = target.window;
-        }
+    /// Send a turn of live mode's `text`: typed into `front`, the window
+    /// it started in, and sent with Return, while that window is in front.
+    fn send_line(&mut self, front: Option<i64>, text: &str) {
         if !self.type_at(front, 0, text) {
             return;
         }
@@ -1659,7 +1541,6 @@ pub(crate) mod tests {
     use super::*;
     use crate::config::Language;
     use crate::learn::{Extract, Learner};
-    use crate::output::Target;
     use crate::trigger::HOLD;
     use crate::turn;
     use anyhow::Context;
@@ -1736,8 +1617,9 @@ pub(crate) mod tests {
     pub(crate) struct Typed {
         pub(crate) text: Arc<Mutex<String>>,
         front: Arc<Mutex<Option<i64>>>,
-        /// What live mode is pinned to, where not the window in front.
-        target: Arc<Mutex<Option<Target>>>,
+        /// The window in front with callbox's own passed over, where that
+        /// is not the one in front.
+        other: Arc<Mutex<Option<i64>>>,
         /// The folder the app in front works in.
         folder: Arc<Mutex<Option<PathBuf>>>,
         /// Types past a held key, as macOS does.
@@ -1749,11 +1631,8 @@ pub(crate) mod tests {
         fn front(&self) -> Option<i64> {
             *self.front.lock().unwrap()
         }
-        fn target(&self) -> Target {
-            self.target.lock().unwrap().clone().unwrap_or(Target {
-                window: self.front(),
-                terminal: None,
-            })
+        fn front_other(&self) -> Option<i64> {
+            self.other.lock().unwrap().or_else(|| self.front())
         }
         fn folder(&self) -> Option<PathBuf> {
             self.folder.lock().unwrap().clone()
@@ -2740,29 +2619,19 @@ pub(crate) mod tests {
         assert_eq!(room.opened(), 1, "the microphone stays open");
     }
 
-    /// Live mode is pinned where its first turn is said, not where it was
-    /// turned on: from the menu bar, its menu was in front then. No turn
-    /// is heard while another window is in front, and they are again
-    /// once it is.
+    /// Each turn goes to the window in front as it starts, whatever the
+    /// one before went to.
     #[test]
-    fn live_mode_is_pinned_where_its_first_turn_is_said() {
+    fn each_live_turn_goes_to_the_window_in_front_as_it_starts() {
         let (room, typed, say) = (OpenMic::default(), Typed::default(), Say::default());
         room.then(600, 400);
         let engine = Box::new(Turns(vec!["One. ", "Two. "], false));
         let mut s = live(engine, &room, &typed, &System::default(), &say);
-        *typed.front.lock().unwrap() = Some(9);
-        turn_live(&mut s, Some(true)).unwrap();
         *typed.front.lock().unwrap() = Some(1);
+        turn_live(&mut s, Some(true)).unwrap();
         until_typed(&mut s, &typed, 100).expect("never typed");
         assert_eq!(typed_now(&typed), "One.\n");
         *typed.front.lock().unwrap() = Some(2);
-        room.then(500, 400);
-        let started = (0..20).any(|_| {
-            s.tick();
-            s.current.is_some()
-        });
-        assert!(!started, "a turn heard with another window in front");
-        *typed.front.lock().unwrap() = Some(1);
         room.then(500, 400);
         let sent = (0..100).any(|_| {
             s.tick();
@@ -2771,74 +2640,21 @@ pub(crate) mod tests {
         assert!(sent, "{:?}", typed_now(&typed));
     }
 
-    /// Live mode whose first turn is said in Herdr is pinned to its
-    /// terminal with focus. While that terminal is in front, each turn is
-    /// typed into it and sent, at once, whether its agent works or not;
-    /// while another terminal or another app is, the turn is handed to it
-    /// through Herdr's core.
+    /// A turn started with callbox's own in front, as its menu bar's menu
+    /// that turned live mode on, is for the window behind it.
     #[test]
-    fn live_mode_begun_in_herdr_sends_to_its_terminal_each_turn() {
-        let (room, typed, say) = (OpenMic::default(), Typed::default(), Say::default());
-        room.then(600, 400);
-        let engine = Box::new(Turns(
-            vec!["Change the port. ", "Run it. ", "Ship it. "],
-            false,
-        ));
-        let mut s = live(engine, &room, &typed, &System::default(), &say);
-        let herdr = |terminal: &str| {
-            Some(Target {
-                window: Some(1),
-                terminal: Some(terminal.into()),
-            })
-        };
-        *typed.target.lock().unwrap() = herdr("t7");
-        let handed = Arc::new(Mutex::new(Vec::new()));
-        let to = handed.clone();
-        s.herdr = Box::new(move |id: &str| {
-            let (to, id) = (to.clone(), id.to_string());
-            Some(Box::new(move |text: String| {
-                to.lock().unwrap().push((id.clone(), text));
-            }))
-        });
-        turn_live(&mut s, Some(true)).unwrap();
-        until_typed(&mut s, &typed, 100).expect("never typed");
-        assert_eq!(typed_now(&typed), "Change the port.\n");
-        assert!(handed.lock().unwrap().is_empty());
-        let handed_on = |s: &mut Session, n: usize| {
-            (0..100).any(|_| {
-                s.tick();
-                handed.lock().unwrap().len() == n
-            })
-        };
-        // Another terminal in Herdr.
-        *typed.target.lock().unwrap() = herdr("t8");
-        room.then(500, 400);
-        assert!(handed_on(&mut s, 1), "never handed on");
-        // Another app.
-        *typed.front.lock().unwrap() = Some(2);
-        *typed.target.lock().unwrap() = None;
-        room.then(500, 400);
-        assert!(handed_on(&mut s, 2), "never handed on");
-        let to = |text: &str| ("t7".to_string(), text.to_string());
-        assert_eq!(*handed.lock().unwrap(), [to("Run it."), to("Ship it.")]);
-        assert_eq!(typed_now(&typed), "Change the port.\n");
-        assert!(is_live(&s));
-    }
-
-    /// Where Herdr's core can't take turns, they are typed into its
-    /// window.
-    #[test]
-    fn a_herdr_terminal_out_of_reach_has_its_turns_typed() {
+    fn a_live_turn_passes_over_callbox_s_own_window() {
         let (room, typed, say) = (OpenMic::default(), Typed::default(), Say::default());
         room.then(600, 400);
         let engine = Box::new(Turns(vec!["Change the port. "], false));
         let mut s = live(engine, &room, &typed, &System::default(), &say);
-        *typed.target.lock().unwrap() = Some(Target {
-            window: Some(1),
-            terminal: Some("t7".into()),
-        });
+        *typed.front.lock().unwrap() = Some(9);
+        *typed.other.lock().unwrap() = Some(1);
         turn_live(&mut s, Some(true)).unwrap();
-        until_typed(&mut s, &typed, 80).expect("never typed");
+        ticks(&mut s, 12);
+        assert!(s.current.is_some(), "no turn started");
+        *typed.front.lock().unwrap() = Some(1);
+        until_typed(&mut s, &typed, 100).expect("never typed");
         assert_eq!(typed_now(&typed), "Change the port.\n");
     }
 

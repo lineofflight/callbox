@@ -4,7 +4,6 @@
 //! another, and the app and its window's document, for the folder a
 //! dictation is in (`crate::focus`).
 
-use super::Target;
 use crate::focus::{self, Front};
 use anyhow::{Result, anyhow};
 use core_foundation::base::{Boolean, CFType, CFTypeRef, TCFType};
@@ -55,10 +54,6 @@ const PATH_MAX: usize = 4096;
 /// UTF-16 units to a keystroke. A few dozen is safe; 20 is what the
 /// system takes reliably.
 const CHUNK: usize = 20;
-
-/// The longest live mode waits, as it begins, to learn what it is pinned
-/// to: Herdr is asked which terminal has focus.
-const PIN: Duration = Duration::from_millis(400);
 
 /// The Delete key, which takes back the character before the cursor
 /// (`kVK_Delete`).
@@ -132,7 +127,7 @@ fn ours(program: &Path, own: &Path) -> bool {
         .is_some_and(|folder| own.parent() == Some(folder))
 }
 
-/// The app in front for live mode to be pinned to (`pick`), as an element
+/// The app in front as a turn of live mode starts (`pick`), as an element
 /// and its pid.
 fn front_other() -> Option<(CFType, i32)> {
     let own = std::env::current_exe().ok()?;
@@ -154,7 +149,7 @@ fn front_other() -> Option<(CFType, i32)> {
 }
 
 /// Of `focused`, the app Accessibility says has focus, and `windows`, on
-/// screen front to back as (layer, pid), the app live mode is pinned to:
+/// screen front to back as (layer, pid), the app a turn of live mode is for:
 /// the focused one, if it has an ordinary window (layer 0) and is not
 /// callbox's own (`ours`); else the one with the frontmost such window.
 /// While the menu bar's menu is open, focus is said to be on callbox's
@@ -317,43 +312,10 @@ impl super::Output for Keyboard {
         focused_window()
     }
 
-    /// Off this thread, as `folder` is, for at most `PIN`: after that, the
-    /// window in front, as it would be anyway. What it found, and why not
-    /// Herdr's terminal where Herdr is in front, is logged, by the app's
-    /// name.
-    fn target(&self) -> Target {
-        let asked = Instant::now();
-        let deadline = asked + PIN;
-        let found = focus::within(PIN, move || {
-            let (app, pid) = front_other()?;
-            let window = Some(window_of(&app, pid));
-            let program = executable(pid)?;
-            let name = program
-                .file_name()
-                .map_or_else(String::new, |name| name.to_string_lossy().into_owned());
-            let terminal = if focus::herdr::is(&program) {
-                focus::herdr::terminal(&program, &focus::signed::herdr, deadline)
-                    .inspect_err(|why| tracing::info!("Herdr's terminal with focus unknown: {why}"))
-                    .ok()
-            } else {
-                None
-            };
-            tracing::info!(
-                "{name} in front, found in {} ms",
-                asked.elapsed().as_millis()
-            );
-            Some(Target { window, terminal })
-        });
-        found.unwrap_or_else(|| {
-            tracing::info!(
-                "the app in front unknown after {} ms",
-                asked.elapsed().as_millis()
-            );
-            Target {
-                window: self.front(),
-                terminal: None,
-            }
-        })
+    fn front_other(&self) -> Option<i64> {
+        front_other()
+            .map(|(app, pid)| window_of(&app, pid))
+            .or_else(focused_window)
     }
 
     /// Off this thread, as an app that does not answer keeps Accessibility
@@ -435,11 +397,11 @@ mod tests {
     use super::{chunks, ours, owners, pick};
     use std::path::Path;
 
-    /// Live mode is pinned to an app with an ordinary window, not to
+    /// A turn of live mode is for an app with an ordinary window, not
     /// callbox's own menu bar or the system's that hosts its menu, which
     /// Accessibility may say has focus while the menu is open.
     #[test]
-    fn live_mode_pins_an_app_with_an_ordinary_window() {
+    fn live_mode_picks_an_app_with_an_ordinary_window() {
         // Front to back, as (layer, pid): the menu bar (720), the window
         // server (439), callbox's dictation window (25), Herdr (60), then
         // Safari (21).

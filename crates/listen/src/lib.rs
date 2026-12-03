@@ -11,7 +11,6 @@ pub mod engine;
 pub mod fix;
 pub mod focus;
 pub mod grants;
-pub mod herdr;
 pub mod history;
 pub mod keys;
 pub mod learn;

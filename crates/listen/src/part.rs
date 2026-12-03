@@ -249,8 +249,7 @@ impl Listen {
         .minding(speaking)
         .telling(changed.clone())
         .showing(words)
-        .detecting(vad)
-        .herdr(crate::herdr::open);
+        .detecting(vad);
         if let Some(learner) = learner {
             session = session.learning(learner);
         }

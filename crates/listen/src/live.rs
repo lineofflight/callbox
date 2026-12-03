@@ -1,12 +1,10 @@
-//! Live mode: the microphone stays open, and each turn you say is sent
-//! where you said the first, until you leave: into the window then in
-//! front, callbox's own passed over, typed and sent with Return while it
-//! is in front, no turn heard while another is; or, in Herdr, to the
-//! terminal with focus there, typed while it is in front, else through
-//! Herdr's core (`crate::herdr`). A double tap of the key, the menu bar's switch or
-//! `callbox live` turn it on; a double tap, Esc, the switch, `callbox live
-//! off`, 5 minutes without a turn or the screen locking turn it off, each
-//! with its own cue.
+//! Live mode: the microphone stays open, and each turn you say is typed
+//! into the window in front as it starts, callbox's own passed over, and
+//! sent with Return, unless another window has come to the front by then.
+//! A double tap of the key, the menu bar's switch or `callbox live` turn
+//! it on; a double tap, Esc, the switch, `callbox live off`, 5 minutes
+//! without a turn or the screen locking turn it off, each with its own
+//! cue.
 //!
 //! Between turns only the level is heard (`Onset`): a turn starts once
 //! speech has run over the room's floor for `ONSET`, and the recogniser
