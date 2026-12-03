@@ -1142,11 +1142,20 @@ impl Session {
         };
         let voice = &mut self.voice;
         let judge = |audio: &[f32]| voice.as_mut().and_then(|judge| judge(audio));
-        // Nothing takes back a turn of live mode sent too soon.
-        let grace = if d.live { live::GRACE } else { Duration::ZERO };
+        // Nothing takes back a turn of live mode sent too soon, so it
+        // waits longer unless its words and voice both say it ended.
+        let grace = |v: &turn::Verdict| {
+            let certain = v.ending == turn::Ending::Finished
+                && v.finished.is_some_and(|p| p >= turn::CERTAIN);
+            if d.live && !certain {
+                live::GRACE
+            } else {
+                Duration::ZERO
+            }
+        };
         let quiet = pause.quiet;
         match d.turn.verdict(pause.at, quiet, step, peek, judge) {
-            Some(verdict) if quiet >= verdict.wait + grace => {
+            Some(verdict) if quiet >= verdict.wait + grace(&verdict) => {
                 tracing::info!(
                     "{} ended itself {:.1} s into a pause {}, its words {:?}, its voice finished {}",
                     if d.live { "a live turn" } else { "dictation" },
@@ -2605,6 +2614,30 @@ pub(crate) mod tests {
         );
         assert!(is_live(&s) && s.current.is_none());
         assert_eq!(say.held(), 0);
+    }
+
+    /// A finished thought whose voice sounds sure of it is sent a second
+    /// into its pause, with no grace; one it sounds less sure of waits
+    /// the grace out.
+    #[test]
+    fn a_turn_its_voice_is_sure_of_is_sent_with_no_grace() {
+        for (finished, at) in [(0.9, turn::FINISHED), (0.6, turn::FINISHED + live::GRACE)] {
+            let (room, typed, say) = (OpenMic::default(), Typed::default(), Say::default());
+            room.then(1000, 600);
+            let engine = withholding(vec!["Change the port"], " to 2255.");
+            let mut s = live(engine, &room, &typed, &System::default(), &say)
+                .judging(Box::new(move |_| Some(finished)));
+            turn_live(&mut s, Some(true)).unwrap();
+            ticks(&mut s, 16);
+            assert!(s.current.is_some(), "no turn started");
+            let took = until_typed(&mut s, &typed, 60).expect("never typed");
+            let pause =
+                Duration::from_millis(80) * (16 + took as u32) - Duration::from_millis(1600);
+            assert!(
+                pause >= at && pause < at + Duration::from_millis(800),
+                "{finished}: {pause:?}"
+            );
+        }
     }
 
     #[test]

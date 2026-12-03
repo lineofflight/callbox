@@ -39,6 +39,9 @@ pub const DOUBTED: Duration = Duration::from_secs(5);
 pub const OPEN: Duration = Duration::from_secs(8);
 /// The voice sounds finished from this likelihood up, as Smart Turn has it.
 pub const SURE: f32 = 0.5;
+/// From this likelihood up, the voice is sure enough that a live turn
+/// whose words end a thought is sent with no grace.
+pub const CERTAIN: f32 = 0.8;
 /// The audio the voice is judged on: Smart Turn's 8 s.
 const HEARD: usize = 8 * crate::engine::SAMPLE_RATE as usize;
 
