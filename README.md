@@ -49,7 +49,12 @@ Hold Right Command while you speak and let go when you're done, or tap it, speak
 
 Run `callbox --help` for the full command list.
 
-A [Herdr](https://github.com/lineofflight/herdr) mod in [integrations/herdr/callbox](integrations/herdr/callbox) shows which agent is speaking and lets you jump to it.
+A [Herdr](https://github.com/lineofflight/herdr) mod in [integrations/herdr/callbox](integrations/herdr/callbox) shows which agent is speaking, in a card at the window's bottom right, and a click on the card shows the agent. It comes with callbox: install it into Herdr, then open it once on each layout you use:
+
+    callbox herdr install
+    herdr-app do mod.open '{"name":"callbox"}'
+
+Or open callbox from the command palette (Cmd+Shift+P). It comes back with that layout from then on. Run `callbox herdr install` again after upgrading callbox to update the mod, and `callbox herdr uninstall` to remove it.
 
 ## Privacy
 

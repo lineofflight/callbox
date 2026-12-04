@@ -126,6 +126,11 @@ enum Command {
         #[arg(long, default_value_t = 80, value_name = "MS", requires = "wav")]
         chunk_ms: u32,
     },
+    /// Install or remove the Herdr mod, which shows which agent speaks.
+    Herdr {
+        #[command(subcommand)]
+        action: HerdrAction,
+    },
     /// Press, release, toggle or cancel dictation's key, for a key bound
     /// in a compositor, which docs/linux.md binds.
     #[command(hide = true)]
@@ -189,6 +194,15 @@ enum HistoryAction {
     },
     /// Forget them all.
     Clear,
+}
+
+/// What `callbox herdr` does with the mod built into callbox.
+#[derive(Subcommand)]
+enum HerdrAction {
+    /// Install the mod in Herdr, or update it to this callbox's.
+    Install,
+    /// Remove the mod from Herdr.
+    Uninstall,
 }
 
 /// What `callbox config` does without its screen, for scripts and the menu
@@ -815,6 +829,12 @@ fn dispatch(command: Command) -> anyhow::Result<()> {
             timings,
             chunk_ms,
         } => transcribe(&wav, timings, chunk_ms),
+        Command::Herdr {
+            action: HerdrAction::Install,
+        } => callbox::herdr::install(),
+        Command::Herdr {
+            action: HerdrAction::Uninstall,
+        } => callbox::herdr::uninstall(),
         Command::Models { part, fetch } => runtime.block_on(models(&Config::load(), part, fetch)),
         Command::Config { action: None } => {
             callbox::tui::run(runtime.handle().clone(), Config::load().base_url())

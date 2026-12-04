@@ -1,1 +1,6 @@
-{ "place": "none", "title": "callbox", "overlay": { "kind": "window", "frame": "none" } }
+{
+  "place": "none",
+  "title": "callbox",
+  "overlay": { "kind": "window", "frame": "none" },
+  "palette": [{ "title": "callbox", "command": "mod.open", "args": { "name": "callbox" }, "words": "speaking agent card" }]
+}
