@@ -2,8 +2,8 @@
 //! the command line; what it is built from lives here, so it can be
 //! tested: the parts, the daemon and its socket, `callbox transcribe`, where
 //! the log goes, what `callbox status` says, how each part is started and
-//! stopped, the settings screen, and the settings read and written
-//! without it.
+//! stopped, the settings screen, the settings read and written without
+//! it, and the Herdr mod.
 //!
 //! `service/windows.rs` keeps the rule `say` states for code that runs
 //! on one OS: its decisions compile under `cfg(any(windows, test))`, so
@@ -14,6 +14,7 @@ pub mod checklist;
 pub mod clone;
 pub mod daemon;
 pub mod hear;
+pub mod herdr;
 pub mod logging;
 pub mod part;
 pub mod service;
