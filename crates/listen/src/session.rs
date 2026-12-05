@@ -245,6 +245,9 @@ struct Live {
     heard: Instant,
     /// When the screen was last checked for a lock.
     checked: Instant,
+    /// say spoke since the last turn ended, or live mode began: the next
+    /// turn answers an agent.
+    spoke: bool,
 }
 
 /// Judges how likely a voice has finished, 0 to 1, from its last 8 s.
@@ -781,6 +784,7 @@ impl Session {
             vad,
             heard: now,
             checked: now,
+            spoke: false,
         });
         if !self.trigger.live() {
             self.trigger.set_live(true);
@@ -862,6 +866,7 @@ impl Session {
             }
         }
         let speaking = (self.speaking)();
+        live.spoke |= speaking;
         let headphones = speaking && (self.headphones)();
         if live.duplex.deaf(now, speaking, headphones) {
             live.onset.reset();
@@ -1126,6 +1131,7 @@ impl Session {
     /// speech is as long as how its words end asks for (`turn`).
     fn said(&mut self) -> bool {
         let step = engine::step(self.config.language);
+        let answers = self.live.as_ref().is_some_and(|live| live.spoke);
         let Some(d) = self.current.as_mut() else {
             return false;
         };
@@ -1143,21 +1149,26 @@ impl Session {
         let voice = &mut self.voice;
         let judge = |audio: &[f32]| voice.as_mut().and_then(|judge| judge(audio));
         // Nothing takes back a turn of live mode sent too soon, so it
-        // waits longer unless its words and voice both say it ended.
-        let grace = |v: &turn::Verdict| {
+        // waits longer unless its words and voice both say it ended; a
+        // short one that answers no agent waits as words with no mark do.
+        let wait = |v: &turn::Verdict| {
             let certain = v.ending == turn::Ending::Finished
                 && v.finished.is_some_and(|p| p >= turn::CERTAIN);
-            if d.live && !certain {
-                live::GRACE
+            if !d.live {
+                v.wait
+            } else if v.words <= live::SHORT && !answers {
+                v.wait.max(turn::UNMARKED) + live::GRACE
+            } else if certain {
+                v.wait
             } else {
-                Duration::ZERO
+                v.wait + live::GRACE
             }
         };
         let quiet = pause.quiet;
         match d.turn.verdict(pause.at, quiet, step, peek, judge) {
-            Some(verdict) if quiet >= verdict.wait + grace(&verdict) => {
+            Some(verdict) if quiet >= wait(&verdict) => {
                 tracing::info!(
-                    "{} ended itself {:.1} s into a pause {}, its words {:?}, its voice finished {}",
+                    "{} ended itself {:.1} s into a pause {}, its words {:?}, {} of them{}, its voice finished {}",
                     if d.live { "a live turn" } else { "dictation" },
                     quiet.as_secs_f32(),
                     if pause.by_words {
@@ -1166,6 +1177,12 @@ impl Session {
                         "heard in the audio"
                     },
                     verdict.ending,
+                    verdict.words,
+                    match (d.live, answers) {
+                        (false, _) => "",
+                        (true, true) => ", answering an agent",
+                        (true, false) => ", answering no agent",
+                    },
                     verdict
                         .finished
                         .map_or("unheard".to_string(), |p| format!("at {p:.2}"))
@@ -1215,6 +1232,11 @@ impl Session {
         let Some(mut d) = self.current.take() else {
             return;
         };
+        if d.live
+            && let Some(live) = self.live.as_mut()
+        {
+            live.spoke = false;
+        }
         let before = self.last.take();
         let elapsed = d
             .stopped
@@ -2640,15 +2662,82 @@ pub(crate) mod tests {
         }
     }
 
+    /// A short turn that answers no agent may open a thought still being
+    /// gathered: it waits as words with no mark do, however sure its
+    /// voice. One after say spoke, or a longer one, is sent as before.
+    #[test]
+    fn a_short_turn_that_answers_no_agent_waits_for_more() {
+        for (spoke, said, held, at) in [
+            (false, "Okay", ".", turn::UNMARKED + live::GRACE),
+            (true, "Okay", ".", turn::FINISHED),
+            (false, "Change the port", " to 2255.", turn::FINISHED),
+        ] {
+            let (room, typed, say) = (OpenMic::default(), Typed::default(), Say::default());
+            let system = System::default();
+            let engine = withholding(vec![said], held);
+            let mut s = live(engine, &room, &typed, &system, &say).judging(Box::new(|_| Some(0.9)));
+            turn_live(&mut s, Some(true)).unwrap();
+            if spoke {
+                System::set(&system.speaking, true);
+                ticks(&mut s, 5);
+                System::set(&system.speaking, false);
+                std::thread::sleep(live::ECHO);
+            }
+            room.then(1000, 600);
+            ticks(&mut s, 16);
+            assert!(s.current.is_some(), "no turn started");
+            let took = until_typed(&mut s, &typed, 80).expect("never typed");
+            let pause =
+                Duration::from_millis(80) * (16 + took as u32) - Duration::from_millis(1600);
+            assert!(
+                pause >= at && pause < at + Duration::from_millis(800),
+                "{said:?}, say spoke {spoke}: {pause:?}"
+            );
+        }
+    }
+
+    /// say having spoken answers only the turn after it: the next is
+    /// fresh, and a short one waits.
+    #[test]
+    fn only_the_turn_after_say_answers_it() {
+        let (room, typed, say) = (OpenMic::default(), Typed::default(), Say::default());
+        let system = System::default();
+        let engine = Box::new(Turns(vec!["Yes. ", "Okay. "], false));
+        let mut s = live(engine, &room, &typed, &system, &say).judging(Box::new(|_| Some(0.9)));
+        turn_live(&mut s, Some(true)).unwrap();
+        System::set(&system.speaking, true);
+        ticks(&mut s, 5);
+        System::set(&system.speaking, false);
+        std::thread::sleep(live::ECHO);
+        room.then(600, 400);
+        until_typed(&mut s, &typed, 60).expect("never typed");
+        assert_eq!(typed_now(&typed), "Yes.\n");
+        room.then(600, 400);
+        let took = (1..=100)
+            .find(|_| {
+                s.tick();
+                typed_now(&typed) == "Yes.\nOkay.\n"
+            })
+            .expect("never typed");
+        let pause = Duration::from_millis(80) * took as u32 - Duration::from_millis(1000);
+        assert!(pause >= turn::UNMARKED + live::GRACE, "{pause:?}");
+    }
+
     #[test]
     fn turns_follow_one_another() {
         let (room, typed, say) = (OpenMic::default(), Typed::default(), Say::default());
         room.then(600, 400).then(3500, 400);
-        let engine = Box::new(Turns(vec!["One. ", "Two. "], false));
+        let engine = Box::new(Turns(
+            vec!["Change the port to 2255. ", "Then run the tests. "],
+            false,
+        ));
         let mut s = live(engine, &room, &typed, &System::default(), &say);
         turn_live(&mut s, Some(true)).unwrap();
         ticks(&mut s, 150);
-        assert_eq!(typed_now(&typed), "One.\nTwo.\n");
+        assert_eq!(
+            typed_now(&typed),
+            "Change the port to 2255.\nThen run the tests.\n"
+        );
         assert_eq!(room.opened(), 1, "the microphone stays open");
     }
 
@@ -2856,7 +2945,7 @@ pub(crate) mod tests {
     fn in_a_noisy_room_a_turn_ends_once_its_words_stop() {
         let (room, typed, say) = (OpenMic::default(), Typed::default(), Say::default());
         room.then(600, 400).babble(8000);
-        let engine = Box::new(Turns(vec!["One. "], false));
+        let engine = Box::new(Turns(vec!["Change the port to 2255. "], false));
         let mut s = live(engine, &room, &typed, &System::default(), &say);
         turn_live(&mut s, Some(true)).unwrap();
         let started = (0..12).any(|_| {
@@ -2865,7 +2954,7 @@ pub(crate) mod tests {
         });
         assert!(started, "no turn started");
         let took = until_typed(&mut s, &typed, 60).expect("never typed");
-        assert_eq!(typed_now(&typed), "One.\n");
+        assert_eq!(typed_now(&typed), "Change the port to 2255.\n");
         // Its word came on its first take; the words' pause, then the
         // tail, which the noise grows to its longest.
         let after = Duration::from_millis(80) * took as u32;

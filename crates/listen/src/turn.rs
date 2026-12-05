@@ -108,6 +108,11 @@ pub fn ending(text: &str) -> Ending {
     }
 }
 
+/// How `text` ends, and how many words it has.
+fn said(text: &str) -> (Ending, usize) {
+    (ending(text), text.split_whitespace().count())
+}
+
 /// How long into a pause the recogniser has given every word before it,
 /// stepping each `step`: a step to reach the pause past its right
 /// context, a step's wait at most for that step, and an encoder frame.
@@ -161,6 +166,8 @@ pub fn pause(
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Verdict {
     pub ending: Ending,
+    /// The words said so far, those held back with them.
+    pub words: usize,
     pub finished: Option<f32>,
     pub wait: Duration,
 }
@@ -170,9 +177,9 @@ pub struct Verdict {
 struct Look {
     /// The frame the speech before it ended on.
     pause: usize,
-    /// How the words ended with those held back, if the recogniser could
-    /// show them.
-    ending: Option<Ending>,
+    /// How the words ended with those held back, and how many there
+    /// were, if the recogniser could show them.
+    said: Option<(Ending, usize)>,
     finished: Option<f32>,
 }
 
@@ -219,18 +226,19 @@ impl Turn {
             _ => {
                 let look = Look {
                     pause,
-                    ending: peek().map(|held| ending(&format!("{}{held}", self.heard))),
+                    said: peek().map(|held| said(&format!("{}{held}", self.heard))),
                     finished: judge(self.audio.make_contiguous()),
                 };
                 self.looked = Some(look);
                 look
             }
         };
-        let ending = look
-            .ending
-            .or_else(|| (quiet >= heard_out(step)).then(|| ending(&self.heard)))?;
+        let (ending, words) = look
+            .said
+            .or_else(|| (quiet >= heard_out(step)).then(|| said(&self.heard)))?;
         Some(Verdict {
             ending,
+            words,
             finished: look.finished,
             wait: wait(ending, look.finished),
         })
@@ -328,6 +336,7 @@ mod tests {
         let verdict = turn.verdict(10, LOOK, STEP, peek(" to 2255."), |_| Some(0.8));
         let want = Verdict {
             ending: Ending::Finished,
+            words: 5,
             finished: Some(0.8),
             wait: FINISHED,
         };

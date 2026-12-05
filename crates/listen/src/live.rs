@@ -10,9 +10,10 @@
 //! speech has run over the room's floor for `ONSET`, and the recogniser
 //! hears it from `PREROLL` before then, so its first syllable is kept.
 //! It ends as a tapped dictation does (`turn`), a second later, as
-//! nothing takes back a turn sent too soon; one that gives no word within
-//! `CONFIRM` was a noise, and is dropped, and while that noise goes on,
-//! only speech louder than it by `OVER` starts a turn.
+//! nothing takes back a turn sent too soon, and a short one that answers
+//! no agent as words with no mark do (`SHORT`); one that gives no word
+//! within `CONFIRM` was a noise, and is dropped, and while that noise
+//! goes on, only speech louder than it by `OVER` starts a turn.
 //!
 //! On speakers the microphone is deaf while say speaks and `ECHO` after
 //! (`Duplex`), so an agent is never heard as you, but for the
@@ -41,6 +42,10 @@ pub const ECHO: Duration = Duration::from_millis(300);
 pub const IDLE: Duration = Duration::from_secs(5 * 60);
 /// What each pause a turn waits for is longer by than a tap's.
 pub const GRACE: Duration = Duration::from_secs(1);
+/// A turn of this many words or fewer that answers no agent, as a lone
+/// "Okay." or "So.", may open a thought still being gathered, so it
+/// waits as words with no mark do.
+pub const SHORT: usize = 3;
 /// A turn with no word this long after it started was no speech.
 pub const CONFIRM: Duration = Duration::from_secs(3);
 /// How often the screen is checked for a lock, and the output for
