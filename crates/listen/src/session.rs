@@ -492,8 +492,16 @@ impl Session {
     }
 
     /// How long to wait, from `now`, for an event before the next tick: a
-    /// poll, or until a dictation's base tail has passed, if sooner.
+    /// poll, or until a dictation's base tail has passed, if sooner. With
+    /// no dictation and live mode off, only an event wakes it, but for
+    /// letting the last dictation go.
     fn wait(&self, now: Instant) -> Duration {
+        if self.current.is_none() && self.live.is_none() {
+            // A poll past, as it is let go only once over `JOINS` old.
+            return self.last.as_ref().map_or(Duration::MAX, |last| {
+                (last.ended + JOINS + POLL).saturating_duration_since(now)
+            });
+        }
         let base = self
             .current
             .as_ref()
@@ -4504,7 +4512,7 @@ pub(crate) mod tests {
     #[test]
     fn a_tail_is_waited_for_to_its_end() {
         let mut s = taped(vec![], &Typed::default(), &Tape::default());
-        assert_eq!(s.wait(Instant::now()), POLL, "nothing records");
+        assert_eq!(s.wait(Instant::now()), Duration::MAX, "nothing records");
         held(&mut s);
         let stopped = s.current.as_ref().and_then(|d| d.stopped).unwrap();
         assert_eq!(s.wait(stopped), POLL, "more than a poll to go");
@@ -4512,6 +4520,27 @@ pub(crate) mod tests {
         assert_eq!(s.wait(stopped + tail::BASE - left), left);
         // Speech may run into its end and hold the tail open.
         assert_eq!(s.wait(stopped + tail::BASE), POLL, "past the base");
+    }
+
+    /// Idle, nothing wakes the session but an event: no clock, but for
+    /// the one that lets the last dictation go. Live mode polls its
+    /// microphone.
+    #[test]
+    fn an_idle_session_waits_for_an_event() {
+        let mut s = taped(vec!["Hello "], &Typed::default(), &Tape::default());
+        assert_eq!(s.wait(Instant::now()), Duration::MAX);
+        let ended = Instant::now();
+        s.last = Some(Last {
+            text: String::new(),
+            front: None,
+            touches: 0,
+            ended,
+        });
+        let wait = s.wait(ended);
+        assert!(wait > JOINS && wait <= JOINS + POLL, "{wait:?}");
+        s.last = None;
+        s.begin_live(Box::new(live::Relay::default()));
+        assert_eq!(s.wait(Instant::now()), POLL);
     }
 
     #[test]

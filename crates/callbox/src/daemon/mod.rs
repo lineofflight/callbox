@@ -55,6 +55,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use tokio::sync::{Notify, mpsc};
+use tokio::time::MissedTickBehavior;
 use tracing::{info, warn};
 
 /// How often the daemon looks for a part that ended on its own, and at
@@ -502,6 +503,8 @@ impl Daemon {
         self.start().await;
         let mut tick = tokio::time::interval(TICK);
         let mut recheck = tokio::time::interval(RECHECK);
+        // Not for each second it was not asked.
+        recheck.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let stopped = stopped();
         tokio::pin!(stopped);
         let stirred = self.stirred.clone();
@@ -526,7 +529,7 @@ impl Daemon {
                     None => return Ok(()),
                 },
                 _ = tick.tick() => self.tick().await,
-                _ = recheck.tick() => self.recheck(),
+                _ = recheck.tick(), if matches!(self.listen, ListenPart::Waiting(_)) => self.recheck(),
                 () = stirred.notified() => {}
             }
         }

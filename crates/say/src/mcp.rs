@@ -707,10 +707,6 @@ async fn send_level(mut socket: WebSocket, level: Level, shutdown: CancellationT
     let _ = socket.send(Message::Close(None)).await;
 }
 
-/// How often the words are looked at for a change: 10 times a second,
-/// while a dictation's change about once a second.
-const WORDS_EVERY: Duration = Duration::from_millis(100);
-
 /// The words a dictation has heard so far, sent over a WebSocket as
 /// `{"words":"We split the daemon"}`, all of them each time they change
 /// while it records; as it ends, the words it came to, put right where
@@ -753,14 +749,12 @@ fn here(carrier: Option<bool>) -> Result<(), Box<Response>> {
 
 async fn send_words(mut socket: WebSocket, words: Words, shutdown: CancellationToken) {
     let _listening = words.listen();
-    let mut tick = tokio::time::interval(WORDS_EVERY);
-    tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
     // A dictation that ended before the client came is none of its.
     let mut seen = words.after(None).filter(|h| h.ended).map(|h| h.n);
     let mut sent = String::new();
     loop {
         tokio::select! {
-            _ = tick.tick() => {}
+            () = words.stirred(seen) => {}
             _ = shutdown.cancelled() => break,
             // What the client sends is ignored; its going away ends this.
             received = socket.recv() => match received {
