@@ -17,8 +17,11 @@
 //! As its tail ends, a dictation the recogniser can hear again whole is
 //! (`Recognizer::reread`), and the second hearing is typed in place of
 //! the stream; any other is typed as it streamed. It is typed where it
-//! began: not if another window is in front by then, or a password field
-//! has the keyboard. Where a held modifier would reach the typed keys and
+//! began: if another window has come to the front by then, as another
+//! agent's script brings its own, the dictation's is brought back for it,
+//! and the other given the front back after (`Output::raise`); not if
+//! that window is gone or will not come, or a password field has the
+//! keyboard. Where a held modifier would reach the typed keys and
 //! make shortcuts of them (all but macOS, which types without modifiers),
 //! it waits for the key to come up.
 //!
@@ -90,6 +93,14 @@ const SETTLE: Duration = Duration::from_millis(250);
 /// let go. What is heard decides, not the clock: at 0.7 s between them
 /// and at 6.8 s the same pairs were heard as one sentence.
 const JOINS: Duration = Duration::from_secs(10);
+
+/// How long a window brought back to the front for a dictation has to get
+/// there; one that takes longer is not typed into.
+const BRING: Duration = Duration::from_millis(500);
+/// How long the keys typed into a window brought back get to reach it
+/// before the front is given back: the system hands each to the app in
+/// front as it takes it, not as it was typed.
+const LAND: Duration = Duration::from_millis(150);
 
 /// Whether the start sound plays before the microphone opens on `os`. On a
 /// Mac the microphone opens only once its device has started, about half
@@ -581,7 +592,7 @@ impl Session {
         if self.may_type()
             && let Some((text, front)) = self.waiting.take()
         {
-            self.type_at(front, 0, &text);
+            self.type_at(front, 0, &text, false);
         }
         self.publish(false);
     }
@@ -932,17 +943,7 @@ impl Session {
     /// Send a turn of live mode's `text`: typed into `front`, the window
     /// it started in, and sent with Return, while that window is in front.
     fn send_line(&mut self, front: Option<i64>, text: &str) {
-        if !self.type_at(front, 0, text) {
-            return;
-        }
-        if let Err(why) = guard(self.output.as_ref(), front) {
-            tracing::info!("not sending: {why}");
-            return;
-        }
-        match self.output.enter() {
-            Ok(()) => tracing::info!("a live turn sent"),
-            Err(e) => tracing::warn!("sending failed: {e:#}"),
-        }
+        self.type_at(front, 0, text, true);
     }
 
     /// The vocabulary a dictation starting now is heard with: the user's,
@@ -1305,7 +1306,7 @@ impl Session {
                     Some((join, before)) => (join.erase, &join.text, join.apply(before)),
                     None => (0, &d.said, d.said.clone()),
                 };
-                if self.type_at(d.front, erase, text) {
+                if self.type_at(d.front, erase, text, false) {
                     self.last = Some(Last {
                         text: stands,
                         front: d.front,
@@ -1490,9 +1491,70 @@ impl Session {
     }
 
     /// Take back the `erase` characters before the cursor and type `text`
-    /// there, in the window `front`, where the dictation began; whether
-    /// it was typed, all of it.
-    fn type_at(&mut self, front: Option<i64>, erase: usize, text: &str) -> bool {
+    /// there, in the window `front`, where the dictation began, then press
+    /// Return if `send`; whether it was typed, all of it. Another window
+    /// in front by then is passed over: `front` is brought back for it, and
+    /// the other given the front back after, so the borrow is brief.
+    fn type_at(&mut self, front: Option<i64>, erase: usize, text: &str, send: bool) -> bool {
+        let other = self.bring_back(front);
+        let typed = self.type_here(front, erase, text) && (!send || self.send_here(front));
+        if let Some(other) = other {
+            std::thread::sleep(LAND);
+            if self.output.raise(other) {
+                tracing::info!("gave the front back to the window before it");
+            }
+        }
+        typed
+    }
+
+    /// Bring `front`, the window a dictation began in, back to the front
+    /// if another has come there, waiting `BRING` at most for it: the
+    /// other, to give the front back to, once `front` was asked to come.
+    fn bring_back(&self, front: Option<i64>) -> Option<i64> {
+        let (Some(then), Some(now)) = (front, self.output.front()) else {
+            return None;
+        };
+        if then == now {
+            return None;
+        }
+        let asked = Instant::now();
+        if !self.output.raise(then) {
+            tracing::info!("the window it began in cannot be brought back");
+            return None;
+        }
+        while self.output.front() != Some(then) && asked.elapsed() < BRING {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        if self.output.front() == Some(then) {
+            tracing::info!(
+                "brought the window it began in back to the front in {} ms",
+                asked.elapsed().as_millis()
+            );
+        }
+        Some(now)
+    }
+
+    /// Press Return in `front`, while it is in front: live mode sends each
+    /// turn so. Whether it was.
+    fn send_here(&mut self, front: Option<i64>) -> bool {
+        if let Err(why) = guard(self.output.as_ref(), front) {
+            tracing::info!("not sending: {why}");
+            return false;
+        }
+        match self.output.enter() {
+            Ok(()) => {
+                tracing::info!("a live turn sent");
+                true
+            }
+            Err(e) => {
+                tracing::warn!("sending failed: {e:#}");
+                false
+            }
+        }
+    }
+
+    /// `type_at`, once `front` is in front, if it came.
+    fn type_here(&mut self, front: Option<i64>, erase: usize, text: &str) -> bool {
         if let Err(why) = guard(self.output.as_ref(), front) {
             tracing::info!("not typing: {why}");
             return false;
@@ -1657,10 +1719,30 @@ pub(crate) mod tests {
         past_held: bool,
         /// Characters taken back.
         erased: Arc<AtomicUsize>,
+        /// The windows still there to be brought to the front.
+        windows: Arc<Mutex<Vec<i64>>>,
+        /// A window asked to the front stays behind.
+        stays: Arc<AtomicBool>,
+        /// Each window asked to the front, in turn.
+        raised: Arc<Mutex<Vec<i64>>>,
+        /// A password field has the keyboard.
+        password: Arc<AtomicBool>,
+        /// The window in front as each text and Return went in.
+        typed_in: Arc<Mutex<Vec<Option<i64>>>>,
     }
     impl Output for Typed {
         fn front(&self) -> Option<i64> {
             *self.front.lock().unwrap()
+        }
+        fn raise(&self, window: i64) -> bool {
+            self.raised.lock().unwrap().push(window);
+            if !self.windows.lock().unwrap().contains(&window) {
+                return false;
+            }
+            if !self.stays.load(Ordering::SeqCst) {
+                *self.front.lock().unwrap() = Some(window);
+            }
+            true
         }
         fn front_other(&self) -> Option<i64> {
             self.other.lock().unwrap().or_else(|| self.front())
@@ -1669,9 +1751,10 @@ pub(crate) mod tests {
             self.folder.lock().unwrap().clone()
         }
         fn secure(&self) -> bool {
-            false
+            self.password.load(Ordering::SeqCst)
         }
         fn type_text(&mut self, text: &str) -> Result<()> {
+            self.typed_in.lock().unwrap().push(self.front());
             self.text.lock().unwrap().push_str(text);
             Ok(())
         }
@@ -1691,6 +1774,7 @@ pub(crate) mod tests {
         }
         /// Return, as a line's end.
         fn enter(&mut self) -> Result<()> {
+            self.typed_in.lock().unwrap().push(self.front());
             self.text.lock().unwrap().push('\n');
             Ok(())
         }
@@ -2796,6 +2880,27 @@ pub(crate) mod tests {
         assert!(is_live(&s));
     }
 
+    /// Another window come to the front as a turn ends, as another
+    /// agent's script brings its own: the turn's is brought back, the turn
+    /// typed and sent there, and the other given the front back.
+    #[test]
+    fn a_live_turn_brings_its_window_back_to_be_sent() {
+        let (room, typed, say) = (OpenMic::default(), Typed::default(), Say::default());
+        room.then(600, 400);
+        let engine = Box::new(Turns(vec!["Change the port. "], false));
+        let mut s = live(engine, &room, &typed, &System::default(), &say);
+        *typed.windows.lock().unwrap() = vec![1, 2];
+        turn_live(&mut s, Some(true)).unwrap();
+        ticks(&mut s, 12);
+        assert!(s.current.is_some(), "no turn started");
+        *typed.front.lock().unwrap() = Some(2);
+        until_typed(&mut s, &typed, 100).expect("never typed");
+        assert_eq!(typed_now(&typed), "Change the port.\n");
+        assert_eq!(*typed.typed_in.lock().unwrap(), [Some(1), Some(1)]);
+        assert_eq!(*typed.raised.lock().unwrap(), [1, 2]);
+        assert_eq!(typed.front(), Some(2));
+    }
+
     /// On speakers what is heard while say speaks, and 300 ms after, is
     /// no turn: an agent is never heard as you.
     #[test]
@@ -3190,6 +3295,82 @@ pub(crate) mod tests {
         past_the_tail(&mut s);
         assert!(s.current.is_none(), "still in its tail");
         assert_eq!(typed_now(&typed), "");
+    }
+
+    /// A dictation ending with another window in front, as another
+    /// agent's script brings its own: its window is brought back, typed
+    /// into, and the other given the front back.
+    #[test]
+    fn a_dictation_brings_its_window_back_and_gives_the_front_back() {
+        let typed = Typed::default();
+        *typed.front.lock().unwrap() = Some(1);
+        *typed.windows.lock().unwrap() = vec![1, 2];
+        let mut s = session(vec!["one ", "two "], &typed);
+        press(&mut s, Duration::from_millis(100));
+        s.tick();
+        s.tick();
+        *typed.front.lock().unwrap() = Some(2);
+        press(&mut s, Duration::from_millis(50));
+        past_the_tail(&mut s);
+        assert_eq!(typed_now(&typed), "one two ");
+        assert_eq!(*typed.typed_in.lock().unwrap(), [Some(1)]);
+        assert_eq!(*typed.raised.lock().unwrap(), [1, 2]);
+        assert_eq!(typed.front(), Some(2));
+    }
+
+    /// Its window closed meanwhile: nothing is typed, and the front is
+    /// left as it is.
+    #[test]
+    fn a_dictation_whose_window_is_gone_is_not_typed() {
+        let typed = Typed::default();
+        *typed.front.lock().unwrap() = Some(1);
+        *typed.windows.lock().unwrap() = vec![2];
+        let mut s = session(vec!["one ", "two "], &typed);
+        press(&mut s, Duration::from_millis(100));
+        s.tick();
+        *typed.front.lock().unwrap() = Some(2);
+        press(&mut s, Duration::from_millis(50));
+        past_the_tail(&mut s);
+        assert_eq!(typed_now(&typed), "");
+        assert_eq!(*typed.raised.lock().unwrap(), [1]);
+        assert_eq!(typed.front(), Some(2));
+    }
+
+    /// A window that does not come to the front in time is not typed
+    /// into, and the other is given the front back all the same.
+    #[test]
+    fn a_dictation_whose_window_stays_behind_is_not_typed() {
+        let typed = Typed::default();
+        *typed.front.lock().unwrap() = Some(1);
+        *typed.windows.lock().unwrap() = vec![1, 2];
+        typed.stays.store(true, Ordering::SeqCst);
+        let mut s = session(vec!["one ", "two "], &typed);
+        press(&mut s, Duration::from_millis(100));
+        s.tick();
+        *typed.front.lock().unwrap() = Some(2);
+        press(&mut s, Duration::from_millis(50));
+        past_the_tail(&mut s);
+        assert_eq!(typed_now(&typed), "");
+        assert_eq!(*typed.raised.lock().unwrap(), [1, 2]);
+    }
+
+    /// A password field with the keyboard in the window brought back is
+    /// still not typed into.
+    #[test]
+    fn a_password_field_in_the_window_brought_back_is_not_typed_into() {
+        let typed = Typed::default();
+        *typed.front.lock().unwrap() = Some(1);
+        *typed.windows.lock().unwrap() = vec![1, 2];
+        typed.password.store(true, Ordering::SeqCst);
+        let mut s = session(vec!["one ", "two "], &typed);
+        press(&mut s, Duration::from_millis(100));
+        s.tick();
+        *typed.front.lock().unwrap() = Some(2);
+        press(&mut s, Duration::from_millis(50));
+        past_the_tail(&mut s);
+        assert_eq!(typed_now(&typed), "");
+        assert_eq!(*typed.raised.lock().unwrap(), [1, 2]);
+        assert_eq!(typed.front(), Some(2));
     }
 
     /// Only the window in front as it ends counts: one left and come back

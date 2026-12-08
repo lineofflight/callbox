@@ -2,10 +2,12 @@
 //! does not matter and no modifier held down changes the words. And what
 //! Accessibility says is in front: the window, so nothing is typed into
 //! another, and the app and its window's document, for the folder a
-//! dictation is in (`crate::focus`).
+//! dictation is in (`crate::focus`). Accessibility also brings a window
+//! back to the front, for a dictation that began in it.
 
 use crate::focus::{self, Front};
 use anyhow::{Result, anyhow};
+use core_foundation::array::CFArray;
 use core_foundation::base::{Boolean, CFType, CFTypeRef, TCFType};
 use core_foundation::boolean::CFBoolean;
 use core_foundation::dictionary::CFDictionary;
@@ -41,6 +43,12 @@ unsafe extern "C" {
         value: *mut CFTypeRef,
     ) -> i32;
     fn AXUIElementGetPid(element: AXUIElementRef, pid: *mut i32) -> i32;
+    fn AXUIElementSetAttributeValue(
+        element: AXUIElementRef,
+        attribute: CFStringRef,
+        value: CFTypeRef,
+    ) -> i32;
+    fn AXUIElementPerformAction(element: AXUIElementRef, action: CFStringRef) -> i32;
 }
 
 // In libSystem.
@@ -117,6 +125,46 @@ fn window_of(app: &CFType, pid: i32) -> i64 {
             .map_or(0, |window| CFHash(window.as_CFTypeRef()) as u32)
     };
     (i64::from(pid) << 32) | i64::from(hash)
+}
+
+/// Brings `id`, a window as `window_of` names it, to the front: raised and
+/// made main in its app, and the app made frontmost. Whether the window
+/// is still there; the id of an app that names no window is the app's.
+fn raise(id: i64) -> bool {
+    let (pid, hash) = ((id >> 32) as i32, id as u32);
+    let yes = CFBoolean::true_value();
+    // SAFETY: the app element is ours, released by wrapping it under the
+    // create rule; the windows are the array's, which outlives their use.
+    unsafe {
+        let app = AXUIElementCreateApplication(pid);
+        if app.is_null() {
+            return false;
+        }
+        let app = CFType::wrap_under_create_rule(app as CFTypeRef);
+        if hash != 0 {
+            let Some(windows) = attribute(app.as_CFTypeRef(), "AXWindows")
+                .and_then(|windows| windows.downcast::<CFArray>())
+            else {
+                return false;
+            };
+            let Some(window) = windows
+                .iter()
+                .find(|window| CFHash(**window) as u32 == hash)
+            else {
+                return false;
+            };
+            let main = CFString::from_static_string("AXMain");
+            AXUIElementSetAttributeValue(*window, main.as_concrete_TypeRef(), yes.as_CFTypeRef());
+            let action = CFString::from_static_string("AXRaise");
+            AXUIElementPerformAction(*window, action.as_concrete_TypeRef());
+        }
+        let frontmost = CFString::from_static_string("AXFrontmost");
+        AXUIElementSetAttributeValue(
+            app.as_CFTypeRef(),
+            frontmost.as_concrete_TypeRef(),
+            yes.as_CFTypeRef(),
+        ) == 0
+    }
 }
 
 /// Whether `program` is callbox's own: beside this one, as the menu bar
@@ -316,6 +364,10 @@ impl super::Output for Keyboard {
         front_other()
             .map(|(app, pid)| window_of(&app, pid))
             .or_else(focused_window)
+    }
+
+    fn raise(&self, window: i64) -> bool {
+        raise(window)
     }
 
     /// Off this thread, as an app that does not answer keeps Accessibility

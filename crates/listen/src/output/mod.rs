@@ -34,6 +34,12 @@ pub trait Output: Send {
         self.front()
     }
 
+    /// Bring `window`, as `front` names one, and its app to the front:
+    /// whether it is still there to be. Where the system will not, never.
+    fn raise(&self, _window: i64) -> bool {
+        false
+    }
+
     /// The folder the app in front works in, as a terminal's directory or
     /// that of an editor's open file, for the vocabulary of the project
     /// it is under (see `crate::focus`); `None` where the system will not
