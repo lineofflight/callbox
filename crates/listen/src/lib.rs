@@ -21,6 +21,7 @@ pub mod output;
 pub mod part;
 pub mod pauses;
 pub mod project;
+pub mod secure;
 pub mod session;
 #[cfg(any(target_os = "macos", test))]
 pub mod smart_turn;

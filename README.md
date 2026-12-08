@@ -41,7 +41,7 @@ For agents running over SSH, forward port 2255.
 
 ## Using it
 
-Hold Right Command while you speak and let go when you're done, or tap it and speak: it stops a second after you finish a thought, or when you tap again. Your words are typed into whatever has focus. On a Mac, if another window has come to the front by then, as when an agent's script switches apps, yours is brought back just long enough to type them. When nothing gets typed, because that window is gone, a password field has the keyboard or the microphone sent only silence, the dictation window says why for a few seconds, and the words wait in the menu.
+Hold Right Command while you speak and let go when you're done, or tap it and speak: it stops a second after you finish a thought, or when you tap again. Your words are typed into whatever has focus. On a Mac, if another window has come to the front by then, as when an agent's script switches apps, yours is brought back just long enough to type them. When nothing gets typed, because that window is gone, a password field has the keyboard or the microphone sent only silence, the dictation window says why for a few seconds, and the words wait in the menu. While an app keeps secure input on, as Secure Keyboard Entry in Terminal or iTerm2 does, macOS hides your keys from callbox and lets it type nothing, so the key starts no dictation, and the window and `callbox status` name the app.
 
 - Esc cancels.
 - Pressed with another key, as in ⌘C, it's a normal shortcut.

@@ -1194,6 +1194,7 @@ impl Daemon {
                     live: Some(status.live),
                     dictations: Some(status.dictations),
                     last_error: status.last_error,
+                    secure_input: status.secure_input.map(|held| held.words()),
                     ..PartStatus::default()
                 }
             }

@@ -69,8 +69,8 @@ pub fn part_word(part: &PartStatus) -> String {
 }
 
 /// dictation's rows under `dictation: on`, indented: the recogniser, the key,
-/// what it is doing, live mode if on, how many dictations, and the last
-/// error if any.
+/// blocked while secure input lasts, what it is doing, live mode if on, how
+/// many dictations, and the last error if any.
 /// None for a listen that is not on.
 pub fn listen_lines(listen: &PartStatus) -> Vec<String> {
     let mut rows = Vec::new();
@@ -78,7 +78,10 @@ pub fn listen_lines(listen: &PartStatus) -> Vec<String> {
         rows.push(format!("recogniser  {recogniser}"));
     }
     if let Some(key) = &listen.key {
-        rows.push(format!("key         {key}"));
+        match &listen.secure_input {
+            Some(held) => rows.push(format!("key         {key}, blocked: {held}")),
+            None => rows.push(format!("key         {key}")),
+        }
     }
     if let Some(recording) = listen.recording {
         let now = if recording { "recording" } else { "idle" };
@@ -328,6 +331,18 @@ mod tests {
              \x20\x20last error  the key is not watched"
         );
         assert_eq!(listen_lines(&PartStatus::default()), Vec::<String>::new());
+    }
+
+    /// While secure input lasts the key starts nothing, and its row says
+    /// so, and who holds it.
+    #[test]
+    fn the_key_says_when_secure_input_blocks_it() {
+        let mut listen = listening();
+        listen.secure_input = Some("iTerm2 has Secure Keyboard Entry on".into());
+        assert_eq!(
+            listen_lines(&listen)[1],
+            "  key         right-command, blocked: iTerm2 has Secure Keyboard Entry on"
+        );
     }
 
     /// Live mode, when on, says so under what dictation is doing.

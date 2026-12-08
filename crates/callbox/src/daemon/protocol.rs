@@ -205,6 +205,9 @@ pub struct PartStatus {
     pub dictations: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_error: Option<String>,
+    /// Who holds secure input, while it lasts and the key starts nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secure_input: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -491,6 +494,7 @@ mod tests {
                 n: 2,
                 why: Why::Window,
                 kept: true,
+                held: None,
             }),
             ..Now::default()
         };

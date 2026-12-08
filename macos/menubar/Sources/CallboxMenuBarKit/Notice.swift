@@ -1,18 +1,21 @@
 import Foundation
 
-/// Why callbox typed nothing of the last dictation, as `callbox now
-/// --json` says it: a reason, never the words. `n` counts them, so the
-/// same reason twice is two notices; `kept` says the words are in the
-/// history the menu lists.
+/// Why callbox typed nothing of the last dictation, or the key started
+/// none, as `callbox now --json` says it: a reason, never the words. `n`
+/// counts them, so the same reason twice is two notices; `kept` says the
+/// words are in the history the menu lists; `held`, where secure input
+/// lasts, says which app holds it.
 public struct Notice: Equatable, Decodable {
     public let n: UInt64
     public let why: String
     public let kept: Bool
+    public let held: String?
 
-    public init(n: UInt64, why: String, kept: Bool = false) {
+    public init(n: UInt64, why: String, kept: Bool = false, held: String? = nil) {
         self.n = n
         self.why = why
         self.kept = kept
+        self.held = held
     }
 
     public init(from decoder: Decoder) throws {
@@ -20,10 +23,11 @@ public struct Notice: Equatable, Decodable {
         n = try values.decode(UInt64.self, forKey: .n)
         why = try values.decode(String.self, forKey: .why)
         kept = try values.decodeIfPresent(Bool.self, forKey: .kept) ?? false
+        held = try values.decodeIfPresent(String.self, forKey: .held)
     }
 
     private enum CodingKeys: String, CodingKey {
-        case n, why, kept
+        case n, why, kept, held
     }
 }
 
@@ -45,12 +49,15 @@ public struct NoticeLine: Equatable {
 /// The line for `notice`. A reason this menu bar does not know, from a
 /// newer callbox, still says nothing was typed.
 public func noticeLine(_ notice: Notice) -> NoticeLine {
-    let (text, symbol): (String, String) = switch notice.why {
-    case "window": ("Not typed: its window didn't come back", "exclamationmark.circle")
-    case "password": ("Not typed into a password field", "lock")
-    case "typing": ("Not typed: typing failed", "exclamationmark.circle")
-    case "recogniser": ("Not heard: the recogniser failed", "exclamationmark.circle")
-    case "silence": ("Not heard: the microphone sent only silence", "mic.slash")
+    let (text, symbol): (String, String) = switch (notice.why, notice.held) {
+    case ("window", _): ("Not typed: its window didn't come back", "exclamationmark.circle")
+    case ("secure", nil): ("Not typed into a password field", "lock")
+    case let ("secure", held?): ("Not typed: \(held)", "lock")
+    case ("blocked", nil): ("Can't dictate: secure input is on", "lock")
+    case let ("blocked", held?): ("Can't dictate: \(held)", "lock")
+    case ("typing", _): ("Not typed: typing failed", "exclamationmark.circle")
+    case ("recogniser", _): ("Not heard: the recogniser failed", "exclamationmark.circle")
+    case ("silence", _): ("Not heard: the microphone sent only silence", "mic.slash")
     default: ("Nothing typed", "exclamationmark.circle")
     }
     return NoticeLine(text: text, aside: notice.kept ? "It's in the menu" : nil, symbol: symbol)

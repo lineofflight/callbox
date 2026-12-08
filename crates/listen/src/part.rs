@@ -11,6 +11,7 @@ use crate::history;
 use crate::keys::{self, KeyEvent, Listener};
 use crate::learn::{self, Learner};
 use crate::output::{self, Capture, Output};
+use crate::secure::{Secure, Watch};
 use crate::session::{Event, Files, Hush, Refusal, Session, Status, Voice};
 use anyhow::{Context, Result, anyhow, bail};
 use common::Feeds;
@@ -87,6 +88,10 @@ pub struct Listen {
     status: Arc<Mutex<Status>>,
     /// Held: dropped, it stops watching the key.
     tap: Option<Listener>,
+    /// Watches secure input while the key is watched; dropped, it stops.
+    watch: Option<Watch>,
+    /// What it sees.
+    secure: Secure,
     session: JoinHandle<()>,
     /// Why the session ended, once it has.
     ended: Arc<OnceLock<String>>,
@@ -236,6 +241,14 @@ impl Listen {
         } else {
             None
         };
+        // Secure input matters only to the key: a client's words reach it
+        // with no key pressed.
+        let watch = if tap.is_some() {
+            Some(Watch::start()?)
+        } else {
+            None
+        };
+        let secure = watch.as_ref().map(Watch::secure).unwrap_or_default();
         let mut session = Session::new(
             config,
             files,
@@ -245,6 +258,7 @@ impl Listen {
             recording.clone(),
             status.clone(),
         )
+        .securing(secure.clone())
         .hushing(hush)
         .minding(speaking)
         .telling(changed.clone())
@@ -290,6 +304,8 @@ impl Listen {
             events,
             status,
             tap,
+            watch,
+            secure,
             session,
             ended,
         })
@@ -342,12 +358,15 @@ impl Listen {
     }
 
     /// What `callbox status` shows, even once a panic in the session has
-    /// poisoned the lock.
+    /// poisoned the lock, and secure input while it lasts.
     pub fn status(&self) -> Status {
-        self.status
+        let mut status = self
+            .status
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+            .clone();
+        status.secure_input = self.secure.lasting();
+        status
     }
 
     /// Why listen ended on its own, once it has.
@@ -362,6 +381,7 @@ impl Listen {
     pub fn off(self) {
         let _ = self.events.send(Event::Off);
         drop(self.tap);
+        drop(self.watch);
         let deadline = Instant::now() + STOP;
         while !self.session.is_finished() && Instant::now() < deadline {
             thread::sleep(Duration::from_millis(10));

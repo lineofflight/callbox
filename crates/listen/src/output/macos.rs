@@ -8,7 +8,7 @@
 use crate::focus::{self, Front};
 use anyhow::{Result, anyhow};
 use core_foundation::array::CFArray;
-use core_foundation::base::{Boolean, CFType, CFTypeRef, TCFType};
+use core_foundation::base::{CFType, CFTypeRef, TCFType};
 use core_foundation::boolean::CFBoolean;
 use core_foundation::dictionary::CFDictionary;
 use core_foundation::number::CFNumber;
@@ -20,11 +20,6 @@ use std::ffi::{OsString, c_int, c_void};
 use std::os::unix::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
-
-#[link(name = "Carbon", kind = "framework")]
-unsafe extern "C" {
-    fn IsSecureEventInputEnabled() -> Boolean;
-}
 
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
@@ -302,7 +297,7 @@ fn owners(windows: &[(i32, i32)]) -> Vec<i32> {
 }
 
 /// The executable process `pid` runs.
-fn executable(pid: i32) -> Option<PathBuf> {
+pub(crate) fn executable(pid: i32) -> Option<PathBuf> {
     let mut buffer = vec![0u8; PATH_MAX];
     // SAFETY: the buffer is ours and as long as said.
     let n = unsafe { proc_pidpath(pid, buffer.as_mut_ptr().cast(), PATH_MAX as u32) };
@@ -381,8 +376,7 @@ impl super::Output for Keyboard {
     }
 
     fn secure(&self) -> bool {
-        // SAFETY: takes nothing and only reads the input state.
-        unsafe { IsSecureEventInputEnabled() != 0 }
+        crate::secure::mac::enabled()
     }
 
     fn type_text(&mut self, text: &str) -> Result<()> {

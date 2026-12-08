@@ -49,6 +49,7 @@ use crate::notice::{Notice, Why};
 use crate::output::Output;
 use crate::pauses::Pauses;
 use crate::project;
+use crate::secure::Secure;
 use crate::tail::{self, Tail};
 use crate::text::TextFilter;
 use crate::trigger::{Action, Input, Trigger};
@@ -132,6 +133,8 @@ pub struct Status {
     pub last_error: Option<String>,
     /// Why the last dictation typed nothing, until the next starts.
     pub notice: Option<Notice>,
+    /// Secure input, while it lasts and so the key starts nothing.
+    pub secure_input: Option<crate::secure::Held>,
 }
 
 /// What a session is told.
@@ -241,6 +244,12 @@ pub struct Session {
     vad: Box<dyn Fn() -> Option<Ask> + Send>,
     /// The notices given so far (`notice`).
     notices: u64,
+    /// Whether secure input lasts, and who holds it: while it does, the
+    /// key starts no dictation.
+    secure: Secure,
+    /// The key went down as secure input lasted: until it comes up, it
+    /// and every key are let go.
+    blocked: bool,
 }
 
 /// Asks the system a yes or no.
@@ -377,6 +386,8 @@ impl Session {
             locked: Box::new(live::locked),
             vad: Box::new(|| None),
             notices: 0,
+            secure: Secure::default(),
+            blocked: false,
         }
     }
 
@@ -430,6 +441,13 @@ impl Session {
         vad: impl Fn() -> Option<crate::audio::vad::Voice> + Send + 'static,
     ) -> Session {
         self.vad = Box::new(vad);
+        self
+    }
+
+    /// Start no dictation at the key while `secure` says secure input
+    /// lasts.
+    pub fn securing(mut self, secure: Secure) -> Session {
+        self.secure = secure;
         self
     }
 
@@ -565,6 +583,9 @@ impl Session {
         if event == KeyEvent::Other && client {
             return;
         }
+        if self.block(event) {
+            return;
+        }
         let input = match event {
             KeyEvent::Down => Input::Down(at),
             KeyEvent::Up => Input::Up(at),
@@ -573,6 +594,31 @@ impl Session {
         };
         let action = self.trigger.on(input);
         self.act(action);
+    }
+
+    /// Whether to let `event` go: the key going down while secure input
+    /// lasts, with nothing under way, starts no dictation and says why,
+    /// and every key until it comes up goes with it. macOS would hide Esc
+    /// and the rest from the tap, and type nothing. A dictation, its text
+    /// waiting, or live mode, is the key's as ever.
+    fn block(&mut self, event: KeyEvent) -> bool {
+        match event {
+            KeyEvent::Down => {
+                let idle = self.current.is_none()
+                    && self.waiting.is_none()
+                    && self.live.is_none()
+                    && !self.trigger.recording()
+                    && !self.trigger.key_down();
+                self.blocked = idle && self.secure.lasting().is_some();
+                if self.blocked {
+                    tracing::info!("the key started no dictation: secure input lasts");
+                    self.notice(Why::Blocked, false);
+                }
+                self.blocked
+            }
+            KeyEvent::Up => std::mem::take(&mut self.blocked),
+            KeyEvent::Other | KeyEvent::Escape => self.blocked,
+        }
     }
 
     /// Act on what the trigger decided.
@@ -1639,13 +1685,18 @@ impl Session {
         self.status.lock().unwrap().last_error = Some(error);
     }
 
-    /// Says `why` nothing came of the dictation just ended, for the window
-    /// to show until the next starts, and that its words were `kept` in
-    /// history.
+    /// Says `why` nothing came of the dictation just ended, or of the
+    /// key, for the window to show until the next starts, and that its
+    /// words were `kept` in history. Where secure input is to blame and
+    /// lasts, it names who holds it.
     fn notice(&mut self, why: Why, kept: bool) {
         self.notices += 1;
         let n = self.notices;
-        self.status.lock().unwrap().notice = Some(Notice { n, why, kept });
+        let held = matches!(why, Why::Secure | Why::Blocked)
+            .then(|| self.secure.lasting())
+            .flatten()
+            .map(|held| held.words());
+        self.status.lock().unwrap().notice = Some(Notice { n, why, kept, held });
         self.changed.tell();
     }
 }
@@ -1653,7 +1704,7 @@ impl Session {
 /// Why nothing may be typed now, if anything, and how the log says it.
 fn guard(output: &dyn Output, front: Option<i64>) -> Result<(), (Why, &'static str)> {
     if output.secure() {
-        return Err((Why::Password, "a password field has the keyboard"));
+        return Err((Why::Secure, "secure input has the keyboard"));
     }
     // Where the system never says what is in front (Wayland), there is
     // nothing to compare; where it did at the start and cannot now, stop.
@@ -1685,6 +1736,7 @@ pub(crate) mod tests {
     use super::*;
     use crate::config::Language;
     use crate::learn::{Extract, Learner};
+    use crate::secure::{Held, Secure};
     use crate::trigger::HOLD;
     use crate::turn;
     use anyhow::Context;
@@ -3432,7 +3484,8 @@ pub(crate) mod tests {
         assert_eq!(typed_now(&typed), "");
         assert_eq!(*typed.raised.lock().unwrap(), [1, 2]);
         assert_eq!(typed.front(), Some(2));
-        assert_eq!(notice(&s), Some(Why::Password));
+        assert_eq!(notice(&s), Some(Why::Secure));
+        assert_eq!(s.status.lock().unwrap().notice.clone().unwrap().held, None);
     }
 
     /// Only the window in front as it ends counts: one left and come back
@@ -3637,6 +3690,73 @@ pub(crate) mod tests {
         assert!(second > first, "{second} after {first}");
         s.key(KeyEvent::Down, Instant::now());
         assert_eq!(notice(&s), None, "a dictation started");
+    }
+
+    /// Secure input lasting, as the watch would say, held by `app`.
+    fn lasting(secure: &Secure, app: Option<&str>) {
+        secure.set(Some(Held {
+            app: app.map(str::to_string),
+        }));
+    }
+
+    /// While secure input lasts the key starts no dictation, as Esc could
+    /// not cancel it nor could it be typed, and says why; its release, and
+    /// any key meanwhile, go with it. Once let go, the key starts one.
+    #[test]
+    fn the_key_starts_no_dictation_while_secure_input_lasts() {
+        let typed = past_held();
+        let secure = Secure::default();
+        let mut s = session(vec!["Hello "], &typed).securing(secure.clone());
+        lasting(&secure, Some("iTerm2"));
+        let t = Instant::now();
+        s.key(KeyEvent::Down, t);
+        assert!(s.current.is_none() && !s.trigger.recording(), "it started");
+        assert!(!s.recording.load(Ordering::SeqCst));
+        let notice = s.status.lock().unwrap().notice.clone().unwrap();
+        assert_eq!(
+            (notice.why, notice.held.as_deref(), notice.kept),
+            (
+                Why::Blocked,
+                Some("iTerm2 has Secure Keyboard Entry on"),
+                false
+            )
+        );
+        s.key(KeyEvent::Other, t);
+        s.key(KeyEvent::Up, t + Duration::from_millis(100));
+        s.key(KeyEvent::Down, t + Duration::from_millis(300));
+        s.key(KeyEvent::Up, t + Duration::from_millis(400));
+        assert!(
+            s.current.is_none() && !s.trigger.recording(),
+            "a tap started one"
+        );
+        assert!(!is_live(&s), "a double tap turned live mode on");
+
+        secure.set(None);
+        held(&mut s);
+        past_the_tail(&mut s);
+        assert_eq!(typed_now(&typed), "Hello ");
+    }
+
+    /// A dictation already running as it comes to last is the key's to
+    /// stop all the same; typed under it, the notice names who holds it.
+    #[test]
+    fn a_dictation_under_way_as_secure_input_lasts_is_stopped_by_the_key() {
+        let typed = past_held();
+        let secure = Secure::default();
+        let mut s = session(vec!["Hello "], &typed).securing(secure.clone());
+        press(&mut s, Duration::from_millis(100));
+        s.tick();
+        lasting(&secure, None);
+        typed.password.store(true, Ordering::SeqCst);
+        press(&mut s, Duration::from_millis(80));
+        assert!(stopped(&s), "the key did not stop it");
+        past_the_tail(&mut s);
+        assert_eq!(typed_now(&typed), "");
+        let notice = s.status.lock().unwrap().notice.clone().unwrap();
+        assert_eq!(
+            (notice.why, notice.held.as_deref()),
+            (Why::Secure, Some("another app has secure input on"))
+        );
     }
 
     /// Nothing was typed, so Esc leaves nothing behind, not even the

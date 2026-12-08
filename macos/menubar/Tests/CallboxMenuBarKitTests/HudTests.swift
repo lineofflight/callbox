@@ -88,6 +88,8 @@ import Testing
         #expect(try Now.decode(#"{"n": 5, "dictating": false, "speaking": false}"#).notice == nil)
         let bare = #"{"n": 5, "dictating": false, "speaking": false, "notice": {"n": 3, "why": "silence"}}"#
         #expect(try Now.decode(bare).notice == Notice(n: 3, why: "silence"))
+        let held = #"{"n": 5, "dictating": false, "speaking": false, "notice": {"n": 4, "why": "blocked", "held": "iTerm2 has Secure Keyboard Entry on"}}"#
+        #expect(try Now.decode(held).notice == Notice(n: 4, why: "blocked", held: "iTerm2 has Secure Keyboard Entry on"))
     }
 
     /// Each reason in a line of its own, never the words; where they were
@@ -96,12 +98,20 @@ import Testing
         let line = { (why: String, kept: Bool) in noticeLine(Notice(n: 1, why: why, kept: kept)) }
         #expect(line("window", true) == NoticeLine(text: "Not typed: its window didn't come back", aside: "It's in the menu", symbol: "exclamationmark.circle"))
         #expect(line("window", false) == NoticeLine(text: "Not typed: its window didn't come back", aside: nil, symbol: "exclamationmark.circle"))
-        #expect(line("password", true).text == "Not typed into a password field")
-        #expect(line("password", true).symbol == "lock")
+        #expect(line("secure", true) == NoticeLine(text: "Not typed into a password field", aside: "It's in the menu", symbol: "lock"))
         #expect(line("typing", true).text == "Not typed: typing failed")
         #expect(line("recogniser", false) == NoticeLine(text: "Not heard: the recogniser failed", aside: nil, symbol: "exclamationmark.circle"))
         #expect(line("silence", false) == NoticeLine(text: "Not heard: the microphone sent only silence", aside: nil, symbol: "mic.slash"))
         #expect(line("something new", true) == NoticeLine(text: "Nothing typed", aside: "It's in the menu", symbol: "exclamationmark.circle"))
+    }
+
+    /// Where secure input lasts, the app holding it is named, as what to
+    /// turn off; the key that started nothing says it can't.
+    @Test func secureInputNamesWhoHoldsIt() {
+        let held = "iTerm2 has Secure Keyboard Entry on"
+        #expect(noticeLine(Notice(n: 1, why: "secure", kept: true, held: held)) == NoticeLine(text: "Not typed: iTerm2 has Secure Keyboard Entry on", aside: "It's in the menu", symbol: "lock"))
+        #expect(noticeLine(Notice(n: 1, why: "blocked", held: held)) == NoticeLine(text: "Can't dictate: iTerm2 has Secure Keyboard Entry on", aside: nil, symbol: "lock"))
+        #expect(noticeLine(Notice(n: 1, why: "blocked")).text == "Can't dictate: secure input is on")
     }
 
     /// A notice is shown once, as it comes: one already there as the
