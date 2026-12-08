@@ -27,7 +27,8 @@
 //!
 //! A dictation that heard no speech (`Tail::spoken`) types nothing: on
 //! the room alone, under a second of it, Unified often hears "Okay." or
-//! "Yeah.".
+//! "Yeah.". Where something is to blame for nothing being typed, the
+//! window shown while you dictate says what (`crate::notice`).
 //!
 //! One that starts soon after the last, in the same window with no key
 //! or click since that was typed, is also heard after it as one stretch
@@ -44,6 +45,7 @@ use crate::history;
 use crate::keys::KeyEvent;
 use crate::learn::Learner;
 use crate::live;
+use crate::notice::{Notice, Why};
 use crate::output::Output;
 use crate::pauses::Pauses;
 use crate::project;
@@ -128,6 +130,8 @@ pub struct Status {
     pub live: bool,
     pub dictations: u64,
     pub last_error: Option<String>,
+    /// Why the last dictation typed nothing, until the next starts.
+    pub notice: Option<Notice>,
 }
 
 /// What a session is told.
@@ -235,6 +239,8 @@ pub struct Session {
     /// live mode: it hears you past say's echo on speakers. Off as what it
     /// returns is dropped.
     vad: Box<dyn Fn() -> Option<Ask> + Send>,
+    /// The notices given so far (`notice`).
+    notices: u64,
 }
 
 /// Asks the system a yes or no.
@@ -319,6 +325,8 @@ struct Dictation {
     vocabulary: Vocabulary,
     /// A turn of live mode: typed alone, and sent with Return.
     live: bool,
+    /// The recogniser failed while it was heard.
+    broke: bool,
 }
 
 impl Dictation {
@@ -368,6 +376,7 @@ impl Session {
             headphones: Box::new(crate::audio::speakers::headphones),
             locked: Box::new(live::locked),
             vad: Box::new(|| None),
+            notices: 0,
         }
     }
 
@@ -626,6 +635,10 @@ impl Session {
         let mut status = self.status.lock().unwrap();
         let changed =
             was != (recording || live) || status.recording != recording || status.live != live;
+        // The last dictation's notice is no longer news.
+        if recording && !status.recording {
+            status.notice = None;
+        }
         status.recording = recording;
         status.live = live;
         drop(status);
@@ -708,6 +721,7 @@ impl Session {
             taken: now,
             vocabulary,
             live: false,
+            broke: false,
         });
         tracing::info!(
             "dictation started, the microphone open in {} ms",
@@ -935,6 +949,7 @@ impl Session {
             taken: now,
             vocabulary,
             live: true,
+            broke: false,
         });
         tracing::info!("live mode heard speech: a turn started");
         self.publish(false);
@@ -1044,6 +1059,9 @@ impl Session {
             Ok(h) => h,
             Err(e) => {
                 self.fail(format!("recogniser failed: {e:#}"));
+                if let Some(d) = self.current.as_mut() {
+                    d.broke = true;
+                }
                 self.failed();
                 return;
             }
@@ -1243,6 +1261,8 @@ impl Session {
             .stopped
             .unwrap_or_else(Instant::now)
             .saturating_duration_since(d.started);
+        // Asked before it stops, which lets it go.
+        let zeros = d.recording.zeros();
         let rest = d.recording.stop().unwrap_or_else(|e| {
             tracing::warn!("recording ended badly: {e:#}");
             Vec::new()
@@ -1257,6 +1277,7 @@ impl Session {
             })
             .unwrap_or_else(|e| {
                 tracing::warn!("recogniser failed at the end: {e:#}");
+                d.broke = true;
                 String::new()
             });
         let rest = d.filter.push(&heard) + &d.filter.finish();
@@ -1316,6 +1337,15 @@ impl Session {
                 }
             } else {
                 self.waiting = Some((d.said.clone(), d.front));
+            }
+        }
+        // Nothing came of it at all: say why, where something is to blame.
+        if d.client.is_none() && d.said.trim().is_empty() {
+            if zeros {
+                tracing::info!("the microphone sent only silence");
+                self.notice(Why::Silence, false);
+            } else if d.broke {
+                self.notice(Why::Recogniser, false);
             }
         }
         self.shown(&d.said);
@@ -1435,6 +1465,9 @@ impl Session {
             let cue = self.config.sounds && d.announced && d.stopped.is_none() && !d.live;
             turn_up(d.lowered.take(), cue.then(|| self.play.clone()));
             tracing::info!("dictation cancelled");
+            if d.broke && d.client.is_none() {
+                self.notice(Why::Recogniser, false);
+            }
             self.shown("");
             // The next goes on from no sentence.
             self.forget();
@@ -1495,16 +1528,22 @@ impl Session {
     /// Return if `send`; whether it was typed, all of it. Another window
     /// in front by then is passed over: `front` is brought back for it, and
     /// the other given the front back after, so the borrow is brief.
+    /// Where it typed nothing, the window says why.
     fn type_at(&mut self, front: Option<i64>, erase: usize, text: &str, send: bool) -> bool {
         let other = self.bring_back(front);
-        let typed = self.type_here(front, erase, text) && (!send || self.send_here(front));
+        let typed = self.type_here(front, erase, text);
+        let sent = typed.is_ok() && (!send || self.send_here(front));
         if let Some(other) = other {
             std::thread::sleep(LAND);
             if self.output.raise(other) {
                 tracing::info!("gave the front back to the window before it");
             }
         }
-        typed
+        if let Err(why) = typed {
+            // Kept, as every dictation that ends with words is.
+            self.notice(why, self.config.history);
+        }
+        sent
     }
 
     /// Bring `front`, the window a dictation began in, back to the front
@@ -1537,7 +1576,7 @@ impl Session {
     /// Press Return in `front`, while it is in front: live mode sends each
     /// turn so. Whether it was.
     fn send_here(&mut self, front: Option<i64>) -> bool {
-        if let Err(why) = guard(self.output.as_ref(), front) {
+        if let Err((_, why)) = guard(self.output.as_ref(), front) {
             tracing::info!("not sending: {why}");
             return false;
         }
@@ -1553,11 +1592,11 @@ impl Session {
         }
     }
 
-    /// `type_at`, once `front` is in front, if it came.
-    fn type_here(&mut self, front: Option<i64>, erase: usize, text: &str) -> bool {
-        if let Err(why) = guard(self.output.as_ref(), front) {
-            tracing::info!("not typing: {why}");
-            return false;
+    /// `type_at`, once `front` is in front, if it came; or why not.
+    fn type_here(&mut self, front: Option<i64>, erase: usize, text: &str) -> Result<(), Why> {
+        if let Err((why, said)) = guard(self.output.as_ref(), front) {
+            tracing::info!("not typing: {said}");
+            return Err(why);
         }
         let started = Instant::now();
         let output = &mut self.output;
@@ -1569,11 +1608,11 @@ impl Session {
         match taken.and_then(|()| output.type_text(text)) {
             Ok(()) => {
                 tracing::info!("typed in {} ms", started.elapsed().as_millis());
-                true
+                Ok(())
             }
             Err(e) => {
                 tracing::warn!("typing failed: {e:#}");
-                false
+                Err(Why::Typing)
             }
         }
     }
@@ -1599,18 +1638,30 @@ impl Session {
         tracing::warn!("{error}");
         self.status.lock().unwrap().last_error = Some(error);
     }
+
+    /// Says `why` nothing came of the dictation just ended, for the window
+    /// to show until the next starts, and that its words were `kept` in
+    /// history.
+    fn notice(&mut self, why: Why, kept: bool) {
+        self.notices += 1;
+        let n = self.notices;
+        self.status.lock().unwrap().notice = Some(Notice { n, why, kept });
+        self.changed.tell();
+    }
 }
 
-/// Why nothing may be typed now, if anything.
-fn guard(output: &dyn Output, front: Option<i64>) -> Result<(), &'static str> {
+/// Why nothing may be typed now, if anything, and how the log says it.
+fn guard(output: &dyn Output, front: Option<i64>) -> Result<(), (Why, &'static str)> {
     if output.secure() {
-        return Err("a password field has the keyboard");
+        return Err((Why::Password, "a password field has the keyboard"));
     }
     // Where the system never says what is in front (Wayland), there is
     // nothing to compare; where it did at the start and cannot now, stop.
     match (front, output.front()) {
-        (Some(then), Some(now)) if then != now => Err("another window came to the front"),
-        (Some(_), None) => Err("the window in front cannot be told"),
+        (Some(then), Some(now)) if then != now => {
+            Err((Why::Window, "another window came to the front"))
+        }
+        (Some(_), None) => Err((Why::Window, "the window in front cannot be told")),
         _ => Ok(()),
     }
 }
@@ -1729,6 +1780,8 @@ pub(crate) mod tests {
         password: Arc<AtomicBool>,
         /// The window in front as each text and Return went in.
         typed_in: Arc<Mutex<Vec<Option<i64>>>>,
+        /// Typing fails.
+        fails: Arc<AtomicBool>,
     }
     impl Output for Typed {
         fn front(&self) -> Option<i64> {
@@ -1754,6 +1807,9 @@ pub(crate) mod tests {
             self.password.load(Ordering::SeqCst)
         }
         fn type_text(&mut self, text: &str) -> Result<()> {
+            if self.fails.load(Ordering::SeqCst) {
+                anyhow::bail!("the keyboard is gone");
+            }
             self.typed_in.lock().unwrap().push(self.front());
             self.text.lock().unwrap().push_str(text);
             Ok(())
@@ -2878,6 +2934,7 @@ pub(crate) mod tests {
         ticks(&mut s, 80);
         assert_eq!(typed_now(&typed), "");
         assert!(is_live(&s));
+        assert_eq!(notice(&s), Some(Why::Window));
     }
 
     /// Another window come to the front as a turn ends, as another
@@ -3295,6 +3352,7 @@ pub(crate) mod tests {
         past_the_tail(&mut s);
         assert!(s.current.is_none(), "still in its tail");
         assert_eq!(typed_now(&typed), "");
+        assert_eq!(notice(&s), Some(Why::Window));
     }
 
     /// A dictation ending with another window in front, as another
@@ -3316,6 +3374,7 @@ pub(crate) mod tests {
         assert_eq!(*typed.typed_in.lock().unwrap(), [Some(1)]);
         assert_eq!(*typed.raised.lock().unwrap(), [1, 2]);
         assert_eq!(typed.front(), Some(2));
+        assert_eq!(notice(&s), None, "typed");
     }
 
     /// Its window closed meanwhile: nothing is typed, and the front is
@@ -3334,6 +3393,7 @@ pub(crate) mod tests {
         assert_eq!(typed_now(&typed), "");
         assert_eq!(*typed.raised.lock().unwrap(), [1]);
         assert_eq!(typed.front(), Some(2));
+        assert_eq!(notice(&s), Some(Why::Window));
     }
 
     /// A window that does not come to the front in time is not typed
@@ -3352,6 +3412,7 @@ pub(crate) mod tests {
         past_the_tail(&mut s);
         assert_eq!(typed_now(&typed), "");
         assert_eq!(*typed.raised.lock().unwrap(), [1, 2]);
+        assert_eq!(notice(&s), Some(Why::Window));
     }
 
     /// A password field with the keyboard in the window brought back is
@@ -3371,6 +3432,7 @@ pub(crate) mod tests {
         assert_eq!(typed_now(&typed), "");
         assert_eq!(*typed.raised.lock().unwrap(), [1, 2]);
         assert_eq!(typed.front(), Some(2));
+        assert_eq!(notice(&s), Some(Why::Password));
     }
 
     /// Only the window in front as it ends counts: one left and come back
@@ -3402,6 +3464,179 @@ pub(crate) mod tests {
         past_the_tail(&mut s);
         assert!(s.current.is_none(), "still in its tail");
         assert_eq!(typed_now(&typed), "");
+        assert_eq!(notice(&s), Some(Why::Window));
+    }
+
+    /// Why the window says the last dictation typed nothing, if it does.
+    fn notice(s: &Session) -> Option<Why> {
+        s.status.lock().unwrap().notice.as_ref().map(|n| n.why)
+    }
+
+    /// A dictation that typed is no news, and nor is one that heard no
+    /// speech: a tap by mistake.
+    #[test]
+    fn a_dictation_typed_or_unspoken_says_nothing() {
+        let typed = past_held();
+        let mut s = session(vec!["Hello "], &typed);
+        held(&mut s);
+        past_the_tail(&mut s);
+        assert_eq!(typed_now(&typed), "Hello ");
+        assert_eq!(notice(&s), None);
+
+        let mut s = session(vec!["Okay. "], &typed);
+        s.capturer = Box::new(Room);
+        held(&mut s);
+        past_the_tail(&mut s);
+        assert_eq!(typed_now(&typed), "Hello ");
+        assert_eq!(notice(&s), None, "the room alone");
+    }
+
+    #[test]
+    fn typing_that_fails_says_so() {
+        let typed = past_held();
+        typed.fails.store(true, Ordering::SeqCst);
+        let mut s = session(vec!["Hello "], &typed);
+        held(&mut s);
+        past_the_tail(&mut s);
+        assert_eq!(notice(&s), Some(Why::Typing));
+    }
+
+    /// The words of a dictation not typed are kept, where history is on,
+    /// and the notice says so: the menu lists them.
+    #[test]
+    fn a_notice_says_whether_the_words_were_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        for history in [true, false] {
+            let typed = past_held();
+            typed.fails.store(true, Ordering::SeqCst);
+            let mut s = session(vec!["Hello "], &typed);
+            s.config.history = history;
+            s.files.history = dir.path().join("history.txt");
+            held(&mut s);
+            past_the_tail(&mut s);
+            let notice = s.status.lock().unwrap().notice.clone().unwrap();
+            assert_eq!((notice.why, notice.kept), (Why::Typing, history));
+        }
+    }
+
+    /// Hears what it is given, then fails as it finishes.
+    struct FailsAtTheEnd(Script);
+    impl Recognizer for FailsAtTheEnd {
+        fn name(&self) -> &'static str {
+            "fails at the end"
+        }
+        fn reset(&mut self) {}
+        fn push(&mut self, samples: &[f32]) -> Result<String> {
+            self.0.push(samples)
+        }
+        fn finish(&mut self) -> Result<String> {
+            anyhow::bail!("the model fell over")
+        }
+    }
+
+    /// A recogniser that fails as the dictation ends says so where nothing
+    /// came of it; what it heard before is typed.
+    #[test]
+    fn a_recogniser_that_fails_at_the_end_says_so_if_nothing_came() {
+        let typed = past_held();
+        let mut s = session(vec![], &typed);
+        s.engine = Box::new(FailsAtTheEnd(Script(vec![])));
+        held(&mut s);
+        past_the_tail(&mut s);
+        assert_eq!(notice(&s), Some(Why::Recogniser));
+
+        let mut s = session(vec![], &typed);
+        s.engine = Box::new(FailsAtTheEnd(Script(vec!["Hello "])));
+        held(&mut s);
+        past_the_tail(&mut s);
+        assert_eq!(typed_now(&typed), "Hello ");
+        assert_eq!(notice(&s), None);
+    }
+
+    /// Fails as it hears.
+    struct Fails;
+    impl Recognizer for Fails {
+        fn name(&self) -> &'static str {
+            "fails"
+        }
+        fn reset(&mut self) {}
+        fn push(&mut self, _samples: &[f32]) -> Result<String> {
+            anyhow::bail!("the model fell over")
+        }
+        fn finish(&mut self) -> Result<String> {
+            Ok(String::new())
+        }
+    }
+
+    /// One that fails while you speak ends the dictation, and says why.
+    #[test]
+    fn a_recogniser_that_fails_while_you_speak_says_so() {
+        let typed = past_held();
+        let mut s = session(vec![], &typed);
+        s.engine = Box::new(Fails);
+        s.key(KeyEvent::Down, Instant::now());
+        s.tick();
+        assert!(s.current.is_none(), "it went on");
+        assert_eq!(notice(&s), Some(Why::Recogniser));
+    }
+
+    /// A microphone that sends exact zeros, as a muted one does.
+    struct Muted;
+    impl Capturer for Muted {
+        fn start(&self) -> Result<Box<dyn Recorded>> {
+            Ok(Box::new(Muted))
+        }
+    }
+    impl Recorded for Muted {
+        fn take_new(&mut self) -> Result<Vec<f32>> {
+            Ok(vec![0.0; 1280])
+        }
+        fn stop(self: Box<Self>) -> Result<Vec<f32>> {
+            Ok(vec![0.0; 1280])
+        }
+        fn cancel(self: Box<Self>) {}
+        fn zeros(&self) -> bool {
+            true
+        }
+    }
+
+    /// A microphone that sent only exact zeros heard nothing, and says so,
+    /// so it does not look as if callbox missed you.
+    #[test]
+    fn a_microphone_that_sent_only_zeros_says_so() {
+        let typed = past_held();
+        let mut s = session(vec![], &typed);
+        s.capturer = Box::new(Muted);
+        held(&mut s);
+        past_the_tail(&mut s);
+        assert_eq!(typed_now(&typed), "");
+        assert_eq!(notice(&s), Some(Why::Silence));
+    }
+
+    /// Each notice is told, numbered on from the last, so the same one
+    /// twice is told twice; the next dictation clears it.
+    #[test]
+    fn each_notice_is_told_and_numbered_and_the_next_dictation_clears_it() {
+        let told = Arc::new(AtomicUsize::new(0));
+        let count = told.clone();
+        let typed = past_held();
+        typed.fails.store(true, Ordering::SeqCst);
+        let mut s = session(vec![], &typed).telling(Changed::new(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+        }));
+        s.engine = Box::new(Script(vec!["Hello "]));
+        held(&mut s);
+        let before = told.load(Ordering::SeqCst);
+        past_the_tail(&mut s);
+        assert!(told.load(Ordering::SeqCst) > before, "not told");
+        let first = s.status.lock().unwrap().notice.clone().unwrap().n;
+        s.engine = Box::new(Script(vec!["Hello "]));
+        held(&mut s);
+        past_the_tail(&mut s);
+        let second = s.status.lock().unwrap().notice.clone().unwrap().n;
+        assert!(second > first, "{second} after {first}");
+        s.key(KeyEvent::Down, Instant::now());
+        assert_eq!(notice(&s), None, "a dictation started");
     }
 
     /// Nothing was typed, so Esc leaves nothing behind, not even the
@@ -3417,6 +3652,7 @@ pub(crate) mod tests {
         assert_eq!(typed_now(&typed), "");
         assert!(!s.trigger.recording());
         assert!(s.current.is_none());
+        assert_eq!(notice(&s), None, "Esc says it all");
     }
 
     #[test]

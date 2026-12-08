@@ -16,6 +16,7 @@ pub mod keys;
 pub mod learn;
 pub mod live;
 pub mod models;
+pub mod notice;
 pub mod output;
 pub mod part;
 pub mod pauses;

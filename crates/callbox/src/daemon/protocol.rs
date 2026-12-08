@@ -13,6 +13,7 @@
 use clap::ValueEnum;
 use listen::grants::Grants;
 use listen::keys::KeyEvent;
+pub use listen::notice::{Notice, Why};
 pub use say::speech::Speaker;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -242,8 +243,9 @@ pub const WAIT: Duration = Duration::from_secs(300);
 /// rest since the daemon started. `dictating` is listen's `recording`,
 /// `speaking` anything queued or playing, and `speaker` the agent whose
 /// reply is heard: none for `/say`, nor while a dictation holds speech.
-/// `muted` is whether agent speech is.
-/// `live`: live mode is on, so the microphone is open between turns.
+/// `muted` is whether agent speech is, and `live` whether live mode is
+/// on, so the microphone is open between turns. `notice` says why the
+/// last dictation typed nothing, until the next starts.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Now {
     pub n: u64,
@@ -254,6 +256,8 @@ pub struct Now {
     pub muted: bool,
     #[serde(default)]
     pub live: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice: Option<Notice>,
 }
 
 impl Now {
@@ -428,6 +432,7 @@ mod tests {
             }),
             muted: false,
             live: false,
+            notice: None,
         };
         let line = serde_json::to_string(&now).unwrap();
         assert_eq!(
@@ -477,6 +482,26 @@ mod tests {
         assert_eq!(serde_json::from_str::<Now>(old).unwrap(), Now::default());
     }
 
+    /// Why the last dictation typed nothing, while it is news: a reason,
+    /// never the words.
+    #[test]
+    fn now_says_why_the_last_dictation_typed_nothing() {
+        let now = Now {
+            notice: Some(Notice {
+                n: 2,
+                why: Why::Window,
+                kept: true,
+            }),
+            ..Now::default()
+        };
+        let line = serde_json::to_string(&now).unwrap();
+        assert_eq!(
+            line,
+            r#"{"n":0,"dictating":false,"speaking":false,"speaker":null,"muted":false,"live":false,"notice":{"n":2,"why":"window","kept":true}}"#
+        );
+        assert_eq!(serde_json::from_str::<Now>(&line).unwrap(), now);
+    }
+
     /// What `callbox now` prints: a dictation first, as what agents say
     /// waits for it; then the agent speaking, by name and project.
     #[test]
@@ -500,6 +525,7 @@ mod tests {
             speaker,
             muted: false,
             live: false,
+            notice: None,
         };
         assert_eq!(now(false, false, None).words(), "idle");
         let live = |dictating| Now {

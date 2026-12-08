@@ -643,7 +643,8 @@ impl Daemon {
             _ => None,
         };
         let dictating = status.as_ref().is_some_and(|status| status.recording);
-        let live = status.is_some_and(|status| status.live);
+        let live = status.as_ref().is_some_and(|status| status.live);
+        let notice = status.and_then(|status| status.notice);
         let speech = self
             .hush
             .lock()
@@ -656,6 +657,7 @@ impl Daemon {
             muted: speech.as_ref().is_some_and(|speech| speech.muted()),
             speaker: speech.and_then(|speech| speech.speaker()),
             live,
+            notice,
         }
     }
 
@@ -2393,6 +2395,7 @@ mod tests {
                 speaker: Some(claude),
                 muted: false,
                 live: false,
+                notice: None,
             }
         );
     }
@@ -2492,6 +2495,67 @@ mod tests {
                 ..Now::default()
             }
         );
+    }
+
+    /// Fails as it hears.
+    struct Broken;
+
+    impl listen::engine::Recognizer for Broken {
+        fn name(&self) -> &'static str {
+            "broken"
+        }
+
+        fn reset(&mut self) {}
+
+        fn push(&mut self, _samples: &[f32]) -> anyhow::Result<String> {
+            anyhow::bail!("the model fell over")
+        }
+
+        fn finish(&mut self) -> anyhow::Result<String> {
+            Ok(String::new())
+        }
+    }
+
+    /// Why the last dictation typed nothing is told with what callbox is
+    /// doing, for the window shown while you dictate to say.
+    #[test]
+    fn why_a_dictation_typed_nothing_reads_in_now() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = listen::config::Config {
+            sounds: false,
+            history: false,
+            ..listen::config::Config::default()
+        };
+        let files = listen::session::Files {
+            vocabulary: dir.path().join("vocabulary.txt"),
+            config: dir.path().join("config.toml"),
+            history: dir.path().join("history.txt"),
+        };
+        let listen = Listen::on_with(
+            config.clone(),
+            Box::new(Broken),
+            Box::new(Tone::default()),
+            Box::new(SocketOutput(Box::new(Nowhere))),
+            files,
+            false,
+            || Box::new(()),
+            common::Changed::default(),
+            common::words::Words::default(),
+            None,
+        )
+        .unwrap();
+        listen.key(KeyEvent::Down).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while listen.status().notice.is_none() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let mut d = daemon(ListenPart::On { listen, config }, Grants::BOTH, true);
+        d.refresh();
+        let why = d.now.notice.as_ref().map(|notice| notice.why);
+        assert_eq!(why, Some(listen::notice::Why::Recogniser));
+        if let ListenPart::On { listen, .. } = std::mem::replace(&mut d.listen, ListenPart::Off) {
+            listen.off();
+        }
     }
 
     /// A waiting client that goes away is let go at once, and never
