@@ -141,10 +141,8 @@ impl TextFilter {
         // Whether the last word heard was dropped as a filler.
         let mut dropped = false;
         while i < upto {
-            if let Some((len, term)) = self.matching(&words[i..complete]) {
-                let first = &words[i];
-                let last = &words[i + len - 1];
-                out.push(format!("{}{}{}", leading(first), term, trailing(last)));
+            if let Some((len, term, end)) = self.matching(&words[i..complete]) {
+                out.push(format!("{}{}{}", leading(&words[i]), term, end));
                 self.capitalise = false;
                 i += len;
                 continue;
@@ -232,19 +230,40 @@ impl TextFilter {
             .unwrap_or(0)
     }
 
-    /// The longest rule whose words begin `words`.
-    fn matching(&self, words: &[String]) -> Option<(usize, String)> {
-        self.rules.iter().find_map(|rule| {
-            let n = rule.heard.len();
-            (n <= words.len()
-                && rule
+    /// The longest rule whose words begin `words`: how many it takes, its
+    /// term, and what follows the last of them, punctuation or a
+    /// possessive. At one length, words as listed beat a possessive.
+    fn matching<'a>(&self, words: &'a [String]) -> Option<(usize, String, &'a str)> {
+        let find = |possessive: bool| {
+            self.rules.iter().find_map(|rule| {
+                let n = rule.heard.len();
+                let (last, before) = words.get(..n)?.split_last()?;
+                let (word, end) = if possessive {
+                    owner(last)?
+                } else {
+                    (last.as_str(), trailing(last))
+                };
+                (rule
                     .heard
                     .iter()
-                    .zip(&words[..n])
+                    .zip(before.iter().map(String::as_str).chain([word]))
                     .all(|(h, w)| *h == normalise(w)))
-            .then(|| (n, rule.term.clone()))
-        })
+                .then(|| (n, rule.term.clone(), end))
+            })
+        };
+        match (find(false), find(true)) {
+            (Some(listed), Some(owned)) if owned.0 > listed.0 => Some(owned),
+            (listed, owned) => listed.or(owned),
+        }
     }
+}
+
+/// A possessive split into its word and its ending, with the punctuation
+/// after it.
+fn owner(word: &str) -> Option<(&str, &str)> {
+    let core = &word[..word.len() - trailing(word).len()];
+    let stem = core.strip_suffix(['s', 'S'])?.strip_suffix(['\'', '’'])?;
+    Some((stem, &word[stem.len()..]))
 }
 
 fn leading(word: &str) -> &str {
@@ -317,6 +336,22 @@ mod tests {
             run(&mut f, &["Ask Herder, then"]).concat(),
             "Ask Herdr, then "
         );
+    }
+
+    #[test]
+    fn a_possessive_is_replaced_and_keeps_its_ending() {
+        let mut f = filter("Vercel: versal\nClaude Code: cloud code\n");
+        assert_eq!(
+            run(&mut f, &["Versal's build, versal’s, and cloud code's."]).concat(),
+            "Vercel's build, Vercel’s, and Claude Code's. "
+        );
+    }
+
+    /// A form listed with the ending is its own, over the word without.
+    #[test]
+    fn a_listed_possessive_beats_the_word_without_it() {
+        let mut f = filter("Lowe: low\nLowe's: lows, low's\n");
+        assert_eq!(run(&mut f, &["at low's now"]).concat(), "at Lowe's now ");
     }
 
     #[test]
