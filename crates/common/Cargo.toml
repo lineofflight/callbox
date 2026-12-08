@@ -11,6 +11,8 @@ anyhow.workspace = true
 audioadapter-buffers.workspace = true
 rubato.workspace = true
 sha2.workspace = true
+# Wakes /level's sender, asleep while nothing is heard.
+tokio = { version = "1.53", features = ["sync"] }
 tracing.workspace = true
 
 # The one ONNX Runtime environment, which say's Pocket and listen's

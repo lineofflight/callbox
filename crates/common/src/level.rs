@@ -1,11 +1,16 @@
 //! How loud what callbox hears or plays is now, for a client to show: the
-//! microphone while a dictation records, speech while it plays. Each
-//! audio callback notes its buffer's mean square, one atomic store, and
-//! only while a client listens; the client reads it as 0 to 1, in
-//! decibels over a floor. Only the level leaves: never the samples.
+//! microphone while a dictation records or live mode keeps it open,
+//! speech while it plays. Each audio callback notes its buffer's mean
+//! square, one atomic store, and only while a client listens; the client
+//! reads it as 0 to 1, in decibels over a floor, and sleeps while there
+//! is nothing new. Only the level leaves: never the samples.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed};
+use std::sync::atomic::{
+    AtomicBool, AtomicU64, AtomicUsize,
+    Ordering::{Relaxed, SeqCst},
+};
+use tokio::sync::Notify;
 
 /// Quieter than this reads as nothing: a quiet room through a microphone,
 /// the gaps between words.
@@ -27,6 +32,9 @@ struct Shared {
     last: AtomicU64,
     /// The clients listening.
     listeners: AtomicUsize,
+    /// Whether a client sleeps in `stirred`, and what wakes it.
+    asleep: AtomicBool,
+    woken: Notify,
 }
 
 impl Level {
@@ -36,14 +44,15 @@ impl Level {
         self.0.listeners.load(Relaxed) > 0
     }
 
-    /// Notes `mean_square`, a buffer's just heard or played. One load and
-    /// one store, no lock: for the audio callback, which it never holds
-    /// up. Two callbacks at once may count one buffer for both, which
-    /// only one reading misses.
+    /// Notes `mean_square`, a buffer's just heard or played. For the
+    /// audio callback, which it never holds up: it takes a lock only to
+    /// wake a sleeping client, once. Two callbacks at once may count one
+    /// buffer for both, which only one reading misses.
     pub fn heard(&self, mean_square: f32) {
         let count = (self.0.last.load(Relaxed) >> 32) + 1;
         let bits = u64::from(mean_square.to_bits());
-        self.0.last.store(count << 32 | bits, Relaxed);
+        self.0.last.store(count << 32 | bits, SeqCst);
+        self.wake();
     }
 
     /// The last buffer noted: how many have been, wrapping, and how loud
@@ -51,6 +60,29 @@ impl Level {
     pub fn last(&self) -> (u32, f32) {
         let last = self.0.last.load(Relaxed);
         ((last >> 32) as u32, loudness(f32::from_bits(last as u32)))
+    }
+
+    /// Sleeps until a buffer past the `seen` first has been noted, by the
+    /// microphone or by speech playing.
+    pub async fn stirred(&self, seen: u32) {
+        loop {
+            let woken = self.0.woken.notified();
+            let mut woken = std::pin::pin!(woken);
+            // Waiting before looking, so nothing noted meanwhile is missed.
+            woken.as_mut().enable();
+            self.0.asleep.store(true, SeqCst);
+            let count = (self.0.last.load(SeqCst) >> 32) as u32;
+            if count != seen {
+                return;
+            }
+            woken.await;
+        }
+    }
+
+    fn wake(&self) {
+        if self.0.asleep.load(SeqCst) && self.0.asleep.swap(false, SeqCst) {
+            self.0.woken.notify_waiters();
+        }
     }
 
     /// A client listening, until it is dropped.
@@ -106,6 +138,8 @@ pub fn loudest(frames: &[f32], channels: usize) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::pin::pin;
+    use std::task::{Context, Wake, Waker};
 
     /// The mean square at `db` decibels.
     fn at(db: f32) -> f32 {
@@ -167,5 +201,39 @@ mod tests {
         assert!((level.last().1 - 1.0).abs() < 1e-4);
         level.heard(0.0);
         assert_eq!(level.last(), (2, 0.0));
+    }
+
+    /// Counts the wakes a sleeper is given.
+    #[derive(Default)]
+    struct Woken(AtomicUsize);
+
+    impl Wake for Woken {
+        fn wake(self: Arc<Self>) {
+            self.0.fetch_add(1, Relaxed);
+        }
+    }
+
+    /// A client with nothing to send sleeps until a buffer is noted: no
+    /// clock wakes it.
+    #[test]
+    fn a_sleeper_is_woken_by_a_buffer() {
+        let level = Level::default();
+        let woken = Arc::new(Woken::default());
+        let waker = Waker::from(woken.clone());
+        let cx = &mut Context::from_waker(&waker);
+        for n in 1..=2 {
+            let (seen, _) = level.last();
+            let mut one = pin!(level.stirred(seen));
+            let mut two = pin!(level.stirred(seen));
+            assert!(one.as_mut().poll(cx).is_pending());
+            assert!(two.as_mut().poll(cx).is_pending());
+            level.heard(0.0);
+            assert_eq!(woken.0.load(Relaxed), 2 * n, "both woken");
+            assert!(one.as_mut().poll(cx).is_ready());
+            assert!(two.as_mut().poll(cx).is_ready());
+        }
+        // What came before it slept is not slept through.
+        level.heard(0.0);
+        assert!(pin!(level.stirred(0)).poll(cx).is_ready());
     }
 }

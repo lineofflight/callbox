@@ -673,8 +673,14 @@ async fn send_level(mut socket: WebSocket, level: Level, shutdown: CancellationT
     let (mut seen, _) = level.last();
     let mut quiet = true;
     loop {
+        // With nothing to send, no clock runs until there is.
+        let asleep = quiet && level.last().0 == seen;
         tokio::select! {
-            _ = tick.tick() => {}
+            _ = tick.tick(), if !asleep => {}
+            _ = level.stirred(seen), if asleep => {
+                tick.reset_immediately();
+                continue;
+            }
             _ = shutdown.cancelled() => break,
             // What the client sends is ignored; its going away ends this.
             received = socket.recv() => match received {
