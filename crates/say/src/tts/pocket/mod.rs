@@ -1639,6 +1639,7 @@ pub(crate) mod tests {
         }
         let sink = Sink(Arc::default());
         let writer = sink.clone();
+        crate::keep_every_line();
         let subscriber = tracing_subscriber::fmt()
             .with_writer(move || writer.clone())
             .with_max_level(tracing::Level::DEBUG)
