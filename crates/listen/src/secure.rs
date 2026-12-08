@@ -10,7 +10,8 @@
 //! dictation, and the window says which app holds it, as `callbox
 //! status` does. The app is found as the window server tells the I/O
 //! Registry, through IOKit, best effort: it may be missing, a parent, or
-//! loginwindow.
+//! loginwindow, and where the holder is not in front, the window server
+//! names the app that is.
 
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -388,27 +389,26 @@ mod tests {
         assert_eq!(mac::bundle_name(Path::new("/nonexistent.app")), None);
     }
 
-    /// Holding secure input, as a password field does, this process is
-    /// found to hold it. Ignored: while it runs, a second at most, every
-    /// other app's key taps go blind, the user's callbox's included.
+    /// Holding secure input, as a password field does, a holder is found,
+    /// and once let go, none. Which: the window server names the app in
+    /// front, not a test in the background (seen 2026-12-08). Ignored:
+    /// while it runs, under a second, every other app's key taps go blind,
+    /// the user's callbox's included.
     #[test]
     #[ignore]
     #[cfg(target_os = "macos")]
-    fn secure_input_held_here_is_found_to_be_held_here() {
+    fn secure_input_held_here_is_found_held() {
         #[link(name = "Carbon", kind = "framework")]
         unsafe extern "C" {
             fn EnableSecureEventInput() -> i32;
             fn DisableSecureEventInput() -> i32;
         }
-        // SAFETY: both take nothing; each enable is matched by a disable.
+        // SAFETY: both take nothing; the enable is matched by a disable.
         unsafe { EnableSecureEventInput() };
-        let started = Instant::now();
-        let mut found = None;
-        while started.elapsed() < Duration::from_secs(1) && found.is_none() {
-            found = mac::enabled().then(mac::holder).flatten();
-            std::thread::sleep(Duration::from_millis(50));
-        }
+        std::thread::sleep(Duration::from_millis(100));
+        let held = (mac::enabled(), mac::holder());
         unsafe { DisableSecureEventInput() };
-        assert_eq!(found, Some(std::process::id() as i32));
+        assert!(held.0 && held.1.is_some(), "{held:?}");
+        assert!(!mac::enabled() && mac::holder().is_none());
     }
 }
