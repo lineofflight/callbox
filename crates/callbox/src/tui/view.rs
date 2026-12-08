@@ -2568,6 +2568,7 @@ mod tests {
                 Ok(())
             }
         }
+        crate::logging::keep_every_line();
         let out = Arc::new(Mutex::new(Vec::new()));
         let writer = out.clone();
         let subscriber = tracing_subscriber::fmt()
