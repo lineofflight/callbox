@@ -10,7 +10,8 @@
 
 use crate::vocabulary::{Rule, Vocabulary, normalise};
 
-const FILLERS: [&str; 6] = ["um", "uh", "uhm", "erm", "hmm", "mm"];
+/// No "um": it is a word in Portuguese and German.
+const FILLERS: [&str; 5] = ["uh", "uhm", "erm", "hmm", "mm"];
 
 #[derive(Clone)]
 pub struct TextFilter {
@@ -313,7 +314,7 @@ mod tests {
     fn what_is_held_shows_as_a_pause_would_type_it_and_stays_held() {
         let mut f = filter("Claude Code: cloud code\n");
         assert_eq!(f.held(), "");
-        assert_eq!(f.push("Ask um cloud "), "Ask");
+        assert_eq!(f.push("Ask uh cloud "), "Ask");
         assert_eq!(f.held(), " cloud", "a pause would type it so");
         assert_eq!(f.push("code to"), " Claude Code");
         assert_eq!(f.held(), " to");
@@ -374,8 +375,18 @@ mod tests {
     fn fillers_are_dropped_and_a_capital_moves_on() {
         let mut f = filter("");
         assert_eq!(
-            run(&mut f, &["Um, so we start, uh, now."]).concat(),
+            run(&mut f, &["Uh, so we start, uh, now."]).concat(),
             "So we start, now. "
+        );
+    }
+
+    /// "um" is a word in Portuguese and German, so it is no filler.
+    #[test]
+    fn um_is_typed() {
+        let mut f = filter("");
+        assert_eq!(
+            run(&mut f, &["Um dia, wir treffen uns um acht. "]).concat(),
+            "Um dia, wir treffen uns um acht. "
         );
     }
 
@@ -383,7 +394,7 @@ mod tests {
     fn a_dropped_filler_keeps_the_sentence_end() {
         let mut f = filter("");
         assert_eq!(
-            run(&mut f, &["Is it ready, um? Yes, that's it, hmm."]).concat(),
+            run(&mut f, &["Is it ready, uh? Yes, that's it, hmm."]).concat(),
             "Is it ready? Yes, that's it. "
         );
     }
@@ -392,7 +403,7 @@ mod tests {
     fn a_sentence_end_on_a_filler_after_a_break_goes_on_unspaced() {
         let mut f = filter("");
         assert_eq!(
-            run(&mut f, &["Is it ready ", "um? yes "]).concat(),
+            run(&mut f, &["Is it ready ", "uh? yes "]).concat(),
             "Is it ready? Yes "
         );
     }
@@ -401,7 +412,7 @@ mod tests {
     fn nothing_heard_types_nothing() {
         let mut f = filter("");
         assert_eq!(f.finish(), "");
-        assert_eq!(f.push("Um"), "");
+        assert_eq!(f.push("Uh"), "");
         assert_eq!(f.finish(), "");
     }
 
@@ -443,7 +454,7 @@ mod tests {
     #[test]
     fn a_filler_dropped_at_a_pause_still_gives_its_question_mark() {
         let mut f = filter("");
-        assert_eq!(f.push("Is it ready um"), "Is it ready");
+        assert_eq!(f.push("Is it ready uh"), "Is it ready");
         assert_eq!(f.flush(), "");
         assert_eq!(f.push("? yes "), "? Yes");
         assert_eq!(f.finish(), " ");
@@ -452,7 +463,7 @@ mod tests {
     #[test]
     fn a_dropped_filler_capitalises_the_word_a_pause_types() {
         let mut f = filter("");
-        assert_eq!(f.push("Um, so"), "");
+        assert_eq!(f.push("Uh, so"), "");
         assert_eq!(f.flush(), "So");
         assert_eq!(f.finish(), " ");
     }
