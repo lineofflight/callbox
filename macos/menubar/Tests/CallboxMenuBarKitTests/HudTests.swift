@@ -80,6 +80,65 @@ import Testing
         #expect(hudOffset(width: 600) == -40)
     }
 
+    /// Why the last dictation typed nothing, while it is news; unsaid by a
+    /// callbox from before, and while there is none.
+    @Test func nowSaysWhyTheLastDictationTypedNothing() throws {
+        let json = #"{"n": 5, "dictating": false, "speaking": false, "speaker": null, "notice": {"n": 2, "why": "window", "kept": true}}"#
+        #expect(try Now.decode(json).notice == Notice(n: 2, why: "window", kept: true))
+        #expect(try Now.decode(#"{"n": 5, "dictating": false, "speaking": false}"#).notice == nil)
+        let bare = #"{"n": 5, "dictating": false, "speaking": false, "notice": {"n": 3, "why": "silence"}}"#
+        #expect(try Now.decode(bare).notice == Notice(n: 3, why: "silence"))
+    }
+
+    /// Each reason in a line of its own, never the words; where they were
+    /// kept, an aside says where to find them.
+    @Test func eachNoticeReadsAsALine() {
+        let line = { (why: String, kept: Bool) in noticeLine(Notice(n: 1, why: why, kept: kept)) }
+        #expect(line("window", true) == NoticeLine(text: "Not typed: its window didn't come back", aside: "It's in the menu", symbol: "exclamationmark.circle"))
+        #expect(line("window", false) == NoticeLine(text: "Not typed: its window didn't come back", aside: nil, symbol: "exclamationmark.circle"))
+        #expect(line("password", true).text == "Not typed into a password field")
+        #expect(line("password", true).symbol == "lock")
+        #expect(line("typing", true).text == "Not typed: typing failed")
+        #expect(line("recogniser", false) == NoticeLine(text: "Not heard: the recogniser failed", aside: nil, symbol: "exclamationmark.circle"))
+        #expect(line("silence", false) == NoticeLine(text: "Not heard: the microphone sent only silence", aside: nil, symbol: "mic.slash"))
+        #expect(line("something new", true) == NoticeLine(text: "Nothing typed", aside: "It's in the menu", symbol: "exclamationmark.circle"))
+    }
+
+    /// A notice is shown once, as it comes: one already there as the
+    /// window first hears from callbox is old news, and so is one heard
+    /// again.
+    @Test func aNoticeIsShownOnceAsItComes() {
+        let now = { (n: UInt64, notice: UInt64?) in
+            Now(n: n, dictating: false, speaking: false, notice: notice.map { Notice(n: $0, why: "window") })
+        }
+        var notices = Notices()
+        #expect(notices.heard(now(1, 4)) == nil, "from before")
+        #expect(notices.heard(now(2, 4)) == nil)
+        #expect(notices.heard(now(3, nil)) == nil)
+        #expect(notices.heard(now(4, 5))?.n == 5)
+        #expect(notices.heard(now(5, 5)) == nil, "told already")
+        #expect(notices.heard(now(6, 6))?.n == 6)
+        notices.heard(nil)
+        #expect(notices.heard(now(1, 7)) == nil, "callbox came back with it")
+        #expect(notices.heard(now(2, 1))?.n == 1, "a callbox started since counts afresh")
+    }
+
+    /// A notice is set at 20 pt, smaller than your words so it is never
+    /// taken for them, and smaller still, to a whole point, where it would
+    /// not fit the room between the window's round ends.
+    @Test func aNoticeFitsTheRoom() {
+        #expect(noticeFontSize == 20)
+        #expect(noticeSize(width: 300) == 20)
+        #expect(noticeSize(width: 560) == 20)
+        #expect(noticeSize(width: 600) == 18)
+        #expect(noticeSize(width: 1120) == 10)
+    }
+
+    /// Long enough to read, short enough not to linger over the next.
+    @Test func aNoticeShowsForFourSeconds() {
+        #expect(noticeSeconds == 4)
+    }
+
     @Test func theWindowShowsUnlessTurnedOff() {
         #expect(showsHud(nil))
         #expect(showsHud(true))

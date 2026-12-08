@@ -109,6 +109,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             log("showing the icon with states to pick, until quit")
             return
         }
+        // `--hud-notice JSON`: the window with a notice, as `callbox now
+        // --json` gives one, `{"n":1,"why":"window","kept":true}`, until
+        // the app is quit; nothing else.
+        if let at = arguments.firstIndex(of: "--hud-notice") {
+            let json = at + 1 < arguments.count ? arguments[at + 1] : ""
+            guard let notice = try? JSONDecoder().decode(Notice.self, from: Data(json.utf8)) else {
+                log("--hud-notice takes a notice as JSON, such as {\"n\":1,\"why\":\"window\",\"kept\":true}")
+                exit(1)
+            }
+            let panel = HudPanel()
+            panel.show(notice: noticeLine(notice))
+            preview = panel
+            log("showing the dictation window with a notice, window \(panel.windowNumber), as a preview until quit")
+            return
+        }
         menu.delegate = self
         menu.autoenablesItems = false
         liveView.onFlip = { [weak self] in self?.turnLive($0) }

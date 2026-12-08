@@ -6,7 +6,7 @@ import CallboxMenuBarKit
 /// through, over everything and every Space, never taking a click or the
 /// keyboard. It shows empty the moment the key goes down, then your
 /// words on one line, the newest always in view, the oldest running off
-/// to the left.
+/// to the left. Or, for a few seconds, a notice: why nothing was typed.
 final class HudPanel {
     static let font = NSFont.systemFont(ofSize: 30, weight: .regular)
 
@@ -45,20 +45,28 @@ final class HudPanel {
     /// appears.
     func show(_ words: String) {
         let words = oneLine(words)
+        let noticed = !view.notice.isHidden
+        view.notice.isHidden = true
+        view.words.isHidden = false
         guard !panel.isVisible else {
-            guard words != self.words else { return }
+            guard words != self.words || noticed else { return }
             self.words = words
-            view.words.show(words, sliding: true)
+            view.words.show(words, sliding: !noticed)
             return
         }
-        let pointer = NSEvent.mouseLocation
-        guard let screen = NSScreen.screens.first(where: { NSMouseInRect(pointer, $0.frame, false) }) ?? NSScreen.main else { return }
         self.words = words
         view.words.show(words, sliding: false)
-        let frame = hudFrame(size: hudSize, in: screen.visibleFrame)
-        panel.setFrame(frame, display: true)
-        panel.orderFrontRegardless()
-        log("hud: shown, window \(panel.windowNumber) at \(Int(frame.minX)),\(Int(frame.minY))")
+        appear()
+    }
+
+    /// Shows `line` in place of the words, as it appears too.
+    func show(notice line: NoticeLine) {
+        view.words.isHidden = true
+        view.notice.show(line)
+        view.notice.isHidden = false
+        if !panel.isVisible {
+            appear()
+        }
     }
 
     func hide() {
@@ -67,23 +75,37 @@ final class HudPanel {
         log("hud: hidden")
         words = ""
         view.words.show("", sliding: false)
+        view.notice.isHidden = true
+        view.words.isHidden = false
+    }
+
+    /// Puts the window on the screen under the pointer.
+    private func appear() {
+        let pointer = NSEvent.mouseLocation
+        guard let screen = NSScreen.screens.first(where: { NSMouseInRect(pointer, $0.frame, false) }) ?? NSScreen.main else { return }
+        let frame = hudFrame(size: hudSize, in: screen.visibleFrame)
+        panel.setFrame(frame, display: true)
+        panel.orderFrontRegardless()
+        log("hud: shown, window \(panel.windowNumber) at \(Int(frame.minX)),\(Int(frame.minY))")
     }
 }
 
-/// What the window holds: the glass and the words, in the room between
-/// its round ends.
+/// What the window holds: the glass and the words, or a notice, in the
+/// room between its round ends.
 private final class HudView: NSView {
     let words = WordsView()
+    let notice = NoticeView()
 
     init() {
         super.init(frame: CGRect(origin: .zero, size: hudSize))
         let glass = Self.glass()
-        for view in [glass, words] {
+        for view in [glass, words, notice] {
             view.frame = bounds
             view.autoresizingMask = [.width, .height]
             addSubview(view)
         }
         words.frame = bounds.insetBy(dx: hudAcross - hudFade, dy: 0)
+        notice.isHidden = true
     }
 
     required init?(coder: NSCoder) {
@@ -184,5 +206,57 @@ private final class WordsView: NSView {
         context.textMatrix = .identity
         context.textPosition = CGPoint(x: hudFade + offset, y: baseline)
         CTLineDraw(line, context)
+    }
+}
+
+/// A notice on one line, in the middle of the window: its symbol, then
+/// the line in white and its aside dimmer, at `noticeFontSize`, or
+/// smaller where that would not fit (`noticeSize`).
+private final class NoticeView: NSView {
+    /// Between the symbol and the line; two spaces part the line and its
+    /// aside, about as wide.
+    private static let gap: CGFloat = 10
+
+    private var line: NoticeLine?
+
+    func show(_ line: NoticeLine) {
+        self.line = line
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        guard let line, let context = NSGraphicsContext.current?.cgContext else { return }
+        var (symbol, text, font) = Self.parts(line, size: noticeFontSize)
+        let width = { symbol.size.width + Self.gap + ceil(CTLineGetTypographicBounds(text, nil, nil, nil)) }
+        let size = noticeSize(width: width())
+        if size != noticeFontSize {
+            (symbol, text, font) = Self.parts(line, size: size)
+        }
+        // Capitals in the middle, up and down, as the words are; the
+        // symbol on their middle too.
+        let baseline = ((bounds.height - font.capHeight) / 2).rounded()
+        var x = ((bounds.width - width()) / 2).rounded()
+        let middle = baseline + font.capHeight / 2
+        symbol.draw(in: CGRect(x: x, y: (middle - symbol.size.height / 2).rounded(), width: symbol.size.width, height: symbol.size.height))
+        x += symbol.size.width + Self.gap
+        context.textMatrix = .identity
+        context.textPosition = CGPoint(x: x, y: baseline)
+        CTLineDraw(text, context)
+    }
+
+    /// The symbol, the line with its aside, and the font, at `size`.
+    private static func parts(_ line: NoticeLine, size: CGFloat) -> (NSImage, CTLine, NSFont) {
+        let font = NSFont.systemFont(ofSize: size, weight: .regular)
+        let color = NSAttributedString.Key(kCTForegroundColorAttributeName as String)
+        let text = NSMutableAttributedString(string: line.text, attributes: [.font: font, color: NSColor.white.cgColor])
+        if let aside = line.aside {
+            let gap = String(repeating: " ", count: 2)
+            text.append(NSAttributedString(string: gap + aside, attributes: [.font: font, color: NSColor.white.withAlphaComponent(0.55).cgColor]))
+        }
+        let config = NSImage.SymbolConfiguration(pointSize: size, weight: .regular)
+            .applying(NSImage.SymbolConfiguration(paletteColors: [.white]))
+        let symbol = NSImage(systemSymbolName: line.symbol, accessibilityDescription: nil)?
+            .withSymbolConfiguration(config) ?? NSImage()
+        return (symbol, CTLineCreateWithAttributedString(text), font)
     }
 }

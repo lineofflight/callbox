@@ -11,13 +11,17 @@ public struct Now: Equatable, Decodable {
     /// Whether dictation is in live mode: false from a daemon older than
     /// live mode, which does not say.
     public let live: Bool
+    /// Why the last dictation typed nothing, until the next starts; nil
+    /// while there is none, and from a daemon that does not say.
+    public let notice: Notice?
 
-    public init(n: UInt64, dictating: Bool, speaking: Bool, muted: Bool? = nil, live: Bool = false) {
+    public init(n: UInt64, dictating: Bool, speaking: Bool, muted: Bool? = nil, live: Bool = false, notice: Notice? = nil) {
         self.n = n
         self.dictating = dictating
         self.speaking = speaking
         self.muted = muted
         self.live = live
+        self.notice = notice
     }
 
     public init(from decoder: Decoder) throws {
@@ -27,10 +31,11 @@ public struct Now: Equatable, Decodable {
         speaking = try values.decode(Bool.self, forKey: .speaking)
         muted = try values.decodeIfPresent(Bool.self, forKey: .muted)
         live = try values.decodeIfPresent(Bool.self, forKey: .live) ?? false
+        notice = try values.decodeIfPresent(Notice.self, forKey: .notice)
     }
 
     private enum CodingKeys: String, CodingKey {
-        case n, dictating, speaking, muted, live
+        case n, dictating, speaking, muted, live, notice
     }
 
     public static func decode(_ json: String) throws -> Now {
