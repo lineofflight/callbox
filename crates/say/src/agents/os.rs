@@ -953,7 +953,7 @@ mod tests {
     fn a_versioned_executable_takes_its_folders_name() {
         let claude = b"/Users/me/.local/share/claude/versions/2.1.340";
         assert_eq!(program(claude).as_deref(), Some("claude"));
-        assert_eq!(program(b"versions/2.1.340").as_deref(), Some("versions"));
+        assert_eq!(program(b"versions/2.1.340").as_deref(), Some("2.1.340"));
         assert_eq!(program(b"/x/bin/2.1.340").as_deref(), Some("2.1.340"));
         assert_eq!(program(b"/x/versions/beta").as_deref(), Some("beta"));
         assert_eq!(program(b"claude").as_deref(), Some("claude"));
