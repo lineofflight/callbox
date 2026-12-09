@@ -566,6 +566,7 @@ async fn a_connecting_client_registers_as_an_agent() {
     assert_eq!(agents[0]["name"], "rmcp");
     assert_eq!(agents[0]["voice"], "charles", "the user voice");
     assert_eq!(agents[0]["project"], serde_json::Value::Null);
+    assert_eq!(agents[0]["folder"], serde_json::Value::Null);
 
     client.cancel().await.unwrap();
     shutdown.cancel();
@@ -588,6 +589,7 @@ async fn health_says_which_agent_is_speaking() {
     assert_eq!(speaker.pid, agent["pid"], "named as health names it");
     assert_eq!(speaker.name, agent["name"]);
     assert_eq!(speaker.project.as_deref(), agent["project"].as_str());
+    assert_eq!(speaker.folder.as_deref(), agent["folder"].as_str());
     wait_until_quiet(&speech).await;
     assert_eq!(health(port).await["agents"][0]["speaking"], false);
 
@@ -850,6 +852,14 @@ async fn a_project_sets_its_agents_voice_in_the_one_persona() {
         agent["project"],
         project.path().display().to_string(),
         "the entry as written"
+    );
+    assert_eq!(
+        agent["folder"],
+        std::fs::canonicalize(project.path().join("src"))
+            .unwrap()
+            .display()
+            .to_string(),
+        "where the agent works"
     );
 
     // Edited without a restart or a new connection: the next `say`

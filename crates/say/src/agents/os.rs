@@ -132,10 +132,19 @@ pub fn command_name(_pid: Pid) -> Option<String> {
 }
 
 /// The file name of `argv0`, less the `-` a login shell's starts with.
+/// A bare version in a `versions` folder (Claude Code's executable) takes
+/// the folder above it; a process title keeps its first word.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 fn program(argv0: &[u8]) -> Option<String> {
     let argv0 = String::from_utf8_lossy(argv0);
-    let name = argv0.rsplit('/').next()?.trim_start_matches('-');
+    let mut parts = argv0.rsplit('/');
+    let name = parts.next()?.trim_start_matches('-');
+    let version = !name.is_empty() && name.chars().all(|c| c.is_ascii_digit() || c == '.');
+    let name = match (version, parts.next(), parts.next()) {
+        (true, Some("versions"), Some(app)) => app,
+        _ => name,
+    };
+    let name = name.split(' ').next()?;
     (!name.is_empty()).then(|| name.to_string())
 }
 
@@ -937,6 +946,25 @@ mod tests {
             assert_eq!(program(b"/nowhere/-nap").as_deref(), Some("nap"));
             assert_eq!(program(b"-"), None);
         }
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn a_versioned_executable_takes_its_folders_name() {
+        let claude = b"/Users/me/.local/share/claude/versions/2.1.340";
+        assert_eq!(program(claude).as_deref(), Some("claude"));
+        assert_eq!(program(b"versions/2.1.340").as_deref(), Some("2.1.340"));
+        assert_eq!(program(b"/x/bin/2.1.340").as_deref(), Some("2.1.340"));
+        assert_eq!(program(b"/x/versions/beta").as_deref(), Some("beta"));
+        assert_eq!(program(b"claude").as_deref(), Some("claude"));
+        assert_eq!(program(b"/x/claude-code").as_deref(), Some("claude-code"));
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    #[test]
+    fn a_process_title_keeps_its_first_word() {
+        assert_eq!(program(b"claude bg-spare").as_deref(), Some("claude"));
+        assert_eq!(program(b"/x/claude bg-spare").as_deref(), Some("claude"));
     }
 
     #[test]

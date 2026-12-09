@@ -57,6 +57,8 @@ impl Source {
 pub struct Effective {
     pub settings: Settings,
     pub project: Option<String>,
+    /// The agent's working directory, canonical, with or without a project.
+    pub folder: Option<String>,
     pub agent: Option<String>,
     pub voice_source: Source,
     /// How the project's own vocabulary says its terms, each as its
@@ -230,6 +232,7 @@ impl Projects {
             .and_then(|pid| (self.cwd)(pid))
             .map(|cwd| canonical(&cwd));
         let loaded = self.loaded();
+        let folder = cwd.as_ref().map(|cwd| cwd.display().to_string());
         let project = cwd.and_then(|cwd| longest(&loaded.projects, &cwd));
         let agent = agent.and_then(|name| loaded.agents.iter().find(|a| a.name == name));
         let mut settings = loaded.settings;
@@ -249,6 +252,7 @@ impl Projects {
         Effective {
             settings,
             project: project.map(|p| p.dir.clone()),
+            folder,
             agent: agent.map(|a| a.name.clone()),
             voice_source,
             said: project.map(|p| p.said.clone()).unwrap_or_default(),
@@ -348,6 +352,11 @@ mod tests {
         projects.effective(Some(1), None).project
     }
 
+    /// The folder an agent working in `dir` has.
+    fn folder(dir: &Path) -> Option<String> {
+        Some(canonical(dir).display().to_string())
+    }
+
     fn written(dir: &Path) -> Option<String> {
         Some(dir.to_str().unwrap().into())
     }
@@ -357,6 +366,18 @@ mod tests {
         let dir = root.path().join(name);
         fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn an_agents_folder_is_its_working_directory_with_or_without_an_entry() {
+        let root = tempfile::tempdir().unwrap();
+        let app = dir(&root, "app");
+        let projects = projects("", &app);
+        let folder = canonical(&app).display().to_string();
+        assert_eq!(projects.effective(Some(1), None).project, None);
+        assert_eq!(projects.effective(Some(1), None).folder, Some(folder));
+        assert_eq!(projects.effective(Some(2), None).folder, None);
+        assert_eq!(projects.effective(None, None).folder, None);
     }
 
     #[test]
@@ -373,6 +394,7 @@ mod tests {
                     quiet_hours: None,
                 },
                 project: written(&app),
+                folder: folder(&app),
                 agent: None,
                 voice_source: Source::Project,
                 said: Arc::default(),
@@ -382,6 +404,7 @@ mod tests {
         let user = Effective {
             settings: user(),
             project: None,
+            folder: None,
             agent: None,
             voice_source: Source::Default,
             said: Arc::default(),
@@ -451,6 +474,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let (config, warnings) = Config::parse(&agent_file("codex", "voice = \"eve\""), None);
         assert!(warnings.is_empty(), "{warnings:?}");
+        let root_folder = folder(root.path());
         let projects = Projects::new(&config, None, move |_| Some(root.path().to_path_buf()));
         assert_eq!(
             projects.effective(Some(1), Some("codex")),
@@ -461,6 +485,7 @@ mod tests {
                     quiet_hours: None,
                 },
                 project: None,
+                folder: root_folder.clone(),
                 agent: Some("codex".into()),
                 voice_source: Source::Agent,
                 said: Arc::default(),
@@ -470,6 +495,7 @@ mod tests {
         let user = Effective {
             settings: user(),
             project: None,
+            folder: root_folder,
             agent: None,
             voice_source: Source::Default,
             said: Arc::default(),
@@ -504,6 +530,7 @@ mod tests {
                     quiet_hours: None,
                 },
                 project: written(&app),
+                folder: folder(&app),
                 agent: Some("codex".into()),
                 voice_source: Source::Agent,
                 said: Arc::default(),
@@ -519,6 +546,7 @@ mod tests {
                     quiet_hours: None,
                 },
                 project: written(&app),
+                folder: folder(&app),
                 agent: None,
                 voice_source: Source::Project,
                 said: Arc::default(),
@@ -728,6 +756,7 @@ mod tests {
             Effective {
                 settings: user(),
                 project: None,
+                folder: folder(&app),
                 agent: None,
                 voice_source: Source::Default,
                 said: Arc::default(),
@@ -771,6 +800,7 @@ mod tests {
         let app = dir.path().join("app");
         fs::create_dir_all(&app).unwrap();
         fs::write(&path, file(&[(&app, "voice = \"mary\"")])).unwrap();
+        let app_folder = folder(&app);
         let projects = watching(&path, Some(app));
         fs::remove_file(&path).unwrap();
         assert_eq!(
@@ -778,6 +808,7 @@ mod tests {
             Effective {
                 settings: Settings::default(),
                 project: None,
+                folder: app_folder,
                 agent: None,
                 voice_source: Source::Default,
                 said: Arc::default(),

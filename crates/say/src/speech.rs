@@ -43,13 +43,16 @@ impl std::fmt::Display for InvalidText {
 impl std::error::Error for InvalidText {}
 
 /// Who says an utterance: the agent's process, and its name, the
-/// directory of its project entry, if any, and the label it gives itself,
-/// if any, as `/health` lists them.
+/// directory of its project entry, if any, its working folder, and the
+/// label it gives itself, if any, as `/health` lists them.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Speaker {
     pub pid: Pid,
     pub name: String,
     pub project: Option<String>,
+    /// Where the agent works, for a card to name it by when `project` is none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
 }
@@ -1869,6 +1872,7 @@ mod tests {
             pid,
             name: "claude".into(),
             project: None,
+            folder: None,
             label: label.map(str::to_string),
         };
         speech
@@ -2060,6 +2064,7 @@ mod tests {
             pid: 7,
             name: "claude".into(),
             project: Some("~/code/callbox".into()),
+            folder: Some("/Users/me/code/callbox".into()),
             label: Some("t3".into()),
         };
         s.speak_for(
