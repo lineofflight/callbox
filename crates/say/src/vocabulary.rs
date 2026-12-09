@@ -448,6 +448,7 @@ mod tests {
         fs::write(&file, text).unwrap();
         let out = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
         let sink = out.clone();
+        crate::keep_every_line();
         let subscriber = tracing_subscriber::fmt()
             .with_writer(move || Sink(sink.clone()))
             .with_max_level(level)

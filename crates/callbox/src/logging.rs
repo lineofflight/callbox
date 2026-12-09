@@ -120,6 +120,17 @@ pub fn noted(ended: anyhow::Result<()>, to_files: bool) -> anyhow::Result<()> {
     ended
 }
 
+/// Call before capturing what a test logs. While the capturing
+/// subscriber is the only one, `tracing` asks whichever thread first
+/// reaches a line whether anyone wants it, and keeps the answer: a test
+/// beside this one, with no subscriber, would silence the line for both.
+/// A second subscriber, kept for good, has it ask every one instead.
+#[cfg(test)]
+pub(crate) fn keep_every_line() {
+    static SECOND: std::sync::OnceLock<tracing::Dispatch> = std::sync::OnceLock::new();
+    SECOND.get_or_init(|| tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default()));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -151,6 +162,7 @@ mod tests {
     /// What gets through `filter(asked)` of say's and then listen's own
     /// debug and info lines.
     fn logged(asked: Option<&str>) -> [(bool, bool); 2] {
+        super::keep_every_line();
         let captured = Captured::default();
         let subscriber = tracing_subscriber::fmt()
             .with_writer(captured.clone())
@@ -241,6 +253,7 @@ mod tests {
     #[test]
     fn a_line_the_daemon_logs_is_in_its_file_at_once() {
         let dir = tempfile::tempdir().unwrap();
+        super::keep_every_line();
         let (log, flush) = files_log(writer_in(dir.path()).unwrap());
         assert!(flush.is_none(), "a queue an exec would lose");
         let subscriber = tracing_subscriber::fmt()
@@ -257,6 +270,7 @@ mod tests {
 
     /// What `noted(ended, to_files)` logs.
     fn noted_in_the_log(ended: anyhow::Result<()>, to_files: bool) -> String {
+        super::keep_every_line();
         let captured = Captured::default();
         let subscriber = tracing_subscriber::fmt()
             .with_writer(captured.clone())

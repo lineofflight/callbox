@@ -1685,6 +1685,19 @@ mod tests {
         (d, fake)
     }
 
+    /// A line another thread logs first, as a test beside this one may,
+    /// is still captured.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_line_first_logged_by_another_thread_is_captured() {
+        let log = logged(|| {
+            let hit = || tracing::info!("hit");
+            std::thread::spawn(hit).join().unwrap();
+            hit();
+        });
+        assert_eq!(log, ["hit"]);
+    }
+
     /// What `f` logged, a message a line.
     #[cfg(target_os = "macos")]
     fn logged(f: impl FnOnce()) -> Vec<String> {
@@ -1702,6 +1715,7 @@ mod tests {
             }
         }
 
+        crate::logging::keep_every_line();
         let captured = Captured::default();
         let writer = captured.clone();
         let subscriber = tracing_subscriber::fmt()

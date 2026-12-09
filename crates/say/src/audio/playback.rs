@@ -1095,6 +1095,7 @@ mod tests {
     /// A player started on `fake`, and what starting it logged.
     fn started(fake: &Arc<Fake>) -> (Player, String) {
         let captured = Captured::default();
+        crate::keep_every_line();
         let subscriber = tracing_subscriber::fmt()
             .with_writer(captured.clone())
             .with_ansi(false)
