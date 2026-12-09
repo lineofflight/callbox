@@ -4,9 +4,9 @@ import CallboxMenuBarKit
 /// The status item's icon as callbox is: told what `callbox now` says and
 /// each level `/level` sends, it eases the level as a meter's needle
 /// would and draws the cone for it. Frames run, 30 a second, only while
-/// something moves: listening's breath, or the needle on its way to the
-/// last level. At rest, paused, muted, or a voice gone quiet, no timer
-/// runs. Under reduced motion it neither breathes nor swells.
+/// something moves: a dictation's breath, or the needle on its way to
+/// the last level. At rest, paused, muted, or an agent gone quiet, no
+/// timer runs. Under reduced motion it neither breathes nor swells.
 final class StatusIcon {
     private static let frame: TimeInterval = 1.0 / 30
 
@@ -19,8 +19,8 @@ final class StatusIcon {
     private var needle = Ballistics()
     private var state = CallboxIconState.atRest
     private var drawn: IconShape?
-    /// When listening began, for where its breath is.
-    private var listening: TimeInterval = 0
+    /// When the dictation began, for where its breath is.
+    private var breathing: TimeInterval = 0
     private var timer: Timer?
     private var last: TimeInterval = 0
 
@@ -89,10 +89,10 @@ final class StatusIcon {
         let was = state
         state = iconState(dictating: dictating, speaking: speaking, muted: muted, level: needle.value, was: was)
         let now = CACurrentMediaTime()
-        if state == .listening && was != .listening { listening = now }
+        if state.breathes && !was.breathes { breathing = now }
         let shape = still
             ? iconShape(steady(state), breath: 1)
-            : iconShape(state, breath: breath(at: now - listening))
+            : iconShape(state, breath: breath(at: now - breathing))
         guard shape != drawn, let button else { return }
         drawn = shape
         button.image = Icon.image(shape)

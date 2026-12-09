@@ -29,21 +29,13 @@ import Testing
         #expect(iconState(dictating: false, speaking: false, muted: true, level: 0) == .muted)
     }
 
-    /// A dictation with nothing heard yet listens; a voice over the
-    /// threshold dictates, as loud as it is.
-    @Test func aDictationListensUntilItHearsAVoice() {
-        #expect(iconState(dictating: true, speaking: false, muted: false, level: 0) == .listening)
-        #expect(iconState(dictating: true, speaking: false, muted: false, level: 0.08) == .listening)
+    /// A dictation is one state, silent or loud: as loud as it is.
+    @Test func aDictationIsDictatingAtAnyLevel() {
+        #expect(iconState(dictating: true, speaking: false, muted: false, level: 0) == .dictating(level: 0))
+        #expect(iconState(dictating: true, speaking: false, muted: false, level: 0.05) == .dictating(level: 0.05))
         #expect(iconState(dictating: true, speaking: false, muted: false, level: 0.3) == .dictating(level: 0.3))
-    }
-
-    /// The gaps between words keep it dictating, until it falls quieter
-    /// still: no flicker back to listening mid-sentence.
-    @Test func aVoiceHoldsUntilItFallsQuiet() {
         let was = CallboxIconState.dictating(level: 0.3)
-        #expect(iconState(dictating: true, speaking: false, muted: false, level: 0.05, was: was) == .dictating(level: 0.05))
-        #expect(iconState(dictating: true, speaking: false, muted: false, level: 0.01, was: was) == .listening)
-        #expect(iconState(dictating: true, speaking: false, muted: false, level: 0.05) == .listening)
+        #expect(iconState(dictating: true, speaking: false, muted: false, level: 0, was: was) == .dictating(level: 0))
     }
 
     /// An agent's turn before anything sounds is the hand-off, paused;
@@ -60,15 +52,16 @@ import Testing
     /// agent speaking, before a mute.
     @Test func dictationThenSpeechThenMute() {
         #expect(iconState(dictating: true, speaking: true, muted: true, level: 0.5) == .dictating(level: 0.5))
-        #expect(iconState(dictating: true, speaking: false, muted: true, level: 0) == .listening)
+        #expect(iconState(dictating: true, speaking: false, muted: true, level: 0) == .dictating(level: 0))
         #expect(iconState(dictating: false, speaking: true, muted: true, level: 0.5) == .agentSpeaking(level: 0.5))
     }
 
-    /// Only listening changes with time alone; the rest move with the
+    /// Only a dictation changes with time alone; the rest move with the
     /// level or not at all, so an idle icon needs no frames.
-    @Test func onlyListeningBreathes() {
-        #expect(CallboxIconState.listening.breathes)
-        for state: CallboxIconState in [.atRest, .paused, .muted, .dictating(level: 0.5), .agentSpeaking(level: 0.5)] {
+    @Test func onlyADictationBreathes() {
+        #expect(CallboxIconState.dictating(level: 0).breathes)
+        #expect(CallboxIconState.dictating(level: 0.5).breathes)
+        for state: CallboxIconState in [.atRest, .paused, .muted, .agentSpeaking(level: 0), .agentSpeaking(level: 0.5)] {
             #expect(!state.breathes, "\(state)")
         }
     }
@@ -76,9 +69,9 @@ import Testing
     /// Under reduced motion a voiced state holds one size whatever the
     /// level; the others are as they are.
     @Test func aSteadyIconHoldsOneLevel() {
-        #expect(steady(.dictating(level: 0.1)) == steady(.dictating(level: 0.9)))
+        #expect(steady(.dictating(level: 0)) == steady(.dictating(level: 0.9)))
         #expect(steady(.agentSpeaking(level: 0)) == steady(.agentSpeaking(level: 1)))
-        #expect(steady(.listening) == .listening)
+        #expect(steady(.paused) == .paused)
         #expect(steady(.muted) == .muted)
     }
 
@@ -131,23 +124,36 @@ import Testing
         #expect(shape.tint == .template)
         #expect(shape.opacity == 1)
         #expect(shape.driver == 2.75)
-        #expect(shape.split == 0)
+        #expect(shape.pause == nil)
         #expect(shape.slash == 0)
         #expect(shape.rings == [
             IconRing(radius: 5, width: 1.2, opacity: 1),
             IconRing(radius: 7.55, width: 0.8, opacity: 0.4),
         ])
+        #expect(shape.waves == [])
     }
 
-    @Test func listeningIsTheConeInBlueBreathing() {
-        let held = iconShape(.listening, breath: 0.5)
-        #expect(held.tint == .listening)
+    /// A silent dictation is the cone in orange, its faint ring
+    /// breathing.
+    @Test func aSilentDictationIsTheConeBreathing() {
+        let held = iconShape(.dictating(level: 0), breath: 0.5)
+        #expect(held.tint == .dictating)
         #expect(held.rings == iconShape(.atRest).rings)
-        let out = iconShape(.listening, breath: 1)
-        let back = iconShape(.listening, breath: 0)
+        #expect(held.waves == [])
+        let out = iconShape(.dictating(level: 0), breath: 1)
+        let back = iconShape(.dictating(level: 0), breath: 0)
         #expect(out.rings[1].radius > back.rings[1].radius)
         #expect(out.rings[1].opacity > back.rings[1].opacity)
         #expect(out.rings[0] == back.rings[0])
+    }
+
+    /// The faint ring fades as the first wave comes out, gone once it is.
+    @Test func theFaintRingGivesWayToTheWaves() {
+        let rising = iconShape(.dictating(level: 0.15), breath: 0.5)
+        #expect(rising.rings.count == 2)
+        #expect(rising.rings[1].opacity < 0.4)
+        #expect(rising.waves.count == 1)
+        #expect(iconShape(.dictating(level: 0.5), breath: 0.5).rings == [iconShape(.atRest).rings[0]])
     }
 
     /// Louder, more rings: 1 for a soft voice, 2 for a normal one, 3 at
@@ -155,7 +161,7 @@ import Testing
     @Test(arguments: [(0.2, 1), (0.5, 2), (0.95, 3)])
     func aLouderVoiceShowsMoreRings(level: Double, rings: Int) {
         for state in [CallboxIconState.dictating(level: level), .agentSpeaking(level: level)] {
-            #expect(waves(iconShape(state)).filter { $0.opacity >= 0.25 }.count == rings, "\(state)")
+            #expect(iconShape(state).waves.filter { $0.opacity >= 0.25 }.count == rings, "\(state)")
         }
     }
 
@@ -163,7 +169,7 @@ import Testing
     @Test func theRingsExpandWithTheVoice() {
         var last: [Double] = []
         for step in 0...100 {
-            let radii = waves(iconShape(.dictating(level: Double(step) / 100))).map(\.radius)
+            let radii = iconShape(.dictating(level: Double(step) / 100)).waves.map(\.radius)
             for (ring, radius) in radii.enumerated() where ring < last.count {
                 #expect(radius >= last[ring])
             }
@@ -174,22 +180,43 @@ import Testing
     @Test func dictatingIsOrangeAndWhole() {
         let shape = iconShape(.dictating(level: 0.5))
         #expect(shape.tint == .dictating)
-        #expect(shape.split == 0)
+        #expect(shape.driver == 2.75)
+        #expect(shape.pause == nil)
     }
 
-    /// An agent's driver stays whole: the split is for paused alone.
-    @Test func anAgentSpeakingIsCoolAndWhole() {
+    /// An agent's driver stays whole: the pause is for paused alone.
+    @Test func anAgentSpeakingIsWhole() {
         let shape = iconShape(.agentSpeaking(level: 0.5))
         #expect(shape.tint == .agent)
-        #expect(shape.split == 0)
-        #expect(iconShape(.agentSpeaking(level: 0)).split == 0)
+        #expect(shape.driver == 2.75)
+        #expect(shape.pause == nil)
+        #expect(iconShape(.agentSpeaking(level: 0)).pause == nil)
     }
 
-    @Test func pausedIsTheConeSplit() {
+    /// An agent's silences hold still: only a dictation breathes.
+    @Test func aSilentAgentHoldsStill() {
+        #expect(iconShape(.agentSpeaking(level: 0), breath: 0) == iconShape(.agentSpeaking(level: 0), breath: 1))
+        #expect(iconShape(.agentSpeaking(level: 0)).rings == iconShape(.atRest).rings)
+    }
+
+    /// Paused swaps the driver for a pause sign, two rounded bars.
+    @Test func pausedIsAPauseSignInTheCone() {
         let shape = iconShape(.paused)
         #expect(shape.tint == .template)
-        #expect(shape.split == 1)
+        #expect(shape.driver == 0)
+        #expect(shape.pause == IconPause(width: 1.5, height: 5.25, gap: 1.5))
         #expect(shape.rings == iconShape(.atRest).rings)
+        #expect(shape.waves == [])
+    }
+
+    /// The bars sit well inside the flare, never touching it.
+    @Test func thePauseFitsInsideTheFlare() throws {
+        let shape = iconShape(.paused)
+        let pause = try #require(shape.pause)
+        let corner = (x: pause.gap / 2 + pause.width, y: pause.height / 2)
+        let reach = (corner.x * corner.x + corner.y * corner.y).squareRoot()
+        let flare = shape.rings[0]
+        #expect(reach + 0.5 <= flare.radius - flare.width / 2)
     }
 
     @Test func mutedIsTheConeFadedAndSlashed() {
@@ -197,13 +224,14 @@ import Testing
         #expect(shape.tint == .template)
         #expect(shape.opacity == 0.4)
         #expect(shape.slash == 1.2)
+        #expect(shape.pause == nil)
         #expect(shape.rings == iconShape(.atRest).rings)
     }
 
     /// Whatever the state, level or breath, it all fits in 18 points, the
     /// flare clear of the driver.
     @Test func everyShapeFits() {
-        var states: [CallboxIconState] = [.atRest, .listening, .paused, .muted]
+        var states: [CallboxIconState] = [.atRest, .paused, .muted]
         for step in 0...20 {
             let level = Double(step) / 20
             states += [.dictating(level: level), .agentSpeaking(level: level)]
@@ -211,7 +239,7 @@ import Testing
         for state in states {
             for breath in [0, 0.5, 1] {
                 let shape = iconShape(state, breath: breath)
-                for ring in shape.rings {
+                for ring in shape.rings + shape.waves {
                     #expect(ring.radius + ring.width / 2 <= iconSize / 2, "\(state)")
                     #expect((0...1).contains(ring.opacity), "\(state)")
                 }
@@ -223,7 +251,8 @@ import Testing
 
     /// At the peak the rings stand apart, a clear gap between each.
     @Test func theRingsStandApartAtThePeak() {
-        let rings = iconShape(.dictating(level: 1)).rings
+        let shape = iconShape(.dictating(level: 1))
+        let rings = shape.rings + shape.waves
         #expect(rings.count == 4)
         for (inner, outer) in zip(rings, rings.dropFirst()) {
             #expect((outer.radius - outer.width / 2) - (inner.radius + inner.width / 2) >= 0.4)
@@ -232,20 +261,16 @@ import Testing
 
     // MARK: The sheet
 
-    /// `--icon` draws every state, a voice low, mid and at its peak.
+    /// `--icon` draws every state: a dictation silent, then a voice low,
+    /// mid and at its peak, and an agent's.
     @Test func theSheetShowsEveryState() {
         let states = iconSheet.map(\.state)
         #expect(states.contains(.atRest))
-        #expect(states.contains(.listening))
+        #expect(states.contains(.dictating(level: 0)))
         #expect(states.contains(.paused))
         #expect(states.contains(.muted))
-        #expect(states.filter { if case .dictating = $0 { true } else { false } }.count == 3)
+        #expect(states.filter { if case .dictating = $0 { true } else { false } }.count == 4)
         #expect(states.filter { if case .agentSpeaking = $0 { true } else { false } }.count == 3)
         #expect(Set(iconSheet.map(\.label)).count == iconSheet.count)
-    }
-
-    /// The rings past the flare.
-    private func waves(_ shape: IconShape) -> [IconRing] {
-        Array(shape.rings.dropFirst())
     }
 }

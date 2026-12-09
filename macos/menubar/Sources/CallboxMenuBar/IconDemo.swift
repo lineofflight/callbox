@@ -16,7 +16,7 @@ final class IconDemo: NSObject {
 
     private static let choices = [
         Choice(title: "At Rest", dictating: false, speaking: false, muted: false, voice: false),
-        Choice(title: "Listening", dictating: true, speaking: false, muted: false, voice: false),
+        Choice(title: "Dictating, Silent", dictating: true, speaking: false, muted: false, voice: false),
         Choice(title: "Dictating", dictating: true, speaking: false, muted: false, voice: true),
         Choice(title: "Agent Speaking", dictating: false, speaking: true, muted: false, voice: true),
         Choice(title: "Paused", dictating: false, speaking: true, muted: false, voice: false),

@@ -3,8 +3,8 @@ import CallboxMenuBarKit
 
 /// The menu bar icon, the speaker cone, drawn from an `IconShape` in an
 /// 18 by 18 point image. At rest, paused and muted it is a template image,
-/// so macOS colours it for the menu bar, light, dark or tinted; listening,
-/// dictating and an agent speaking take their own colours, a shade for a
+/// so macOS colours it for the menu bar, light, dark or tinted; a
+/// dictation and an agent speaking take their own colours, a shade for a
 /// light menu bar and one for a dark, resolved as the image is drawn.
 enum Icon {
     static let size = NSSize(width: iconSize, height: iconSize)
@@ -18,14 +18,13 @@ enum Icon {
         return image
     }
 
-    /// Calm blue, as listening; warm orange, your voice; cool cyan, an
-    /// agent's. Each darker on a light menu bar, to stand out on it.
+    /// Warm orange, your voice; calm blue, an agent's. Each darker on a
+    /// light menu bar, to stand out on it.
     static func color(_ tint: IconTint) -> NSColor {
         switch tint {
         case .template: .black
-        case .listening: dynamic(light: 0x007AFF, dark: 0x33A1FF)
         case .dictating: dynamic(light: 0xE86A00, dark: 0xFF7A00)
-        case .agent: dynamic(light: 0x0E7490, dark: 0xE0F7FA)
+        case .agent: dynamic(light: 0x007AFF, dark: 0x33A1FF)
         }
     }
 
@@ -45,9 +44,9 @@ enum Icon {
     }
 
     /// `shape` in `color`, in `rect`'s 18 point space. The cone is drawn
-    /// in a layer of its own, so the driver's split and the slash's margin
-    /// cut through it alone, and the layer laid down at the shape's
-    /// opacity; the slash over it, whole.
+    /// in a layer of its own, so the slash's margin cuts through it alone,
+    /// and the layer laid down at the shape's opacity; the slash over it,
+    /// whole.
     static func draw(_ shape: IconShape, in rect: NSRect, color: NSColor) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
         let center = NSPoint(x: rect.midX, y: rect.midY)
@@ -55,8 +54,17 @@ enum Icon {
         context.setAlpha(shape.opacity)
         context.beginTransparencyLayer(auxiliaryInfo: nil)
         color.set()
-        NSBezierPath(ovalIn: circle(center, shape.driver)).fill()
-        for ring in shape.rings {
+        if shape.driver > 0 {
+            NSBezierPath(ovalIn: circle(center, shape.driver)).fill()
+        }
+        if let pause = shape.pause {
+            for side in [-1.0, 1.0] {
+                let x = center.x + side * (pause.gap + pause.width) / 2
+                let bar = NSRect(x: x - pause.width / 2, y: center.y - pause.height / 2, width: pause.width, height: pause.height)
+                NSBezierPath(roundedRect: bar, xRadius: pause.width / 2, yRadius: pause.width / 2).fill()
+            }
+        }
+        for ring in shape.rings + shape.waves {
             context.saveGState()
             context.setAlpha(ring.opacity)
             let path = NSBezierPath(ovalIn: circle(center, ring.radius))
@@ -65,9 +73,6 @@ enum Icon {
             context.restoreGState()
         }
         context.setBlendMode(.clear)
-        if shape.split > 0 {
-            NSBezierPath(rect: NSRect(x: center.x - shape.split / 2, y: center.y - shape.driver, width: shape.split, height: shape.driver * 2)).fill()
-        }
         if shape.slash > 0 {
             slash(center, width: shape.slash + 1.6).stroke()
         }
