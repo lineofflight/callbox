@@ -57,16 +57,6 @@ import Testing
         #expect(entries.prefix(2) == [.disabled("Muted until 14:30"), .unmute])
     }
 
-    /// The icon is dimmed while a running callbox is muted, by the user
-    /// or by quiet hours.
-    @Test func theIconIsDimmedWhileMuted() {
-        #expect(iconDimmed(status: status(muted: true)))
-        #expect(iconDimmed(status: status(muted: true, quietUntil: "07:00")))
-        #expect(!iconDimmed(status: status()))
-        #expect(!iconDimmed(status: status(running: false, muted: true)))
-        #expect(!iconDimmed(status: nil))
-    }
-
     @Test func quietHoursSayUntilWhenAboveUnmute() {
         let entries = menuEntries(status: status(muted: true, quietUntil: "07:00"), history: [])
         #expect(entries.prefix(2) == [.disabled("Quiet hours until 07:00"), .unmute])

@@ -1,12 +1,14 @@
 import AppKit
 import CallboxMenuBarKit
 
-/// Shows the window while you dictate, unless turned off in Settings. It
-/// waits on `callbox now --json --after <n>`, on a thread of its own, for
-/// when a dictation starts and ends, and when agents are muted or
-/// unmuted, which it tells `onMuteChanged`; and keeps `/words` open while
-/// callbox runs: it sends nothing while you don't dictate, so the first
-/// word of one comes with no connection to make first.
+/// Shows the window while you dictate, unless turned off in Settings, and
+/// tells the icon what callbox is doing. It waits on `callbox now --json
+/// --after <n>`, on a thread of its own, for when a dictation starts and
+/// ends, an agent speaks, and agents are muted or unmuted, which it tells
+/// `onNow`, and a mute's change `onMuteChanged` too. While callbox runs it
+/// keeps `/level` open for the icon, and `/words` for the window while it
+/// is on: neither sends anything while nothing is heard, so the first word
+/// of a dictation comes with no connection to make first.
 /// Every ask is retried 5 s after callbox doesn't answer. Never logs the
 /// words.
 final class Hud {
@@ -18,9 +20,9 @@ final class Hud {
     private let client: Client
     private let feeds = DispatchQueue(label: "ht.lineofflig.callbox.menubar.feeds")
     private var stopped = false
-    /// On `feeds`: the feeds open, and whether they may be, as the window
-    /// is on: off, callbox keeps none of your words for it.
-    private var sockets: [URLSessionWebSocketTask] = []
+    /// On `feeds`: the feeds open, by path, and whether `/words` may be,
+    /// as the window is on: off, callbox keeps none of your words for it.
+    private var sockets: [String: URLSessionWebSocketTask] = [:]
     private var open: Bool
 
     /// Whether it shows while you dictate.
@@ -30,7 +32,7 @@ final class Hud {
             let enabled = enabled
             feeds.async {
                 self.open = enabled
-                if !enabled { self.sockets.forEach { $0.cancel(with: .goingAway, reason: nil) } }
+                if !enabled { self.sockets["/words"]?.cancel(with: .goingAway, reason: nil) }
             }
         }
     }
@@ -38,6 +40,14 @@ final class Hud {
     /// Told on the main thread as agents are muted or unmuted, and as
     /// callbox starts or stops answering.
     var onMuteChanged: () -> Void = {}
+
+    /// Told on the main thread what callbox is doing, nil while it does
+    /// not answer.
+    var onNow: (Now?) -> Void = { _ in }
+
+    /// Told on the main thread each level `/level` sends, 0 to 1, and 0
+    /// as it goes.
+    var onLevel: (Double) -> Void = { _ in }
 
     private var dictating = false
     private var words = ""
@@ -53,6 +63,12 @@ final class Hud {
         let watcher = Thread { [weak self] in self?.watch() }
         watcher.name = "callbox now"
         watcher.start()
+        feed("/level", heard: { [weak self] message in
+            guard let level = CallboxMenuBarKit.level(message) else { return }
+            self?.onLevel(level)
+        }, connected: { [weak self] up in
+            if !up { self?.onLevel(0) }
+        })
         feed("/words", heard: { [weak self] message in
             guard let self, let words = CallboxMenuBarKit.words(message) else { return }
             self.words = words
@@ -67,7 +83,7 @@ final class Hud {
     func stop() {
         stopped = true
         shell.terminate()
-        feeds.sync { sockets.forEach { $0.cancel(with: .goingAway, reason: nil) } }
+        feeds.sync { sockets.values.forEach { $0.cancel(with: .goingAway, reason: nil) } }
     }
 
     /// Asks callbox what it is doing, then waits for each change after.
@@ -80,7 +96,7 @@ final class Hud {
                 n = nil
                 if answered { log("hud: callbox does not answer; asking again every 5 s") }
                 answered = false
-                DispatchQueue.main.async { self.dictating = false; self.update() }
+                DispatchQueue.main.async { self.dictating = false; self.update(); self.onNow(nil) }
                 if muted != nil {
                     muted = nil
                     DispatchQueue.main.async { self.onMuteChanged() }
@@ -91,7 +107,7 @@ final class Hud {
             if !answered { log("hud: callbox answers") }
             answered = true
             n = now.n
-            DispatchQueue.main.async { self.dictating = now.dictating; self.update() }
+            DispatchQueue.main.async { self.dictating = now.dictating; self.update(); self.onNow(now) }
             if muted != now.muted {
                 muted = now.muted
                 DispatchQueue.main.async { self.onMuteChanged() }
@@ -112,18 +128,19 @@ final class Hud {
 
     /// Follows `path` on speech's port while it answers, each message to
     /// `heard` on the main thread, `connected` told as it opens, by a
-    /// ping, since nothing comes until you dictate, and as it goes.
+    /// ping, since nothing comes until something is heard, and as it goes.
+    /// `/words` only while the window is on.
     private func feed(_ path: String, heard: @escaping (String) -> Void, connected: @escaping (Bool) -> Void) {
         feeds.async { [weak self] in
             guard let self, !self.stopped else { return }
-            guard self.open, let port = self.client.status()?.speechPort,
+            guard self.open || path != "/words", let port = self.client.status()?.speechPort,
                   let url = URL(string: "ws://127.0.0.1:\(port)\(path)")
             else {
                 self.again(path, heard, connected)
                 return
             }
             let socket = URLSession.shared.webSocketTask(with: url)
-            self.sockets.append(socket)
+            self.sockets[path] = socket
             socket.resume()
             socket.sendPing { error in
                 guard error == nil else { return }
@@ -145,7 +162,7 @@ final class Hud {
                 self.receive(socket, path, heard, connected)
             case .failure:
                 DispatchQueue.main.async { connected(false) }
-                self.feeds.async { self.sockets.removeAll { $0 === socket } }
+                self.feeds.async { if self.sockets[path] === socket { self.sockets[path] = nil } }
                 self.again(path, heard, connected)
             }
         }

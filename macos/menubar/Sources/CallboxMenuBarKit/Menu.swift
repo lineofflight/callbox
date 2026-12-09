@@ -88,11 +88,6 @@ public func dictationSwitch(status: Status?, turning: Bool?) -> DictationSwitch 
     return DictationSwitch(on: status.dictation.isOn, enabled: true, note: note)
 }
 
-/// Whether the menu bar icon is dimmed: a running callbox is muted.
-public func iconDimmed(status: Status?) -> Bool {
-    status.map { $0.running && $0.muted } ?? false
-}
-
 /// What the dropdown shows for `status`, nil when `callbox status` did not
 /// answer, and `history`: a line saying what clicking one does, the
 /// dictations, newest first, and Delete All History; `pending`, what

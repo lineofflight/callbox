@@ -1,53 +1,113 @@
 import AppKit
+import CallboxMenuBarKit
 
-/// The menu bar icon: the app icon's callbox, a pill with its round
-/// speaker cut out above and, below, its button, a disc in a ring cut
-/// round it. Drawn as a template image so macOS colours it for the menu
-/// bar, light or dark, in an 18 by 18 point image.
+/// The menu bar icon, the speaker cone, drawn from an `IconShape` in an
+/// 18 by 18 point image. At rest, paused and muted it is a template image,
+/// so macOS colours it for the menu bar, light, dark or tinted; a
+/// dictation and an agent speaking take their own colours, a shade for a
+/// light menu bar and one for a dark, resolved as the image is drawn.
 enum Icon {
-    static let size = NSSize(width: 18, height: 18)
+    static let size = NSSize(width: iconSize, height: iconSize)
 
-    static func template() -> NSImage {
+    static func image(_ shape: IconShape) -> NSImage {
         let image = NSImage(size: size, flipped: false) { rect in
-            NSColor.black.set()
-            draw(in: rect)
+            draw(shape, in: rect, color: color(shape.tint))
             return true
         }
-        image.isTemplate = true
+        image.isTemplate = shape.tint == .template
         return image
     }
 
-    /// The glyph, in the current colour, in `rect`'s 18 point space: one
-    /// path filled even-odd, so the speaker and the button's ring cut out
-    /// of the pill and the button inside the ring stays. The pill is 10
-    /// wide, so its sides land on whole points, and the speaker sits
-    /// centred in its rounded top.
-    static func draw(in rect: NSRect) {
-        let x = rect.midX
-        let speaker = rect.minY + 12.5
-        let button = rect.minY + 5
-        let path = NSBezierPath(
-            roundedRect: NSRect(x: x - 5, y: rect.minY + 0.5, width: 10, height: 17),
-            xRadius: 5, yRadius: 5
+    /// Warm orange, your voice; calm blue, an agent's. Each darker on a
+    /// light menu bar, to stand out on it.
+    static func color(_ tint: IconTint) -> NSColor {
+        switch tint {
+        case .template: .black
+        case .dictating: dynamic(light: 0xE86A00, dark: 0xFF7A00)
+        case .agent: dynamic(light: 0x007AFF, dark: 0x33A1FF)
+        }
+    }
+
+    private static func dynamic(light: Int, dark: Int) -> NSColor {
+        NSColor(name: nil) { appearance in
+            appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? rgb(dark) : rgb(light)
+        }
+    }
+
+    private static func rgb(_ hex: Int) -> NSColor {
+        NSColor(
+            srgbRed: CGFloat(hex >> 16 & 0xFF) / 255,
+            green: CGFloat(hex >> 8 & 0xFF) / 255,
+            blue: CGFloat(hex & 0xFF) / 255,
+            alpha: 1
         )
-        path.appendOval(in: circle(x, speaker, 3.5))
-        path.appendOval(in: circle(x, button, 2.5))
-        path.appendOval(in: circle(x, button, 1.5))
-        path.windingRule = .evenOdd
-        path.fill()
     }
 
-    private static func circle(_ x: CGFloat, _ y: CGFloat, _ radius: CGFloat) -> NSRect {
-        NSRect(x: x - radius, y: y - radius, width: radius * 2, height: radius * 2)
+    /// `shape` in `color`, in `rect`'s 18 point space. The cone is drawn
+    /// in a layer of its own, so the slash's margin cuts through it alone,
+    /// and the layer laid down at the shape's opacity; the slash over it,
+    /// whole.
+    static func draw(_ shape: IconShape, in rect: NSRect, color: NSColor) {
+        guard let context = NSGraphicsContext.current?.cgContext else { return }
+        let center = NSPoint(x: rect.midX, y: rect.midY)
+        context.saveGState()
+        context.setAlpha(shape.opacity)
+        context.beginTransparencyLayer(auxiliaryInfo: nil)
+        color.set()
+        if shape.driver > 0 {
+            NSBezierPath(ovalIn: circle(center, shape.driver)).fill()
+        }
+        if let pause = shape.pause {
+            for side in [-1.0, 1.0] {
+                let x = center.x + side * (pause.gap + pause.width) / 2
+                let bar = NSRect(x: x - pause.width / 2, y: center.y - pause.height / 2, width: pause.width, height: pause.height)
+                NSBezierPath(roundedRect: bar, xRadius: pause.width / 2, yRadius: pause.width / 2).fill()
+            }
+        }
+        for ring in shape.rings + shape.waves {
+            context.saveGState()
+            context.setAlpha(ring.opacity)
+            let path = NSBezierPath(ovalIn: circle(center, ring.radius))
+            path.lineWidth = ring.width
+            path.stroke()
+            context.restoreGState()
+        }
+        context.setBlendMode(.clear)
+        if shape.slash > 0 {
+            slash(center, width: shape.slash + 1.6).stroke()
+        }
+        context.endTransparencyLayer()
+        context.restoreGState()
+        if shape.slash > 0 {
+            color.set()
+            slash(center, width: shape.slash).stroke()
+        }
     }
 
-    /// The icon as a PNG at `scale` times its size, for a look at it:
-    /// `CallboxMenuBar --icon out.png`. Twice, side by side: black on
-    /// white, as a light menu bar shows it, and white on black, as a
-    /// dark one does.
-    static func png(scale: CGFloat) -> Data? {
-        let width = Int(size.width * 2 * scale)
-        let height = Int(size.height * scale)
+    /// The slash, at 45 degrees from top left to bottom right, its round
+    /// ends on the outer ring.
+    private static func slash(_ center: NSPoint, width: CGFloat) -> NSBezierPath {
+        let reach: CGFloat = 5.9
+        let path = NSBezierPath()
+        path.move(to: NSPoint(x: center.x - reach, y: center.y + reach))
+        path.line(to: NSPoint(x: center.x + reach, y: center.y - reach))
+        path.lineWidth = width
+        path.lineCapStyle = .round
+        return path
+    }
+
+    private static func circle(_ center: NSPoint, _ radius: CGFloat) -> NSRect {
+        NSRect(x: center.x - radius, y: center.y - radius, width: radius * 2, height: radius * 2)
+    }
+
+    /// Every state on the sheet as a PNG at `scale` times, for a look:
+    /// `CallboxMenuBar --icon out.png`. One row as a light menu bar shows
+    /// it, a template black, and one as a dark one does, white; each
+    /// state named under it.
+    static func sheet(scale: CGFloat) -> Data? {
+        let cell = NSSize(width: 46, height: 40)
+        let width = Int(cell.width * CGFloat(iconSheet.count) * scale)
+        let height = Int(cell.height * 2 * scale)
         guard let rep = NSBitmapImageRep(
             bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height,
             bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
@@ -58,12 +118,28 @@ enum Icon {
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = context
         context.cgContext.scaleBy(x: scale, y: scale)
-        for (column, (bar, glyph)) in [(NSColor.white, NSColor.black), (.black, .white)].enumerated() {
-            let tile = NSRect(origin: NSPoint(x: CGFloat(column) * size.width, y: 0), size: size)
+        let rows: [(NSAppearance.Name, NSColor, NSColor, NSColor)] = [
+            (.aqua, rgb(0xF2F2F2), .black, rgb(0x6E6E73)),
+            (.darkAqua, rgb(0x1F1F1F), .white, rgb(0x98989D)),
+        ]
+        for (row, (name, bar, template, label)) in rows.enumerated() {
+            let y = CGFloat(rows.count - 1 - row) * cell.height
             bar.setFill()
-            tile.fill()
-            glyph.set()
-            draw(in: tile)
+            NSRect(x: 0, y: y, width: cell.width * CGFloat(iconSheet.count), height: cell.height).fill()
+            NSAppearance(named: name)?.performAsCurrentDrawingAppearance {
+                for (column, sample) in iconSheet.enumerated() {
+                    let x = CGFloat(column) * cell.width
+                    let tile = NSRect(x: x + (cell.width - size.width) / 2, y: y + 16, width: size.width, height: size.height)
+                    let shape = iconShape(sample.state, breath: 1)
+                    draw(shape, in: tile, color: shape.tint == .template ? template : color(shape.tint))
+                    let text = NSAttributedString(string: sample.label, attributes: [
+                        .font: NSFont.systemFont(ofSize: 5.5, weight: .medium),
+                        .foregroundColor: label,
+                    ])
+                    let bounds = text.size()
+                    text.draw(at: NSPoint(x: x + (cell.width - bounds.width) / 2, y: y + 5))
+                }
+            }
         }
         NSGraphicsContext.restoreGraphicsState()
         return rep.representation(using: .png, properties: [:])
