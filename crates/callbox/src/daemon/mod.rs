@@ -2260,6 +2260,7 @@ mod tests {
             name: "claude".into(),
             project: Some("~/code/callbox".into()),
             label: None,
+            folder: None,
         };
         speech
             .speak_for(

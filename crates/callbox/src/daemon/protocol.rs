@@ -402,6 +402,7 @@ mod tests {
                 name: "claude".into(),
                 project: Some("/path".into()),
                 label: None,
+                folder: None,
             }),
             muted: false,
         };
@@ -417,6 +418,7 @@ mod tests {
                 name: "claude-code".into(),
                 project: None,
                 label: Some("rig/t3".into()),
+                folder: None,
             }),
             ..now
         };
@@ -426,6 +428,22 @@ mod tests {
             r#"{"n":43,"dictating":false,"speaking":true,"speaker":{"pid":22192,"name":"claude-code","project":null,"label":"rig/t3"},"muted":false}"#
         );
         assert_eq!(serde_json::from_str::<Now>(&line).unwrap(), labelled);
+        let folder = Now {
+            speaker: Some(Speaker {
+                pid: 22192,
+                name: "claude".into(),
+                project: None,
+                label: None,
+                folder: Some("/path".into()),
+            }),
+            ..labelled
+        };
+        let line = serde_json::to_string(&folder).unwrap();
+        assert_eq!(
+            line,
+            r#"{"n":43,"dictating":false,"speaking":true,"speaker":{"pid":22192,"name":"claude","project":null,"folder":"/path"},"muted":false}"#
+        );
+        assert_eq!(serde_json::from_str::<Now>(&line).unwrap(), folder);
         let idle = serde_json::to_string(&Now::default()).unwrap();
         assert_eq!(
             idle,
@@ -442,6 +460,7 @@ mod tests {
             name: "claude".into(),
             project: project.map(str::to_string),
             label: None,
+            folder: None,
         };
         let labelled = |project: Option<&str>| Speaker {
             name: "claude-code".into(),

@@ -83,7 +83,7 @@ async function lookup(address) {
 
 // What `callbox now --json` says, once it has changed since change `n` where there
 // is one: { n, dictating, speaking, speaker }, the speaker { pid, name, project }
-// and its `label` where it gives one. Null when callbox is missing, isn't running or
+// and its `folder` and `label` where it has them. Null when callbox is missing, isn't running or
 // answers anything else.
 async function now(n) {
   try {
@@ -240,7 +240,8 @@ export default class CallboxSpeaking extends View {
     const labelled = typeof v.label === "string" ? this.labelled(v.label) : null;
     const address = labelled ?? (typeof v.pid === "number" ? await this.find(v.pid) : null);
     if (address) return { address, name };
-    const project = typeof v.project === "string" ? v.project.split(/[\\/]/).filter(Boolean).pop() : null;
+    const dir = [v.project, v.folder].find((d) => typeof d === "string");
+    const project = dir ? dir.split(/[\\/]/).filter(Boolean).pop() : null;
     return { name, project: project ?? null };
   }
 

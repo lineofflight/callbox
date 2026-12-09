@@ -170,6 +170,7 @@ async fn effective(projects: &Arc<Projects>, pid: Option<Pid>, agent: Option<Str
         .unwrap_or_else(|_| Effective {
             settings: projects.user(),
             project: None,
+            folder: None,
             agent: None,
             voice_source: crate::project::Source::Default,
             said: Arc::default(),
@@ -249,6 +250,7 @@ impl Speaker {
         let Effective {
             settings,
             project,
+            folder,
             said,
             ..
         } = effective(&self.projects, here, name).await;
@@ -256,6 +258,7 @@ impl Speaker {
             pid,
             name: agent.clone(),
             project,
+            folder,
             label,
         });
         let language = language(code.as_deref());
@@ -578,6 +581,7 @@ async fn health(State(state): State<AppState>) -> Response {
                 let Effective {
                     settings,
                     project,
+                    folder,
                     voice_source,
                     ..
                 } = projects.effective((!a.elsewhere).then_some(a.pid), Some(&a.name));
@@ -589,6 +593,7 @@ async fn health(State(state): State<AppState>) -> Response {
                     "voice": settings.voice.id,
                     "voice_source": voice_source.code(),
                     "project": project,
+                    "folder": folder,
                     "label": a.label,
                     "speaking": speaker.as_ref() == Some(&a.id()),
                 })
