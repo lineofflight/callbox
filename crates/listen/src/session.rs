@@ -3053,7 +3053,7 @@ pub(crate) mod tests {
     #[test]
     fn the_second_hearing_is_filtered_as_the_first() {
         let typed = past_held();
-        let (mut s, _, _) = twice(vec!["Um, so we ", "start "], " Um, so we begin", &typed);
+        let (mut s, _, _) = twice(vec!["Uh, so we ", "start "], " Uh, so we begin", &typed);
         press(&mut s, Duration::from_millis(100));
         s.tick();
         s.tick();
