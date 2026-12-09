@@ -8,7 +8,7 @@ import CallboxMenuBarKit
 /// thread, when they changed anything; each action runs its `callbox`
 /// command on a queue of its own, so the reads keep landing while one
 /// takes long, shows as a line meanwhile, and refreshes after. The icon
-/// is dimmed while muted, read again as `Hud` hears that change.
+/// follows what `Hud` hears callbox doing.
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// `callbox`, beside this app's executable or wherever it is
     /// installed; nil when it is nowhere.
@@ -19,6 +19,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// at login.
     let installed = installedInApplications(Bundle.main.bundlePath, home: NSHomeDirectory())
     private var statusItem: NSStatusItem?
+    private var icon: StatusIcon?
     private let menu = NSMenu()
     private var status: Status?
     private var history: [Dictation] = []
@@ -40,6 +41,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var hud: Hud?
     /// The window alone, shown by `--hud-preview`.
     private var preview: HudPanel?
+    /// The icon alone, with states to pick, shown by `--icon-demo`.
+    private var demo: IconDemo?
 
     override init() {
         let executableDirectory = Bundle.main.executableURL?.deletingLastPathComponent().path ?? ""
@@ -78,13 +81,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             log("showing the dictation window, window \(panel.windowNumber), as a preview until quit")
             return
         }
+        // `--icon-demo`: the icon in the menu bar, its menu picking a
+        // state, a voice made up for the ones that move; no callbox.
+        if arguments.contains("--icon-demo") {
+            demo = IconDemo()
+            log("showing the icon with states to pick, until quit")
+            return
+        }
         menu.delegate = self
         menu.autoenablesItems = false
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        item.button?.image = Icon.template()
         item.button?.toolTip = "Callbox"
         item.menu = menu
         statusItem = item
+        icon = item.button.map(StatusIcon.init)
         rebuild()
         refresh()
         registerAtLogin()
@@ -92,6 +102,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let hud = Hud(callboxPath: callboxPath, enabled: settings.showHud)
             settings.onHudSettingChanged = { [weak hud] in hud?.enabled = $0 }
             hud.onMuteChanged = { [weak self] in self?.refresh() }
+            hud.onNow = { [weak self] in self?.icon?.show($0) }
+            hud.onLevel = { [weak self] in self?.icon?.heard($0) }
             hud.start()
             self.hud = hud
         }
@@ -122,9 +134,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             DispatchQueue.main.async {
                 self.status = status
                 self.history = history
-                // Dimmed as macOS dims a template icon, light or dark;
-                // it still opens the menu.
-                self.statusItem?.button?.appearsDisabled = iconDimmed(status: status)
                 self.rebuild()
                 let state = status.map { "\($0.running ? "running" : "not running"), \($0.muted ? "muted" : "not muted"), dictation \($0.dictation.rawValue)" } ?? "no status"
                 log("callbox \(state); \(history.count) dictations")
@@ -411,9 +420,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    /// `--icon PATH`: the icon as a PNG at 4x, black on white, for a look.
+    /// `--icon PATH`: every state of the icon as a PNG at 4x, on a light
+    /// menu bar and a dark one, for a look.
     private func writeIcon(to path: String) {
-        guard let png = Icon.png(scale: 4) else {
+        guard let png = Icon.sheet(scale: 4) else {
             log("could not draw the icon")
             return
         }

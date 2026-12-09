@@ -42,7 +42,7 @@ public struct Autostart {
     private var armed: Bool
 
     public init(installed: Bool, arguments: [String]) {
-        let flags = ["--icon", "--hud-preview", "--unregister"]
+        let flags = ["--icon", "--icon-demo", "--hud-preview", "--unregister"]
         armed = installed && !arguments.contains(where: flags.contains)
     }
 
