@@ -117,23 +117,24 @@ import Testing
 
     // MARK: The shape
 
-    /// A driver, its flare ring and a faint outer ring, in the menu
-    /// bar's own colour.
+    /// A driver, its flare ring and a bold outer ring, full and heavier
+    /// than the flare so it reads in a real menu bar, in the menu bar's
+    /// own colour.
     @Test func atRestIsTheCalmCone() {
         let shape = iconShape(.atRest)
         #expect(shape.tint == .template)
         #expect(shape.opacity == 1)
-        #expect(shape.driver == 2.75)
+        #expect(shape.driver == 2.5)
         #expect(shape.pause == nil)
         #expect(shape.slash == 0)
         #expect(shape.rings == [
-            IconRing(radius: 5, width: 1.2, opacity: 1),
-            IconRing(radius: 7.55, width: 0.8, opacity: 0.4),
+            IconRing(radius: 5, width: 0.9, opacity: 0.85),
+            IconRing(radius: 7.55, width: 1.25, opacity: 1),
         ])
         #expect(shape.waves == [])
     }
 
-    /// A silent dictation is the cone in orange, its faint ring
+    /// A silent dictation is the cone in orange, its outer ring
     /// breathing.
     @Test func aSilentDictationIsTheConeBreathing() {
         let held = iconShape(.dictating(level: 0), breath: 0.5)
@@ -143,15 +144,16 @@ import Testing
         let out = iconShape(.dictating(level: 0), breath: 1)
         let back = iconShape(.dictating(level: 0), breath: 0)
         #expect(out.rings[1].radius > back.rings[1].radius)
-        #expect(out.rings[1].opacity > back.rings[1].opacity)
+        #expect(out.rings[1].opacity == 1)
+        #expect(abs(back.rings[1].opacity - 0.7) < 1e-9)
         #expect(out.rings[0] == back.rings[0])
     }
 
-    /// The faint ring fades as the first wave comes out, gone once it is.
-    @Test func theFaintRingGivesWayToTheWaves() {
+    /// The outer ring fades as the first wave comes out, gone once it is.
+    @Test func theOuterRingGivesWayToTheWaves() {
         let rising = iconShape(.dictating(level: 0.15), breath: 0.5)
         #expect(rising.rings.count == 2)
-        #expect(rising.rings[1].opacity < 0.4)
+        #expect(rising.rings[1].opacity < iconShape(.atRest).rings[1].opacity)
         #expect(rising.waves.count == 1)
         #expect(iconShape(.dictating(level: 0.5), breath: 0.5).rings == [iconShape(.atRest).rings[0]])
     }
@@ -180,7 +182,7 @@ import Testing
     @Test func dictatingIsOrangeAndWhole() {
         let shape = iconShape(.dictating(level: 0.5))
         #expect(shape.tint == .dictating)
-        #expect(shape.driver == 2.75)
+        #expect(shape.driver == 2.5)
         #expect(shape.pause == nil)
     }
 
@@ -188,7 +190,7 @@ import Testing
     @Test func anAgentSpeakingIsWhole() {
         let shape = iconShape(.agentSpeaking(level: 0.5))
         #expect(shape.tint == .agent)
-        #expect(shape.driver == 2.75)
+        #expect(shape.driver == 2.5)
         #expect(shape.pause == nil)
         #expect(iconShape(.agentSpeaking(level: 0)).pause == nil)
     }
