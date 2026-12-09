@@ -27,11 +27,19 @@ public struct MuteChoice: Equatable {
         self.argument = argument
     }
 
-    /// What the submenu offers before any mute is remembered.
-    static let usual = [
-        MuteChoice(title: "15 minutes", argument: "15m"),
-        MuteChoice(title: "1 hour", argument: "1h"),
-    ]
+    /// What the submenu offers before any mute is remembered: until
+    /// morning only from 18:00 to 05:00, when that is a night away.
+    static func usual(now: Date, calendar: Calendar) -> [MuteChoice] {
+        var choices = [
+            MuteChoice(title: "5 minutes", argument: "5m"),
+            MuteChoice(title: "1 hour", argument: "1h"),
+        ]
+        let hour = calendar.component(.hour, from: now)
+        if hour >= 18 || hour < 5 {
+            choices.append(MuteChoice(title: "Until morning", argument: "08:00"))
+        }
+        return choices
+    }
 }
 
 /// One line of the Mute submenu.
@@ -46,9 +54,9 @@ public enum MuteItem: Equatable {
 /// The Mute submenu: the last mutes asked for, `recent`, newest first,
 /// then the usual ones, each once, 5 in all; Until…; and, under a
 /// separator, Until unmuted.
-public func muteItems(recent: [MuteChoice]) -> [MuteItem] {
+public func muteItems(recent: [MuteChoice], now: Date = Date(), calendar: Calendar = .current) -> [MuteItem] {
     var choices: [MuteChoice] = []
-    for choice in recent + MuteChoice.usual where !choices.contains(where: { $0.argument == choice.argument }) {
+    for choice in recent + MuteChoice.usual(now: now, calendar: calendar) where !choices.contains(where: { $0.argument == choice.argument }) {
         choices.append(choice)
     }
     return choices.prefix(5).map(MuteItem.choice) + [.untilTime, .separator, .untilUnmuted]
@@ -95,7 +103,7 @@ public func dictationSwitch(status: Status?, turning: Bool?) -> DictationSwitch 
 /// mute or unmute, under a line saying it is muted, and until when,
 /// disabled when callbox is not running, then Settings and
 /// Quit. Dictation's switch is on Settings' You tab.
-public func menuEntries(status: Status?, history: [Dictation], pending: String? = nil) -> [MenuEntry] {
+public func menuEntries(status: Status?, history: [Dictation], pending: String? = nil, now: Date = Date(), calendar: Calendar = .current) -> [MenuEntry] {
     var entries: [MenuEntry] = []
     if !history.isEmpty {
         entries.append(contentsOf: [.disabled("Add to clipboard"), .separator])
@@ -119,7 +127,7 @@ public func menuEntries(status: Status?, history: [Dictation], pending: String? 
         }
         entries.append(.unmute)
     } else {
-        entries.append(.mute(items: muteItems(recent: status?.recentMutes ?? []), enabled: running))
+        entries.append(.mute(items: muteItems(recent: status?.recentMutes ?? [], now: now, calendar: calendar), enabled: running))
     }
     entries.append(contentsOf: [.separator, .settings, .quit])
     return entries
