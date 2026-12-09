@@ -55,7 +55,7 @@ public func iconState(dictating: Bool, speaking: Bool, muted: Bool, level: Doubl
 }
 
 /// `state` under reduced motion: a voiced state at one size whatever the
-/// level, so only its colour and split say what it is.
+/// level, so only its colour says what it is.
 public func steady(_ state: CallboxIconState) -> CallboxIconState {
     switch state {
     case .dictating: .dictating(level: 0.5)
@@ -179,7 +179,7 @@ public func iconShape(_ state: CallboxIconState, breath: Double = 0) -> IconShap
     case .dictating(let level):
         return IconShape(tint: .dictating, opacity: 1, driver: driver, split: 0, rings: [flare] + voice(level), slash: 0)
     case .agentSpeaking(let level):
-        return IconShape(tint: .agent, opacity: 1, driver: driver, split: 1, rings: [flare] + voice(level), slash: 0)
+        return IconShape(tint: .agent, opacity: 1, driver: driver, split: 0, rings: [flare] + voice(level), slash: 0)
     case .paused:
         return IconShape(tint: .template, opacity: 1, driver: driver, split: 1, rings: rest, slash: 0)
     case .muted:

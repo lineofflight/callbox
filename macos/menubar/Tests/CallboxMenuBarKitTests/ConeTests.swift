@@ -177,12 +177,12 @@ import Testing
         #expect(shape.split == 0)
     }
 
-    /// An agent's driver is split down the middle, dictation paused.
-    @Test func anAgentSpeakingIsCoolAndSplit() {
+    /// An agent's driver stays whole: the split is for paused alone.
+    @Test func anAgentSpeakingIsCoolAndWhole() {
         let shape = iconShape(.agentSpeaking(level: 0.5))
         #expect(shape.tint == .agent)
-        #expect(shape.split == 1)
-        #expect(iconShape(.agentSpeaking(level: 0)).split == 1)
+        #expect(shape.split == 0)
+        #expect(iconShape(.agentSpeaking(level: 0)).split == 0)
     }
 
     @Test func pausedIsTheConeSplit() {
