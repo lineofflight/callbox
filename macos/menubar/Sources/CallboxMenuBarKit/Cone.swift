@@ -148,7 +148,7 @@ public struct IconPause: Equatable {
 /// What to draw for a state, in the icon's 18 points about its centre:
 /// the driver, a disc of radius `driver`, none for 0, or a pause sign in
 /// its place; the cone's rings, the flare and, while no voice is out, a
-/// faint ring past it; a voice's waves, inner first; all at `opacity`;
+/// bold outer ring past it; a voice's waves, inner first; all at `opacity`;
 /// and a slash from top left to bottom right `slash` wide, none for 0.
 public struct IconShape: Equatable {
     public let tint: IconTint
@@ -160,10 +160,10 @@ public struct IconShape: Equatable {
     public let slash: Double
 }
 
-private let driver = 2.75
+private let driver = 2.5
 private let pause = IconPause(width: 1.5, height: 5.25, gap: 1.5)
-private let flare = IconRing(radius: 5, width: 1.2, opacity: 1)
-private let outer = IconRing(radius: 7.55, width: 0.8, opacity: 0.4)
+private let flare = IconRing(radius: 5, width: 0.9, opacity: 0.85)
+private let outer = IconRing(radius: 7.55, width: 1.25, opacity: 1)
 
 /// The waves a voice sends out: where each ends up, how strong it is
 /// there, and how loud it takes to start it. Each comes out from behind
@@ -195,14 +195,14 @@ public func iconShape(_ state: CallboxIconState, breath: Double = 0) -> IconShap
     }
 }
 
-/// The cone's rings while a voice may be heard: the flare, and the faint
-/// ring past it, `breath` into a breath, fading as the first wave comes
-/// out and gone once it is.
+/// The cone's rings while a voice may be heard: the flare, and the outer
+/// ring, `breath` into a breath, dimming as it draws in, fading as the
+/// first wave comes out and gone once it is.
 private func cone(_ level: Double, breath: Double) -> [IconRing] {
     let fade = 1 - out(waves[0].from, level)
     guard fade > 0 else { return [flare] }
     let swing = breath - 0.5
-    let ring = IconRing(radius: outer.radius + 0.5 * swing, width: outer.width, opacity: (outer.opacity + 0.3 * swing) * fade)
+    let ring = IconRing(radius: outer.radius + 0.5 * swing, width: outer.width, opacity: (outer.opacity + 0.6 * min(swing, 0)) * fade)
     return [flare, ring]
 }
 
