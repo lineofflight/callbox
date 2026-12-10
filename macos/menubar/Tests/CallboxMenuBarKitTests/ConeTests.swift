@@ -117,18 +117,18 @@ import Testing
 
     // MARK: The shape
 
-    /// A driver, its flare ring and a bold outer ring, full and heavier
-    /// than the flare so it reads in a real menu bar, in the menu bar's
-    /// own colour.
+    /// A driver, its flare ring and a bold outer ring, heavier than the
+    /// flare so it reads in a real menu bar, in the menu bar's own colour,
+    /// eased back so it doesn't blaze on a dark one.
     @Test func atRestIsTheCalmCone() {
         let shape = iconShape(.atRest)
         #expect(shape.tint == .template)
-        #expect(shape.opacity == 1)
+        #expect(shape.opacity == 0.75)
         #expect(shape.driver == 2.5)
         #expect(shape.pause == nil)
         #expect(shape.slash == 0)
         #expect(shape.rings == [
-            IconRing(radius: 5, width: 0.9, opacity: 0.85),
+            IconRing(radius: 5, width: 0.9, opacity: 0.8),
             IconRing(radius: 7.55, width: 1.25, opacity: 1),
         ])
         #expect(shape.waves == [])
