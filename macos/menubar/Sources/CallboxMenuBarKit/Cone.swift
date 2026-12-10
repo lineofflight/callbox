@@ -162,7 +162,7 @@ public struct IconShape: Equatable {
 
 private let driver = 2.5
 private let pause = IconPause(width: 1.5, height: 5.25, gap: 1.5)
-private let flare = IconRing(radius: 5, width: 0.9, opacity: 0.85)
+private let flare = IconRing(radius: 5, width: 0.9, opacity: 0.8)
 private let outer = IconRing(radius: 7.55, width: 1.25, opacity: 1)
 
 /// The waves a voice sends out: where each ends up, how strong it is
@@ -183,7 +183,7 @@ public func iconShape(_ state: CallboxIconState, breath: Double = 0) -> IconShap
     let rest = [flare, outer]
     switch state {
     case .atRest:
-        return IconShape(tint: .template, opacity: 1, driver: driver, pause: nil, rings: rest, waves: [], slash: 0)
+        return IconShape(tint: .template, opacity: 0.75, driver: driver, pause: nil, rings: rest, waves: [], slash: 0)
     case .dictating(let level):
         return IconShape(tint: .dictating, opacity: 1, driver: driver, pause: nil, rings: cone(level, breath: breath), waves: voice(level), slash: 0)
     case .agentSpeaking(let level):
