@@ -21,6 +21,9 @@ pub const ENGLISH: &[(&str, &str)] = &[
     ("kubectl", "kube control"),
     ("LiveView", "lyive view"),
     ("LoRA", "lora"),
+    // Said as massaging where it starts a sentence: the pack spells
+    // "Messaging" out, Me-s-s-ag-ing.
+    ("messaging", "message-ing"),
     ("mRNA", "M R N A"),
     ("OAuth", "oh-auth"),
     ("Ollama", "oh-lah-ma"),
@@ -590,6 +593,15 @@ mod tests {
         assert_eq!(
             prepare("That's an invalid path.", English, &respellings),
             "That's an in-valid path."
+        );
+    }
+
+    #[test]
+    fn messaging_is_not_said_as_massaging() {
+        let respellings = with_built_in(Vec::new(), English);
+        assert_eq!(
+            prepare("Messaging the orchestrator.", English, &respellings),
+            "Message-ing the orchestrator."
         );
     }
 
