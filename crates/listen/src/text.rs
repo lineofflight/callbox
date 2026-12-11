@@ -232,17 +232,19 @@ impl TextFilter {
     }
 
     /// The longest rule whose words begin `words`: how many it takes, its
-    /// term, and what follows the last of them, punctuation or a
-    /// possessive. At one length, words as listed beat a possessive.
+    /// term, and what follows the last of them, punctuation, a possessive
+    /// or, after the term's own words, a plural's s. At one length, words
+    /// as listed beat either.
     fn matching<'a>(&self, words: &'a [String]) -> Option<(usize, String, &'a str)> {
-        let find = |possessive: bool| {
+        let find = |form: Form| {
             self.rules.iter().find_map(|rule| {
                 let n = rule.heard.len();
                 let (last, before) = words.get(..n)?.split_last()?;
-                let (word, end) = if possessive {
-                    owner(last)?
-                } else {
-                    (last.as_str(), trailing(last))
+                let (word, end) = match form {
+                    Form::Listed => (last.as_str(), trailing(last)),
+                    Form::Possessive => owner(last)?,
+                    Form::Plural if own(rule) => plural(last)?,
+                    Form::Plural => return None,
                 };
                 (rule
                     .heard
@@ -252,11 +254,33 @@ impl TextFilter {
                 .then(|| (n, rule.term.clone(), end))
             })
         };
-        match (find(false), find(true)) {
-            (Some(listed), Some(owned)) if owned.0 > listed.0 => Some(owned),
-            (listed, owned) => listed.or(owned),
+        let inflected = find(Form::Possessive).or_else(|| find(Form::Plural));
+        match (find(Form::Listed), inflected) {
+            (Some(listed), Some(inflected)) if inflected.0 > listed.0 => Some(inflected),
+            (listed, inflected) => listed.or(inflected),
         }
     }
+}
+
+/// How a rule's last word is found in what is heard.
+#[derive(Clone, Copy)]
+enum Form {
+    /// As listed, punctuation after it.
+    Listed,
+    /// With a possessive's ending.
+    Possessive,
+    /// With a plural's s, after the term's own words alone: the plural of
+    /// a way it is heard, as "herders" of "herder", is a word of its own.
+    Plural,
+}
+
+/// Whether `rule` is its term's own words, not a way it is heard.
+fn own(rule: &Rule) -> bool {
+    rule.heard.iter().eq(&rule
+        .term
+        .split_whitespace()
+        .map(normalise)
+        .collect::<Vec<_>>())
 }
 
 /// A possessive split into its word and its ending, with the punctuation
@@ -265,6 +289,14 @@ fn owner(word: &str) -> Option<(&str, &str)> {
     let core = &word[..word.len() - trailing(word).len()];
     let stem = core.strip_suffix(['s', 'S'])?.strip_suffix(['\'', '’'])?;
     Some((stem, &word[stem.len()..]))
+}
+
+/// A plural split into its word and its s, with the punctuation after it.
+fn plural(word: &str) -> Option<(&str, &str)> {
+    let core = &word[..word.len() - trailing(word).len()];
+    let stem = core.strip_suffix(['s', 'S'])?;
+    stem.ends_with(char::is_alphanumeric)
+        .then(|| (stem, &word[stem.len()..]))
 }
 
 fn leading(word: &str) -> &str {
@@ -345,6 +377,32 @@ mod tests {
         assert_eq!(
             run(&mut f, &["Versal's build, versal’s, and cloud code's."]).concat(),
             "Vercel's build, Vercel’s, and Claude Code's. "
+        );
+    }
+
+    /// A term's plural is the term and its s, as a possessive is the term
+    /// and its ending.
+    #[test]
+    fn a_plural_is_replaced_and_keeps_its_ending() {
+        let mut f = filter("ISBN\nVoiceInk: voice ink\nClaude Code: cloud code\n");
+        assert_eq!(
+            run(
+                &mut f,
+                &["two isbns, ISBNs and voiceinks for claude codes."]
+            )
+            .concat(),
+            "two ISBNs, ISBNs and VoiceInks for Claude Codes. "
+        );
+    }
+
+    /// Only the term's own: the plural of a way it is heard is a word of
+    /// its own, as "herders" is, which the audio may still make the term.
+    #[test]
+    fn the_plural_of_a_way_a_term_is_heard_stays() {
+        let mut f = filter("Herdr: herder\nVoiceInk: voice ink\n");
+        assert_eq!(
+            run(&mut f, &["herders, herdrs and voice inks"]).concat(),
+            "herders, Herdrs and voice inks "
         );
     }
 
