@@ -5,7 +5,9 @@
 //!
 //! Each is heard with the user's vocabulary, and, where the app in front
 //! works in a folder the config file has a project for, with that
-//! project's own before it (`project`, `focus`).
+//! project's own before it (`project`, `focus`); with `learn_vocabulary`
+//! on, with what the docs of the project in front taught between the two
+//! (`learn`).
 //!
 //! A stopped dictation records on for a moment, its tail, longer while
 //! speech goes on, so a word still being said as the key comes up is
@@ -37,6 +39,7 @@ use crate::engine::{self, Recognizer};
 use crate::fix;
 use crate::history;
 use crate::keys::KeyEvent;
+use crate::learn::Learner;
 use crate::output::Output;
 use crate::pauses::Pauses;
 use crate::project;
@@ -188,6 +191,8 @@ pub struct Session {
     changed: Changed,
     /// Where a dictation's words are noted, while a client listens.
     words: Words,
+    /// What learns a project's vocabulary from its docs, if anything does.
+    learner: Option<Learner>,
 }
 
 /// A dictation typed, kept for `JOINS` in case the next goes on with its
@@ -272,7 +277,15 @@ impl Session {
             sound_first: sound_first(Os::HERE),
             changed: Changed::default(),
             words: Words::default(),
+            learner: None,
         }
+    }
+
+    /// Learn with `learner` the vocabulary of the project each dictation
+    /// starts in, from its docs, once `learn_vocabulary` is on.
+    pub fn learning(mut self, learner: Learner) -> Session {
+        self.learner = Some(learner);
+        self
     }
 
     /// Count on `touched` for the keys pressed and clicks made, but the
@@ -561,7 +574,8 @@ impl Session {
     /// The vocabulary a dictation starting now is heard with: the user's,
     /// and before it that of the project the app in front works in, if
     /// the system says where that is (`Output::folder`) and the config
-    /// file has an entry for it. Anywhere else, the user's alone.
+    /// file has an entry for it, then, with `learn_vocabulary` on, what
+    /// its docs taught. Anywhere else, the user's alone.
     fn vocabulary(&self) -> Vocabulary {
         let home = common::paths::home();
         let asked = Instant::now();
@@ -575,18 +589,39 @@ impl Session {
             },
             asked.elapsed().as_millis()
         );
-        let project =
-            folder.and_then(|folder| project::load(&self.files.config, Some(&home), &folder));
-        let Some(project) = project else {
+        let Some(folder) = folder else {
             return Vocabulary::load(&self.files.vocabulary);
         };
-        let vocabulary = Vocabulary::load_under(&project.lines, &self.files.vocabulary);
-        // An entry is a setting, so the log may name it; never its words.
-        tracing::info!(
-            "heard with the vocabulary of {}, {} terms with the user's",
-            project.dir,
-            vocabulary.terms().len()
+        let project = project::load(&self.files.config, Some(&home), &folder);
+        let learned = match &self.learner {
+            Some(learner) if self.config.learn_vocabulary => learner.learned(&folder),
+            _ => None,
+        };
+        let vocabulary = Vocabulary::load_layered(
+            project.as_ref().map_or("", |p| &p.lines),
+            learned.as_ref().map_or("", |l| &l.lines),
+            &self.files.vocabulary,
         );
+        // An entry is a setting, so the log may name it; never its words,
+        // nor what was learned, which are the project's.
+        if let Some(project) = &project {
+            tracing::info!(
+                "heard with the vocabulary of {}, {} terms with the user's",
+                project.dir,
+                vocabulary.terms().len()
+            );
+        }
+        if let Some(learned) = &learned {
+            tracing::info!(
+                "heard with {} terms learned from the project in front{}",
+                learned.terms,
+                if learned.learning.is_some() {
+                    ", learning them again"
+                } else {
+                    ""
+                }
+            );
+        }
         vocabulary
     }
 
@@ -1045,6 +1080,7 @@ fn turn_up(lowered: Option<Lowered>, cue: Option<Player>) {
 pub(crate) mod tests {
     use super::*;
     use crate::config::Language;
+    use crate::learn::{Extract, Learner};
     use crate::trigger::HOLD;
     use anyhow::Context;
     use anyhow::Result;
@@ -1329,6 +1365,18 @@ pub(crate) mod tests {
         config: &str,
         heard: &'static str,
     ) -> (String, Vec<String>) {
+        dictated_learning(folder, config, heard, false, None)
+    }
+
+    /// As `dictated_in`, with learning a project's vocabulary from its
+    /// docs `on` or off, by `learner`.
+    fn dictated_learning(
+        folder: Option<&std::path::Path>,
+        config: &str,
+        heard: &'static str,
+        on: bool,
+        learner: Option<Learner>,
+    ) -> (String, Vec<String>) {
         let dir = tempfile::tempdir().unwrap();
         let files = Files {
             vocabulary: dir.path().join("vocabulary.txt"),
@@ -1344,6 +1392,7 @@ pub(crate) mod tests {
             Config {
                 sounds: false,
                 history: false,
+                learn_vocabulary: on,
                 ..Config::default()
             },
             files,
@@ -1353,6 +1402,9 @@ pub(crate) mod tests {
             Arc::new(AtomicBool::new(false)),
             Arc::new(Mutex::new(Status::default())),
         );
+        if let Some(learner) = learner {
+            s = s.learning(learner);
+        }
         press(&mut s, Duration::from_millis(100));
         s.tick();
         press(&mut s, Duration::from_millis(80));
@@ -1382,6 +1434,52 @@ pub(crate) mod tests {
         let (typed, terms) = dictated_in(Some(&app.join("src")), &project(&app), heard);
         assert_eq!(typed, "ask Herta about Kokoro and the girls ");
         assert_eq!(terms, ["Herta", "Gülsu", "Herdr", "Kokoro"]);
+    }
+
+    /// With learning on, a dictation in a repository is heard with what
+    /// its docs taught, and its name, after its entry's terms and before
+    /// the user's, read from what was learned last: the model is never
+    /// waited on. A term either lists is theirs, with its ways of being
+    /// heard.
+    #[test]
+    fn a_dictation_in_a_project_is_heard_with_what_its_docs_taught() {
+        let root = tempfile::tempdir().unwrap();
+        let app = root.path().join("isbnio");
+        std::fs::create_dir_all(app.join(".git")).unwrap();
+        std::fs::create_dir_all(app.join("src")).unwrap();
+        std::fs::write(app.join("README.md"), "# isbn.io").unwrap();
+        let cache = root.path().join("cache");
+        let asked = Arc::new(AtomicUsize::new(0));
+        let counted = asked.clone();
+        let extract: Extract = Arc::new(move |_: &[PathBuf]| {
+            counted.fetch_add(1, Ordering::SeqCst);
+            Some(vec!["Zanzibar".into(), "Kokoro".into(), "Herta".into()])
+        });
+        // Learned once, as an earlier dictation would have had it.
+        let learning = Learner::new(cache.clone(), extract.clone()).learned(&app);
+        learning.unwrap().learning.unwrap().join().unwrap();
+        let heard = "ask herder about cocoa ";
+        let dictated = |on| {
+            let learner = Learner::new(cache.clone(), extract.clone());
+            dictated_learning(
+                Some(&app.join("src")),
+                &project(&app),
+                heard,
+                on,
+                Some(learner),
+            )
+        };
+        let (typed, terms) = dictated(true);
+        assert_eq!(typed, "ask Herta about Kokoro ");
+        assert_eq!(
+            terms,
+            ["Herta", "Gülsu", "isbnio", "Zanzibar", "Herdr", "Kokoro"]
+        );
+        assert_eq!(asked.load(Ordering::SeqCst), 1, "learned already");
+        // Off, as it is unless turned on: none of it.
+        let (_, terms) = dictated(false);
+        assert_eq!(terms, ["Herta", "Gülsu", "Herdr", "Kokoro"]);
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
     }
 
     /// Anywhere else, and where the folder in front cannot be told, the

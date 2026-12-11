@@ -20,9 +20,11 @@
 //!
 //! A project's own lines, from its entry in the config file (see
 //! `project`), go before the user's: its terms and its ways of hearing a
-//! word stand where both list one.
+//! word stand where both list one. Terms learned from its docs (`learn`)
+//! go between the two.
 
 use common::vocabulary::{Entry, entries};
+use std::collections::HashSet;
 use std::path::Path;
 
 /// One replacement: the lowercased words heard, and what to type instead.
@@ -84,18 +86,42 @@ impl Vocabulary {
     /// list a term or a way of hearing a word, the project's stands, and
     /// its terms come first where only so many count.
     pub fn over(project: &str, user: &str) -> Vocabulary {
-        Vocabulary::parse(&format!("{project}\n{user}"))
+        Vocabulary::layered(project, "", user)
+    }
+
+    /// As `over`, with `learned`'s lines, terms learned from the project's
+    /// docs, between the two. A term `project` or `user` lists too is
+    /// theirs, with the ways it is heard there: a learned one is bare.
+    pub fn layered(project: &str, learned: &str, user: &str) -> Vocabulary {
+        let listed: HashSet<String> = entries(&format!("{project}\n{user}"))
+            .entries
+            .into_iter()
+            .map(|entry| entry.term.to_lowercase())
+            .collect();
+        let learned: String = entries(learned)
+            .entries
+            .into_iter()
+            .filter(|entry| !listed.contains(&entry.term.to_lowercase()))
+            .map(|entry| entry.term + "\n")
+            .collect();
+        Vocabulary::parse(&format!("{project}\n{learned}{user}"))
     }
 
     /// Read `path`; a missing file is an empty vocabulary.
     pub fn load(path: &Path) -> Vocabulary {
-        Vocabulary::load_under("", path)
+        Vocabulary::load_layered("", "", path)
     }
 
     /// `path` read, under `project`'s lines (see `over`).
     pub fn load_under(project: &str, path: &Path) -> Vocabulary {
+        Vocabulary::load_layered(project, "", path)
+    }
+
+    /// `path` read, under `project`'s lines and `learned`'s (see
+    /// `layered`).
+    pub fn load_layered(project: &str, learned: &str, path: &Path) -> Vocabulary {
         let user = std::fs::read_to_string(path).unwrap_or_default();
-        Vocabulary::over(project, &user)
+        Vocabulary::layered(project, learned, &user)
     }
 
     /// What is replaced, the rules of the most words first.
@@ -259,6 +285,29 @@ mod tests {
         assert!(pairs(v.rules()).contains(&("herder".to_string(), "Herta")));
         assert_eq!(pairs(v.sounds()), [("girls".to_string(), "Gülsu")]);
         assert_eq!(Vocabulary::over("", user), Vocabulary::parse(user));
+    }
+
+    /// Terms learned from a project's docs go after its entry's and
+    /// before the user's, and where either lists one too, theirs stands
+    /// with the ways it is heard there.
+    #[test]
+    fn learned_terms_go_between_a_project_s_and_the_user_s() {
+        let v = Vocabulary::layered(
+            "Herta: herder\n",
+            "Zanzibar\nkokoro\nherta\nHerder\n",
+            "Herdr: herder\nKokoro: cocoa\n",
+        );
+        assert_eq!(
+            v.terms(),
+            ["Herta", "Zanzibar", "Herder", "Herdr", "Kokoro"]
+        );
+        assert!(pairs(v.rules()).contains(&("cocoa".to_string(), "Kokoro")));
+        assert!(pairs(v.rules()).contains(&("herder".to_string(), "Herta")));
+        assert!(pairs(v.rules()).contains(&("kokoro".to_string(), "Kokoro")));
+        assert_eq!(
+            Vocabulary::layered("Herta\n", "", "Kokoro\n"),
+            Vocabulary::over("Herta\n", "Kokoro\n")
+        );
     }
 
     #[test]

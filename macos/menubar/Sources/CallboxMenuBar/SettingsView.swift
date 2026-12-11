@@ -125,7 +125,8 @@ struct AgentsTab: View {
 }
 
 /// Dictation's switch, then the key, the volume while you dictate, the
-/// sound and history, grayed out while the switch is off.
+/// sound, history and, where callbox offers it, learning a project's
+/// vocabulary, grayed out while the switch is off.
 struct YouTab: View {
     @ObservedObject var model: SettingsModel
 
@@ -177,6 +178,14 @@ struct YouTab: View {
                             get: { model.history },
                             set: { model.history = $0; model.change(.dictationHistory($0)) }
                         ))
+                    }
+                    if let learn = config.dictation.learnVocabulary {
+                        Row("Vocabulary:", help: learn.help) {
+                            Toggle("Learn vocabulary from project docs", isOn: Binding(
+                                get: { model.learnVocabulary },
+                                set: { model.learnVocabulary = $0; model.change(.dictationLearnVocabulary($0)) }
+                            ))
+                        }
                     }
                 }
                 .disabled(!dictation.on)

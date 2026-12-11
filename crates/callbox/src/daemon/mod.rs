@@ -1564,6 +1564,7 @@ mod tests {
             || Box::new(()),
             common::Changed::default(),
             common::words::Words::default(),
+            None,
         )
         .unwrap();
         listen
@@ -2368,6 +2369,7 @@ mod tests {
             || Box::new(()),
             common::Changed::default(),
             common::words::Words::default(),
+            None,
         )
         .unwrap();
         listen

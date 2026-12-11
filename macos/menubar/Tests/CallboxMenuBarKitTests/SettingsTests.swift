@@ -20,7 +20,8 @@ let sampleConfig = """
     "key": {"value": "right-command", "help": "tap or hold to dictate", "choices": [{"id": "right-command", "label": "Right Command"}, {"id": "right-option", "label": "Right Option"}]},
     "sounds": {"value": true, "help": "a sound as dictation starts and stops"},
     "background": {"volume": {"value": 30, "help": "how loud the Mac's other sound plays while you dictate, as a percentage of your volume", "min": 0, "max": 100, "step": 5}},
-    "history": {"value": true, "help": "keeps the last 10 for callbox history; off forgets them"}
+    "history": {"value": true, "help": "keeps the last 10 for callbox history; off forgets them"},
+    "learn_vocabulary": {"value": false, "help": "learns a project's names from its AGENTS.md, CLAUDE.md and README.md, with Apple's on-device model on macOS 26 and later"}
   }
 }
 """
@@ -41,6 +42,15 @@ let sampleConfig = """
         #expect(config.dictation.background.volume.range == 0...100)
         #expect(config.dictation.background.volume.step == 5)
         #expect(config.dictation.history.help.hasPrefix("keeps"))
+        #expect(config.dictation.learnVocabulary?.value == false)
+        #expect(config.dictation.learnVocabulary?.help.contains("AGENTS.md") == true)
+    }
+
+    /// A callbox from before it learned vocabularies offers no such
+    /// setting.
+    @Test func learningAVocabularyIsOfferedOnlyByACallboxThatCan() throws {
+        let older = sampleConfig.replacingOccurrences(of: "\"learn_vocabulary\"", with: "\"other\"")
+        #expect(try Config.decode(older).dictation.learnVocabulary == nil)
     }
 
     /// dictation's background volume slides with no tick marks, as speech's volume does, and is
@@ -89,5 +99,6 @@ let sampleConfig = """
         #expect(Change.dictationSounds(false).arguments == ["config", "set", "dictation.sounds", "false"])
         #expect(Change.dictationBackgroundVolume(0).arguments == ["config", "set", "dictation.background.volume", "0"])
         #expect(Change.dictationHistory(true).arguments == ["config", "set", "dictation.history", "true"])
+        #expect(Change.dictationLearnVocabulary(true).arguments == ["config", "set", "dictation.learn_vocabulary", "true"])
     }
 }

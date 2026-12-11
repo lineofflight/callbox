@@ -1,7 +1,7 @@
 //! `callbox config get` and `callbox config set`: the settings the screen
 //! edits, and the character agents speak in, read and written one at a
 //! time, for scripts and the menu bar app. Each goes by its place in the
-//! file: say's four user-wide settings as `speech.<key>`, listen's four
+//! file: say's four user-wide settings as `speech.<key>`, listen's
 //! as `dictation.<key>`, and off a Mac `language`, where it picks the
 //! model; a project's or an agent's entry is the screen's alone. A value
 //! is written as the screen writes it, keeping the file's comments, and a
@@ -78,6 +78,7 @@ impl Key {
                 Row::Sounds => "sounds",
                 Row::BackgroundVolume => "background.volume",
                 Row::History => "history",
+                Row::Vocabulary => "learn_vocabulary",
             },
         }
     }
@@ -162,6 +163,7 @@ impl Current {
                 Row::Sounds => listen.sounds.into(),
                 Row::BackgroundVolume => listen.background.volume.into(),
                 Row::History => listen.history.into(),
+                Row::Vocabulary => listen.learn_vocabulary.into(),
             },
         }
     }
@@ -217,7 +219,7 @@ impl Current {
                             })
                             .into(),
                     )),
-                    Row::Sounds | Row::BackgroundVolume | Row::History => None,
+                    Row::Sounds | Row::BackgroundVolume | Row::History | Row::Vocabulary => None,
                 };
                 let range = (row == Row::BackgroundVolume).then_some(Range::Percent {
                     min: 0,
@@ -468,6 +470,7 @@ fn listened(row: Row, value: &str) -> Result<Listened> {
                 })?,
         ),
         Row::History => Listened::History(truth()?),
+        Row::Vocabulary => Listened::Vocabulary(truth()?),
     })
 }
 
@@ -519,6 +522,12 @@ mod tests {
         Language::offered(common::Os::HERE)
     }
 
+    /// Whether this system learns a project's vocabulary from its docs,
+    /// and so has `dictation.learn_vocabulary`: a Mac alone.
+    fn learns() -> bool {
+        listen::tui::app::rows().contains(&Row::Vocabulary)
+    }
+
     /// dictation's settings this system has, as `get` names them, in order.
     fn listen_names() -> Vec<&'static str> {
         let mut names = vec!["dictation.key"];
@@ -530,6 +539,9 @@ mod tests {
             "dictation.background.volume",
             "dictation.history",
         ]);
+        if learns() {
+            names.push("dictation.learn_vocabulary");
+        }
         names
     }
 
@@ -544,7 +556,13 @@ mod tests {
         want.extend(listen_names());
         assert_eq!(names(), want);
         let language = usize::from(languages());
-        assert_eq!(names().len(), 8 + language, "language off a Mac alone");
+        let learning = usize::from(learns());
+        assert_eq!(
+            names().len(),
+            8 + language + learning,
+            "language off a Mac alone, learning on one"
+        );
+        assert_eq!(language + learning, 1);
     }
 
     #[test]
@@ -583,6 +601,12 @@ mod tests {
         if languages() {
             assert_eq!(get(&path, Some("dictation.language"), false), "english\n");
         }
+        if learns() {
+            assert_eq!(
+                get(&path, Some("dictation.learn_vocabulary"), false),
+                "false\n"
+            );
+        }
     }
 
     /// A Mac's one model hears every language: the file's is read, as it
@@ -615,10 +639,15 @@ mod tests {
         } else {
             ""
         };
+        let learning = if learns() {
+            "dictation.learn_vocabulary = false\n"
+        } else {
+            ""
+        };
         assert_eq!(
             get(&path, None, false),
             format!(
-                "speech.voice = \"charles\"\nspeech.volume = 0.8\nspeech.quiet_hours = \"off\"\nspeech.character = \"{PERSONA}\"\ndictation.key = \"right-command\"\n{language}dictation.sounds = true\ndictation.background.volume = 50\ndictation.history = true\n"
+                "speech.voice = \"charles\"\nspeech.volume = 0.8\nspeech.quiet_hours = \"off\"\nspeech.character = \"{PERSONA}\"\ndictation.key = \"right-command\"\n{language}dictation.sounds = true\ndictation.background.volume = 50\ndictation.history = true\n{learning}"
             )
         );
         assert!(!path.exists(), "reading writes nothing");
@@ -670,6 +699,9 @@ mod tests {
         if languages() {
             want.insert(want.len() - 1, "language");
         }
+        if learns() {
+            want.insert(3, "learn_vocabulary");
+        }
         assert_eq!(dictation, want);
         let background: Vec<_> = json["dictation"]["background"]
             .as_object()
@@ -699,6 +731,7 @@ mod tests {
                     "\"background\"",
                     "\"volume\"",
                     "\"history\"",
+                    if learns() { "\"learn_vocabulary\"" } else { "" },
                 ]
             ),
             "in the file's order: {printed}"
@@ -770,6 +803,12 @@ mod tests {
             listen["history"],
             json!({"value": true, "help": "keeps the last 10 for callbox history; off forgets them"})
         );
+        if learns() {
+            assert_eq!(
+                listen["learn_vocabulary"],
+                json!({"value": false, "help": "learns a project's names from its AGENTS.md, CLAUDE.md and README.md, with Apple's on-device model on macOS 26 and later"})
+            );
+        }
     }
 
     #[test]
@@ -809,6 +848,9 @@ mod tests {
         if languages() {
             settings.push(("dictation.language", "any"));
         }
+        if learns() {
+            settings.push(("dictation.learn_vocabulary", "true"));
+        }
         for (key, value) in settings {
             write(&path, key, value).unwrap();
             assert_eq!(get(&path, Some(key), false), format!("{value}\n"), "{key}");
@@ -818,10 +860,15 @@ mod tests {
         } else {
             ""
         };
+        let learning = if learns() {
+            "learn_vocabulary = true\n"
+        } else {
+            ""
+        };
         assert_eq!(
             text(&path),
             format!(
-                "# mine\n[speech]\nvoice = \"vera\"  # the voice\nvolume = 0.5\nquiet_hours = \"22:00-07:00\"\ncharacter = \"Calm, and brief.\"\n\n[dictation]\nkey = \"right-option\"\nsounds = false\nbackground.volume = 20\nhistory = false\n{language}"
+                "# mine\n[speech]\nvoice = \"vera\"  # the voice\nvolume = 0.5\nquiet_hours = \"22:00-07:00\"\ncharacter = \"Calm, and brief.\"\n\n[dictation]\nkey = \"right-option\"\nsounds = false\nbackground.volume = 20\nhistory = false\n{language}{learning}"
             )
         );
     }
@@ -955,6 +1002,14 @@ mod tests {
             let e = write(&path, key, value).unwrap_err();
             assert_eq!(e.to_string(), why, "{key} {value}");
             assert_eq!(text(&path), before, "{key} {value}");
+        }
+        if learns() {
+            let e = write(&path, "dictation.learn_vocabulary", "on").unwrap_err();
+            assert_eq!(
+                e.to_string(),
+                "dictation.learn_vocabulary: \"on\" is not true or false"
+            );
+            assert_eq!(text(&path), before);
         }
         if languages() {
             let e = write(&path, "dictation.language", "french").unwrap_err();
