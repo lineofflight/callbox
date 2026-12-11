@@ -131,7 +131,14 @@ private func said(_ term: String) -> String? {
     if term.contains(".") && (lowercase(term) || file) {
         return nil
     }
-    let code = ["_", "/", "--", ",", ":", "\n"]
+    // Broken across lines, as a vocabulary file reads it, it is several.
+    let broken = term.unicodeScalars.contains {
+        CharacterSet.newlines.contains($0) || CharacterSet.controlCharacters.contains($0)
+    }
+    if broken {
+        return nil
+    }
+    let code = ["_", "/", "--", ",", ":"]
     let words = term.split(separator: " ")
     guard term.count >= 3, !code.contains(where: term.contains), !term.hasPrefix("#"), !term.hasPrefix("~"),
         term.contains(where: \.isLetter), !words.contains(where: { $0.hasPrefix("-") })

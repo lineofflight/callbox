@@ -190,10 +190,15 @@ pub fn name(root: &Path) -> Option<String> {
 }
 
 /// Whether `text` reads back from a vocabulary file as the one term it
-/// is: on a line of its own, split by no comma or colon, and no comment,
-/// sound or hidden file's name.
+/// is: on a line of its own, broken by nothing the file's reader takes
+/// for a line's end, split by no comma or colon, and no comment, sound or
+/// hidden file's name.
 fn term(text: &str) -> bool {
-    !text.is_empty() && !text.contains([',', ':', '\n', '\r']) && !text.starts_with(['#', '~', '.'])
+    let broken = |c: char| common::vocabulary::is_newline(c) || c.is_control();
+    !text.is_empty()
+        && !text.contains(broken)
+        && !text.contains([',', ':'])
+        && !text.starts_with(['#', '~', '.'])
 }
 
 /// `terms` as kept: trimmed, those a vocabulary file reads back as terms,
@@ -250,7 +255,7 @@ fn read(text: &str) -> (String, Vec<String>) {
                 stamp.push_str(stamped);
                 stamp.push('\n');
             }
-            None if term(line) => terms.push(line.to_string()),
+            None if term(line) && terms.len() < MOST => terms.push(line.to_string()),
             None => {}
         }
     }
@@ -556,6 +561,10 @@ mod tests {
             "isbn",
             "MARC",
             "Isbnio",
+            // Lines of their own to a vocabulary file, as many terms.
+            "A\u{2028}B\u{2028}C",
+            "D\u{85}E",
+            "F\u{0B}G",
         ];
         let many: Vec<String> = (0..40).map(|i| format!("Term{i}")).collect();
         terms.extend(many.iter().map(String::as_str));
@@ -573,6 +582,24 @@ mod tests {
         assert_eq!(&lines[..5], ["isbnio", "ISBN", "MARC", "Term0", "Term1"]);
         // Its name, and the 25 kept but the one that is its name again.
         assert_eq!(lines.len(), MOST, "{lines:?}");
+        let vocabulary = crate::vocabulary::Vocabulary::layered("", &learned.lines, "");
+        assert_eq!(vocabulary.terms().len(), MOST, "as many as it read back");
+        // A project's file, however it came to hold more, is read back as
+        // `MOST` terms at most, and its name.
+        let file = fs::read_dir(tmp.path().join("cache"))
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        let more: String = (0..40).map(|i| format!("More{i}\nA\u{2028}B\n")).collect();
+        let kept = fs::read_to_string(&file).unwrap();
+        fs::write(&file, kept + &more).unwrap();
+        let read = learner.learned(&app).unwrap();
+        // The 25 it wrote, one of them its name.
+        assert_eq!(read.terms, MOST);
+        assert!(!read.lines.contains("More"));
+        assert!(!read.lines.contains('\u{2028}'));
         assert_eq!(learned.terms, MOST);
     }
 

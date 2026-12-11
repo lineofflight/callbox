@@ -384,33 +384,21 @@ pub mod signed {
     }
 
     /// Whether the program at `path` is callbox's own: signed as callbox
-    /// is (`own`), as the menu bar in its bundle is. Checked again only
-    /// once the file has changed.
+    /// is (`own`), as the menu bar in its bundle is. Checked each time,
+    /// never remembered, as what callbox runs has its grants: a file
+    /// swapped for another as long and as old is not the one checked.
     pub fn ours(path: &Path) -> bool {
-        static CHECKED: Mutex<Vec<Checked>> = Mutex::new(Vec::new());
-        remembered(&CHECKED, path, |path| {
-            own().is_some_and(|requirement| satisfies(path, &requirement))
-        })
+        own().is_some_and(|requirement| satisfies(path, &requirement))
     }
 
     /// A program as last checked: where it is, when it changed and how
-    /// long it is, and whether it passed.
+    /// long it is, and whether it was Herdr's.
     type Checked = (PathBuf, Option<SystemTime>, u64, bool);
 
     /// Whether the program at `path` is Herdr's own (`HERDR`), checked
     /// again only once the file has changed.
     pub fn herdr(path: &Path) -> bool {
         static CHECKED: Mutex<Vec<Checked>> = Mutex::new(Vec::new());
-        remembered(&CHECKED, path, |path| satisfies(path, HERDR))
-    }
-
-    /// Whether the program at `path` passes `check`, as `checked` last
-    /// found while the file is unchanged.
-    fn remembered(
-        checked: &Mutex<Vec<Checked>>,
-        path: &Path,
-        check: impl Fn(&Path) -> bool,
-    ) -> bool {
         let Ok(meta) = std::fs::metadata(path) else {
             return false;
         };
@@ -421,16 +409,17 @@ pub mod signed {
                 .find(|(p, m, l, _)| p == path && *m == modified && *l == len)
                 .map(|&(.., own)| own)
         };
-        let known_now = known(&checked.lock().unwrap_or_else(PoisonError::into_inner));
-        if let Some(passed) = known_now {
-            return passed;
+        let checked = CHECKED.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(own) = known(&checked) {
+            return own;
         }
         // Not held while it checks, which takes a while.
-        let passed = check(path);
-        let mut checked = checked.lock().unwrap_or_else(PoisonError::into_inner);
+        drop(checked);
+        let own = satisfies(path, HERDR);
+        let mut checked = CHECKED.lock().unwrap_or_else(PoisonError::into_inner);
         checked.retain(|(p, ..)| p != path);
-        checked.push((path.to_path_buf(), modified, len, passed));
-        passed
+        checked.push((path.to_path_buf(), modified, len, own));
+        own
     }
 
     #[cfg(test)]
@@ -461,7 +450,6 @@ pub mod signed {
         #[test]
         fn a_program_is_callbox_s_own_only_by_its_signature() {
             assert!(!ours(Path::new("/bin/ls")));
-            assert!(!ours(Path::new("/bin/ls")), "as last checked");
             let dir = tempfile::tempdir().unwrap();
             let script = dir.path().join("CallboxMenuBar");
             std::fs::write(&script, "#!/bin/sh\n").unwrap();
@@ -470,6 +458,24 @@ pub mod signed {
             // Built ad hoc, as a test is, by its own hash: itself alone.
             let own = own().unwrap();
             assert!(ours(&std::env::current_exe().unwrap()), "{own}");
+        }
+
+        /// What callbox runs has its grants, so its signature is checked
+        /// each time: a file swapped for another as long, its time set
+        /// back, is not taken for the one checked before.
+        #[test]
+        fn a_program_is_checked_again_each_time() {
+            let dir = tempfile::tempdir().unwrap();
+            let copy = dir.path().join("CallboxMenuBar");
+            std::fs::copy(std::env::current_exe().unwrap(), &copy).unwrap();
+            assert!(ours(&copy));
+            let meta = std::fs::metadata(&copy).unwrap();
+            let mut swapped = b"#!/bin/sh\n".to_vec();
+            swapped.resize(meta.len() as usize, b' ');
+            std::fs::write(&copy, swapped).unwrap();
+            let file = std::fs::File::options().write(true).open(&copy).unwrap();
+            file.set_modified(meta.modified().unwrap()).unwrap();
+            assert!(!ours(&copy));
         }
     }
 }

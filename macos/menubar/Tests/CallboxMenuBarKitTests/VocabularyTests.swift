@@ -15,6 +15,7 @@ import Testing
         let terms = vocabularyTerms([[
             "  ISBN ", "MARC", "is", "ab", "isbn", "snake_case", "src/main.rs", "https://isbn.io",
             "--stage", "Open Library", "a, b", "x: y", "", "DNB", "\tRIS\n", "978-3", "build -trade", "`SRU`",
+            "One\u{2028}Two", "Three\u{85}Four", "Five\u{0B}Six",
         ]])
         #expect(terms == ["ISBN", "MARC", "Open Library", "DNB", "RIS", "SRU"])
     }
