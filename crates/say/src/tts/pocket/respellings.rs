@@ -6,7 +6,7 @@
 
 use crate::language::Language;
 use crate::tts::tagger;
-use When::{After, AfterUnless, Amid, Before, BeforeAnd, Ending, Starting, Tagged};
+use When::{After, AfterUnless, Amid, Before, BeforeAnd, Ending, Marked, Starting, Tagged};
 
 /// Each word, then what Pocket reads in its place.
 pub const ENGLISH: &[(&str, &str)] = &[
@@ -107,6 +107,10 @@ const SENSES: &[(&str, &str, When)] = &[
     // As in tiny, not "a minute", which the tagger takes it for.
     ("minute", "my-newt", After(BE)),
     ("attribute", "at-tribute", Tagged(&["NN", "NNP"])),
+    // As in "marked as read" and "marked them read", which the pack reads
+    // in the present, and the tagger takes for a noun or the present verb.
+    ("read", "red", After(&["as"])),
+    ("read", "red", Marked),
     // As in "have a read", which the pack reads in the past.
     ("read", "reed", Tagged(&["NN"])),
     ("read", "reed", After(&["a"])),
@@ -140,6 +144,9 @@ enum When {
     BeforeAnd(&'static [&'static str]),
     /// The first word of a sentence, right before one of these words.
     Starting(&'static [&'static str]),
+    /// Ending its clause, with a form of mark among the three words
+    /// before it.
+    Marked,
     /// Ending its clause, or right before "now" or "yet", after adverbs
     /// that start the clause or follow a form of be.
     Ending,
@@ -242,6 +249,7 @@ pub fn senses(text: &str, language: Language, respellings: &[(String, String)]) 
                     && words.contains(&next(i + 1).to_ascii_lowercase().as_str())
             }
             Ending => ends(&words, &tags, i),
+            Marked => marked(&words, i),
             After(words) => follows(&text[..at], words),
             AfterUnless(words, unless) => {
                 let (last, rest) = word_before(&text[..at]);
@@ -264,6 +272,23 @@ pub fn senses(text: &str, language: Language, respellings: &[(String, String)]) 
     }
     out.push_str(&text[last..]);
     out
+}
+
+/// Whether `words[i]` is `Marked`.
+fn marked(words: &[(usize, &str)], i: usize) -> bool {
+    let punctuation = |word: &str| !word.contains(char::is_alphanumeric);
+    words.get(i + 1).is_none_or(|(_, word)| punctuation(word))
+        && words[..i]
+            .iter()
+            .rev()
+            .take(3)
+            .take_while(|(_, word)| !punctuation(word))
+            .any(|(_, word)| {
+                matches!(
+                    word.to_ascii_lowercase().as_str(),
+                    "mark" | "marks" | "marked" | "marking"
+                )
+            })
 }
 
 /// Whether `words[i]` is `Ending` as tagged.
@@ -373,6 +398,24 @@ mod tests {
     }
 
     #[test]
+    fn read_as_in_marked_read_is_said_in_the_past() {
+        let respellings = with_built_in(Vec::new(), English);
+        for (text, said) in [
+            (
+                "Archived all twelve completed membership threads and marked them read.",
+                "Archived all twelve completed membership threads and marked them red.",
+            ),
+            ("Marked them read.", "Marked them red."),
+            ("Marked it read.", "Marked it red."),
+            ("Marked as read.", "Marked as red."),
+            ("Mark them as read.", "Mark them as red."),
+            ("Mark all emails read.", "Mark all emails red."),
+        ] {
+            assert_eq!(prepare(text, English, &respellings), said);
+        }
+    }
+
+    #[test]
     fn read_as_a_verb_is_left_alone() {
         let respellings = with_built_in(Vec::new(), English);
         for text in [
@@ -381,6 +424,10 @@ mod tests {
             "The file was read twice.",
             "Have you read it?",
             "I'll read it now.",
+            "Let them read.",
+            "Read it again.",
+            "I want to read it.",
+            "I read it and marked the rest.",
         ] {
             assert_eq!(prepare(text, English, &respellings), text);
         }
