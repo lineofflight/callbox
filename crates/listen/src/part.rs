@@ -9,6 +9,7 @@ use crate::engine::{self, Recognizer, SAMPLE_RATE};
 use crate::fix;
 use crate::history;
 use crate::keys::{self, KeyEvent, Listener};
+use crate::learn::{self, Learner};
 use crate::output::{self, Capture, Output};
 use crate::session::{Event, Files, Hush, Refusal, Session, Status};
 use anyhow::{Context, Result, anyhow, bail};
@@ -58,7 +59,8 @@ impl Listen {
     /// caller runs it off its async threads, with the offline encoder
     /// where this system hears dictations again (`fix::offered`); then
     /// opens the microphone or `options.input`, the keyboard or
-    /// `options.output`, and is on. With `config.history` off, the
+    /// `options.output`, and is on, learning projects' vocabulary with
+    /// the system's model (`learn::system`). With `config.history` off, the
     /// dictations kept are forgotten. `changed` is told as each dictation
     /// starts and stops, what the microphone hears is heard in `feeds`'
     /// level, and each dictation's words are noted in its words.
@@ -111,11 +113,13 @@ impl Listen {
             hush,
             changed,
             feeds.words,
+            learn::system(),
         )
     }
 
-    /// As `on`, with what it would load and open given, and the key
-    /// watched only with `watch_key`.
+    /// As `on`, with what it would load and open given, the key watched
+    /// only with `watch_key`, and projects' vocabulary learned by
+    /// `learner`, if one is given.
     #[allow(clippy::too_many_arguments)]
     pub fn on_with(
         config: Config,
@@ -127,6 +131,7 @@ impl Listen {
         hush: impl Fn() -> Box<dyn Hush> + Send + 'static,
         changed: Changed,
         words: Words,
+        learner: Option<Learner>,
     ) -> Result<Listen> {
         let status = Arc::new(Mutex::new(Status {
             engine: engine.name().to_string(),
@@ -160,6 +165,9 @@ impl Listen {
         .hushing(hush)
         .telling(changed.clone())
         .showing(words);
+        if let Some(learner) = learner {
+            session = session.learning(learner);
+        }
         // Joined to the last only where every key and click that may move
         // the cursor is seen.
         if tap.is_some() {
@@ -347,6 +355,7 @@ mod tests {
             || Box::new(()),
             Changed::default(),
             common::words::Words::default(),
+            None,
         )
         .unwrap()
     }
@@ -412,6 +421,7 @@ mod tests {
             || Box::new(()),
             changed,
             common::words::Words::default(),
+            None,
         )
         .unwrap();
         let told = || told.load(Ordering::SeqCst);
@@ -494,6 +504,7 @@ mod tests {
             || Box::new(()),
             Changed::default(),
             common::words::Words::default(),
+            None,
         )
         .unwrap();
         let e = listen.hear(Box::new(Typed::default())).unwrap_err();

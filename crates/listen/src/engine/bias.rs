@@ -47,8 +47,14 @@ const LEAD: usize = 4;
 const TAIL: usize = 6;
 const WINDOW: usize = 96;
 /// A term with fewer letters sounds like too many words to be matched by
-/// sound: only its listed ways of saying it find it.
+/// sound: only its listed ways of saying it find it, or, for an acronym,
+/// capitals a letter off (`ACRONYM`).
 const FUZZY: usize = 5;
+/// How many capitals an acronym has, as ISBN, MARC or RIS: too short to
+/// match by sound, which would find it in "is" and "his", so matched only
+/// by capitals of its length, a letter off, as the recogniser writes
+/// letters it has heard one by one: "ISPN" or "I S P N" for ISBN.
+const ACRONYM: std::ops::RangeInclusive<usize> = 3..=4;
 
 /// The log-probabilities the joint gives at one frame for one predictor
 /// state; a token it does not list scores no higher than the lowest it does.
@@ -89,6 +95,10 @@ pub struct Term {
     /// The letters of each word of its own it is misheard as, which only
     /// the audio makes the term.
     sounds: Vec<(String, String)>,
+    /// Written in capitals alone, as `ACRONYM` has them.
+    acronym: bool,
+    /// Its plural, as the recogniser could spell it: the term and an s.
+    plural: Option<Vec<i32>>,
 }
 
 impl Term {
@@ -132,6 +142,9 @@ impl Terms {
             let Some(ids) = ids.filter(|ids| !own.is_empty() && ids.len() <= PIECES) else {
                 continue;
             };
+            let plural = spell(&format!("{text}s"))
+                .or_else(|| spell(&format!("{}s", fold_cased(text))))
+                .filter(|plural| plural.len() <= PIECES + 1);
             // Each way of hearing it but its own letters, once.
             let ways = |rules: &[Rule]| {
                 let mut ways: Vec<(String, String)> = Vec::new();
@@ -155,6 +168,8 @@ impl Terms {
                 exact,
                 heard,
                 sounds,
+                acronym: ACRONYM.contains(&text.len()) && capitals(text),
+                plural,
             });
         }
         Terms {
@@ -165,6 +180,24 @@ impl Terms {
 
     pub fn terms(&self) -> &[Term] {
         &self.terms
+    }
+
+    /// As `rank`, with whether the letters are written in capitals alone,
+    /// `caps`, which is all an acronym is close to.
+    fn near(&self, term: &Term, letters: &str, caps: bool) -> Option<f32> {
+        self.rank(term, letters)
+            .or_else(|| acronym(letters, &term.letters).filter(|_| caps && term.acronym))
+    }
+
+    /// As `near`, by the term's own letters alone, never the ways it is
+    /// heard: how close a plural's stem is to it, so "girls", a way Gülsu
+    /// is heard, is never the plural of Gülsu for "girl".
+    fn stem_near(&self, term: &Term, letters: &str, caps: bool) -> Option<f32> {
+        if letters == term.letters {
+            return Some(0.01);
+        }
+        fuzzy(letters, &term.letters, &term.skeleton)
+            .or_else(|| acronym(letters, &term.letters).filter(|_| caps && term.acronym))
     }
 
     /// How close `letters` are to the term, lower closer: 0 for a way of
@@ -201,6 +234,22 @@ fn fuzzy(letters: &str, target: &str, target_skeleton: &str) -> Option<f32> {
         return None;
     }
     Some(d_letters as f32 / l as f32 + 0.5 * d_sounds as f32)
+}
+
+/// How far `letters`, capitals heard, are from an acronym's `target`, or
+/// `None` for too far: a letter off, of the same length.
+fn acronym(letters: &str, target: &str) -> Option<f32> {
+    let l = target.chars().count();
+    if letters.chars().count() != l {
+        return None;
+    }
+    let d = edit_distance(letters, target);
+    (d <= 1).then(|| d as f32 / l as f32)
+}
+
+/// Whether `text` is capitals alone, as an acronym is written.
+fn capitals(text: &str) -> bool {
+    !text.is_empty() && text.chars().all(|c| c.is_ascii_uppercase())
 }
 
 /// The letters and digits of `text`, lower case, without the combining
@@ -493,6 +542,24 @@ impl<S> Word<S> {
         as_written(&self.text[..self.core_text])
     }
 
+    /// The word proper, from its first letter or digit.
+    fn core(&self) -> &str {
+        self.text[..self.core_text].trim_start_matches(|c: char| !c.is_alphanumeric())
+    }
+
+    /// Written in capitals alone, as an acronym is, or as a letter said
+    /// alone.
+    fn caps(&self) -> bool {
+        capitals(self.core())
+    }
+
+    /// The word without the s that ends it, after a letter or a digit: a
+    /// plural's stem.
+    fn stem(&self) -> Option<&str> {
+        let stem = self.core().strip_suffix(['s', 'S'])?;
+        stem.ends_with(char::is_alphanumeric).then_some(stem)
+    }
+
     /// Whether it can be in a span: a word proper, not an address or path.
     /// The punctuation after it is none of it: a full stop ends a
     /// sentence, and a name with it.
@@ -571,12 +638,12 @@ impl<S: Clone> Pending<S> {
             // The words' own score, once a span, whichever terms it is
             // scored against.
             let mut heard: Vec<(usize, f32)> = Vec::new();
-            for (len, term, _) in self.candidates(a, whole) {
+            for (len, term, _, plural) in self.candidates(a, whole) {
                 if scored == CANDIDATES {
                     break;
                 }
                 scored += 1;
-                match self.rescore(joint, a, len, term, end, &mut heard) {
+                match self.rescore(joint, a, len, (term, plural), end, &mut heard) {
                     Ok(Some(text)) => {
                         replaced = Some((len, text));
                         break;
@@ -606,11 +673,25 @@ impl<S: Clone> Pending<S> {
     }
 
     /// The spans starting at word `a`, within the first `whole` words, worth
-    /// scoring, closest first: their length in words, the term, and the rank.
-    fn candidates(&self, a: usize, whole: usize) -> Vec<(usize, usize, f32)> {
+    /// scoring, closest first: their length in words, the term, the rank,
+    /// and whether the span is the term's plural.
+    fn candidates(&self, a: usize, whole: usize) -> Vec<(usize, usize, f32, bool)> {
         let mut found = Vec::new();
         let span_letters = |range: Range<usize>| -> String {
             self.words[range].iter().map(Word::letters).collect()
+        };
+        // The letters of the words in `range`, with the last as its stem
+        // where `plural`, and whether all are written in capitals.
+        let form = |range: Range<usize>, plural: bool| -> Option<(String, bool)> {
+            let (last, before) = self.words[range].split_last()?;
+            let (letters, caps) = if plural {
+                let stem = last.stem()?;
+                (folded(&as_written(stem)), capitals(stem))
+            } else {
+                (last.letters(), last.caps())
+            };
+            let words: String = before.iter().map(Word::letters).collect();
+            Some((words + &letters, caps && before.iter().all(Word::caps)))
         };
         for len in 1..=SPAN.min(whole - a) {
             let span = &self.words[a..a + len];
@@ -635,33 +716,49 @@ impl<S: Clone> Pending<S> {
                 {
                     continue;
                 }
-                let Some(rank) = self.terms.rank(term, &letters) else {
-                    continue;
-                };
-                // A longer span loses to a shorter one inside it at least as
-                // close, so a term never swallows the word beside it.
-                if len > 1 {
-                    let tail = self.terms.rank(term, &span_letters(a + 1..a + len));
-                    let head = self.terms.rank(term, &span_letters(a..a + len - 1));
-                    if tail.is_some_and(|r| r <= rank) || head.is_some_and(|r| r <= rank) {
+                // As heard, and as the plural of what is close to the term.
+                for plural in [false, true] {
+                    if plural && term.plural.is_none() {
                         continue;
                     }
+                    let near = |range: Range<usize>, plural: bool| {
+                        let (letters, caps) = form(range, plural)?;
+                        if plural {
+                            self.terms.stem_near(term, &letters, caps)
+                        } else {
+                            self.terms.near(term, &letters, caps)
+                        }
+                    };
+                    let Some(rank) = near(a..a + len, plural) else {
+                        continue;
+                    };
+                    // A longer span loses to a shorter one inside it at
+                    // least as close, so a term never swallows the word
+                    // beside it.
+                    if len > 1 {
+                        let tail = near(a + 1..a + len, plural);
+                        let head = near(a..a + len - 1, false);
+                        if tail.is_some_and(|r| r <= rank) || head.is_some_and(|r| r <= rank) {
+                            continue;
+                        }
+                    }
+                    found.push((len, t, rank, plural));
                 }
-                found.push((len, t, rank));
             }
         }
         found.sort_by(|x, y| x.2.total_cmp(&y.2));
         found
     }
 
-    /// Score the span of `len` words at `a` against `term` on its frames;
-    /// the term's text, with the span's punctuation, where it wins.
+    /// Score the span of `len` words at `a` against `term`, or its plural,
+    /// on its frames; the term's text, with the span's punctuation, and its
+    /// s if a plural, where it wins.
     fn rescore<J: Joint<State = S>>(
         &self,
         joint: &mut J,
         a: usize,
         len: usize,
-        term: usize,
+        (term, plural): (usize, bool),
         end: usize,
         scores: &mut Vec<(usize, f32)>,
     ) -> Result<Option<String>> {
@@ -703,6 +800,15 @@ impl<S: Clone> Pending<S> {
         }
         let frames = s..e + 1;
         let term = &self.terms.terms[term];
+        let ids = if plural {
+            term.plural.as_deref()
+        } else {
+            Some(&term.ids[..])
+        };
+        let (Some(ids), Some(ending)) = (ids, plural_ending(last_word, plural)) else {
+            return Ok(None);
+        };
+        // As much as for the term alone: its s is heard as said.
         let boost = self.boost * term.ids.len() as f32;
         let heard_lp = match scores.iter().find(|(l, _)| *l == len) {
             Some(&(_, lp)) => lp,
@@ -719,14 +825,7 @@ impl<S: Clone> Pending<S> {
                 lp
             }
         };
-        let term_lp = score(
-            joint,
-            frames,
-            &first.state,
-            &term.ids,
-            next,
-            heard_lp - boost,
-        )?;
+        let term_lp = score(joint, frames, &first.state, ids, next, heard_lp - boost)?;
         if term_lp + boost < heard_lp {
             return Ok(None);
         }
@@ -738,8 +837,21 @@ impl<S: Clone> Pending<S> {
             .take_while(|c| !c.is_alphanumeric())
             .collect();
         let trailing = &last_word.text[last_word.core_text..];
-        Ok(Some(format!("{space}{leading}{}{trailing}", term.text)))
+        Ok(Some(format!(
+            "{space}{leading}{}{ending}{trailing}",
+            term.text
+        )))
     }
+}
+
+/// The s that makes `word` a plural, as heard, where `plural`; nothing
+/// where not, and `None` where it has none.
+fn plural_ending<S>(word: &Word<S>, plural: bool) -> Option<&str> {
+    if !plural {
+        return Some("");
+    }
+    let stem = word.stem()?;
+    Some(&word.core()[stem.len()..])
 }
 
 #[cfg(test)]
@@ -1110,6 +1222,17 @@ mod tests {
     /// A table where the heard pieces are likely at their frames, and the
     /// term's pieces `term_p` as likely at the same frames.
     fn fake(heard: &[(&str, usize)], term: &[(&str, usize)], term_p: f32, frames: usize) -> Fake {
+        fake_in(id, heard, term, term_p, frames)
+    }
+
+    /// As `fake`, with pieces numbered by `id`.
+    fn fake_in(
+        id: fn(&str) -> i32,
+        heard: &[(&str, usize)],
+        term: &[(&str, usize)],
+        term_p: f32,
+        frames: usize,
+    ) -> Fake {
         let mut table = vec![vec![(-1i32, 0.9f32.ln())]; frames];
         for (piece, frame) in heard {
             table[*frame].push((id(piece), 0.9f32.ln()));
@@ -1327,5 +1450,166 @@ mod tests {
             (2, 1),
             "voice ink, as VoiceInk's own letters"
         );
+    }
+
+    /// A table for acronyms: their pieces, a letter alone as a word said
+    /// letter by letter comes out, a plural's s, and short words.
+    fn caps_pieces() -> Vec<String> {
+        [
+            "<unk>", " IS", "BN", "PN", "s", " I", " S", " B", " P", " N", " is", " in", " as",
+            " an", " DN", "B", "P", " RI", "S", " MAR", "C", "K", " his", " Mark", " mark", " the",
+            " IX", ",",
+        ]
+        .iter()
+        .map(|p| p.to_string())
+        .collect()
+    }
+
+    fn caps_id(piece: &str) -> i32 {
+        caps_pieces().iter().position(|p| p == piece).unwrap() as i32
+    }
+
+    fn caps_terms(vocabulary: &str) -> Terms {
+        Terms::compile(&Vocabulary::parse(vocabulary), &caps_pieces())
+    }
+
+    /// Pending words heard as `words`, each its pieces, a frame a piece
+    /// from frame 5, and a word apart.
+    fn caps_heard(terms: Terms, words: &[&[&str]]) -> Pending<Vec<i32>> {
+        let mut pending = Pending::new(terms, BOOST);
+        let mut frame = 5;
+        for word in words {
+            for piece in *word {
+                pending.push(Token {
+                    id: caps_id(piece),
+                    frame,
+                    state: vec![],
+                });
+                frame += 1;
+            }
+            frame += 1;
+        }
+        pending
+    }
+
+    const ACRONYMS: &str = "ISBN\nMARC\nDNB\nRIS\n";
+
+    /// Too short to match by sound, an acronym is close to another of
+    /// capitals alone, of its length, a letter off: what the recogniser
+    /// writes for letters it has heard one by one, or misheard.
+    #[test]
+    fn a_short_acronym_is_close_to_capitals_of_its_length_a_letter_off() {
+        let t = caps_terms(ACRONYMS);
+        let term = |name: &str| t.terms().iter().find(|t| t.text == name).unwrap();
+        assert!(t.near(term("ISBN"), "ispn", true).is_some());
+        assert!(t.near(term("DNB"), "dnp", true).is_some());
+        assert!(t.near(term("MARC"), "mark", true).is_some());
+        assert!(
+            t.near(term("ISBN"), "ispn", false).is_none(),
+            "not capitals"
+        );
+        assert!(t.near(term("MARC"), "mark", false).is_none(), "the word");
+        assert!(t.near(term("RIS"), "his", false).is_none(), "the word");
+        assert!(t.near(term("ISBN"), "ixpn", true).is_none(), "two off");
+        assert!(t.near(term("ISBN"), "isb", true).is_none(), "shorter");
+        assert!(t.near(term("RIS"), "riss", true).is_none(), "longer");
+        // A longer name is no acronym, and matches by sound as before.
+        let t = caps_terms("MARCS\n");
+        assert!(t.near(&t.terms()[0], "marks", false).is_some());
+        assert!(t.near(&t.terms()[0], "mar", true).is_none());
+    }
+
+    #[test]
+    fn capitals_a_letter_off_an_acronym_are_scored_against_it() {
+        let pending = caps_heard(caps_terms(ACRONYMS), &[&[" IS", "PN"], &[" the"]]);
+        let found = pending.candidates(0, 2);
+        assert_eq!(
+            found.len(),
+            1,
+            "{:?}",
+            found.iter().map(|f| f.1).collect::<Vec<_>>()
+        );
+        assert_eq!((found[0].0, found[0].1), (1, 0), "ISPN as ISBN");
+        // Said letter by letter.
+        let pending = caps_heard(
+            caps_terms(ACRONYMS),
+            &[&[" I"], &[" S"], &[" P"], &[" N"], &[" the"]],
+        );
+        let found = pending.candidates(0, 5);
+        assert_eq!((found[0].0, found[0].1), (4, 0), "I S P N as ISBN");
+        let pending = caps_heard(caps_terms(ACRONYMS), &[&[" DN", "P"], &[" MAR", "K"]]);
+        assert_eq!(pending.candidates(0, 2)[0].1, 2, "DNP as DNB");
+        assert_eq!(pending.candidates(1, 2)[0].1, 1, "MARK as MARC");
+    }
+
+    /// Ordinary short words are never an acronym's, in any case they are
+    /// written in but capitals alone.
+    #[test]
+    fn ordinary_short_words_are_no_acronym_s() {
+        for word in [
+            &[" is"][..],
+            &[" in"],
+            &[" as"],
+            &[" an"],
+            &[" his"],
+            &[" Mark"],
+            &[" mark"],
+            &[" I"],
+            &[" IS"],
+            &[" IX"],
+        ] {
+            let pending = caps_heard(caps_terms(ACRONYMS), &[word, &[" the"]]);
+            assert!(pending.candidates(0, 2).is_empty(), "{word:?}");
+        }
+        // Nor a word beside the acronym it is close to.
+        let pending = caps_heard(caps_terms(ACRONYMS), &[&[" the"], &[" IS", "PN"]]);
+        assert!(pending.candidates(0, 2).is_empty());
+    }
+
+    #[test]
+    fn an_acronym_replaces_capitals_a_letter_off_where_the_audio_says() {
+        let heard = [(" IS", 5), ("PN", 6)];
+        let term = [(" IS", 5), ("BN", 6)];
+        for (p, want) in [(0.3, " ISBN the"), (1e-5, " ISPN the")] {
+            let mut joint = fake_in(caps_id, &heard, &term, p, 20);
+            let mut pending = caps_heard(caps_terms(ACRONYMS), &[&[" IS", "PN"], &[" the"]]);
+            assert_eq!(pending.resolve(&mut joint, 14).unwrap(), want, "{p}");
+        }
+    }
+
+    /// A term heard with an s after it is its plural, scored with the s
+    /// and typed with it.
+    #[test]
+    fn a_plural_is_scored_as_the_term_s_plural() {
+        let heard = [(" IS", 5), ("PN", 6), ("s", 7)];
+        let term = [(" IS", 5), ("BN", 6)];
+        for (p, want) in [(0.3, " ISBNs, the"), (1e-5, " ISPNs, the")] {
+            let mut joint = fake_in(caps_id, &heard, &term, p, 20);
+            let mut pending =
+                caps_heard(caps_terms(ACRONYMS), &[&[" IS", "PN", "s", ","], &[" the"]]);
+            assert_eq!(pending.resolve(&mut joint, 14).unwrap(), want, "{p}");
+        }
+        let t = caps_terms(ACRONYMS);
+        assert_eq!(
+            t.terms()[0].plural.as_deref(),
+            Some(&[caps_id(" IS"), caps_id("BN"), caps_id("s")][..])
+        );
+        // Written already, a plural is the term's.
+        let pending = caps_heard(caps_terms(ACRONYMS), &[&[" IS", "BN", "s"], &[" the"]]);
+        assert!(pending.candidates(0, 2).is_empty());
+    }
+
+    /// Any term's plural, not an acronym's alone: "herders", a sound off
+    /// Herdr with an s, is scored as Herdrs.
+    #[test]
+    fn a_name_s_plural_is_scored_as_its_plural() {
+        let mut pending = Pending::new(terms("Herdr\n"), BOOST);
+        for (piece, frame) in [(" her", 5), ("d", 6), ("er", 7), ("s", 8)] {
+            pending.push(token(piece, frame));
+        }
+        pending.push(token(" the", 10));
+        let found = pending.candidates(0, 2);
+        assert_eq!(found.len(), 1);
+        assert!(found[0].3, "as its plural");
     }
 }
