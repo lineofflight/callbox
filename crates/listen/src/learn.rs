@@ -424,9 +424,11 @@ mod tests {
         for generic in ["src", "app", "web", "Docs"] {
             assert_eq!(name(generic), None, "{generic}");
         }
-        for unsaid in ["ab", "a-b", ".dotfiles", "a,b,c", "x:yz", "~tmp", "#ops"] {
+        for unsaid in ["ab", "a-b", ".dotfiles", "a,b,c", "~tmp", "#ops"] {
             assert_eq!(name(unsaid), None, "{unsaid}");
         }
+        // A colon can't be in a folder's name on Windows: ask `term`.
+        assert!(!term("x:yz"));
         // A folder in no repository has no name to give: it is anything.
         assert_eq!(super::name(&dir(tmp.path(), "Downloads")), None);
     }
