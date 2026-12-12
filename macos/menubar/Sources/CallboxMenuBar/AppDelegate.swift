@@ -43,10 +43,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var preview: HudPanel?
     /// The icon alone, with states to pick, shown by `--icon-demo`.
     private var demo: IconDemo?
+    /// Whether it runs only to learn a vocabulary (`--extract-vocab`):
+    /// nothing shown, and no callbox command run, not even to read the
+    /// settings.
+    private let extracting = extractVocabularyFiles(arguments: CommandLine.arguments) != nil
 
     override init() {
         let executableDirectory = Bundle.main.executableURL?.deletingLastPathComponent().path ?? ""
-        callboxPath = locateCallbox(executableDirectory: executableDirectory, home: NSHomeDirectory()) {
+        callboxPath = extracting ? nil : locateCallbox(executableDirectory: executableDirectory, home: NSHomeDirectory()) {
             FileManager.default.isExecutableFile(atPath: $0)
         }
         client = callboxPath.map { Client(runner: Shell(path: $0)) }
@@ -58,6 +62,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         let arguments = CommandLine.arguments
+        // `--extract-vocab FILE...`, run by callbox: the terms, and done,
+        // with nothing shown.
+        if let files = extractVocabularyFiles(arguments: arguments) {
+            Task.detached { await ExtractVocabulary.run(files: files) }
+            return
+        }
         if arguments.contains("--unregister") {
             unregister()
             exit(0)
@@ -69,6 +79,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if extracting { return }
         log("callbox menu bar \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] ?? "") started; callbox is \(callboxPath ?? "not installed")")
         // `--hud-preview TEXT`: the window shown while you dictate, with
         // TEXT as your words, none for "", until the app is quit; nothing

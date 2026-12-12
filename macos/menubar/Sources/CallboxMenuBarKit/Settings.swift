@@ -28,10 +28,18 @@ public struct Config: Decodable, Equatable {
         public let sounds: BoolSetting
         public let background: Background
         public let history: BoolSetting
+        /// Learning a project's vocabulary from its docs: none from a
+        /// callbox before it could.
+        public let learnVocabulary: BoolSetting?
 
         /// What plays under your dictation: more settings may follow.
         public struct Background: Decodable, Equatable {
             public let volume: LevelSetting
+        }
+
+        private enum CodingKeys: String, CodingKey {
+            case key, sounds, background, history
+            case learnVocabulary = "learn_vocabulary"
         }
     }
 
@@ -185,6 +193,7 @@ public enum Change: Equatable {
     case dictationSounds(Bool)
     case dictationBackgroundVolume(Int)
     case dictationHistory(Bool)
+    case dictationLearnVocabulary(Bool)
 
     /// The arguments to `callbox`.
     public var arguments: [String] {
@@ -196,6 +205,7 @@ public enum Change: Equatable {
         case .dictationSounds(let on): ("dictation.sounds", String(on))
         case .dictationBackgroundVolume(let percent): ("dictation.background.volume", String(percent))
         case .dictationHistory(let on): ("dictation.history", String(on))
+        case .dictationLearnVocabulary(let on): ("dictation.learn_vocabulary", String(on))
         }
         return ["config", "set", key, value]
     }

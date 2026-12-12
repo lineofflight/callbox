@@ -29,15 +29,17 @@ pub enum Row {
     Sounds,
     BackgroundVolume,
     History,
+    Vocabulary,
 }
 
 /// Every row there is; `rows` gives those this system offers.
-pub const ALL: [Row; 5] = [
+pub const ALL: [Row; 6] = [
     Row::Key,
     Row::Language,
     Row::Sounds,
     Row::BackgroundVolume,
     Row::History,
+    Row::Vocabulary,
 ];
 
 /// The rows this system offers, top to bottom.
@@ -45,11 +47,13 @@ pub fn rows() -> Vec<Row> {
     rows_on(Os::HERE)
 }
 
-/// The rows offered on `os`: Language only where it picks the model.
+/// The rows offered on `os`: Language only where it picks the model, and
+/// Vocabulary only on a Mac, whose model learns a project's.
 pub fn rows_on(os: Os) -> Vec<Row> {
     ALL.into_iter()
         .filter(|&row| match row {
             Row::Language => Language::offered(os),
+            Row::Vocabulary => os == Os::Mac,
             Row::Key | Row::Sounds | Row::BackgroundVolume | Row::History => true,
         })
         .collect()
@@ -63,6 +67,7 @@ impl Row {
             Row::Sounds => "Sounds",
             Row::BackgroundVolume => "Background",
             Row::History => "History",
+            Row::Vocabulary => "Vocabulary",
         }
     }
 
@@ -77,6 +82,9 @@ impl Row {
                 "how loud the Mac's other sound plays while you dictate, as a percentage of your volume"
             }
             Row::History => "keeps the last 10 for callbox history; off forgets them",
+            Row::Vocabulary => {
+                "learns a project's names from its AGENTS.md, CLAUDE.md and README.md, with Apple's on-device model on macOS 26 and later"
+            }
         }
     }
 }
@@ -89,6 +97,7 @@ pub enum Setting {
     Sounds(bool),
     BackgroundVolume(u32),
     History(bool),
+    Vocabulary(bool),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -116,6 +125,7 @@ pub struct App {
     pub sounds: bool,
     pub background_volume: u32,
     pub history: bool,
+    pub learn_vocabulary: bool,
     pub cursor: usize,
     pub mode: Mode,
     /// Whether anything was saved.
@@ -146,6 +156,7 @@ impl App {
             sounds: config.sounds,
             background_volume: config.background.volume,
             history: config.history,
+            learn_vocabulary: config.learn_vocabulary,
             cursor: 0,
             mode: Mode::List,
             changed: false,
@@ -183,7 +194,11 @@ impl App {
                     self.mode = Mode::Picker(at);
                 }
                 Row::Key => {}
-                Row::Language | Row::Sounds | Row::BackgroundVolume | Row::History => {
+                Row::Language
+                | Row::Sounds
+                | Row::BackgroundVolume
+                | Row::History
+                | Row::Vocabulary => {
                     return self.cycle(true);
                 }
             },
@@ -217,6 +232,10 @@ impl App {
             Row::History => {
                 self.history = !self.history;
                 self.save(Setting::History(self.history))
+            }
+            Row::Vocabulary => {
+                self.learn_vocabulary = !self.learn_vocabulary;
+                self.save(Setting::Vocabulary(self.learn_vocabulary))
             }
         }
     }
@@ -255,7 +274,7 @@ mod tests {
         for _ in 0..9 {
             a.update(Key::Down);
         }
-        assert_eq!(a.row(), Row::History);
+        assert_eq!(a.row(), *rows().last().unwrap());
     }
 
     #[test]
@@ -328,18 +347,43 @@ mod tests {
                 "a sound as dictation starts and stops",
                 "how loud the Mac's other sound plays while you dictate, as a percentage of your volume",
                 "keeps the last 10 for callbox history; off forgets them",
+                "learns a project's names from its AGENTS.md, CLAUDE.md and README.md, with Apple's on-device model on macOS 26 and later",
             ]
+        );
+    }
+
+    /// Off by default: it runs Apple's model on a project's docs.
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn enter_toggles_learning_a_project_s_vocabulary() {
+        let mut a = app();
+        assert!(!a.learn_vocabulary);
+        down_to(&mut a, Row::Vocabulary);
+        assert_eq!(
+            a.update(Key::Enter),
+            vec![Effect::Save(Setting::Vocabulary(true))]
+        );
+        assert_eq!(
+            a.update(Key::Left),
+            vec![Effect::Save(Setting::Vocabulary(false))]
         );
     }
 
     /// A Mac's one model hears every language, so there is no Language
     /// there, and hears every dictation again, with nothing to turn off.
-    /// Elsewhere Language picks the model.
+    /// Elsewhere Language picks the model. Only a Mac has Apple's model to
+    /// learn a project's vocabulary with.
     #[test]
-    fn language_is_a_row_everywhere_but_a_mac() {
+    fn language_is_a_row_everywhere_but_a_mac_and_vocabulary_on_a_mac_alone() {
         assert_eq!(
             rows_on(Os::Mac),
-            [Row::Key, Row::Sounds, Row::BackgroundVolume, Row::History]
+            [
+                Row::Key,
+                Row::Sounds,
+                Row::BackgroundVolume,
+                Row::History,
+                Row::Vocabulary
+            ]
         );
         for os in [Os::Linux, Os::Windows] {
             assert_eq!(

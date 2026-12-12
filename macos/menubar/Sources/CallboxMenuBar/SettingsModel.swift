@@ -28,6 +28,7 @@ final class SettingsModel: ObservableObject {
     /// How loud the Mac's other sound plays while you dictate, as a percentage of your volume, where its slider stands.
     @Published var level = 50.0
     @Published var history = true
+    @Published var learnVocabulary = false
     /// Whether the window shows while you dictate: the menu bar's own
     /// setting, in its defaults, as without it there is no window.
     @Published var showHud = showsHud(UserDefaults.standard.object(forKey: showsHudKey)) {
@@ -104,6 +105,7 @@ final class SettingsModel: ObservableObject {
         level = Double(config.dictation.background.volume.value)
         savedLevel = config.dictation.background.volume.value
         history = config.dictation.history.value
+        learnVocabulary = config.dictation.learnVocabulary?.value ?? false
         error = nil
     }
 

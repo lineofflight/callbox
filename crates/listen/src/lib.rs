@@ -13,6 +13,7 @@ pub mod focus;
 pub mod grants;
 pub mod history;
 pub mod keys;
+pub mod learn;
 pub mod models;
 pub mod output;
 pub mod part;

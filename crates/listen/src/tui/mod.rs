@@ -52,6 +52,7 @@ pub fn save(path: &Path, setting: &Setting) -> Result<()> {
             set(background, "volume", value(i64::from(*percent)))
         }
         Setting::History(on) => set(table, "history", value(*on)),
+        Setting::Vocabulary(on) => set(table, "learn_vocabulary", value(*on)),
     }
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
@@ -152,11 +153,13 @@ mod tests {
         .unwrap();
         save(&path, &Setting::Key(Hotkey::RightShift)).unwrap();
         save(&path, &Setting::History(false)).unwrap();
+        save(&path, &Setting::Vocabulary(true)).unwrap();
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
-            "[dictation]\n# my keys\nkey = \"right-shift\" # hold it\nengine = \"onnx\"\nsounds = true\nhistory = false\n"
+            "[dictation]\n# my keys\nkey = \"right-shift\" # hold it\nengine = \"onnx\"\nsounds = true\nhistory = false\nlearn_vocabulary = true\n"
         );
         assert!(!Config::load(&path).0.history);
+        assert!(Config::load(&path).0.learn_vocabulary);
     }
 
     #[test]

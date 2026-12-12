@@ -98,6 +98,9 @@ pub struct Config {
     pub background: Background,
     /// Keep the last few dictations, for `callbox history`.
     pub history: bool,
+    /// Learn the names in a project's docs, with Apple's on-device model,
+    /// for the vocabulary of what is dictated there (`learn`).
+    pub learn_vocabulary: bool,
 }
 
 /// `[dictation.background]`: what the Mac's other sound does while you
@@ -124,6 +127,7 @@ impl Default for Config {
             sounds: true,
             background: Background::default(),
             history: true,
+            learn_vocabulary: false,
         }
     }
 }
@@ -175,6 +179,7 @@ impl Config {
                     "language" => config.language = parsed.language,
                     "sounds" => config.sounds = parsed.sounds,
                     "history" => config.history = parsed.history,
+                    "learn_vocabulary" => config.learn_vocabulary = parsed.learn_vocabulary,
                     _ => {}
                 },
                 Err(e) => warnings.push(format!("ignoring `{TABLE}.{name}`: {}", e.message())),
@@ -250,6 +255,19 @@ mod tests {
         assert!(!config.sounds);
         assert_eq!(config.background.volume, 0);
         assert!(!config.history);
+    }
+
+    /// Learning a project's names from its docs runs Apple's model on
+    /// them, so it is the user's to turn on.
+    #[test]
+    fn a_project_s_vocabulary_is_learned_only_once_turned_on() {
+        assert!(!Config::default().learn_vocabulary);
+        let (config, warnings) = Config::parse("[dictation]\nlearn_vocabulary = true\n");
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert!(config.learn_vocabulary);
+        let (config, warnings) = Config::parse("[dictation]\nlearn_vocabulary = \"yes\"\n");
+        assert!(!config.learn_vocabulary);
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
     }
 
     #[test]
@@ -380,7 +398,7 @@ mod tests {
             warnings,
             [
                 "ignoring `dictation.background`: expected a table, found integer",
-                "ignoring `dictation.x`: unknown field `x`, expected one of `key`, `language`, `sounds`, `background`, `history`",
+                "ignoring `dictation.x`: unknown field `x`, expected one of `key`, `language`, `sounds`, `background`, `history`, `learn_vocabulary`",
             ]
         );
         let (config, warnings) =

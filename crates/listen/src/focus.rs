@@ -25,9 +25,10 @@
 //! `examples/folder_probe.rs` measures it; a window's document is two
 //! calls to Accessibility.
 
+use std::ffi::OsStr;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
@@ -109,14 +110,14 @@ pub fn folder_of(path: &Path) -> Option<PathBuf> {
 }
 
 /// A command started, its output read on a thread of its own.
-struct Running {
+pub(crate) struct Running {
     child: Child,
     output: Receiver<String>,
 }
 
 /// Starts `program` with `args`, with nothing to read and its errors
 /// dropped; `None` where it will not start.
-fn start(program: &Path, args: &[&str]) -> Option<Running> {
+pub(crate) fn start(program: &Path, args: &[impl AsRef<OsStr>]) -> Option<Running> {
     let mut child = Command::new(program)
         .args(args)
         .stdin(Stdio::null())
@@ -137,14 +138,28 @@ fn start(program: &Path, args: &[&str]) -> Option<Running> {
 
 impl Running {
     /// What it printed, if it has ended by `deadline`: else it is killed.
-    fn finish(mut self, deadline: Instant) -> Option<String> {
+    fn finish(self, deadline: Instant) -> Option<String> {
+        self.end(deadline).0
+    }
+
+    /// As `finish`, if it also exited successfully.
+    #[cfg(any(target_os = "macos", test))]
+    pub(crate) fn succeeded(self, deadline: Instant) -> Option<String> {
+        match self.end(deadline) {
+            (Some(text), Some(status)) if status.success() => Some(text),
+            _ => None,
+        }
+    }
+
+    /// What it printed and how it exited, if it has ended by `deadline`:
+    /// else it is killed.
+    fn end(mut self, deadline: Instant) -> (Option<String>, Option<ExitStatus>) {
         let left = deadline.saturating_duration_since(Instant::now());
         let text = self.output.recv_timeout(left).ok();
         if text.is_none() {
             let _ = self.child.kill();
         }
-        let _ = self.child.wait();
-        text
+        (text, self.child.wait().ok())
     }
 }
 
@@ -280,6 +295,17 @@ pub mod signed {
 
     #[link(name = "Security", kind = "framework")]
     unsafe extern "C" {
+        fn SecCodeCopySelf(flags: u32, code: *mut CFTypeRef) -> i32;
+        fn SecCodeCopyDesignatedRequirement(
+            code: CFTypeRef,
+            flags: u32,
+            requirement: *mut CFTypeRef,
+        ) -> i32;
+        fn SecRequirementCopyString(
+            requirement: CFTypeRef,
+            flags: u32,
+            text: *mut CFStringRef,
+        ) -> i32;
         fn SecStaticCodeCreateWithPath(path: CFURLRef, flags: u32, code: *mut CFTypeRef) -> i32;
         fn SecRequirementCreateWithString(
             text: CFStringRef,
@@ -326,6 +352,43 @@ pub mod signed {
             let wanted = CFType::wrap_under_create_rule(wanted);
             SecStaticCodeCheckValidity(code.as_CFTypeRef(), 0, wanted.as_CFTypeRef()) == 0
         }
+    }
+
+    /// What this program, callbox, is signed as, as a requirement's text:
+    /// its identifier, and the developer whose Developer ID signed it.
+    /// Built ad hoc, its own hash alone, which nothing else meets.
+    pub fn own() -> Option<String> {
+        // SAFETY: as in `satisfies`; the string is ours, under the create
+        // rule.
+        unsafe {
+            let mut code: CFTypeRef = std::ptr::null();
+            if SecCodeCopySelf(0, &mut code) != 0 || code.is_null() {
+                return None;
+            }
+            let code = CFType::wrap_under_create_rule(code);
+            let mut requirement: CFTypeRef = std::ptr::null();
+            if SecCodeCopyDesignatedRequirement(code.as_CFTypeRef(), 0, &mut requirement) != 0
+                || requirement.is_null()
+            {
+                return None;
+            }
+            let requirement = CFType::wrap_under_create_rule(requirement);
+            let mut text: CFStringRef = std::ptr::null();
+            if SecRequirementCopyString(requirement.as_CFTypeRef(), 0, &mut text) != 0
+                || text.is_null()
+            {
+                return None;
+            }
+            Some(CFString::wrap_under_create_rule(text).to_string())
+        }
+    }
+
+    /// Whether the program at `path` is callbox's own: signed as callbox
+    /// is (`own`), as the menu bar in its bundle is. Checked each time,
+    /// never remembered, as what callbox runs has its grants: a file
+    /// swapped for another as long and as old is not the one checked.
+    pub fn ours(path: &Path) -> bool {
+        own().is_some_and(|requirement| satisfies(path, &requirement))
     }
 
     /// A program as last checked: where it is, when it changed and how
@@ -379,6 +442,40 @@ pub mod signed {
             assert!(!herdr(&script));
             assert!(!herdr(&dir.path().join("none")));
             assert!(!satisfies(ls, "not a requirement"));
+        }
+
+        /// What callbox runs as its own, its menu bar, is signed as callbox
+        /// is: by the same developer, as the same app. Apple's programs are
+        /// not, nor is a script.
+        #[test]
+        fn a_program_is_callbox_s_own_only_by_its_signature() {
+            assert!(!ours(Path::new("/bin/ls")));
+            let dir = tempfile::tempdir().unwrap();
+            let script = dir.path().join("CallboxMenuBar");
+            std::fs::write(&script, "#!/bin/sh\n").unwrap();
+            assert!(!ours(&script));
+            assert!(!ours(&dir.path().join("none")));
+            // Built ad hoc, as a test is, by its own hash: itself alone.
+            let own = own().unwrap();
+            assert!(ours(&std::env::current_exe().unwrap()), "{own}");
+        }
+
+        /// What callbox runs has its grants, so its signature is checked
+        /// each time: a file swapped for another as long, its time set
+        /// back, is not taken for the one checked before.
+        #[test]
+        fn a_program_is_checked_again_each_time() {
+            let dir = tempfile::tempdir().unwrap();
+            let copy = dir.path().join("CallboxMenuBar");
+            std::fs::copy(std::env::current_exe().unwrap(), &copy).unwrap();
+            assert!(ours(&copy));
+            let meta = std::fs::metadata(&copy).unwrap();
+            let mut swapped = b"#!/bin/sh\n".to_vec();
+            swapped.resize(meta.len() as usize, b' ');
+            std::fs::write(&copy, swapped).unwrap();
+            let file = std::fs::File::options().write(true).open(&copy).unwrap();
+            file.set_modified(meta.modified().unwrap()).unwrap();
+            assert!(!ours(&copy));
         }
     }
 }

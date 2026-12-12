@@ -69,7 +69,7 @@ import Testing
         #expect(!first(installed: false, app, stopped))
     }
 
-    @Test(arguments: ["--icon", "--icon-demo", "--hud-preview", "--unregister"])
+    @Test(arguments: ["--icon", "--icon-demo", "--hud-preview", "--unregister", "--extract-vocab"])
     func neverForAPreviewFlag(flag: String) {
         #expect(!first(installed: true, app + [flag], stopped))
     }

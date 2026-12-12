@@ -256,6 +256,16 @@ fn language_line() -> &'static str {
     }
 }
 
+/// Learning a project's vocabulary, which only a Mac offers, as `config
+/// get` prints it untouched.
+fn learning_line() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "dictation.learn_vocabulary = false\n"
+    } else {
+        ""
+    }
+}
+
 #[test]
 fn config_set_writes_a_setting_that_get_reads_back() {
     let home = tempfile::tempdir().unwrap();
@@ -295,9 +305,10 @@ fn config_set_writes_a_setting_that_get_reads_back() {
     assert_eq!(
         run(home.path(), &["config", "get"]).0,
         format!(
-            "speech.voice = \"charles\"\nspeech.volume = 0.5\nspeech.quiet_hours = \"off\"\nspeech.character = \"{}\"\ndictation.key = \"right-option\"\n{}dictation.sounds = true\ndictation.background.volume = 20\ndictation.history = true\n",
+            "speech.voice = \"charles\"\nspeech.volume = 0.5\nspeech.quiet_hours = \"off\"\nspeech.character = \"{}\"\ndictation.key = \"right-option\"\n{}dictation.sounds = true\ndictation.background.volume = 20\ndictation.history = true\n{}",
             say::mcp::PERSONA,
             language_line(),
+            learning_line(),
         )
     );
     assert_eq!(
@@ -331,10 +342,15 @@ fn config_set_refuses_what_a_setting_cannot_take_and_leaves_the_file() {
     } else {
         "dictation.language, "
     };
+    let learning = if learning_line().is_empty() {
+        ""
+    } else {
+        ", dictation.learn_vocabulary"
+    };
     assert_eq!(
         stderr,
         format!(
-            "callbox: no setting \"colour\"; the settings are speech.voice, speech.volume, speech.quiet_hours, speech.character, dictation.key, {language}dictation.sounds, dictation.background.volume, dictation.history\n"
+            "callbox: no setting \"colour\"; the settings are speech.voice, speech.volume, speech.quiet_hours, speech.character, dictation.key, {language}dictation.sounds, dictation.background.volume, dictation.history{learning}\n"
         )
     );
 }
@@ -364,8 +380,12 @@ fn config_get_json_shows_every_setting_and_what_it_can_be() {
     );
     let mut dictation = vec!["background", "history", "key", "sounds"];
     if !language_line().is_empty() {
-        dictation.insert(dictation.len() - 1, "language");
+        dictation.push("language");
     }
+    if !learning_line().is_empty() {
+        dictation.push("learn_vocabulary");
+    }
+    dictation.sort();
     assert_eq!(keys("dictation"), dictation);
 
     let voices = json["speech"]["voice"]["choices"].as_array().unwrap();
