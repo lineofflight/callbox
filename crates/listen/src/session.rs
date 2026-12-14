@@ -914,7 +914,7 @@ impl Session {
     /// handed it; between turns it starts one once speech does, unless
     /// say is speaking on speakers, where only the microphone's voice
     /// detection tells you from it. It ends after `live::IDLE` without a
-    /// turn, or as the screen locks.
+    /// turn, or as the screen locks, a turn being said dropped with it.
     fn listen_live(&mut self) {
         let Some(live) = self.live.as_mut() else {
             return;
@@ -928,6 +928,21 @@ impl Session {
             }
         };
         let now = Instant::now();
+        // Through a turn too: one being said as the screen locks is
+        // dropped, in its tail as well, so nothing is typed there.
+        if now.duration_since(live.checked) >= live::CHECK {
+            live.checked = now;
+            if (self.locked)() {
+                if let Some(turn) = self.current.take_if(|d| d.live) {
+                    turn.recording.cancel();
+                    self.engine.reset();
+                    self.shown("");
+                    self.forget();
+                }
+                self.leave_live("the screen locked");
+                return;
+            }
+        }
         if self.current.is_some() {
             live.relay.push(&samples);
             live.heard = now;
@@ -936,13 +951,6 @@ impl Session {
         if now.duration_since(live.heard) >= live::IDLE {
             self.leave_live("5 minutes without a turn");
             return;
-        }
-        if now.duration_since(live.checked) >= live::CHECK {
-            live.checked = now;
-            if (self.locked)() {
-                self.leave_live("the screen locked");
-                return;
-            }
         }
         let speaking = (self.speaking)();
         live.spoke |= speaking;
@@ -3355,6 +3363,28 @@ pub(crate) mod tests {
         s.live.as_mut().unwrap().checked -= live::CHECK;
         s.tick();
         assert!(!is_live(&s));
+    }
+
+    /// A turn being said as the screen locks is dropped with live mode:
+    /// nothing is heard on, and nothing typed, at a locked screen.
+    #[test]
+    fn a_turn_said_as_the_screen_locks_is_dropped() {
+        let (room, typed, say) = (OpenMic::default(), Typed::default(), Say::default());
+        let system = System::default();
+        room.then(1000, 600);
+        let engine = withholding(vec!["Change the port"], " to 2255.");
+        let mut s = live(engine, &room, &typed, &system, &say);
+        turn_live(&mut s, Some(true)).unwrap();
+        ticks(&mut s, 16);
+        assert!(s.current.is_some(), "no turn started");
+        System::set(&system.locked, true);
+        s.live.as_mut().unwrap().checked -= live::CHECK;
+        s.tick();
+        assert!(!is_live(&s));
+        assert!(s.current.is_none(), "the turn is heard on");
+        assert_eq!(say.held(), 0);
+        ticks(&mut s, 60);
+        assert_eq!(typed_now(&typed), "");
     }
 
     /// The menu bar's switch: on, off, or flipped; not while a key or a
