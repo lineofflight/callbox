@@ -1,8 +1,8 @@
 import Foundation
 
 /// What the menu bar icon, the speaker cone, shows: callbox at rest, a
-/// dictation, silent or hearing your voice, an agent's turn before it
-/// sounds or as it does, or agents muted. A voiced state carries how loud
+/// dictation or live mode listening, silent or hearing your voice, an
+/// agent's turn before it sounds or as it does, or agents muted. A voiced state carries how loud
 /// it is, 0 to 1.
 public enum CallboxIconState: Equatable {
     case atRest
@@ -22,8 +22,8 @@ public enum CallboxIconState: Equatable {
         }
     }
 
-    /// Whether it changes with time alone: a dictation breathes while it
-    /// hears nothing. The rest move with the level or not at all, so an
+    /// Whether it changes with time alone: a dictation, or live mode
+    /// listening, breathes while it hears nothing. The rest move with the level or not at all, so an
     /// idle icon draws nothing.
     public var breathes: Bool {
         if case .dictating = self { true } else { false }
@@ -36,14 +36,18 @@ let quiet = 0.02
 /// The state for what `callbox now` says and the level heard, smoothed;
 /// `was`, the state last shown, keeps an agent speaking through the gaps
 /// between its sentences. A dictation comes first, as what agents say
-/// waits for it, then an agent speaking, then a mute.
-public func iconState(dictating: Bool, speaking: Bool, muted: Bool, level: Double, was: CallboxIconState = .atRest) -> CallboxIconState {
+/// waits for it, then an agent speaking, then `live`, live mode listening
+/// between turns as a dictation does, then a mute.
+public func iconState(dictating: Bool, speaking: Bool, muted: Bool, live: Bool = false, level: Double, was: CallboxIconState = .atRest) -> CallboxIconState {
     if dictating {
         return .dictating(level: level)
     }
     if speaking {
         let held = if case .agentSpeaking = was { true } else { false }
         return level > quiet || held ? .agentSpeaking(level: level) : .paused
+    }
+    if live {
+        return .dictating(level: level)
     }
     return muted ? .muted : .atRest
 }
