@@ -1,15 +1,18 @@
 //! How loud what callbox hears or plays is now, for a client to show: the
 //! microphone while a dictation records or live mode keeps it open,
-//! speech while it plays. Each audio callback notes its buffer's mean
-//! square, one atomic store, and only while a client listens; the client
-//! reads it as 0 to 1, in decibels over a floor, and sleeps while there
-//! is nothing new. Only the level leaves: never the samples.
+//! speech while it plays, and speech alone while it plays under an open
+//! microphone. Each audio callback notes its buffer's mean square, one
+//! atomic store, and only while a client listens; the client reads it as
+//! 0 to 1, in decibels over a floor, and sleeps while there is nothing
+//! new. Only the level leaves: never the samples.
 
 use std::sync::Arc;
+use std::sync::OnceLock;
 use std::sync::atomic::{
     AtomicBool, AtomicU64, AtomicUsize,
     Ordering::{Relaxed, SeqCst},
 };
+use std::time::Instant;
 use tokio::sync::Notify;
 
 /// Quieter than this reads as nothing: a quiet room through a microphone,
@@ -18,6 +21,9 @@ pub const FLOOR_DB: f32 = -60.0;
 /// As loud as it reads: the peaks of speech, a microphone's and say's
 /// alike, read 10 ms at a time.
 pub const TOP_DB: f32 = -15.0;
+/// How long after speech last played the microphone is passed over, in
+/// milliseconds: longer than any output device's buffer.
+const PLAYED: u64 = 200;
 
 /// What was heard last, shared by the audio callbacks that note it and
 /// the clients that read it. Cheap to clone; every clone shares it.
@@ -32,6 +38,9 @@ struct Shared {
     last: AtomicU64,
     /// The clients listening.
     listeners: AtomicUsize,
+    /// Until when the microphone is passed over, as speech plays: `now`'s
+    /// milliseconds.
+    playing: AtomicU64,
     /// Whether a client sleeps in `stirred`, and what wakes it.
     asleep: AtomicBool,
     woken: Notify,
@@ -44,11 +53,35 @@ impl Level {
         self.0.listeners.load(Relaxed) > 0
     }
 
-    /// Notes `mean_square`, a buffer's just heard or played. For the
-    /// audio callback, which it never holds up: it takes a lock only to
-    /// wake a sleeping client, once. Two callbacks at once may count one
-    /// buffer for both, which only one reading misses.
+    /// Notes `mean_square`, a buffer's the microphone just heard, unless
+    /// speech plays: live mode keeps the microphone open under what
+    /// agents say, whose level is then the one read, not the room's, nor
+    /// its own echo's. For the audio callback, which it never holds up:
+    /// it takes a lock only to wake a sleeping client, once. Two callbacks
+    /// at once may count one buffer for both, which only one reading
+    /// misses.
     pub fn heard(&self, mean_square: f32) {
+        self.heard_at(mean_square, now());
+    }
+
+    /// Notes `mean_square`, a buffer's of speech just played, as `heard`
+    /// does the microphone's.
+    pub fn played(&self, mean_square: f32) {
+        self.played_at(mean_square, now());
+    }
+
+    fn heard_at(&self, mean_square: f32, now: u64) {
+        if now >= self.0.playing.load(Relaxed) {
+            self.note(mean_square);
+        }
+    }
+
+    fn played_at(&self, mean_square: f32, now: u64) {
+        self.0.playing.store(now + PLAYED, Relaxed);
+        self.note(mean_square);
+    }
+
+    fn note(&self, mean_square: f32) {
         let count = (self.0.last.load(Relaxed) >> 32) + 1;
         let bits = u64::from(mean_square.to_bits());
         self.0.last.store(count << 32 | bits, SeqCst);
@@ -90,6 +123,13 @@ impl Level {
         self.0.listeners.fetch_add(1, Relaxed);
         Listening(self.clone())
     }
+}
+
+/// Milliseconds since the first buffer noted: a clock for the audio
+/// callbacks, which nothing sets back.
+fn now() -> u64 {
+    static START: OnceLock<Instant> = OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_millis() as u64
 }
 
 /// A client listening to a `Level`; dropped, it no longer is.
@@ -201,6 +241,26 @@ mod tests {
         assert!((level.last().1 - 1.0).abs() < 1e-4);
         level.heard(0.0);
         assert_eq!(level.last(), (2, 0.0));
+    }
+
+    /// Live mode keeps the microphone open under what agents say: while
+    /// speech plays, and for a moment after, its level is the one read,
+    /// not the room's, nor its own echo's.
+    #[test]
+    fn the_microphone_is_passed_over_while_speech_plays() {
+        let level = Level::default();
+        level.heard_at(at(-33.0), 0);
+        assert_eq!(level.last().0, 1, "nothing has played");
+        level.played_at(at(-24.0), 1000);
+        level.heard_at(at(-51.0), 1010);
+        level.heard_at(at(-51.0), 999 + PLAYED);
+        let (count, loudness) = level.last();
+        assert_eq!(count, 2, "the microphone was noted over speech");
+        assert!((loudness - 0.8).abs() < 1e-4, "{loudness}");
+        level.heard_at(at(-51.0), 1000 + PLAYED);
+        let (count, loudness) = level.last();
+        assert_eq!(count, 3, "speech is over");
+        assert!((loudness - 0.2).abs() < 1e-4, "{loudness}");
     }
 
     /// Counts the wakes a sleeper is given.

@@ -659,8 +659,9 @@ const LEVEL_EVERY: Duration = Duration::from_millis(50);
 
 /// What is heard, sent over a WebSocket as `{"level":0.42}`, 0 to 1:
 /// about 20 times a second while something is, once more as 0 once it
-/// ends, and nothing while nothing is. The level alone leaves, never the
-/// sound. Audio is measured only while a client listens, and each is let
+/// ends, and nothing while nothing is, with no clock running. Speech
+/// playing is what is heard, over a microphone live mode keeps open. The
+/// level alone leaves, never the sound. Audio is measured only while a client listens, and each is let
 /// go once it goes away or say stops.
 async fn level_socket(State(state): State<AppState>, upgrade: WebSocketUpgrade) -> Response {
     upgrade.on_upgrade(move |socket| send_level(socket, state.level, state.shutdown))

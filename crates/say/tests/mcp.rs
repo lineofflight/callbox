@@ -1595,6 +1595,25 @@ async fn the_level_is_sent_once_a_tick_however_often_it_is_heard() {
     shutdown.cancel();
 }
 
+/// Speech playing wakes a quiet level as the microphone does, and is what
+/// is sent while live mode keeps the microphone open under it.
+#[tokio::test(flavor = "multi_thread")]
+async fn speech_playing_is_sent_over_an_open_microphone() {
+    let level = Level::default();
+    let (port, shutdown) = serve_level(level.clone()).await;
+    let mut socket = level_socket(port);
+    until("listened", || level.listened());
+    let quiet = Duration::from_millis(300);
+    assert_eq!(next_level(&mut socket, quiet), None, "quiet");
+
+    level.played(at(-24.0));
+    level.heard(at(-51.0));
+    assert_eq!(next_heard(&mut socket), Some(0.8), "speech, not the room");
+    assert_eq!(next_level(&mut socket, DUE), Some(0.0), "as it ends");
+    assert_eq!(next_level(&mut socket, quiet), None, "quiet again");
+    shutdown.cancel();
+}
+
 /// A client that goes away is let go, quiet or while something is heard:
 /// nothing is measured for it any more.
 #[tokio::test(flavor = "multi_thread")]
