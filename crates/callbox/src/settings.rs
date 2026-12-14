@@ -806,7 +806,7 @@ mod tests {
         if learns() {
             assert_eq!(
                 listen["learn_vocabulary"],
-                json!({"value": false, "help": "learns a project's names from its AGENTS.md, CLAUDE.md and README.md, with Apple's on-device model on macOS 26 and later"})
+                json!({"value": false, "help": "reads AGENTS.md and README.md locally (macOS 26 or higher)"})
             );
         }
     }

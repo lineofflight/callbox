@@ -82,9 +82,7 @@ impl Row {
                 "how loud the Mac's other sound plays while you dictate, as a percentage of your volume"
             }
             Row::History => "keeps the last 10 for callbox history; off forgets them",
-            Row::Vocabulary => {
-                "learns a project's names from its AGENTS.md, CLAUDE.md and README.md, with Apple's on-device model on macOS 26 and later"
-            }
+            Row::Vocabulary => "reads AGENTS.md and README.md locally (macOS 26 or higher)",
         }
     }
 }
@@ -347,7 +345,7 @@ mod tests {
                 "a sound as dictation starts and stops",
                 "how loud the Mac's other sound plays while you dictate, as a percentage of your volume",
                 "keeps the last 10 for callbox history; off forgets them",
-                "learns a project's names from its AGENTS.md, CLAUDE.md and README.md, with Apple's on-device model on macOS 26 and later",
+                "reads AGENTS.md and README.md locally (macOS 26 or higher)",
             ]
         );
     }
