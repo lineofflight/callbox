@@ -6,8 +6,9 @@ use common::level::Level;
 use common::resample::StreamResampler;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 pub const TARGET_RATE: u32 = 16_000;
 
@@ -20,6 +21,8 @@ enum Cmd {
 pub struct Recording {
     cmd: Sender<Cmd>,
     zeros: Arc<Zeros>,
+    /// Tells whether the device started, until that is known.
+    opening: Option<Receiver<Result<()>>>,
 }
 
 /// Whether a recording's device has sent sound, exact zeros alone, or
@@ -75,13 +78,19 @@ impl Errors {
     }
 }
 
-/// The stream, the frames its callback buffers, and their rate and
-/// channels.
-type CaptureSetup = (cpal::Stream, Arc<Mutex<Vec<f32>>>, u32, usize);
+/// What a recording's thread has once its device has started: what
+/// hands over, raw, the samples captured since it last did, their
+/// resampler, and what stops the device. The device closes as the last
+/// is dropped, called or not.
+type Opened = (
+    Box<dyn FnMut() -> Vec<f32>>,
+    StreamResampler,
+    Box<dyn FnOnce()>,
+);
 
 /// Records the default input device at `TARGET_RATE`, as a dictation
 /// hears it, each buffer heard in `level` as it comes, while a client
-/// listens.
+/// listens. Waits for the device to start.
 pub fn start(level: Level) -> Result<Recording> {
     start_at(TARGET_RATE, level)
 }
@@ -89,74 +98,118 @@ pub fn start(level: Level) -> Result<Recording> {
 /// As `start`, resampled to `target` instead: a voice cloned of a 16 kHz
 /// recording would sound dull.
 pub fn start_at(target: u32, level: Level) -> Result<Recording> {
-    let (cmd_tx, cmd_rx) = channel::<Cmd>();
-    let (ready_tx, ready_rx) = channel::<Result<()>>();
+    let mut recording = open_at(target, level)?;
+    recording.started(true)?;
+    Ok(recording)
+}
+
+/// As `start`, without waiting for the device: a Mac's takes about half
+/// a second to start. Until it has, the recording hands over nothing; if
+/// it cannot, the first take after says why.
+pub fn open(level: Level) -> Result<Recording> {
+    open_at(TARGET_RATE, level)
+}
+
+fn open_at(target: u32, level: Level) -> Result<Recording> {
     let zeros = Arc::new(Zeros::default());
     let sent = zeros.clone();
+    spawn(zeros, move || {
+        let errors = Arc::new(Errors::default());
+        let reported = errors.clone();
+        let host = cpal::default_host();
+        let device = host
+            .default_input_device()
+            .context("no default input device")?;
+        let supported = device.default_input_config()?;
+        if supported.sample_format() != cpal::SampleFormat::F32 {
+            bail!("input device {device} is not f32; unsupported in v1");
+        }
+        let rate = supported.sample_rate();
+        let channels = supported.channels() as usize;
+        let mut config: cpal::StreamConfig = supported.into();
+        config.buffer_size = buffer(host.id(), rate);
+        let resampler = StreamResampler::new(rate, target)?;
+        // Grows as needed; seeded with one second so the audio callback
+        // rarely reallocates between polls. The callback only copies the
+        // frames, and measures them while a client listens: they are
+        // mixed down off its thread, as they are handed over.
+        let buffer = Arc::new(Mutex::new(Vec::with_capacity(rate as usize * channels)));
+        let b = buffer.clone();
+        let stream = device.build_input_stream(
+            config,
+            move |data: &[f32], _: &cpal::InputCallbackInfo| {
+                b.lock().unwrap().extend_from_slice(data);
+                sent.heard(data);
+                if level.listened() {
+                    level.heard(common::level::loudest(data, channels));
+                }
+            },
+            move |err| {
+                if reported.first() {
+                    tracing::warn!("input stream error: {err}");
+                }
+            },
+            None,
+        )?;
+        stream.play()?;
+        let device = Device {
+            _stream: stream,
+            errors,
+        };
+        Ok((
+            Box::new(drainer(buffer, rate, channels)),
+            resampler,
+            Box::new(move || drop(device)),
+        ))
+    })
+}
+
+/// A recording whose device `open` starts, on a thread of its own, which
+/// serves it from then on: returned at once, while the device starts.
+fn spawn(
+    zeros: Arc<Zeros>,
+    open: impl FnOnce() -> Result<Opened> + Send + 'static,
+) -> Result<Recording> {
+    let (cmd_tx, cmd_rx) = channel::<Cmd>();
+    let (ready_tx, ready_rx) = channel::<Result<()>>();
+    let asked = Instant::now();
     std::thread::Builder::new()
         .name("listen-capture".into())
         .spawn(move || {
-            let errors = Arc::new(Errors::default());
-            let reported = errors.clone();
-            let outcome = (|| -> Result<(CaptureSetup, StreamResampler)> {
-                let host = cpal::default_host();
-                let device = host
-                    .default_input_device()
-                    .context("no default input device")?;
-                let supported = device.default_input_config()?;
-                if supported.sample_format() != cpal::SampleFormat::F32 {
-                    bail!("input device {device} is not f32; unsupported in v1");
-                }
-                let rate = supported.sample_rate();
-                let channels = supported.channels() as usize;
-                let mut config: cpal::StreamConfig = supported.into();
-                config.buffer_size = buffer(host.id(), rate);
-                let resampler = StreamResampler::new(rate, target)?;
-                // Grows as needed; seeded with one second so the audio
-                // callback rarely reallocates between polls. The callback
-                // only copies the frames, and measures them while a
-                // client listens: they are mixed down off its thread, as
-                // they are handed over.
-                let buffer = Arc::new(Mutex::new(Vec::with_capacity(rate as usize * channels)));
-                let b = buffer.clone();
-                let stream = device.build_input_stream(
-                    config,
-                    move |data: &[f32], _: &cpal::InputCallbackInfo| {
-                        b.lock().unwrap().extend_from_slice(data);
-                        sent.heard(data);
-                        if level.listened() {
-                            level.heard(common::level::loudest(data, channels));
-                        }
-                    },
-                    move |err| {
-                        if reported.first() {
-                            tracing::warn!("input stream error: {err}");
-                        }
-                    },
-                    None,
-                )?;
-                stream.play()?;
-                Ok(((stream, buffer, rate, channels), resampler))
-            })();
-            let ((stream, buffer, rate, channels), resampler) = match outcome {
-                Ok(parts) => {
-                    let _ = ready_tx.send(Ok(()));
-                    parts
-                }
+            let (drain, resampler, halt) = match open() {
+                Ok(opened) => opened,
                 Err(e) => {
                     let _ = ready_tx.send(Err(e));
                     return;
                 }
             };
-            let drain = drainer(buffer, rate, channels);
-            serve(cmd_rx, drain, resampler, move || drop(stream));
-            let more = errors.more();
-            if more > 0 {
-                tracing::warn!("input stream error: {more} more while it recorded");
-            }
+            tracing::info!("the microphone open in {} ms", asked.elapsed().as_millis());
+            let _ = ready_tx.send(Ok(()));
+            // Cancelled meanwhile, or let go, it ends at once, and the
+            // device closes with it.
+            serve(cmd_rx, drain, resampler, halt);
         })?;
-    ready_rx.recv().context("capture thread died")??;
-    Ok(Recording { cmd: cmd_tx, zeros })
+    Ok(Recording {
+        cmd: cmd_tx,
+        zeros,
+        opening: Some(ready_rx),
+    })
+}
+
+/// A recording's stream, which closes as it is dropped, when the errors it
+/// reported after the first are logged as one line.
+struct Device {
+    _stream: cpal::Stream,
+    errors: Arc<Errors>,
+}
+
+impl Drop for Device {
+    fn drop(&mut self) {
+        let more = self.errors.more();
+        if more > 0 {
+            tracing::warn!("input stream error: {more} more while it recorded");
+        }
+    }
 }
 
 /// The buffer to ask of `host` for a recording at `rate`. On Linux the
@@ -274,8 +327,15 @@ pub trait Recorded: Send {
 }
 
 pub trait Capturer: Send + Sync {
-    /// Records at `TARGET_RATE`.
+    /// Records at `TARGET_RATE`, once the device has started.
     fn start(&self) -> Result<Box<dyn Recorded>>;
+    /// As `start`, without waiting for the device: its recording hands
+    /// over nothing until it has started, and fails at the first take
+    /// after if it could not. Stopped, it waits for the device. One whose
+    /// device starts at once waits, as `start` does.
+    fn open(&self) -> Result<Box<dyn Recorded>> {
+        self.start()
+    }
     /// Records at `rate`: one that records at `TARGET_RATE` alone refuses
     /// any other.
     fn start_at(&self, rate: u32) -> Result<Box<dyn Recorded>> {
@@ -301,6 +361,10 @@ pub struct Mic {
 impl Capturer for Mic {
     fn start(&self) -> Result<Box<dyn Recorded>> {
         Ok(Box::new(start(self.level.clone())?))
+    }
+
+    fn open(&self) -> Result<Box<dyn Recorded>> {
+        Ok(Box::new(open(self.level.clone())?))
     }
 
     fn start_at(&self, rate: u32) -> Result<Box<dyn Recorded>> {
@@ -331,12 +395,41 @@ impl Recorded for Recording {
 }
 
 impl Recording {
-    pub fn take_new(&self) -> Result<Vec<f32>> {
+    /// The audio captured since the last call: none while the device
+    /// starts, and an error if it could not.
+    pub fn take_new(&mut self) -> Result<Vec<f32>> {
+        if !self.started(false)? {
+            return Ok(Vec::new());
+        }
         self.ask(Cmd::Take)
     }
 
-    pub fn stop(self) -> Result<Vec<f32>> {
+    /// Stops, once the device has started, and returns the audio not yet
+    /// taken.
+    pub fn stop(mut self) -> Result<Vec<f32>> {
+        self.started(true)?;
         self.ask(Cmd::Stop)
+    }
+
+    /// Whether the device has started, waited for if `wait`: an error if
+    /// it never will.
+    fn started(&mut self, wait: bool) -> Result<bool> {
+        let Some(opening) = &self.opening else {
+            return Ok(true);
+        };
+        let told = if wait {
+            opening.recv().ok()
+        } else {
+            match opening.try_recv() {
+                Ok(told) => Some(told),
+                Err(TryRecvError::Empty) => return Ok(false),
+                Err(TryRecvError::Disconnected) => None,
+            }
+        };
+        self.opening = None;
+        told.context("capture thread died")?
+            .context("the microphone did not open")?;
+        Ok(true)
     }
 
     pub fn cancel(self) {
@@ -355,6 +448,9 @@ impl Recording {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::session::tests::within_10s;
+    use std::sync::atomic::AtomicBool;
+    use std::time::Duration;
 
     /// Records at 16 kHz alone, as a dictation's capturer may.
     struct Sixteen;
@@ -406,6 +502,105 @@ mod tests {
         assert!(!zeros.only(), "the quietest room");
         zeros.heard(&[0.0; 512]);
         assert!(!zeros.only(), "once sound, always");
+    }
+
+    /// A device that starts once `gate` is let go, or fails to if it is
+    /// dropped, and then hands over 160 samples a take; `closed` once
+    /// its recording is done with it.
+    fn device(
+        gate: Receiver<()>,
+        closed: Arc<AtomicBool>,
+    ) -> impl FnOnce() -> Result<Opened> + Send + 'static {
+        /// Closes the device as it is dropped.
+        struct Closes(Arc<AtomicBool>);
+        impl Drop for Closes {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::SeqCst);
+            }
+        }
+        move || {
+            gate.recv().context("no default input device")?;
+            let closes = Closes(closed);
+            Ok((
+                Box::new(|| vec![0.5; 160]),
+                StreamResampler::new(TARGET_RATE, TARGET_RATE)?,
+                Box::new(move || drop(closes)),
+            ))
+        }
+    }
+
+    /// A recording of `device`, with whether it is closed, and the gate
+    /// that lets it start.
+    fn opening() -> (Recording, Arc<AtomicBool>, Sender<()>) {
+        let (gate, wait) = channel();
+        let closed = Arc::new(AtomicBool::new(false));
+        let recording = spawn(Arc::default(), device(wait, closed.clone())).unwrap();
+        (recording, closed, gate)
+    }
+
+    /// A Mac's microphone takes half a second to start: a take meanwhile
+    /// hands over nothing at once, and the audio once it has.
+    #[test]
+    fn a_recording_hands_over_nothing_at_once_while_its_device_starts() {
+        let (mut recording, _, gate) = opening();
+        let asked = Instant::now();
+        assert_eq!(recording.take_new().unwrap(), Vec::<f32>::new());
+        assert!(asked.elapsed() < Duration::from_millis(100));
+        gate.send(()).unwrap();
+        let mut taken = Vec::new();
+        assert!(within_10s(|| {
+            taken = recording.take_new().unwrap();
+            !taken.is_empty()
+        }));
+        assert_eq!(taken.len(), 160);
+    }
+
+    /// A device that cannot start fails the first take after, as a
+    /// recording that never opened would have.
+    #[test]
+    fn a_device_that_cannot_start_fails_the_take_after() {
+        let (mut recording, _, gate) = opening();
+        drop(gate);
+        let mut taken = Ok(Vec::new());
+        assert!(within_10s(|| {
+            taken = recording.take_new();
+            taken.is_err()
+        }));
+        let e = format!("{:#}", taken.unwrap_err());
+        assert!(e.contains("the microphone did not open"), "{e}");
+        assert!(e.contains("no default input device"), "{e}");
+    }
+
+    /// A recording stopped as its device starts waits for it, and hands
+    /// over what it heard; one whose device could not start says why.
+    #[test]
+    fn a_recording_stopped_as_its_device_starts_waits_for_it() {
+        let (recording, closed, gate) = opening();
+        let later = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(50));
+            gate.send(()).unwrap();
+        });
+        assert_eq!(recording.stop().unwrap().len(), 160);
+        assert!(closed.load(Ordering::SeqCst));
+        later.join().unwrap();
+
+        let (recording, _, gate) = opening();
+        drop(gate);
+        let e = format!("{:#}", recording.stop().unwrap_err());
+        assert!(e.contains("no default input device"), "{e}");
+    }
+
+    /// A recording cancelled as its device starts lets go at once, and
+    /// the device closes as soon as it has started.
+    #[test]
+    fn a_recording_cancelled_as_its_device_starts_closes_it_once_started() {
+        let (recording, closed, gate) = opening();
+        let asked = Instant::now();
+        recording.cancel();
+        assert!(asked.elapsed() < Duration::from_millis(100));
+        assert!(!closed.load(Ordering::SeqCst));
+        gate.send(()).unwrap();
+        assert!(within_10s(|| closed.load(Ordering::SeqCst)));
     }
 
     #[test]
