@@ -2838,6 +2838,72 @@ pub(crate) mod tests {
         assert_eq!(say.held(), 0);
     }
 
+    /// A turn in live mode is heard as a key's dictation is: with the
+    /// vocabulary of the project in front as it starts, its entry's, then
+    /// what its docs taught, then the user's.
+    #[test]
+    fn a_turn_is_heard_with_the_vocabulary_of_the_project_in_front() {
+        /// Hears `Turns`, and keeps the terms it was biased with.
+        struct Heard(Turns, Arc<Mutex<Vec<String>>>);
+        impl Recognizer for Heard {
+            fn name(&self) -> &'static str {
+                "heard"
+            }
+            fn reset(&mut self) {
+                self.0.reset();
+            }
+            fn bias(&mut self, vocabulary: &Vocabulary) {
+                *self.1.lock().unwrap() = vocabulary.terms().to_vec();
+            }
+            fn push(&mut self, samples: &[f32]) -> Result<String> {
+                self.0.push(samples)
+            }
+            fn finish(&mut self) -> Result<String> {
+                self.0.finish()
+            }
+            fn peek(&mut self) -> Result<Option<String>> {
+                self.0.peek()
+            }
+        }
+
+        let root = tempfile::tempdir().unwrap();
+        let app = root.path().join("isbnio");
+        std::fs::create_dir_all(app.join(".git")).unwrap();
+        std::fs::create_dir_all(app.join("src")).unwrap();
+        std::fs::write(app.join("README.md"), "# isbn.io").unwrap();
+        let extract: Extract = Arc::new(|_: &[PathBuf]| Some(vec!["Zanzibar".into()]));
+        let learner = Learner::new(root.path().join("cache"), extract);
+        // Learned once, as an earlier dictation would have had it.
+        let learning = learner.learned(&app).unwrap().learning;
+        learning.unwrap().join().unwrap();
+        let files = Files {
+            vocabulary: root.path().join("vocabulary.txt"),
+            config: root.path().join("config.toml"),
+            history: root.path().join("history.txt"),
+        };
+        std::fs::write(&files.vocabulary, "Herdr: herder\nKokoro: cocoa\n").unwrap();
+        std::fs::write(&files.config, project(&app)).unwrap();
+
+        let (room, typed, say) = (OpenMic::default(), Typed::default(), Say::default());
+        room.then(1000, 600);
+        *typed.folder.lock().unwrap() = Some(app.join("src"));
+        let terms = Arc::new(Mutex::new(Vec::new()));
+        let engine = Box::new(Heard(
+            Turns(vec!["Ask herder about cocoa."], false),
+            terms.clone(),
+        ));
+        let mut s = live(engine, &room, &typed, &System::default(), &say).learning(learner);
+        s.files = files;
+        s.config.learn_vocabulary = true;
+        assert_eq!(turn_live(&mut s, Some(true)), Ok(true));
+        until_typed(&mut s, &typed, 80).expect("never typed");
+        assert_eq!(typed_now(&typed), "Ask Herta about Kokoro.\n");
+        assert_eq!(
+            *terms.lock().unwrap(),
+            ["Herta", "Gülsu", "isbnio", "Zanzibar", "Herdr", "Kokoro"]
+        );
+    }
+
     /// A finished thought whose voice sounds sure of it is sent a second
     /// into its pause, with no grace; one it sounds less sure of waits
     /// the grace out.
