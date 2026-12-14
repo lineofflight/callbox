@@ -13,6 +13,7 @@
 use clap::ValueEnum;
 use listen::grants::Grants;
 use listen::keys::KeyEvent;
+pub use listen::notice::{Notice, Why};
 pub use say::speech::Speaker;
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -87,6 +88,8 @@ pub enum Request {
     /// What callbox is doing: at once, or once it has changed since the
     /// change numbered.
     Now(Option<u64>),
+    /// Live mode on, off, or, with `None`, flipped.
+    Live(Option<bool>),
 }
 
 impl Request {
@@ -104,6 +107,9 @@ impl Request {
             Request::Record => "record".into(),
             Request::Now(None) => "now".into(),
             Request::Now(Some(n)) => format!("now after {n}"),
+            Request::Live(None) => "live".into(),
+            Request::Live(Some(true)) => "live on".into(),
+            Request::Live(Some(false)) => "live off".into(),
         }
     }
 
@@ -123,6 +129,9 @@ impl Request {
             Request::Grant(Grant::Accessibility),
             Request::Record,
             Request::Now(None),
+            Request::Live(None),
+            Request::Live(Some(true)),
+            Request::Live(Some(false)),
         ]
         .into_iter()
         .chain(verbs.map(Request::Key))
@@ -189,10 +198,16 @@ pub struct PartStatus {
     pub key: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recording: Option<bool>,
+    /// Live mode is on: each turn said is typed and sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub live: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dictations: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_error: Option<String>,
+    /// Who holds secure input, while it lasts and the key starts nothing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secure_input: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -231,7 +246,9 @@ pub const WAIT: Duration = Duration::from_secs(300);
 /// rest since the daemon started. `dictating` is listen's `recording`,
 /// `speaking` anything queued or playing, and `speaker` the agent whose
 /// reply is heard: none for `/say`, nor while a dictation holds speech.
-/// `muted` is whether agent speech is.
+/// `muted` is whether agent speech is, and `live` whether live mode is
+/// on, so the microphone is open between turns. `notice` says why the
+/// last dictation typed nothing, until the next starts.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Now {
     pub n: u64,
@@ -240,6 +257,10 @@ pub struct Now {
     pub speaker: Option<Speaker>,
     #[serde(default)]
     pub muted: bool,
+    #[serde(default)]
+    pub live: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub notice: Option<Notice>,
 }
 
 impl Now {
@@ -260,6 +281,7 @@ impl Now {
                 words
             }
             (false, true, None) => "speaking".into(),
+            (false, false, None) if self.live => "listening".into(),
             (false, false, None) => "idle".into(),
         }
     }
@@ -310,6 +332,9 @@ mod tests {
             Request::Record,
             Request::Now(None),
             Request::Now(Some(43)),
+            Request::Live(None),
+            Request::Live(Some(true)),
+            Request::Live(Some(false)),
         ];
         let lines: Vec<String> = all.iter().map(Request::line).collect();
         assert_eq!(
@@ -328,7 +353,10 @@ mod tests {
                 "grant accessibility",
                 "record",
                 "now",
-                "now after 43"
+                "now after 43",
+                "live",
+                "live on",
+                "live off"
             ]
         );
         for request in all {
@@ -347,6 +375,7 @@ mod tests {
             "now after x",
             "now after -1",
             "now 43",
+            "live now",
         ] {
             assert_eq!(Request::parse(line), None, "{line:?}");
         }
@@ -405,11 +434,13 @@ mod tests {
                 folder: None,
             }),
             muted: false,
+            live: false,
+            notice: None,
         };
         let line = serde_json::to_string(&now).unwrap();
         assert_eq!(
             line,
-            r#"{"n":43,"dictating":false,"speaking":true,"speaker":{"pid":22192,"name":"claude","project":"/path"},"muted":false}"#
+            r#"{"n":43,"dictating":false,"speaking":true,"speaker":{"pid":22192,"name":"claude","project":"/path"},"muted":false,"live":false}"#
         );
         assert_eq!(serde_json::from_str::<Now>(&line).unwrap(), now);
         let labelled = Now {
@@ -425,7 +456,7 @@ mod tests {
         let line = serde_json::to_string(&labelled).unwrap();
         assert_eq!(
             line,
-            r#"{"n":43,"dictating":false,"speaking":true,"speaker":{"pid":22192,"name":"claude-code","project":null,"label":"rig/t3"},"muted":false}"#
+            r#"{"n":43,"dictating":false,"speaking":true,"speaker":{"pid":22192,"name":"claude-code","project":null,"label":"rig/t3"},"muted":false,"live":false}"#
         );
         assert_eq!(serde_json::from_str::<Now>(&line).unwrap(), labelled);
         let folder = Now {
@@ -441,14 +472,38 @@ mod tests {
         let line = serde_json::to_string(&folder).unwrap();
         assert_eq!(
             line,
-            r#"{"n":43,"dictating":false,"speaking":true,"speaker":{"pid":22192,"name":"claude","project":null,"folder":"/path"},"muted":false}"#
+            r#"{"n":43,"dictating":false,"speaking":true,"speaker":{"pid":22192,"name":"claude","project":null,"folder":"/path"},"muted":false,"live":false}"#
         );
         assert_eq!(serde_json::from_str::<Now>(&line).unwrap(), folder);
         let idle = serde_json::to_string(&Now::default()).unwrap();
         assert_eq!(
             idle,
-            r#"{"n":0,"dictating":false,"speaking":false,"speaker":null,"muted":false}"#
+            r#"{"n":0,"dictating":false,"speaking":false,"speaker":null,"muted":false,"live":false}"#
         );
+        // From a daemon before live mode.
+        let old = r#"{"n":0,"dictating":false,"speaking":false,"speaker":null}"#;
+        assert_eq!(serde_json::from_str::<Now>(old).unwrap(), Now::default());
+    }
+
+    /// Why the last dictation typed nothing, while it is news: a reason,
+    /// never the words.
+    #[test]
+    fn now_says_why_the_last_dictation_typed_nothing() {
+        let now = Now {
+            notice: Some(Notice {
+                n: 2,
+                why: Why::Window,
+                kept: true,
+                held: None,
+            }),
+            ..Now::default()
+        };
+        let line = serde_json::to_string(&now).unwrap();
+        assert_eq!(
+            line,
+            r#"{"n":0,"dictating":false,"speaking":false,"speaker":null,"muted":false,"live":false,"notice":{"n":2,"why":"window","kept":true}}"#
+        );
+        assert_eq!(serde_json::from_str::<Now>(&line).unwrap(), now);
     }
 
     /// What `callbox now` prints: a dictation first, as what agents say
@@ -473,8 +528,16 @@ mod tests {
             speaking,
             speaker,
             muted: false,
+            live: false,
+            notice: None,
         };
         assert_eq!(now(false, false, None).words(), "idle");
+        let live = |dictating| Now {
+            live: true,
+            ..now(dictating, false, None)
+        };
+        assert_eq!(live(false).words(), "listening");
+        assert_eq!(live(true).words(), "dictating");
         assert_eq!(now(true, false, None).words(), "dictating");
         assert_eq!(now(true, true, None).words(), "dictating, speech waiting");
         assert_eq!(

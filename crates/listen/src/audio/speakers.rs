@@ -40,7 +40,35 @@ impl Drop for Lowered {
 #[cfg(all(test, target_os = "macos"))]
 pub(crate) use mac::RAISING;
 #[cfg(target_os = "macos")]
-pub use mac::{lower, settle};
+pub use mac::{headphones, lower, settle};
+
+/// A four-character code, as Core Audio's constants are.
+#[cfg(any(target_os = "macos", test))]
+pub(super) const fn code(c: &[u8; 4]) -> u32 {
+    u32::from_be_bytes(*c)
+}
+
+/// Whether an output, by how it is connected and, built in, by its data
+/// source, is in your ears: Bluetooth (AirPods), or the headphone jack.
+/// A USB or HDMI output may be speakers, so it counts as them.
+#[cfg(any(target_os = "macos", test))]
+fn in_ears(transport: u32, source: Option<u32>) -> bool {
+    const BLUETOOTH: u32 = code(b"blue");
+    const BLUETOOTH_LE: u32 = code(b"blea");
+    const BUILT_IN: u32 = code(b"bltn");
+    const HEADPHONES: u32 = code(b"hdpn");
+    match transport {
+        BLUETOOTH | BLUETOOTH_LE => true,
+        BUILT_IN => source == Some(HEADPHONES),
+        _ => false,
+    }
+}
+
+/// Elsewhere, speakers are assumed.
+#[cfg(not(target_os = "macos"))]
+pub fn headphones() -> bool {
+    false
+}
 
 /// Elsewhere the speakers are left alone, for now.
 #[cfg(not(target_os = "macos"))]
@@ -52,9 +80,11 @@ pub fn lower(_to: f32) -> Lowered {
 #[cfg(not(target_os = "macos"))]
 pub fn settle() {}
 
+/// Core Audio's properties, which the microphone's voice detection reads
+/// too.
 #[cfg(target_os = "macos")]
-mod mac {
-    use super::Lowered;
+pub(super) mod mac {
+    use super::{Lowered, code, in_ears};
     use std::ffi::c_void;
     use std::ptr::null;
     use std::sync::atomic::{AtomicBool, Ordering};
@@ -63,21 +93,29 @@ mod mac {
     use std::time::Duration;
 
     #[repr(C)]
-    struct Address {
-        selector: u32,
-        scope: u32,
-        element: u32,
-    }
-
-    const fn code(c: &[u8; 4]) -> u32 {
-        u32::from_be_bytes(*c)
+    pub(in crate::audio) struct Address {
+        pub(in crate::audio) selector: u32,
+        pub(in crate::audio) scope: u32,
+        pub(in crate::audio) element: u32,
     }
 
     /// kAudioObjectSystemObject.
-    const SYSTEM: u32 = 1;
+    pub(in crate::audio) const SYSTEM: u32 = 1;
     const DEFAULT_OUTPUT: Address = Address {
         selector: code(b"dOut"),
         scope: code(b"glob"),
+        element: 0,
+    };
+    /// How the device is connected.
+    const TRANSPORT: Address = Address {
+        selector: code(b"tran"),
+        scope: code(b"glob"),
+        element: 0,
+    };
+    /// Where a built-in output plays: speakers or the headphone jack.
+    const SOURCE: Address = Address {
+        selector: code(b"ssrc"),
+        scope: code(b"outp"),
         element: 0,
     };
     /// The volume the menu bar sets, on a device with one volume or one a
@@ -108,7 +146,8 @@ mod mac {
         ) -> i32;
     }
 
-    fn get<T: Default>(id: u32, address: &Address) -> Option<T> {
+    /// The property at `address` of object `id`, a `T`.
+    pub(in crate::audio) fn get<T: Default>(id: u32, address: &Address) -> Option<T> {
         let mut value = T::default();
         let mut size = size_of::<T>() as u32;
         // SAFETY: `value` is a `T` and `size` says how big it is.
@@ -118,12 +157,28 @@ mod mac {
         (status == 0).then_some(value)
     }
 
-    fn set_volume(device: u32, volume: f32) -> bool {
-        // SAFETY: the property is a Float32, and `volume` one.
+    /// Set the property at `address` of object `id`, a `T`: whether it
+    /// took.
+    pub(in crate::audio) fn set<T>(id: u32, address: &Address, value: &T) -> bool {
+        let size = size_of::<T>() as u32;
+        // SAFETY: `value` is a `T` and `size` says how big it is.
         let status = unsafe {
-            AudioObjectSetPropertyData(device, &VOLUME, 0, null(), 4, (&raw const volume).cast())
+            AudioObjectSetPropertyData(id, address, 0, null(), size, (&raw const *value).cast())
         };
         status == 0
+    }
+
+    fn set_volume(device: u32, volume: f32) -> bool {
+        set(device, &VOLUME, &volume)
+    }
+
+    /// The default output is in your ears (`in_ears`).
+    pub fn headphones() -> bool {
+        let Some(device) = get::<u32>(SYSTEM, &DEFAULT_OUTPUT).filter(|&d| d != 0) else {
+            return false;
+        };
+        get::<u32>(device, &TRANSPORT)
+            .is_some_and(|transport| in_ears(transport, get::<u32>(device, &SOURCE)))
     }
 
     /// How long the volume takes to go down or up, in as many steps.
@@ -277,5 +332,27 @@ mod mac {
             let back = get::<f32>(device, &VOLUME).unwrap();
             assert!((back - was).abs() < 0.01, "{was} came back as {back}");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bluetooth_and_the_headphone_jack_are_in_your_ears() {
+        assert!(in_ears(code(b"blue"), None));
+        assert!(in_ears(code(b"blea"), None));
+        assert!(in_ears(code(b"bltn"), Some(code(b"hdpn"))));
+        assert!(
+            !in_ears(code(b"bltn"), Some(code(b"ispk"))),
+            "built-in speakers"
+        );
+        assert!(!in_ears(code(b"bltn"), None));
+        assert!(
+            !in_ears(code(b"usb "), None),
+            "a USB output may be speakers"
+        );
+        assert!(!in_ears(code(b"hdmi"), None));
     }
 }

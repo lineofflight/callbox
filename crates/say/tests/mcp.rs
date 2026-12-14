@@ -1595,6 +1595,66 @@ async fn the_level_is_sent_once_a_tick_however_often_it_is_heard() {
     shutdown.cancel();
 }
 
+/// Speech playing wakes a quiet level as the microphone does, and is what
+/// is sent while live mode keeps the microphone open under it.
+#[tokio::test(flavor = "multi_thread")]
+async fn speech_playing_is_sent_over_an_open_microphone() {
+    let level = Level::default();
+    let (port, shutdown) = serve_level(level.clone()).await;
+    let mut socket = level_socket(port);
+    until("listened", || level.listened());
+    let quiet = Duration::from_millis(300);
+    assert_eq!(next_level(&mut socket, quiet), None, "quiet");
+
+    level.played(at(-24.0));
+    level.heard(at(-51.0));
+    assert_eq!(next_heard(&mut socket), Some(0.8), "speech, not the room");
+    assert_eq!(next_level(&mut socket, DUE), Some(0.0), "as it ends");
+    assert_eq!(next_level(&mut socket, quiet), None, "quiet again");
+    shutdown.cancel();
+}
+
+/// Speech on its way is heard as nothing until it plays, not as the
+/// microphone live mode keeps open under it. Speech a dictation keeps
+/// waiting is not on its way: the microphone is heard.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_microphone_is_not_sent_while_speech_is_on_its_way() {
+    let level = Level::default();
+    let feeds = Feeds {
+        level: level.clone(),
+        ..Feeds::default()
+    };
+    let config = Config::default();
+    let projects = Projects::new(&config, None, |_| None);
+    let agents = say::agents::AgentHosts::default();
+    let (output, tts) = (Arc::new(SlowOutput), Arc::new(ToneTts));
+    let (port, shutdown, speech) =
+        serve_tracking(output, tts, config, projects, agents, feeds).await;
+    let mut socket = level_socket(port);
+    until("listened", || level.listened());
+    level.heard(at(-33.0));
+    assert_eq!(next_heard(&mut socket), Some(0.6), "the microphone");
+    assert_eq!(next_level(&mut socket, DUE), Some(0.0), "as it ends");
+
+    let hello = serde_json::json!({ "text": "hello" });
+    assert_eq!(say(port, hello.clone()).await, outcome("queued"));
+    let span = Duration::from_millis(300);
+    let room = hearing(&level, span);
+    assert_eq!(next_level(&mut socket, span), None, "the room, not speech");
+    room.join().unwrap();
+    level.played(at(-24.0));
+    assert_eq!(next_heard(&mut socket), Some(0.8), "speech as it plays");
+    assert_eq!(next_level(&mut socket, DUE), Some(0.0), "as it ends");
+
+    wait_until_quiet(&speech).await;
+    let _dictating = speech.defer(Duration::from_secs(60));
+    assert_eq!(say(port, hello).await, outcome("queued"));
+    assert!(speech.speaking());
+    level.heard(at(-33.0));
+    assert_eq!(next_heard(&mut socket), Some(0.6), "a dictation's");
+    shutdown.cancel();
+}
+
 /// A client that goes away is let go, quiet or while something is heard:
 /// nothing is measured for it any more.
 #[tokio::test(flavor = "multi_thread")]

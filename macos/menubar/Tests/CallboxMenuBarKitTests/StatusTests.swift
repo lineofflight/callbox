@@ -83,6 +83,18 @@ import Testing
         #expect(try Status.decode(#"{"daemon": null, "speech": null}"#).speechPort == nil)
     }
 
+    /// Whether dictation is in live mode; off when the daemon does not
+    /// say, as it does not while dictation is off, or when it is older.
+    @Test func liveModeIsDecoded() throws {
+        func json(_ live: String) -> String {
+            #"{"daemon": {"version": "0.1.0", "pid": 1, "speech": {"state": "on"}, "dictation": {"state": "on"\#(live)}}, "speech": {"state": "idle", "muted": false}}"#
+        }
+        #expect(try Status.decode(json(#", "live": true"#)).live)
+        #expect(try !Status.decode(json(#", "live": false"#)).live)
+        #expect(try !Status.decode(json("")).live)
+        #expect(try !Status.decode(#"{"daemon": null, "speech": null}"#).live)
+    }
+
     @Test func whatIsNotJsonIsAnError() {
         #expect(throws: (any Error).self) { try Status.decode("callbox: speech is not running") }
     }

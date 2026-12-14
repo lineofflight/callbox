@@ -41,10 +41,11 @@ For agents running over SSH, forward port 2255.
 
 ## Using it
 
-Hold Right Command while you speak and let go when you're done, or tap it, speak, and tap again. Your words are typed into whatever has focus.
+Hold Right Command while you speak and let go when you're done, or tap it and speak: it stops a second after you finish a thought, or when you tap again. Your words are typed into whatever has focus. On a Mac, if another window has come to the front by then, as when an agent's script switches apps, yours is brought back just long enough to type them. When nothing gets typed, because that window is gone, a password field has the keyboard or the microphone sent only silence, the dictation window says why for a few seconds, and the words wait in the menu. While an app keeps secure input on, as Secure Keyboard Entry in Terminal or iTerm2 does, macOS hides your keys from callbox and lets it type nothing, so the key starts no dictation, and the window and `callbox status` name the app.
 
 - Esc cancels.
 - Pressed with another key, as in ⌘C, it's a normal shortcut.
+- Double-tap it, or flip Live Mode in the menu bar or run `callbox live`, to keep the mic open (two rising notes say it's on, two falling ones that it's off): each thing you say is typed into the window in front as you start saying it and sent with Return there, brought back as above if another window is in front by the time you finish. A tap sends what you're saying now; a double tap, Esc, 5 minutes of silence or locking the screen ends it. On speakers you can talk over an agent to stop it, where the microphone has voice detection (macOS 14 and later); elsewhere it doesn't listen while an agent speaks.
 - Agents pause while you dictate, and the Mac's other audio ducks automatically.
 
 Run `callbox --help` for the full command list.

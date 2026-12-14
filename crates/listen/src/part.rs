@@ -11,7 +11,8 @@ use crate::history;
 use crate::keys::{self, KeyEvent, Listener};
 use crate::learn::{self, Learner};
 use crate::output::{self, Capture, Output};
-use crate::session::{Event, Files, Hush, Refusal, Session, Status};
+use crate::secure::{Secure, Watch};
+use crate::session::{Event, Files, Hush, Refusal, Session, Status, Voice};
 use anyhow::{Context, Result, anyhow, bail};
 use common::Feeds;
 use common::words::Words;
@@ -43,12 +44,54 @@ pub struct Options {
     pub no_keys: bool,
 }
 
+/// Smart Turn, where it runs and its model is in `models`, warmed up:
+/// a tapped dictation whose voice sounds finished ends sooner (`turn`).
+#[cfg(target_os = "macos")]
+fn voice(models: &Path) -> Option<Voice> {
+    let started = Instant::now();
+    let mut model = match crate::smart_turn::SmartTurn::load(models)
+        .and_then(|mut model| model.finished(&[0.0; SAMPLE_RATE as usize]).map(|_| model))
+    {
+        Ok(model) => model,
+        Err(e) => {
+            tracing::info!("Smart Turn not loaded, so words alone end a tapped dictation: {e:#}");
+            return None;
+        }
+    };
+    tracing::info!(
+        "Smart Turn ready in {:.1} s",
+        started.elapsed().as_secs_f32()
+    );
+    Some(Box::new(move |audio| {
+        let asked = Instant::now();
+        match model.finished(audio) {
+            Ok(finished) => {
+                tracing::debug!("Smart Turn heard in {} ms", asked.elapsed().as_millis());
+                Some(finished)
+            }
+            Err(e) => {
+                tracing::warn!("Smart Turn failed: {e:#}");
+                None
+            }
+        }
+    }))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn voice(_: &Path) -> Option<Voice> {
+    None
+}
+
 /// listen, running dictations until `off`.
 pub struct Listen {
     events: Sender<Event>,
     status: Arc<Mutex<Status>>,
     /// Held: dropped, it stops watching the key.
     tap: Option<Listener>,
+    /// Watches secure input while the key is watched; dropped, it stops.
+    watch: Option<Watch>,
+    /// What it sees.
+    secure: Secure,
     session: JoinHandle<()>,
     /// Why the session ended, once it has.
     ended: Arc<OnceLock<String>>,
@@ -63,13 +106,16 @@ impl Listen {
     /// the system's model (`learn::system`). With `config.history` off, the
     /// dictations kept are forgotten. `changed` is told as each dictation
     /// starts and stops, what the microphone hears is heard in `feeds`'
-    /// level, and each dictation's words are noted in its words.
+    /// level, and each dictation's words are noted in its words. Live mode
+    /// asks `speaking` whether say speaks.
+    #[allow(clippy::too_many_arguments)]
     pub fn on(
         config: Config,
         options: &Options,
         models: &Path,
         files: Files,
         hush: impl Fn() -> Box<dyn Hush> + Send + 'static,
+        speaking: impl Fn() -> bool + Send + 'static,
         changed: Changed,
         feeds: Feeds,
     ) -> Result<Listen> {
@@ -103,17 +149,23 @@ impl Listen {
             tracing::warn!("could not forget the dictations kept: {e:#}");
         }
         let watch_key = !options.no_keys;
-        Listen::on_with(
+        // The microphone's own, where it is the microphone heard.
+        let vad = match options.input {
+            Some(_) => || None,
+            None => crate::audio::vad::detect,
+        };
+        Listen::start(
             config,
             engine,
             capturer,
             output,
             files,
             watch_key,
-            hush,
+            (hush, speaking),
             changed,
             feeds.words,
             learn::system(),
+            (voice(models), vad),
         )
     }
 
@@ -132,6 +184,42 @@ impl Listen {
         changed: Changed,
         words: Words,
         learner: Option<Learner>,
+    ) -> Result<Listen> {
+        let never = || false;
+        Listen::start(
+            config,
+            engine,
+            capturer,
+            output,
+            files,
+            watch_key,
+            (hush, never),
+            changed,
+            words,
+            learner,
+            (None, || None),
+        )
+    }
+
+    /// As `on_with`, a tapped dictation's voice judged by `voice`, say
+    /// both held and asked whether it speaks, and live mode hearing you
+    /// over it with `vad`.
+    #[allow(clippy::too_many_arguments)]
+    fn start(
+        config: Config,
+        engine: Box<dyn Recognizer>,
+        capturer: Box<dyn Capturer>,
+        output: Box<dyn Output>,
+        files: Files,
+        watch_key: bool,
+        (hush, speaking): (
+            impl Fn() -> Box<dyn Hush> + Send + 'static,
+            impl Fn() -> bool + Send + 'static,
+        ),
+        changed: Changed,
+        words: Words,
+        learner: Option<Learner>,
+        (voice, vad): (Option<Voice>, fn() -> Option<crate::audio::vad::Voice>),
     ) -> Result<Listen> {
         let status = Arc::new(Mutex::new(Status {
             engine: engine.name().to_string(),
@@ -153,6 +241,14 @@ impl Listen {
         } else {
             None
         };
+        // Secure input matters only to the key: a client's words reach it
+        // with no key pressed.
+        let watch = if tap.is_some() {
+            Some(Watch::start()?)
+        } else {
+            None
+        };
+        let secure = watch.as_ref().map(Watch::secure).unwrap_or_default();
         let mut session = Session::new(
             config,
             files,
@@ -162,11 +258,17 @@ impl Listen {
             recording.clone(),
             status.clone(),
         )
+        .securing(secure.clone())
         .hushing(hush)
+        .minding(speaking)
         .telling(changed.clone())
-        .showing(words);
+        .showing(words)
+        .detecting(vad);
         if let Some(learner) = learner {
             session = session.learning(learner);
+        }
+        if let Some(voice) = voice {
+            session = session.judging(voice);
         }
         // Joined to the last only where every key and click that may move
         // the cursor is seen.
@@ -185,10 +287,10 @@ impl Listen {
                     Err(panic) => {
                         // Esc is the apps' again.
                         let was = recording.swap(false, Ordering::SeqCst);
-                        shared
-                            .lock()
-                            .unwrap_or_else(PoisonError::into_inner)
-                            .recording = false;
+                        let mut status = shared.lock().unwrap_or_else(PoisonError::into_inner);
+                        status.recording = false;
+                        status.live = false;
+                        drop(status);
                         if was {
                             changed.tell();
                         }
@@ -202,6 +304,8 @@ impl Listen {
             events,
             status,
             tap,
+            watch,
+            secure,
             session,
             ended,
         })
@@ -232,6 +336,21 @@ impl Listen {
         }
     }
 
+    /// Live mode on, off, or, with `None`, flipped (`crate::live`): whether
+    /// it now is on. Fails while the key or a client dictates, or when the
+    /// microphone will not open.
+    pub fn live(&self, on: Option<bool>) -> Result<bool> {
+        let (done, answer) = channel();
+        self.send(Event::Live { on, done })?;
+        match answer.recv_timeout(ANSWER) {
+            Ok(Ok(on)) => Ok(on),
+            Ok(Err(Refusal::Busy)) => bail!("a dictation is running"),
+            Ok(Err(Refusal::Unrecorded(why))) => bail!("live mode {why}"),
+            Err(RecvTimeoutError::Timeout) => bail!("dictation did not answer within 2 s"),
+            Err(RecvTimeoutError::Disconnected) => bail!("dictation is stopping"),
+        }
+    }
+
     /// The client of dictation `id` is done: it stops, as the quiet stops
     /// a tapped one.
     pub fn client_done(&self, id: u64) {
@@ -239,12 +358,15 @@ impl Listen {
     }
 
     /// What `callbox status` shows, even once a panic in the session has
-    /// poisoned the lock.
+    /// poisoned the lock, and secure input while it lasts.
     pub fn status(&self) -> Status {
-        self.status
+        let mut status = self
+            .status
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .clone()
+            .clone();
+        status.secure_input = self.secure.lasting();
+        status
     }
 
     /// Why listen ended on its own, once it has.
@@ -259,6 +381,7 @@ impl Listen {
     pub fn off(self) {
         let _ = self.events.send(Event::Off);
         drop(self.tap);
+        drop(self.watch);
         let deadline = Instant::now() + STOP;
         while !self.session.is_finished() && Instant::now() < deadline {
             thread::sleep(Duration::from_millis(10));

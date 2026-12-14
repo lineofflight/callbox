@@ -17,14 +17,18 @@
 //! As its tail ends, a dictation the recogniser can hear again whole is
 //! (`Recognizer::reread`), and the second hearing is typed in place of
 //! the stream; any other is typed as it streamed. It is typed where it
-//! began: not if another window is in front by then, or a password field
-//! has the keyboard. Where a held modifier would reach the typed keys and
+//! began: if another window has come to the front by then, as another
+//! agent's script brings its own, the dictation's is brought back for it,
+//! and the other given the front back after (`Output::raise`); not if
+//! that window is gone or will not come, or a password field has the
+//! keyboard. Where a held modifier would reach the typed keys and
 //! make shortcuts of them (all but macOS, which types without modifiers),
 //! it waits for the key to come up.
 //!
 //! A dictation that heard no speech (`Tail::spoken`) types nothing: on
 //! the room alone, under a second of it, Unified often hears "Okay." or
-//! "Yeah.".
+//! "Yeah.". Where something is to blame for nothing being typed, the
+//! window shown while you dictate says what (`crate::notice`).
 //!
 //! One that starts soon after the last, in the same window with no key
 //! or click since that was typed, is also heard after it as one stretch
@@ -40,12 +44,16 @@ use crate::fix;
 use crate::history;
 use crate::keys::KeyEvent;
 use crate::learn::Learner;
+use crate::live;
+use crate::notice::{Notice, Why};
 use crate::output::Output;
 use crate::pauses::Pauses;
 use crate::project;
+use crate::secure::Secure;
 use crate::tail::{self, Tail};
 use crate::text::TextFilter;
 use crate::trigger::{Action, Input, Trigger};
+use crate::turn::{self, Turn};
 use crate::vocabulary::Vocabulary;
 use common::words::Words;
 use common::{Changed, Os};
@@ -57,8 +65,14 @@ use std::time::{Duration, Instant};
 
 /// How often the recording is read while dictating.
 const POLL: Duration = Duration::from_millis(80);
-/// A tapped dictation stops after this long without speech.
+/// A client's dictation stops after this long without a word: the client
+/// says when it is done.
 const QUIET: Duration = Duration::from_secs(120);
+/// A tapped dictation ends itself once the pause after a thought is as
+/// long as the thought asks for (`turn`), and stops after this long
+/// without a word whatever it said: walked away from, or a noise hides
+/// the pause from the audio.
+const SILENT: Duration = Duration::from_secs(20);
 /// Any dictation stops after this long.
 pub const LONGEST: Duration = Duration::from_secs(600);
 /// A press is a dictation, not the start of a shortcut, once it has lasted
@@ -83,6 +97,14 @@ const SETTLE: Duration = Duration::from_millis(250);
 /// and at 6.8 s the same pairs were heard as one sentence.
 const JOINS: Duration = Duration::from_secs(10);
 
+/// How long a window brought back to the front for a dictation has to get
+/// there; one that takes longer is not typed into.
+const BRING: Duration = Duration::from_millis(500);
+/// How long the keys typed into a window brought back get to reach it
+/// before the front is given back: the system hands each to the app in
+/// front as it takes it, not as it was typed.
+const LAND: Duration = Duration::from_millis(150);
+
 /// Whether the start sound plays before the microphone opens on `os`. On a
 /// Mac the microphone opens only once its device has started, about half
 /// a second, so the sound goes first and both are ready together. On
@@ -105,8 +127,14 @@ pub struct Status {
     pub engine: String,
     pub key: String,
     pub recording: bool,
+    /// Live mode is on (`live`).
+    pub live: bool,
     pub dictations: u64,
     pub last_error: Option<String>,
+    /// Why the last dictation typed nothing, until the next starts.
+    pub notice: Option<Notice>,
+    /// Secure input, while it lasts and so the key starts nothing.
+    pub secure_input: Option<crate::secure::Held>,
 }
 
 /// What a session is told.
@@ -122,11 +150,17 @@ pub enum Event {
     },
     /// The client of dictation `id` is done: stop it as the quiet does.
     ClientDone(u64),
+    /// Live mode on, off, or, with `None`, flipped: `done` says which it
+    /// now is, or why it could not.
+    Live {
+        on: Option<bool>,
+        done: Sender<Result<bool, Refusal>>,
+    },
     /// Cancel any dictation, as Esc does, and end.
     Off,
 }
 
-/// Why a dictation for a client did not start.
+/// Why a dictation for a client, or live mode, did not start.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Refusal {
     /// Another dictation runs or records its tail, its text waits for the
@@ -193,7 +227,57 @@ pub struct Session {
     words: Words,
     /// What learns a project's vocabulary from its docs, if anything does.
     learner: Option<Learner>,
+    /// How likely a voice, its last 8 s, has finished, where that can be
+    /// heard (`smart_turn`): a tapped dictation ends itself sooner when it
+    /// has.
+    voice: Option<Voice>,
+    /// Live mode, while it is on.
+    live: Option<Live>,
+    /// Whether say is speaking, the output is in your ears, and the
+    /// screen is locked, for live mode: the system's, or a test's.
+    speaking: Ask,
+    headphones: Ask,
+    locked: Ask,
+    /// Turns the microphone's voice detection on, where it has one, for
+    /// live mode: it hears you past say's echo on speakers. Off as what it
+    /// returns is dropped.
+    vad: Box<dyn Fn() -> Option<Ask> + Send>,
+    /// The notices given so far (`notice`).
+    notices: u64,
+    /// Whether secure input lasts, and who holds it: while it does, the
+    /// key starts no dictation.
+    secure: Secure,
+    /// The key went down as secure input lasted: until it comes up, it
+    /// and every key are let go.
+    blocked: bool,
 }
+
+/// Asks the system a yes or no.
+type Ask = Box<dyn Fn() -> bool + Send>;
+
+/// Live mode, on: the microphone open, and what it heard between turns.
+struct Live {
+    recording: Box<dyn Recorded>,
+    onset: live::Onset,
+    ring: live::Ring,
+    duplex: live::Duplex,
+    /// Hands the microphone on to the turn being said.
+    relay: live::Relay,
+    /// The microphone's voice detection, where it has one: whether it
+    /// hears a voice now, the speakers' echo cancelled.
+    vad: Option<Ask>,
+    /// When it began, or a turn last started: it ends after `live::IDLE`
+    /// without one.
+    heard: Instant,
+    /// When the screen was last checked for a lock.
+    checked: Instant,
+    /// say spoke since the last turn ended, or live mode began: the next
+    /// turn answers an agent.
+    spoke: bool,
+}
+
+/// Judges how likely a voice has finished, 0 to 1, from its last 8 s.
+pub type Voice = Box<dyn FnMut(&[f32]) -> Option<f32> + Send>;
 
 /// A dictation typed, kept for `JOINS` in case the next goes on with its
 /// sentence.
@@ -218,9 +302,15 @@ struct Dictation {
     /// How much of `said` its client has, in bytes.
     sent: usize,
     started: Instant,
-    /// When words last came: a tapped dictation stops once none have for
-    /// a while.
+    /// When words last came: a dictation with the key up stops once none
+    /// have for a while.
     last_speech: Instant,
+    /// The audio's frame they last came on, none before any: a pause is
+    /// heard in them where a noise keeps the audio from going quiet.
+    worded_at: Option<usize>,
+    /// What the recogniser gave, which says how long a pause ends a
+    /// tapped dictation.
+    turn: Turn,
     /// say is hushed: the press is no shortcut.
     announced: bool,
     /// The speakers, turned down as the key went down, and up again at
@@ -242,6 +332,17 @@ struct Dictation {
     /// The vocabulary it is heard with, which its second hearing is
     /// filtered with too.
     vocabulary: Vocabulary,
+    /// A turn of live mode: typed alone, and sent with Return.
+    live: bool,
+    /// The recogniser failed while it was heard.
+    broke: bool,
+}
+
+impl Dictation {
+    /// Whether the recogniser has given a word yet.
+    fn worded(&self) -> bool {
+        self.last_speech > self.started
+    }
 }
 
 impl Session {
@@ -278,6 +379,15 @@ impl Session {
             changed: Changed::default(),
             words: Words::default(),
             learner: None,
+            voice: None,
+            live: None,
+            speaking: Box::new(|| false),
+            headphones: Box::new(crate::audio::speakers::headphones),
+            locked: Box::new(live::locked),
+            vad: Box::new(|| None),
+            notices: 0,
+            secure: Secure::default(),
+            blocked: false,
         }
     }
 
@@ -306,6 +416,38 @@ impl Session {
     /// heard so far, and as it ends, what it came to.
     pub fn showing(mut self, words: Words) -> Session {
         self.words = words;
+        self
+    }
+
+    /// Judge with `voice` whether a tapped dictation's speaker has
+    /// finished, as a pause begins.
+    pub fn judging(mut self, voice: Voice) -> Session {
+        self.voice = Some(voice);
+        self
+    }
+
+    /// Ask `speaking` whether say speaks: in live mode, on speakers, what
+    /// the microphone hears then is no turn.
+    pub fn minding(mut self, speaking: impl Fn() -> bool + Send + 'static) -> Session {
+        self.speaking = Box::new(speaking);
+        self
+    }
+
+    /// Turn the microphone's voice detection on with `vad` as live mode
+    /// begins, where it has one (`audio::vad::detect`): on speakers it
+    /// hears you over say.
+    pub fn detecting(
+        mut self,
+        vad: impl Fn() -> Option<crate::audio::vad::Voice> + Send + 'static,
+    ) -> Session {
+        self.vad = Box::new(vad);
+        self
+    }
+
+    /// Start no dictation at the key while `secure` says secure input
+    /// lasts.
+    pub fn securing(mut self, secure: Secure) -> Session {
+        self.secure = secure;
         self
     }
 
@@ -344,13 +486,22 @@ impl Session {
         // with what it heard so far.
         if self.ending() {
             self.finish();
-            self.publish(self.holds_esc());
+            self.publish(false);
         }
+        self.leave_live("listen stopped");
     }
 
     /// How long to wait, from `now`, for an event before the next tick: a
-    /// poll, or until a dictation's base tail has passed, if sooner.
+    /// poll, or until a dictation's base tail has passed, if sooner. With
+    /// no dictation and live mode off, only an event wakes it, but for
+    /// letting the last dictation go.
     fn wait(&self, now: Instant) -> Duration {
+        if self.current.is_none() && self.live.is_none() {
+            // A poll past, as it is let go only once over `JOINS` old.
+            return self.last.as_ref().map_or(Duration::MAX, |last| {
+                (last.ended + JOINS + POLL).saturating_duration_since(now)
+            });
+        }
         let base = self
             .current
             .as_ref()
@@ -385,6 +536,9 @@ impl Session {
                 }
             }
             Event::ClientDone(id) => self.client_done(id),
+            Event::Live { on, done } => {
+                let _ = done.send(self.switch_live(on));
+            }
             Event::Off => {
                 let action = self.trigger.on(Input::Escape);
                 self.act(action);
@@ -400,7 +554,8 @@ impl Session {
         let busy = self.current.is_some()
             || self.waiting.is_some()
             || self.trigger.recording()
-            || self.trigger.key_down();
+            || self.trigger.key_down()
+            || self.live.is_some();
         if busy {
             return Err(Refusal::Busy);
         }
@@ -436,6 +591,9 @@ impl Session {
         if event == KeyEvent::Other && client {
             return;
         }
+        if self.block(event) {
+            return;
+        }
         let input = match event {
             KeyEvent::Down => Input::Down(at),
             KeyEvent::Up => Input::Up(at),
@@ -446,33 +604,70 @@ impl Session {
         self.act(action);
     }
 
+    /// Whether to let `event` go: the key going down while secure input
+    /// lasts, with nothing under way, starts no dictation and says why,
+    /// and every key until it comes up goes with it. macOS would hide Esc
+    /// and the rest from the tap, and type nothing. A dictation, its text
+    /// waiting, or live mode, is the key's as ever.
+    fn block(&mut self, event: KeyEvent) -> bool {
+        match event {
+            KeyEvent::Down => {
+                let idle = self.current.is_none()
+                    && self.waiting.is_none()
+                    && self.live.is_none()
+                    && !self.trigger.recording()
+                    && !self.trigger.key_down();
+                self.blocked = idle && self.secure.lasting().is_some();
+                if self.blocked {
+                    tracing::info!("the key started no dictation: secure input lasts");
+                    self.notice(Why::Blocked, false);
+                }
+                self.blocked
+            }
+            KeyEvent::Up => std::mem::take(&mut self.blocked),
+            KeyEvent::Other | KeyEvent::Escape => self.blocked,
+        }
+    }
+
     /// Act on what the trigger decided.
     fn act(&mut self, action: Action) {
         // Before the slow part, so the key watcher knows at once whether
         // Esc is dictation's: while recording, and while a stopped
         // dictation's text waits for the key to come up.
         let stopping = action == Action::Stop && !self.may_type();
-        self.publish(self.holds_esc() || stopping);
+        self.publish(stopping);
         match action {
             Action::None => {}
             Action::Start => self.start(),
             Action::Latch => self.announce(),
             Action::Stop => self.stop(),
             Action::Cancel => self.cancel(),
+            // A client's dictation is stopped by the key, never taken for a
+            // double tap's first.
+            Action::Live(true) if self.current.as_ref().is_some_and(|d| d.client.is_some()) => {
+                self.trigger.set_live(false);
+                self.stop();
+            }
+            Action::Live(true) => self.enter_live(),
+            Action::Live(false) => self.leave_live("asked to"),
+            Action::Send => self.send_turn(),
         }
         if self.may_type()
             && let Some((text, front)) = self.waiting.take()
         {
-            self.type_at(front, 0, &text);
+            self.type_at(front, 0, &text, false);
         }
-        self.publish(self.holds_esc());
+        self.publish(false);
     }
 
-    /// Esc is dictation's: while it records, and while what a stopped one
-    /// has yet to type would wait for the key to come up, in its tail or
-    /// after.
-    fn holds_esc(&self) -> bool {
-        self.trigger.recording() || self.waiting.is_some() || (self.ending() && !self.may_type())
+    /// A dictation records, as `callbox status` and `callbox now` say: one
+    /// the key runs, a turn of live mode, or one stopped whose text would
+    /// wait for the key to come up, in its tail or after.
+    fn dictating(&self) -> bool {
+        self.trigger.recording()
+            || self.waiting.is_some()
+            || (self.ending() && !self.may_type())
+            || self.current.as_ref().is_some_and(|d| d.live && d.worded())
     }
 
     /// Text may be typed now: the key is up, or doesn't reach the typing,
@@ -483,12 +678,25 @@ impl Session {
             || self.current.as_ref().is_some_and(|d| d.client.is_some())
     }
 
-    /// Whether a dictation holds Esc, and so records, as `callbox status`
-    /// and `callbox now` read it; a change is told.
-    fn publish(&self, recording: bool) {
-        let was = self.recording.swap(recording, Ordering::SeqCst);
-        self.status.lock().unwrap().recording = recording;
-        if was != recording {
+    /// Whether a dictation records, or is `stopping` with text that will
+    /// wait for the key, and whether live mode is on, as `callbox status`
+    /// and `callbox now` read them; Esc is dictation's while either is. A
+    /// change is told.
+    fn publish(&self, stopping: bool) {
+        let recording = self.dictating() || stopping;
+        let live = self.live.is_some();
+        let was = self.recording.swap(recording || live, Ordering::SeqCst);
+        let mut status = self.status.lock().unwrap();
+        let changed =
+            was != (recording || live) || status.recording != recording || status.live != live;
+        // The last dictation's notice is no longer news.
+        if recording && !status.recording {
+            status.notice = None;
+        }
+        status.recording = recording;
+        status.live = live;
+        drop(status);
+        if changed {
             self.changed.tell();
         }
     }
@@ -556,6 +764,8 @@ impl Session {
             sent: 0,
             started,
             last_speech: now,
+            worded_at: None,
+            turn: Turn::default(),
             announced: false,
             lowered,
             client: None,
@@ -564,11 +774,253 @@ impl Session {
             tail: Tail::default(),
             taken: now,
             vocabulary,
+            live: false,
+            broke: false,
         });
         tracing::info!(
             "dictation started, the microphone open in {} ms",
             opened.as_millis()
         );
+    }
+
+    /// Live mode on, off, or flipped with `None`, from the menu bar or
+    /// `callbox live`: whether it now is on. Not while the key or a client
+    /// dictates.
+    fn switch_live(&mut self, on: Option<bool>) -> Result<bool, Refusal> {
+        let was = self.live.is_some();
+        let on = on.unwrap_or(!was);
+        if on == was {
+            return Ok(was);
+        }
+        if !on {
+            self.leave_live("turned off");
+            return Ok(false);
+        }
+        let busy = self.current.is_some()
+            || self.waiting.is_some()
+            || self.trigger.recording()
+            || self.trigger.key_down();
+        if busy {
+            return Err(Refusal::Busy);
+        }
+        if self.config.sounds && self.sound_first {
+            (self.play)(Cue::LiveOn);
+        }
+        let recording = self.capturer.start().map_err(|e| {
+            let why = format!("cannot record: {e:#}");
+            self.fail(why.clone());
+            Refusal::Unrecorded(why)
+        })?;
+        if self.config.sounds && !self.sound_first {
+            (self.play)(Cue::LiveOn);
+        }
+        self.begin_live(recording);
+        Ok(true)
+    }
+
+    /// A double tap: live mode on, with the first tap's microphone, whose
+    /// dictation is let go untyped.
+    fn enter_live(&mut self) {
+        let recording = match self.current.take() {
+            Some(d) => d.recording,
+            None => match self.capturer.start() {
+                Ok(recording) => recording,
+                Err(e) => {
+                    self.fail(format!("cannot record: {e:#}"));
+                    self.trigger.set_live(false);
+                    return;
+                }
+            },
+        };
+        self.engine.reset();
+        // The first tap struck the start's note: one note rises from it.
+        if self.config.sounds {
+            (self.play)(Cue::LiveOnTap);
+        }
+        self.begin_live(recording);
+    }
+
+    /// Live mode on, hearing `recording`.
+    fn begin_live(&mut self, recording: Box<dyn Recorded>) {
+        let now = Instant::now();
+        // A turn sent goes on from no dictation before it.
+        self.forget();
+        let vad = (self.vad)();
+        tracing::info!(
+            "live mode on, {}",
+            if vad.is_some() {
+                "the microphone's voice detection on"
+            } else {
+                "the microphone has no voice detection"
+            }
+        );
+        self.live = Some(Live {
+            recording,
+            onset: live::Onset::default(),
+            ring: live::Ring::default(),
+            duplex: live::Duplex::default(),
+            relay: live::Relay::default(),
+            vad,
+            heard: now,
+            checked: now,
+            spoke: false,
+        });
+        if !self.trigger.live() {
+            self.trigger.set_live(true);
+        }
+        self.publish(false);
+    }
+
+    /// Live mode off, for `why`: a turn in its tail is sent, one still
+    /// being said dropped, and the microphone closed.
+    fn leave_live(&mut self, why: &str) {
+        if self.live.is_none() {
+            return;
+        }
+        if self.current.as_ref().is_some_and(|d| d.live) {
+            if self.ending() {
+                self.finish();
+            } else {
+                self.cancel();
+            }
+        }
+        let Some(live) = self.live.take() else {
+            return;
+        };
+        live.recording.cancel();
+        if self.trigger.live() {
+            self.trigger.set_live(false);
+        }
+        if self.config.sounds {
+            (self.play)(Cue::LiveOff);
+        }
+        tracing::info!("live mode off: {why}");
+        self.publish(false);
+    }
+
+    /// A tap in live mode: the turn being said ends now.
+    fn send_turn(&mut self) {
+        if self
+            .current
+            .as_ref()
+            .is_some_and(|d| d.live && d.stopped.is_none())
+        {
+            tracing::info!("a live turn sent by a tap");
+            self.stop();
+        }
+    }
+
+    /// Live mode hears what the microphone took: the turn being said is
+    /// handed it; between turns it starts one once speech does, unless
+    /// say is speaking on speakers, where only the microphone's voice
+    /// detection tells you from it. It ends after `live::IDLE` without a
+    /// turn, or as the screen locks, a turn being said dropped with it.
+    fn listen_live(&mut self) {
+        let Some(live) = self.live.as_mut() else {
+            return;
+        };
+        let samples = match live.recording.take_new() {
+            Ok(samples) => samples,
+            Err(e) => {
+                self.fail(format!("recording failed: {e:#}"));
+                self.leave_live("the microphone failed");
+                return;
+            }
+        };
+        let now = Instant::now();
+        // Through a turn too: one being said as the screen locks is
+        // dropped, in its tail as well, so nothing is typed there.
+        if now.duration_since(live.checked) >= live::CHECK {
+            live.checked = now;
+            if (self.locked)() {
+                if let Some(turn) = self.current.take_if(|d| d.live) {
+                    turn.recording.cancel();
+                    self.engine.reset();
+                    self.shown("");
+                    self.forget();
+                }
+                self.leave_live("the screen locked");
+                return;
+            }
+        }
+        if self.current.is_some() {
+            live.relay.push(&samples);
+            live.heard = now;
+            return;
+        }
+        if now.duration_since(live.heard) >= live::IDLE {
+            self.leave_live("5 minutes without a turn");
+            return;
+        }
+        let speaking = (self.speaking)();
+        live.spoke |= speaking;
+        let headphones = speaking && (self.headphones)();
+        if live.duplex.deaf(now, speaking, headphones) {
+            live.onset.reset();
+            live.ring.clear();
+            // You, talking over say: the turn starts from this take, as
+            // what came before was say's.
+            if live.vad.as_ref().is_some_and(|vad| vad()) {
+                tracing::info!("live mode heard you over say");
+                live.ring.push(&samples);
+                self.start_turn();
+            }
+            return;
+        }
+        live.ring.push(&samples);
+        if live.onset.push(&samples) {
+            self.start_turn();
+        }
+    }
+
+    /// Speech in live mode: a turn starts, heard from the audio kept
+    /// before it, with say held and hushed, for the window now in front.
+    fn start_turn(&mut self) {
+        let say = self.hush.as_ref().map(|hush| hush());
+        if let Some(say) = &say {
+            say.hush();
+        }
+        let Some(live) = self.live.as_mut() else {
+            return;
+        };
+        let now = Instant::now();
+        live.onset.reset();
+        live.heard = now;
+        live.relay.push(&live.ring.take());
+        let relay = live.relay.clone();
+        let front = self.output.front_other();
+        self.engine.reset();
+        let vocabulary = self.vocabulary();
+        self.engine.bias(&vocabulary);
+        self.current = Some(Dictation {
+            recording: Box::new(relay),
+            filter: TextFilter::new(&vocabulary),
+            front,
+            said: String::new(),
+            sent: 0,
+            started: now,
+            last_speech: now,
+            worded_at: None,
+            turn: Turn::default(),
+            announced: true,
+            lowered: None,
+            client: None,
+            say,
+            stopped: None,
+            tail: Tail::default(),
+            taken: now,
+            vocabulary,
+            live: true,
+            broke: false,
+        });
+        tracing::info!("live mode heard speech: a turn started");
+        self.publish(false);
+    }
+
+    /// Send a turn of live mode's `text`: typed into `front`, the window
+    /// it started in, and sent with Return, while that window is in front.
+    fn send_line(&mut self, front: Option<i64>, text: &str) {
+        self.type_at(front, 0, text, true);
     }
 
     /// The vocabulary a dictation starting now is heard with: the user's,
@@ -627,19 +1079,20 @@ impl Session {
 
     /// Tell the recogniser whether the dictation's words are wanted as
     /// they come: by its client, by a client of `words`, as the window
-    /// shown while you dictate is, or while a tapped one records, as it
-    /// stops once none have come for a while (`QUIET`). Any other is
-    /// typed once it ends, and may be heard only then.
+    /// shown while you dictate is, or while a tapped one records, as what
+    /// they say ends it (`turn`). Any other is typed once it ends, and may
+    /// be heard only then.
     fn preview(&mut self) {
         let Some(d) = self.current.as_ref() else {
             return;
         };
         let tapped = self.trigger.recording() && !self.trigger.key_down();
-        let on = d.client.is_some() || self.words.listened() || tapped;
+        let on = d.client.is_some() || self.words.listened() || tapped || d.live;
         self.engine.preview(on);
     }
 
     fn tick(&mut self) {
+        self.listen_live();
         self.preview();
         let Some(d) = self.current.as_mut() else {
             // No dictation can go on with the last one's sentence now.
@@ -663,18 +1116,28 @@ impl Session {
         let now = Instant::now();
         d.taken = now;
         d.tail.push(&samples);
+        d.turn.hear(&samples);
         let heard = match self.engine.push(&samples) {
             Ok(h) => h,
             Err(e) => {
                 self.fail(format!("recogniser failed: {e:#}"));
+                if let Some(d) = self.current.as_mut() {
+                    d.broke = true;
+                }
                 self.failed();
                 return;
             }
         };
         // Words, not sound: music or a fan keeps no dictation going.
+        let first = d.live && !d.worded();
         if !heard.trim().is_empty() {
             d.last_speech = now;
+            d.worded_at = Some(d.tail.frames());
         }
+        // A turn of live mode shows once it has a word, so a cough never
+        // does.
+        let shown = first && d.worded();
+        d.turn.push(&heard);
         let mut text = d.filter.push(&heard);
         // Only a client has its words as they come: what is typed waits
         // for them all, and no pause splits it.
@@ -697,15 +1160,117 @@ impl Session {
         if let Some(at) = d.stopped {
             if d.tail.over(at.elapsed()) {
                 self.finish();
-                self.publish(self.holds_esc());
+                self.publish(false);
             }
             return;
         }
-        let quiet = !self.trigger.key_down() && now.duration_since(d.last_speech) > QUIET;
+        if shown {
+            self.publish(false);
+        }
+        // A turn of live mode that gives no word was a noise, not speech,
+        // and starts no more while it goes on.
+        if d.live && !d.worded() && now.duration_since(d.started) > live::CONFIRM {
+            let noise = d.tail.level();
+            match (noise, self.live.as_mut()) {
+                (Some(db), Some(live)) => {
+                    tracing::info!(
+                        "live mode heard no word: no turn, its noise at {db:.0} dBFS ignored"
+                    );
+                    live.onset.ignore(db);
+                }
+                _ => tracing::info!("live mode heard no word: no turn"),
+            }
+            self.cancel();
+            self.publish(false);
+            return;
+        }
+        let tapped = !self.trigger.key_down();
+        let hands_free = tapped && d.client.is_none();
+        let silent = if hands_free { SILENT } else { QUIET };
+        let quiet = tapped && now.duration_since(d.last_speech) > silent;
         if quiet || now.duration_since(d.started) > LONGEST {
             tracing::info!("dictation timed out");
+            self.end();
+        } else if hands_free && self.said() {
+            self.end();
+        }
+    }
+
+    /// End the dictation, as it timed out or was said: a turn of live
+    /// mode as the trigger has no part in.
+    fn end(&mut self) {
+        if self.current.as_ref().is_some_and(|d| d.live) {
+            self.stop();
+            self.publish(false);
+        } else {
             let action = self.trigger.on(Input::Timeout);
             self.act(action);
+        }
+    }
+
+    /// A tapped dictation has said what it meant to: the pause since its
+    /// speech is as long as how its words end asks for (`turn`).
+    fn said(&mut self) -> bool {
+        let step = engine::step(self.config.language);
+        let answers = self.live.as_ref().is_some_and(|live| live.spoke);
+        let Some(d) = self.current.as_mut() else {
+            return false;
+        };
+        let words = d.worded_at.map(|at| (at, d.tail.since(at)));
+        let Some(pause) = turn::pause(d.tail.quiet(), words, step) else {
+            return false;
+        };
+        let engine = &mut self.engine;
+        let peek = || {
+            engine.peek().unwrap_or_else(|e| {
+                tracing::warn!("recogniser failed to look at what it holds back: {e:#}");
+                None
+            })
+        };
+        let voice = &mut self.voice;
+        let judge = |audio: &[f32]| voice.as_mut().and_then(|judge| judge(audio));
+        // Nothing takes back a turn of live mode sent too soon, so it
+        // waits longer unless its words and voice both say it ended; a
+        // short one that answers no agent waits as words with no mark do.
+        let wait = |v: &turn::Verdict| {
+            let certain = v.ending == turn::Ending::Finished
+                && v.finished.is_some_and(|p| p >= turn::CERTAIN);
+            if !d.live {
+                v.wait
+            } else if v.words <= live::SHORT && !answers {
+                v.wait.max(turn::UNMARKED) + live::GRACE
+            } else if certain {
+                v.wait
+            } else {
+                v.wait + live::GRACE
+            }
+        };
+        let quiet = pause.quiet;
+        match d.turn.verdict(pause.at, quiet, step, peek, judge) {
+            Some(verdict) if quiet >= wait(&verdict) => {
+                tracing::info!(
+                    "{} ended itself {:.1} s into a pause {}, its words {:?}, {} of them{}, its voice finished {}",
+                    if d.live { "a live turn" } else { "dictation" },
+                    quiet.as_secs_f32(),
+                    if pause.by_words {
+                        "heard in its words, the audio not quiet"
+                    } else {
+                        "heard in the audio"
+                    },
+                    verdict.ending,
+                    verdict.words,
+                    match (d.live, answers) {
+                        (false, _) => "",
+                        (true, true) => ", answering an agent",
+                        (true, false) => ", answering no agent",
+                    },
+                    verdict
+                        .finished
+                        .map_or("unheard".to_string(), |p| format!("at {p:.2}"))
+                );
+                true
+            }
+            _ => false,
         }
     }
 
@@ -715,7 +1280,7 @@ impl Session {
     fn failed(&mut self) {
         if self.ending() {
             self.finish();
-            self.publish(self.holds_esc());
+            self.publish(false);
         } else {
             let action = self.trigger.on(Input::Escape);
             self.act(action);
@@ -729,10 +1294,9 @@ impl Session {
         let Some(d) = self.current.as_mut() else {
             return;
         };
-        turn_up(
-            d.lowered.take(),
-            self.config.sounds.then(|| self.play.clone()),
-        );
+        // A turn of live mode ends with no sound, as it began.
+        let cue = self.config.sounds && !d.live;
+        turn_up(d.lowered.take(), cue.then(|| self.play.clone()));
         let now = Instant::now();
         d.stopped = Some(now);
         d.tail.stop(now.saturating_duration_since(d.taken));
@@ -749,11 +1313,18 @@ impl Session {
         let Some(mut d) = self.current.take() else {
             return;
         };
+        if d.live
+            && let Some(live) = self.live.as_mut()
+        {
+            live.spoke = false;
+        }
         let before = self.last.take();
         let elapsed = d
             .stopped
             .unwrap_or_else(Instant::now)
             .saturating_duration_since(d.started);
+        // Asked before it stops, which lets it go.
+        let zeros = d.recording.zeros();
         let rest = d.recording.stop().unwrap_or_else(|e| {
             tracing::warn!("recording ended badly: {e:#}");
             Vec::new()
@@ -768,6 +1339,7 @@ impl Session {
             })
             .unwrap_or_else(|e| {
                 tracing::warn!("recogniser failed at the end: {e:#}");
+                d.broke = true;
                 String::new()
             });
         let rest = d.filter.push(&heard) + &d.filter.finish();
@@ -806,6 +1378,8 @@ impl Session {
             }
             if d.said.trim().is_empty() {
                 d.said.clear();
+            } else if d.live && self.may_type() {
+                self.send_line(d.front, d.said.trim_end());
             } else if self.may_type() {
                 let joined = before.and_then(|before| {
                     let join = self.join(&before, &d.said, d.started, d.front, &d.vocabulary)?;
@@ -815,7 +1389,7 @@ impl Session {
                     Some((join, before)) => (join.erase, &join.text, join.apply(before)),
                     None => (0, &d.said, d.said.clone()),
                 };
-                if self.type_at(d.front, erase, text) {
+                if self.type_at(d.front, erase, text, false) {
                     self.last = Some(Last {
                         text: stands,
                         front: d.front,
@@ -825,6 +1399,15 @@ impl Session {
                 }
             } else {
                 self.waiting = Some((d.said.clone(), d.front));
+            }
+        }
+        // Nothing came of it at all: say why, where something is to blame.
+        if d.client.is_none() && d.said.trim().is_empty() {
+            if zeros {
+                tracing::info!("the microphone sent only silence");
+                self.notice(Why::Silence, false);
+            } else if d.broke {
+                self.notice(Why::Recogniser, false);
             }
         }
         self.shown(&d.said);
@@ -939,10 +1522,14 @@ impl Session {
         if let Some(mut d) = self.current.take() {
             d.recording.cancel();
             self.engine.reset();
-            // Played at the key already, for one stopped.
-            let cue = self.config.sounds && d.announced && d.stopped.is_none();
+            // Played at the key already, for one stopped; none for a turn
+            // of live mode.
+            let cue = self.config.sounds && d.announced && d.stopped.is_none() && !d.live;
             turn_up(d.lowered.take(), cue.then(|| self.play.clone()));
             tracing::info!("dictation cancelled");
+            if d.broke && d.client.is_none() {
+                self.notice(Why::Recogniser, false);
+            }
             self.shown("");
             // The next goes on from no sentence.
             self.forget();
@@ -999,12 +1586,79 @@ impl Session {
     }
 
     /// Take back the `erase` characters before the cursor and type `text`
-    /// there, in the window `front`, where the dictation began; whether
-    /// it was typed, all of it.
-    fn type_at(&mut self, front: Option<i64>, erase: usize, text: &str) -> bool {
-        if let Err(why) = guard(self.output.as_ref(), front) {
-            tracing::info!("not typing: {why}");
+    /// there, in the window `front`, where the dictation began, then press
+    /// Return if `send`; whether it was typed, all of it. Another window
+    /// in front by then is passed over: `front` is brought back for it, and
+    /// the other given the front back after, so the borrow is brief.
+    /// Where it typed nothing, the window says why.
+    fn type_at(&mut self, front: Option<i64>, erase: usize, text: &str, send: bool) -> bool {
+        let other = self.bring_back(front);
+        let typed = self.type_here(front, erase, text);
+        let sent = typed.is_ok() && (!send || self.send_here(front));
+        if let Some(other) = other {
+            std::thread::sleep(LAND);
+            if self.output.raise(other) {
+                tracing::info!("gave the front back to the window before it");
+            }
+        }
+        if let Err(why) = typed {
+            // Kept, as every dictation that ends with words is.
+            self.notice(why, self.config.history);
+        }
+        sent
+    }
+
+    /// Bring `front`, the window a dictation began in, back to the front
+    /// if another has come there, waiting `BRING` at most for it: the
+    /// other, to give the front back to, once `front` was asked to come.
+    fn bring_back(&self, front: Option<i64>) -> Option<i64> {
+        let (Some(then), Some(now)) = (front, self.output.front()) else {
+            return None;
+        };
+        if then == now {
+            return None;
+        }
+        let asked = Instant::now();
+        if !self.output.raise(then) {
+            tracing::info!("the window it began in cannot be brought back");
+            return None;
+        }
+        while self.output.front() != Some(then) && asked.elapsed() < BRING {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        if self.output.front() == Some(then) {
+            tracing::info!(
+                "brought the window it began in back to the front in {} ms",
+                asked.elapsed().as_millis()
+            );
+        }
+        Some(now)
+    }
+
+    /// Press Return in `front`, while it is in front: live mode sends each
+    /// turn so. Whether it was.
+    fn send_here(&mut self, front: Option<i64>) -> bool {
+        if let Err((_, why)) = guard(self.output.as_ref(), front) {
+            tracing::info!("not sending: {why}");
             return false;
+        }
+        match self.output.enter() {
+            Ok(()) => {
+                tracing::info!("a live turn sent");
+                true
+            }
+            Err(e) => {
+                tracing::warn!("sending failed: {e:#}");
+                false
+            }
+        }
+    }
+
+    /// `type_at`, once `front` is in front, if it came; or why not.
+    fn type_here(&mut self, front: Option<i64>, erase: usize, text: &str) -> Result<(), Why> {
+        if let Err((why, said)) = guard(self.output.as_ref(), front) {
+            tracing::info!("not typing: {said}");
+            return Err(why);
         }
         let started = Instant::now();
         let output = &mut self.output;
@@ -1016,11 +1670,11 @@ impl Session {
         match taken.and_then(|()| output.type_text(text)) {
             Ok(()) => {
                 tracing::info!("typed in {} ms", started.elapsed().as_millis());
-                true
+                Ok(())
             }
             Err(e) => {
                 tracing::warn!("typing failed: {e:#}");
-                false
+                Err(Why::Typing)
             }
         }
     }
@@ -1046,18 +1700,35 @@ impl Session {
         tracing::warn!("{error}");
         self.status.lock().unwrap().last_error = Some(error);
     }
+
+    /// Says `why` nothing came of the dictation just ended, or of the
+    /// key, for the window to show until the next starts, and that its
+    /// words were `kept` in history. Where secure input is to blame and
+    /// lasts, it names who holds it.
+    fn notice(&mut self, why: Why, kept: bool) {
+        self.notices += 1;
+        let n = self.notices;
+        let held = matches!(why, Why::Secure | Why::Blocked)
+            .then(|| self.secure.lasting())
+            .flatten()
+            .map(|held| held.words());
+        self.status.lock().unwrap().notice = Some(Notice { n, why, kept, held });
+        self.changed.tell();
+    }
 }
 
-/// Why nothing may be typed now, if anything.
-fn guard(output: &dyn Output, front: Option<i64>) -> Result<(), &'static str> {
+/// Why nothing may be typed now, if anything, and how the log says it.
+fn guard(output: &dyn Output, front: Option<i64>) -> Result<(), (Why, &'static str)> {
     if output.secure() {
-        return Err("a password field has the keyboard");
+        return Err((Why::Secure, "secure input has the keyboard"));
     }
     // Where the system never says what is in front (Wayland), there is
     // nothing to compare; where it did at the start and cannot now, stop.
     match (front, output.front()) {
-        (Some(then), Some(now)) if then != now => Err("another window came to the front"),
-        (Some(_), None) => Err("the window in front cannot be told"),
+        (Some(then), Some(now)) if then != now => {
+            Err((Why::Window, "another window came to the front"))
+        }
+        (Some(_), None) => Err((Why::Window, "the window in front cannot be told")),
         _ => Ok(()),
     }
 }
@@ -1081,7 +1752,9 @@ pub(crate) mod tests {
     use super::*;
     use crate::config::Language;
     use crate::learn::{Extract, Learner};
+    use crate::secure::{Held, Secure};
     use crate::trigger::HOLD;
+    use crate::turn;
     use anyhow::Context;
     use anyhow::Result;
     use common::words::Words;
@@ -1156,24 +1829,56 @@ pub(crate) mod tests {
     pub(crate) struct Typed {
         pub(crate) text: Arc<Mutex<String>>,
         front: Arc<Mutex<Option<i64>>>,
+        /// The window in front with callbox's own passed over, where that
+        /// is not the one in front.
+        other: Arc<Mutex<Option<i64>>>,
         /// The folder the app in front works in.
         folder: Arc<Mutex<Option<PathBuf>>>,
         /// Types past a held key, as macOS does.
         past_held: bool,
         /// Characters taken back.
         erased: Arc<AtomicUsize>,
+        /// The windows still there to be brought to the front.
+        windows: Arc<Mutex<Vec<i64>>>,
+        /// A window asked to the front stays behind.
+        stays: Arc<AtomicBool>,
+        /// Each window asked to the front, in turn.
+        raised: Arc<Mutex<Vec<i64>>>,
+        /// A password field has the keyboard.
+        password: Arc<AtomicBool>,
+        /// The window in front as each text and Return went in.
+        typed_in: Arc<Mutex<Vec<Option<i64>>>>,
+        /// Typing fails.
+        fails: Arc<AtomicBool>,
     }
     impl Output for Typed {
         fn front(&self) -> Option<i64> {
             *self.front.lock().unwrap()
         }
+        fn raise(&self, window: i64) -> bool {
+            self.raised.lock().unwrap().push(window);
+            if !self.windows.lock().unwrap().contains(&window) {
+                return false;
+            }
+            if !self.stays.load(Ordering::SeqCst) {
+                *self.front.lock().unwrap() = Some(window);
+            }
+            true
+        }
+        fn front_other(&self) -> Option<i64> {
+            self.other.lock().unwrap().or_else(|| self.front())
+        }
         fn folder(&self) -> Option<PathBuf> {
             self.folder.lock().unwrap().clone()
         }
         fn secure(&self) -> bool {
-            false
+            self.password.load(Ordering::SeqCst)
         }
         fn type_text(&mut self, text: &str) -> Result<()> {
+            if self.fails.load(Ordering::SeqCst) {
+                anyhow::bail!("the keyboard is gone");
+            }
+            self.typed_in.lock().unwrap().push(self.front());
             self.text.lock().unwrap().push_str(text);
             Ok(())
         }
@@ -1189,6 +1894,12 @@ pub(crate) mod tests {
                 text.pop().context("nothing to erase")?;
             }
             self.erased.fetch_add(chars, Ordering::SeqCst);
+            Ok(())
+        }
+        /// Return, as a line's end.
+        fn enter(&mut self) -> Result<()> {
+            self.typed_in.lock().unwrap().push(self.front());
+            self.text.lock().unwrap().push('\n');
             Ok(())
         }
     }
@@ -1562,23 +2273,1140 @@ pub(crate) mod tests {
         engine::step(Language::English)
     }
 
-    /// A tapped dictation waits out a long pause, as for a thought, and
-    /// stops after 2 minutes without a word.
+    fn stopped(s: &Session) -> bool {
+        s.current.as_ref().is_some_and(|d| d.stopped.is_some())
+    }
+
+    /// A tapped dictation walked away from, or whose pause a noise hides
+    /// from the audio, stops after 20 s without a word.
     #[test]
-    fn a_tapped_dictation_stops_after_2_minutes_of_silence() {
+    fn a_tapped_dictation_stops_after_20_s_without_a_word() {
         let typed = Typed::default();
         let mut s = session(vec!["Hello world ", "", "", ""], &typed);
         press(&mut s, Duration::from_millis(100));
         s.tick();
-        quiet_for(&mut s, Duration::from_secs(119));
+        quiet_for(&mut s, SILENT - Duration::from_secs(1));
         s.tick();
-        let stopped = |s: &Session| s.current.as_ref().is_some_and(|d| d.stopped.is_some());
-        assert!(!stopped(&s), "stopped within 2 minutes of silence");
-        quiet_for(&mut s, Duration::from_secs(121));
+        assert!(!stopped(&s), "stopped within 20 s without a word");
+        quiet_for(&mut s, SILENT + Duration::from_secs(1));
         s.tick();
-        assert!(stopped(&s), "still on after 2 minutes of silence");
+        assert!(stopped(&s), "still on 20 s without a word");
         past_the_tail(&mut s);
         assert_eq!(typed_now(&typed), "Hello world ");
+    }
+
+    /// A client says when it is done: its dictation stops after 2 minutes
+    /// without a word, as a tapped one did before it ended itself.
+    #[test]
+    fn a_client_dictation_stops_after_2_minutes_without_a_word() {
+        let mut s = session(vec!["Hello world. ", "", "", ""], &Typed::default());
+        let client = Typed::default();
+        assert_eq!(s.hear(Box::new(client.clone()), 1), Ok(()));
+        s.tick();
+        quiet_for(&mut s, QUIET - Duration::from_secs(1));
+        s.tick();
+        assert!(!stopped(&s), "stopped within 2 minutes without a word");
+        quiet_for(&mut s, QUIET + Duration::from_secs(1));
+        s.tick();
+        assert!(stopped(&s), "still on 2 minutes without a word");
+    }
+
+    /// Records a word, then the room, 80 ms a take, as a microphone does.
+    struct Talk;
+    impl Capturer for Talk {
+        fn start(&self) -> Result<Box<dyn Recorded>> {
+            Ok(Box::new(Talking {
+                said: false,
+                seed: 9,
+            }))
+        }
+    }
+    struct Talking {
+        said: bool,
+        seed: u32,
+    }
+    impl Recorded for Talking {
+        fn take_new(&mut self) -> Result<Vec<f32>> {
+            use crate::audio::speech::tests::noise;
+            Ok(if std::mem::replace(&mut self.said, true) {
+                noise(80, -60.0, &mut self.seed)
+            } else {
+                word()
+            })
+        }
+        fn stop(self: Box<Self>) -> Result<Vec<f32>> {
+            Ok(Vec::new())
+        }
+        fn cancel(self: Box<Self>) {}
+    }
+
+    /// Hears a fixed script, and holds `held` back for audio after it, as
+    /// the recogniser holds a pause's last words: once the script is
+    /// heard, a step's 12 pushes more give them, as the end and a look
+    /// before then do.
+    struct Withholds {
+        script: Script,
+        held: &'static str,
+        waited: usize,
+    }
+    impl Withholds {
+        fn held(&self) -> &'static str {
+            if self.waited < 12 { self.held } else { "" }
+        }
+    }
+    impl Recognizer for Withholds {
+        fn name(&self) -> &'static str {
+            "withholds"
+        }
+        fn reset(&mut self) {}
+        fn push(&mut self, samples: &[f32]) -> Result<String> {
+            if !self.script.0.is_empty() {
+                return self.script.push(samples);
+            }
+            self.waited += 1;
+            Ok(if self.waited == 12 { self.held } else { "" }.to_string())
+        }
+        fn finish(&mut self) -> Result<String> {
+            Ok(self.script.finish()? + self.held())
+        }
+        fn peek(&mut self) -> Result<Option<String>> {
+            Ok(Some(self.held().to_string()))
+        }
+    }
+
+    fn withholding(script: Vec<&'static str>, held: &'static str) -> Box<dyn Recognizer> {
+        Box::new(Withholds {
+            script: Script(script),
+            held,
+            waited: 0,
+        })
+    }
+
+    /// A session that records a word then the room, heard by `engine`.
+    fn talking(engine: Box<dyn Recognizer>, typed: &Typed) -> Session {
+        Session::new(
+            Config {
+                sounds: false,
+                history: false,
+                ..Config::default()
+            },
+            Files {
+                vocabulary: PathBuf::from("/nonexistent/vocabulary.txt"),
+                config: PathBuf::from("/nonexistent/config.toml"),
+                history: PathBuf::from("/nonexistent/history.txt"),
+            },
+            engine,
+            Box::new(Talk),
+            Box::new(typed.clone()),
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(Mutex::new(Status::default())),
+        )
+    }
+
+    /// Ticks, 80 ms of audio each, until the dictation stops or `within`
+    /// passes: how long into the pause after its word it stopped.
+    fn ends_after(s: &mut Session, within: Duration) -> Option<Duration> {
+        loop {
+            s.tick();
+            let d = s.current.as_ref()?;
+            let (_, quiet) = d.tail.quiet()?;
+            if d.stopped.is_some() {
+                return Some(quiet);
+            }
+            if quiet > within {
+                return None;
+            }
+        }
+    }
+
+    /// Tapped, said, and left for the pause to end it: how long into the
+    /// pause it ended, within 10 s, and what it typed.
+    fn tapped(engine: Box<dyn Recognizer>) -> (Option<Duration>, String) {
+        tapped_judged(engine, None)
+    }
+
+    /// As `tapped`, with the voice heard as `finished` this likely.
+    fn tapped_judged(
+        engine: Box<dyn Recognizer>,
+        finished: Option<f32>,
+    ) -> (Option<Duration>, String) {
+        let typed = past_held();
+        let mut s = talking(engine, &typed);
+        if let Some(finished) = finished {
+            s = s.judging(Box::new(move |audio| {
+                assert!(!audio.is_empty(), "judged on nothing");
+                Some(finished)
+            }));
+        }
+        press(&mut s, Duration::from_millis(100));
+        let ended = ends_after(&mut s, Duration::from_secs(10));
+        past_the_tail(&mut s);
+        (ended, typed_now(&typed))
+    }
+
+    /// A finished thought ends a second into its pause where the voice
+    /// sounds finished too, and is waited on where it doesn't.
+    #[test]
+    fn a_finished_thought_the_voice_doubts_is_waited_on() {
+        let said = || withholding(vec!["Change the port"], " to 2255.");
+        let (ended, _) = tapped_judged(said(), Some(0.9));
+        assert!(at(ended, turn::FINISHED), "{ended:?}");
+        let (ended, typed) = tapped_judged(said(), Some(0.2));
+        assert!(at(ended, turn::DOUBTED), "{ended:?}");
+        assert_eq!(typed, "Change the port to 2255. ");
+    }
+
+    /// Ended within a tick of `at`.
+    fn at(ended: Option<Duration>, at: Duration) -> bool {
+        ended.is_some_and(|ended| ended >= at && ended < at + Duration::from_millis(80))
+    }
+
+    /// A tapped dictation ends itself a second into the pause after a
+    /// thought said as finished, the words still held back looked at.
+    #[test]
+    fn a_finished_thought_ends_a_tapped_dictation_a_second_into_the_pause() {
+        let (ended, typed) = tapped(withholding(vec!["Change the port"], " to 2255."));
+        assert!(at(ended, turn::FINISHED), "{ended:?}");
+        assert_eq!(typed, "Change the port to 2255. ");
+    }
+
+    /// From a recogniser that cannot show what it holds back, the end is
+    /// known once it has heard the pause out.
+    #[test]
+    fn without_a_look_a_finished_thought_ends_once_the_pause_is_heard_out() {
+        let (ended, _) = tapped(Box::new(Script(vec!["Change the port to 2255. "])));
+        let heard_out = turn::heard_out(engine::step(Config::default().language));
+        assert!(at(ended, heard_out), "{ended:?}");
+    }
+
+    /// "I think we should..." is waited out: a thought still going.
+    #[test]
+    fn a_pause_mid_thought_is_waited_out_longer() {
+        let (ended, typed) = tapped(withholding(vec!["I think we"], " should"));
+        assert!(at(ended, turn::OPEN), "{ended:?}");
+        assert_eq!(typed, "I think we should ");
+        let (ended, _) = tapped(withholding(vec!["Look at the build first"], ","));
+        assert!(at(ended, turn::OPEN), "{ended:?}");
+    }
+
+    #[test]
+    fn a_thought_with_no_mark_ends_between() {
+        let (ended, _) = tapped(withholding(vec!["Change the port"], ""));
+        assert!(at(ended, turn::UNMARKED), "{ended:?}");
+    }
+
+    /// Held, a dictation ends only with the key, however long the pause
+    /// after a finished thought.
+    #[test]
+    fn a_held_dictation_never_ends_itself() {
+        let mut s = talking(withholding(vec!["Done"], "."), &past_held());
+        s.key(KeyEvent::Down, Instant::now());
+        assert_eq!(
+            ends_after(&mut s, turn::OPEN + Duration::from_secs(1)),
+            None
+        );
+        assert!(s.trigger.recording());
+    }
+
+    /// A client says when it is done, whatever the pause.
+    #[test]
+    fn a_client_dictation_never_ends_itself() {
+        let mut s = talking(withholding(vec!["Done"], "."), &Typed::default());
+        assert_eq!(s.hear(Box::new(Typed::default()), 1), Ok(()));
+        assert_eq!(
+            ends_after(&mut s, turn::OPEN + Duration::from_secs(1)),
+            None
+        );
+        assert!(s.trigger.recording());
+    }
+
+    /// A microphone that plays what it is told to, 80 ms a take, and the
+    /// room between; it counts the times it was opened and closed.
+    #[derive(Clone, Default)]
+    struct OpenMic {
+        script: Arc<Mutex<std::collections::VecDeque<Vec<f32>>>>,
+        opened: Arc<AtomicUsize>,
+        closed: Arc<AtomicUsize>,
+    }
+
+    impl OpenMic {
+        /// `ms` of the room, then `speech` of speech.
+        fn then(&self, ms: usize, speech: usize) -> &OpenMic {
+            use crate::audio::speech::tests::noise;
+            let mut seed = ms as u32 + 7;
+            let mut audio = noise(ms, -60.0, &mut seed);
+            audio.extend(noise(speech, -20.0, &mut seed));
+            let mut script = self.script.lock().unwrap();
+            script.extend(audio.chunks(1280).map(<[f32]>::to_vec));
+            self
+        }
+
+        /// `ms` of music or a room's chatter: 160 ms at -30 dBFS, 40 of
+        /// the room, which rises over the floor as speech does.
+        fn babble(&self, ms: usize) -> &OpenMic {
+            use crate::audio::speech::tests::noise;
+            let mut seed = ms as u32 + 11;
+            let mut audio = Vec::new();
+            while audio.len() < ms * 16 {
+                audio.extend(noise(160, -30.0, &mut seed));
+                audio.extend(noise(40, -60.0, &mut seed));
+            }
+            let mut script = self.script.lock().unwrap();
+            script.extend(audio.chunks(1280).map(<[f32]>::to_vec));
+            self
+        }
+
+        /// Takes left to play.
+        fn left(&self) -> usize {
+            self.script.lock().unwrap().len()
+        }
+
+        fn opened(&self) -> usize {
+            self.opened.load(Ordering::SeqCst)
+        }
+
+        fn closed(&self) -> usize {
+            self.closed.load(Ordering::SeqCst)
+        }
+    }
+
+    impl Capturer for OpenMic {
+        fn start(&self) -> Result<Box<dyn Recorded>> {
+            self.opened.fetch_add(1, Ordering::SeqCst);
+            Ok(Box::new(self.clone()))
+        }
+    }
+
+    impl Recorded for OpenMic {
+        fn take_new(&mut self) -> Result<Vec<f32>> {
+            use crate::audio::speech::tests::noise;
+            let next = self.script.lock().unwrap().pop_front();
+            Ok(next.unwrap_or_else(|| noise(80, -60.0, &mut 5)))
+        }
+        fn stop(self: Box<Self>) -> Result<Vec<f32>> {
+            self.closed.fetch_add(1, Ordering::SeqCst);
+            Ok(Vec::new())
+        }
+        fn cancel(self: Box<Self>) {
+            self.closed.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    /// Hears one phrase a turn: each, once, on the first push after the
+    /// reset that starts its turn.
+    struct Turns(Vec<&'static str>, bool);
+
+    impl Recognizer for Turns {
+        fn name(&self) -> &'static str {
+            "turns"
+        }
+        fn reset(&mut self) {
+            self.1 = true;
+        }
+        fn push(&mut self, _samples: &[f32]) -> Result<String> {
+            if !std::mem::take(&mut self.1) || self.0.is_empty() {
+                return Ok(String::new());
+            }
+            Ok(self.0.remove(0).to_string())
+        }
+        fn finish(&mut self) -> Result<String> {
+            Ok(String::new())
+        }
+        fn peek(&mut self) -> Result<Option<String>> {
+            Ok(Some(String::new()))
+        }
+    }
+
+    /// What live mode is told of the system: whether say speaks, the
+    /// output is in your ears, the screen is locked, and the microphone's
+    /// voice detection hears a voice; and how many detections are on.
+    #[derive(Clone, Default)]
+    struct System {
+        speaking: Arc<AtomicBool>,
+        headphones: Arc<AtomicBool>,
+        locked: Arc<AtomicBool>,
+        voice: Arc<AtomicBool>,
+        detecting: Arc<AtomicUsize>,
+    }
+
+    impl System {
+        fn set(flag: &Arc<AtomicBool>, on: bool) {
+            flag.store(on, Ordering::SeqCst);
+        }
+
+        fn detecting(&self) -> usize {
+            self.detecting.load(Ordering::SeqCst)
+        }
+    }
+
+    /// Voice detection, on until dropped.
+    struct Detecting(Arc<AtomicUsize>);
+
+    impl Drop for Detecting {
+        fn drop(&mut self) {
+            self.0.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
+
+    /// A session on `room`, heard by `engine`, told of `system`, typing
+    /// into `typed` in window 1, with say held through `say`.
+    fn live(
+        engine: Box<dyn Recognizer>,
+        room: &OpenMic,
+        typed: &Typed,
+        system: &System,
+        say: &Say,
+    ) -> Session {
+        *typed.front.lock().unwrap() = Some(1);
+        let mut s = Session::new(
+            Config {
+                sounds: false,
+                history: false,
+                ..Config::default()
+            },
+            Files {
+                vocabulary: PathBuf::from("/nonexistent/vocabulary.txt"),
+                config: PathBuf::from("/nonexistent/config.toml"),
+                history: PathBuf::from("/nonexistent/history.txt"),
+            },
+            engine,
+            Box::new(room.clone()),
+            Box::new(typed.clone()),
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(Mutex::new(Status::default())),
+        )
+        .hushing(say.hush());
+        let flag = |flag: &Arc<AtomicBool>| -> Box<dyn Fn() -> bool + Send> {
+            let flag = flag.clone();
+            Box::new(move || flag.load(Ordering::SeqCst))
+        };
+        s.speaking = flag(&system.speaking);
+        s.headphones = flag(&system.headphones);
+        s.locked = flag(&system.locked);
+        let (voice, detecting) = (system.voice.clone(), system.detecting.clone());
+        s.vad = Box::new(move || {
+            detecting.fetch_add(1, Ordering::SeqCst);
+            let on = Detecting(detecting.clone());
+            let voice = voice.clone();
+            Some(Box::new(move || {
+                let _on = &on;
+                voice.load(Ordering::SeqCst)
+            }))
+        });
+        s
+    }
+
+    /// Live mode on or off, as the menu bar asks: what it answered.
+    fn turn_live(s: &mut Session, on: Option<bool>) -> Result<bool, Refusal> {
+        let (done, answer) = channel();
+        assert!(s.handle(Event::Live { on, done }));
+        answer.recv().unwrap()
+    }
+
+    /// Ticks, 80 ms of audio each, `n` times.
+    fn ticks(s: &mut Session, n: usize) {
+        for _ in 0..n {
+            s.tick();
+        }
+    }
+
+    /// Ticks until something is typed, at most `n` times: how many it took.
+    fn until_typed(s: &mut Session, typed: &Typed, n: usize) -> Option<usize> {
+        (1..=n).find(|_| {
+            s.tick();
+            !typed_now(typed).is_empty()
+        })
+    }
+
+    fn is_live(s: &Session) -> bool {
+        s.live.is_some() && s.status.lock().unwrap().live
+    }
+
+    /// A double tap turns live mode on, the first tap's microphone kept
+    /// open, and Esc is live mode's; another double tap turns it off.
+    #[test]
+    fn a_double_tap_turns_live_mode_on_and_off() {
+        let (room, typed, say) = (OpenMic::default(), Typed::default(), Say::default());
+        let mut s = live(
+            Box::new(Turns(vec![], false)),
+            &room,
+            &typed,
+            &System::default(),
+            &say,
+        );
+        let t = Instant::now();
+        s.key(KeyEvent::Down, t);
+        s.key(KeyEvent::Up, t + Duration::from_millis(90));
+        s.key(KeyEvent::Down, t + Duration::from_millis(250));
+        s.key(KeyEvent::Up, t + Duration::from_millis(330));
+        assert!(is_live(&s));
+        assert!(s.current.is_none(), "the first tap's dictation goes on");
+        assert_eq!((room.opened(), room.closed()), (1, 0));
+        assert_eq!(say.held(), 0, "agents may speak between turns");
+        assert!(s.recording.load(Ordering::SeqCst), "Esc is live mode's");
+        assert!(!s.status.lock().unwrap().recording, "nothing is being said");
+        ticks(&mut s, 3);
+        let t = Instant::now();
+        for (down, up) in [(0, 80), (200, 280)] {
+            s.key(KeyEvent::Down, t + Duration::from_millis(down));
+            s.key(KeyEvent::Up, t + Duration::from_millis(up));
+        }
+        assert!(!is_live(&s));
+        assert_eq!(room.closed(), 1);
+        assert!(!s.recording.load(Ordering::SeqCst));
+        assert_eq!(typed_now(&typed), "");
+    }
+
+    /// A third tap on the heels of the double tap that left live mode
+    /// starts no dictation.
+    #[test]
+    fn a_third_tap_after_leaving_live_mode_starts_no_dictation() {
+        let (room, typed, say) = (OpenMic::default(), Typed::default(), Say::default());
+        let engine = Box::new(Turns(vec![], false));
+        let mut s = live(engine, &room, &typed, &System::default(), &say);
+        turn_live(&mut s, Some(true)).unwrap();
+        ticks(&mut s, 3);
+        let t = Instant::now();
+        for (down, up) in [(0, 80), (200, 280), (420, 500)] {
+            s.key(KeyEvent::Down, t + Duration::from_millis(down));
+            s.key(KeyEvent::Up, t + Duration::from_millis(up));
+        }
+        assert!(!is_live(&s));
+        assert!(s.current.is_none(), "the third tap started a dictation");
+        assert!(!s.recording.load(Ordering::SeqCst));
+        assert_eq!(room.opened(), 1);
+    }
+
+    /// Live mode chimes on and off, two notes where a dictation has one,
+    /// however it is turned; with sounds off, it doesn't.
+    #[test]
+    fn live_mode_chimes_on_and_off() {
+        for sounds in [true, false] {
+            let (room, typed, say) = (OpenMic::default(), Typed::default(), Say::default());
+            let engine = Box::new(Turns(vec![], false));
+            let mut s = live(engine, &room, &typed, &System::default(), &say);
+            // Past `new`, which would write the sounds to the cache.
+            s.config.sounds = sounds;
+            let cues = Arc::new(Mutex::new(Vec::new()));
+            let played = cues.clone();
+            s.play = Arc::new(move |cue| played.lock().unwrap().push(cue));
+            turn_live(&mut s, Some(true)).unwrap();
+            turn_live(&mut s, Some(false)).unwrap();
+            for _ in 0..2 {
+                let t = Instant::now();
+                for (down, up) in [(0, 80), (200, 280)] {
+                    s.key(KeyEvent::Down, t + Duration::from_millis(down));
+                    s.key(KeyEvent::Up, t + Duration::from_millis(up));
+                }
+                ticks(&mut s, 3);
+            }
+            assert!(!is_live(&s));
+            let want = match sounds {
+                // The double tap's first is a tap, as yet, and live mode
+                // rises from its note.
+                true => vec![
+                    Cue::LiveOn,
+                    Cue::LiveOff,
+                    Cue::Start,
+                    Cue::LiveOnTap,
+                    Cue::LiveOff,
+                ],
+                false => vec![],
+            };
+            assert_eq!(*cues.lock().unwrap(), want);
+        }
+    }
+
+    /// A turn starts as speech does, and ends a second later than a
+    /// tapped dictation would: it is typed and sent with Return, and the
+    /// next turn is waited for.
+    #[test]
+    fn a_turn_is_typed_and_sent() {
+        let (room, typed, say) = (OpenMic::default(), Typed::default(), Say::default());
+        room.then(1000, 600);
+        let engine = withholding(vec!["Change the port"], " to 2255.");
+        let mut s = live(engine, &room, &typed, &System::default(), &say);
+        assert_eq!(turn_live(&mut s, Some(true)), Ok(true));
+        ticks(&mut s, 12);
+        assert!(s.current.is_none(), "a turn started in the room");
+        ticks(&mut s, 4);
+        assert!(s.current.is_some(), "no turn started");
+        assert_eq!(say.held(), 1, "say is held while a turn is said");
+        let took = until_typed(&mut s, &typed, 60).expect("never typed");
+        assert_eq!(typed_now(&typed), "Change the port to 2255.\n");
+        // Speech ended 1.6 s in; the turn a second, and a second of grace,
+        // into the pause; the tail after.
+        let pause = Duration::from_millis(80) * (16 + took as u32) - Duration::from_millis(1600);
+        let at = turn::FINISHED + live::GRACE;
+        assert!(
+            pause >= at && pause < at + Duration::from_millis(800),
+            "{pause:?}"
+        );
+        assert!(is_live(&s) && s.current.is_none());
+        assert_eq!(say.held(), 0);
+    }
+
+    /// A turn in live mode is heard as a key's dictation is: with the
+    /// vocabulary of the project in front as it starts, its entry's, then
+    /// what its docs taught, then the user's.
+    #[test]
+    fn a_turn_is_heard_with_the_vocabulary_of_the_project_in_front() {
+        /// Hears `Turns`, and keeps the terms it was biased with.
+        struct Heard(Turns, Arc<Mutex<Vec<String>>>);
+        impl Recognizer for Heard {
+            fn name(&self) -> &'static str {
+                "heard"
+            }
+            fn reset(&mut self) {
+                self.0.reset();
+            }
+            fn bias(&mut self, vocabulary: &Vocabulary) {
+                *self.1.lock().unwrap() = vocabulary.terms().to_vec();
+            }
+            fn push(&mut self, samples: &[f32]) -> Result<String> {
+                self.0.push(samples)
+            }
+            fn finish(&mut self) -> Result<String> {
+                self.0.finish()
+            }
+            fn peek(&mut self) -> Result<Option<String>> {
+                self.0.peek()
+            }
+        }
+
+        let root = tempfile::tempdir().unwrap();
+        let app = root.path().join("isbnio");
+        std::fs::create_dir_all(app.join(".git")).unwrap();
+        std::fs::create_dir_all(app.join("src")).unwrap();
+        std::fs::write(app.join("README.md"), "# isbn.io").unwrap();
+        let extract: Extract = Arc::new(|_: &[PathBuf]| Some(vec!["Zanzibar".into()]));
+        let learner = Learner::new(root.path().join("cache"), extract);
+        // Learned once, as an earlier dictation would have had it.
+        let learning = learner.learned(&app).unwrap().learning;
+        learning.unwrap().join().unwrap();
+        let files = Files {
+            vocabulary: root.path().join("vocabulary.txt"),
+            config: root.path().join("config.toml"),
+            history: root.path().join("history.txt"),
+        };
+        std::fs::write(&files.vocabulary, "Herdr: herder\nKokoro: cocoa\n").unwrap();
+        std::fs::write(&files.config, project(&app)).unwrap();
+
+        let (room, typed, say) = (OpenMic::default(), Typed::default(), Say::default());
+        room.then(1000, 600);
+        *typed.folder.lock().unwrap() = Some(app.join("src"));
+        let terms = Arc::new(Mutex::new(Vec::new()));
+        let engine = Box::new(Heard(
+            Turns(vec!["Ask herder about cocoa."], false),
+            terms.clone(),
+        ));
+        let mut s = live(engine, &room, &typed, &System::default(), &say).learning(learner);
+        s.files = files;
+        s.config.learn_vocabulary = true;
+        assert_eq!(turn_live(&mut s, Some(true)), Ok(true));
+        until_typed(&mut s, &typed, 80).expect("never typed");
+        assert_eq!(typed_now(&typed), "Ask Herta about Kokoro.\n");
+        assert_eq!(
+            *terms.lock().unwrap(),
+            ["Herta", "Gülsu", "isbnio", "Zanzibar", "Herdr", "Kokoro"]
+        );
+    }
+
+    /// A finished thought whose voice sounds sure of it is sent a second
+    /// into its pause, with no grace; one it sounds less sure of waits
+    /// the grace out.
+    #[test]
+    fn a_turn_its_voice_is_sure_of_is_sent_with_no_grace() {
+        for (finished, at) in [(0.9, turn::FINISHED), (0.6, turn::FINISHED + live::GRACE)] {
+            let (room, typed, say) = (OpenMic::default(), Typed::default(), Say::default());
+            room.then(1000, 600);
+            let engine = withholding(vec!["Change the port"], " to 2255.");
+            let mut s = live(engine, &room, &typed, &System::default(), &say)
+                .judging(Box::new(move |_| Some(finished)));
+            turn_live(&mut s, Some(true)).unwrap();
+            ticks(&mut s, 16);
+            assert!(s.current.is_some(), "no turn started");
+            let took = until_typed(&mut s, &typed, 60).expect("never typed");
+            let pause =
+                Duration::from_millis(80) * (16 + took as u32) - Duration::from_millis(1600);
+            assert!(
+                pause >= at && pause < at + Duration::from_millis(800),
+                "{finished}: {pause:?}"
+            );
+        }
+    }
+
+    /// A short turn that answers no agent may open a thought still being
+    /// gathered: it waits as words with no mark do, however sure its
+    /// voice. One after say spoke, or a longer one, is sent as before.
+    #[test]
+    fn a_short_turn_that_answers_no_agent_waits_for_more() {
+        for (spoke, said, held, at) in [
+            (false, "Okay", ".", turn::UNMARKED + live::GRACE),
+            (true, "Okay", ".", turn::FINISHED),
+            (false, "Change the port", " to 2255.", turn::FINISHED),
+        ] {
+            let (room, typed, say) = (OpenMic::default(), Typed::default(), Say::default());
+            let system = System::default();
+            let engine = withholding(vec![said], held);
+            let mut s = live(engine, &room, &typed, &system, &say).judging(Box::new(|_| Some(0.9)));
+            turn_live(&mut s, Some(true)).unwrap();
+            if spoke {
+                System::set(&system.speaking, true);
+                ticks(&mut s, 5);
+                System::set(&system.speaking, false);
+                std::thread::sleep(live::ECHO);
+            }
+            room.then(1000, 600);
+            ticks(&mut s, 16);
+            assert!(s.current.is_some(), "no turn started");
+            let took = until_typed(&mut s, &typed, 80).expect("never typed");
+            let pause =
+                Duration::from_millis(80) * (16 + took as u32) - Duration::from_millis(1600);
+            assert!(
+                pause >= at && pause < at + Duration::from_millis(800),
+                "{said:?}, say spoke {spoke}: {pause:?}"
+            );
+        }
+    }
+
+    /// say having spoken answers only the turn after it: the next is
+    /// fresh, and a short one waits.
+    #[test]
+    fn only_the_turn_after_say_answers_it() {
+        let (room, typed, say) = (OpenMic::default(), Typed::default(), Say::default());
+        let system = System::default();
+        let engine = Box::new(Turns(vec!["Yes. ", "Okay. "], false));
+        let mut s = live(engine, &room, &typed, &system, &say).judging(Box::new(|_| Some(0.9)));
+        turn_live(&mut s, Some(true)).unwrap();
+        System::set(&system.speaking, true);
+        ticks(&mut s, 5);
+        System::set(&system.speaking, false);
+        std::thread::sleep(live::ECHO);
+        room.then(600, 400);
+        until_typed(&mut s, &typed, 60).expect("never typed");
+        assert_eq!(typed_now(&typed), "Yes.\n");
+        room.then(600, 400);
+        let took = (1..=100)
+            .find(|_| {
+                s.tick();
+                typed_now(&typed) == "Yes.\nOkay.\n"
+            })
+            .expect("never typed");
+        let pause = Duration::from_millis(80) * took as u32 - Duration::from_millis(1000);
+        assert!(pause >= turn::UNMARKED + live::GRACE, "{pause:?}");
+    }
+
+    #[test]
+    fn turns_follow_one_another() {
+        let (room, typed, say) = (OpenMic::default(), Typed::default(), Say::default());
+        room.then(600, 400).then(3500, 400);
+        let engine = Box::new(Turns(
+            vec!["Change the port to 2255. ", "Then run the tests. "],
+            false,
+        ));
+        let mut s = live(engine, &room, &typed, &System::default(), &say);
+        turn_live(&mut s, Some(true)).unwrap();
+        ticks(&mut s, 150);
+        assert_eq!(
+            typed_now(&typed),
+            "Change the port to 2255.\nThen run the tests.\n"
+        );
+        assert_eq!(room.opened(), 1, "the microphone stays open");
+    }
+
+    /// Each turn goes to the window in front as it starts, whatever the
+    /// one before went to.
+    #[test]
+    fn each_live_turn_goes_to_the_window_in_front_as_it_starts() {
+        let (room, typed, say) = (OpenMic::default(), Typed::default(), Say::default());
+        room.then(600, 400);
+        let engine = Box::new(Turns(vec!["One. ", "Two. "], false));
+        let mut s = live(engine, &room, &typed, &System::default(), &say);
+        *typed.front.lock().unwrap() = Some(1);
+        turn_live(&mut s, Some(true)).unwrap();
+        until_typed(&mut s, &typed, 100).expect("never typed");
+        assert_eq!(typed_now(&typed), "One.\n");
+        *typed.front.lock().unwrap() = Some(2);
+        room.then(500, 400);
+        let sent = (0..100).any(|_| {
+            s.tick();
+            typed_now(&typed) == "One.\nTwo.\n"
+        });
+        assert!(sent, "{:?}", typed_now(&typed));
+    }
+
+    /// A turn started with callbox's own in front, as its menu bar's menu
+    /// that turned live mode on, is for the window behind it.
+    #[test]
+    fn a_live_turn_passes_over_callbox_s_own_window() {
+        let (room, typed, say) = (OpenMic::default(), Typed::default(), Say::default());
+        room.then(600, 400);
+        let engine = Box::new(Turns(vec!["Change the port. "], false));
+        let mut s = live(engine, &room, &typed, &System::default(), &say);
+        *typed.front.lock().unwrap() = Some(9);
+        *typed.other.lock().unwrap() = Some(1);
+        turn_live(&mut s, Some(true)).unwrap();
+        ticks(&mut s, 12);
+        assert!(s.current.is_some(), "no turn started");
+        *typed.front.lock().unwrap() = Some(1);
+        until_typed(&mut s, &typed, 100).expect("never typed");
+        assert_eq!(typed_now(&typed), "Change the port.\n");
+    }
+
+    /// Only into the window in front as the turn started.
+    #[test]
+    fn a_turn_is_not_sent_into_another_window() {
+        let (room, typed, say) = (OpenMic::default(), Typed::default(), Say::default());
+        room.then(600, 400);
+        let engine = Box::new(Turns(vec!["Change the port. "], false));
+        let mut s = live(engine, &room, &typed, &System::default(), &say);
+        turn_live(&mut s, Some(true)).unwrap();
+        ticks(&mut s, 12);
+        assert!(s.current.is_some(), "no turn started");
+        *typed.front.lock().unwrap() = Some(2);
+        ticks(&mut s, 80);
+        assert_eq!(typed_now(&typed), "");
+        assert!(is_live(&s));
+        assert_eq!(notice(&s), Some(Why::Window));
+    }
+
+    /// Another window come to the front as a turn ends, as another
+    /// agent's script brings its own: the turn's is brought back, the turn
+    /// typed and sent there, and the other given the front back.
+    #[test]
+    fn a_live_turn_brings_its_window_back_to_be_sent() {
+        let (room, typed, say) = (OpenMic::default(), Typed::default(), Say::default());
+        room.then(600, 400);
+        let engine = Box::new(Turns(vec!["Change the port. "], false));
+        let mut s = live(engine, &room, &typed, &System::default(), &say);
+        *typed.windows.lock().unwrap() = vec![1, 2];
+        turn_live(&mut s, Some(true)).unwrap();
+        ticks(&mut s, 12);
+        assert!(s.current.is_some(), "no turn started");
+        *typed.front.lock().unwrap() = Some(2);
+        until_typed(&mut s, &typed, 100).expect("never typed");
+        assert_eq!(typed_now(&typed), "Change the port.\n");
+        assert_eq!(*typed.typed_in.lock().unwrap(), [Some(1), Some(1)]);
+        assert_eq!(*typed.raised.lock().unwrap(), [1, 2]);
+        assert_eq!(typed.front(), Some(2));
+    }
+
+    /// On speakers what is heard while say speaks, and 300 ms after, is
+    /// no turn: an agent is never heard as you.
+    #[test]
+    fn on_speakers_say_is_not_heard_as_a_turn() {
+        let (room, typed, say) = (OpenMic::default(), Typed::default(), Say::default());
+        room.then(500, 1000);
+        let system = System::default();
+        let engine = Box::new(Turns(vec!["Agent words. "], false));
+        let mut s = live(engine, &room, &typed, &system, &say);
+        turn_live(&mut s, Some(true)).unwrap();
+        System::set(&system.speaking, true);
+        ticks(&mut s, 20);
+        assert!(s.current.is_none(), "say heard as a turn");
+        System::set(&system.speaking, false);
+        room.then(100, 400);
+        ticks(&mut s, 4);
+        assert!(s.current.is_none(), "heard within 300 ms of say");
+        std::thread::sleep(live::ECHO);
+        room.then(200, 400);
+        ticks(&mut s, 12);
+        assert!(s.current.is_some(), "you, after say");
+    }
+
+    /// On speakers, the microphone's voice detection, which cancels say's
+    /// echo, hears you talk over it: say is hushed and your turn starts.
+    #[test]
+    fn on_speakers_you_are_heard_over_say() {
+        let (room, typed, say) = (OpenMic::default(), Typed::default(), Say::default());
+        room.then(500, 2000);
+        let system = System::default();
+        System::set(&system.speaking, true);
+        let engine = Box::new(Turns(vec!["Wait, stop. "], false));
+        let mut s = live(engine, &room, &typed, &system, &say);
+        turn_live(&mut s, Some(true)).unwrap();
+        ticks(&mut s, 12);
+        assert!(s.current.is_none(), "say heard as a turn");
+        System::set(&system.voice, true);
+        s.tick();
+        assert!(s.current.is_some(), "not heard over say");
+        assert_eq!((say.held(), say.hushes()), (1, 1));
+    }
+
+    /// Where the microphone has no voice detection, say is waited out.
+    #[test]
+    fn without_voice_detection_say_is_waited_out() {
+        let (room, typed, say) = (OpenMic::default(), Typed::default(), Say::default());
+        room.then(500, 2000);
+        let system = System::default();
+        System::set(&system.speaking, true);
+        System::set(&system.voice, true);
+        let engine = Box::new(Turns(vec!["Agent words. "], false));
+        let mut s = live(engine, &room, &typed, &system, &say);
+        s.vad = Box::new(|| None);
+        turn_live(&mut s, Some(true)).unwrap();
+        ticks(&mut s, 20);
+        assert!(s.current.is_none(), "say heard as a turn");
+    }
+
+    /// The microphone's voice detection is on while live mode is alone.
+    #[test]
+    fn voice_detection_is_on_only_in_live_mode() {
+        let (room, typed, say) = (OpenMic::default(), Typed::default(), Say::default());
+        let system = System::default();
+        let mut s = live(Box::new(Turns(vec![], false)), &room, &typed, &system, &say);
+        ticks(&mut s, 2);
+        assert_eq!(system.detecting(), 0);
+        turn_live(&mut s, Some(true)).unwrap();
+        assert_eq!(system.detecting(), 1);
+        turn_live(&mut s, Some(false)).unwrap();
+        assert_eq!(system.detecting(), 0);
+    }
+
+    /// A turn shows as a dictation once it has a word: a cough or a chair
+    /// never shows.
+    #[test]
+    fn a_turn_shows_once_it_has_a_word() {
+        let (room, typed, say) = (OpenMic::default(), Typed::default(), Say::default());
+        room.then(500, 400).then(1000, 400);
+        let engine = Box::new(Turns(vec!["", "Hello. "], false));
+        let mut s = live(engine, &room, &typed, &System::default(), &say);
+        let dictating = |s: &Session| s.status.lock().unwrap().recording;
+        turn_live(&mut s, Some(true)).unwrap();
+        let shown = (0..12).any(|_| {
+            s.tick();
+            dictating(&s)
+        });
+        assert!(s.current.is_some(), "no turn started");
+        assert!(!shown, "shown before a word");
+        let d = s.current.as_mut().unwrap();
+        d.started -= live::CONFIRM;
+        d.last_speech = d.started;
+        s.tick();
+        assert!(s.current.is_none() && !dictating(&s));
+        let shown = (0..30).any(|_| {
+            s.tick();
+            dictating(&s)
+        });
+        assert!(shown, "a turn with a word never shown");
+    }
+
+    /// In headphones nothing echoes: speech starting hushes say.
+    #[test]
+    fn in_headphones_speech_hushes_say() {
+        let (room, typed, say) = (OpenMic::default(), Typed::default(), Say::default());
+        room.then(500, 400);
+        let system = System::default();
+        System::set(&system.speaking, true);
+        System::set(&system.headphones, true);
+        let engine = Box::new(Turns(vec!["Stop. "], false));
+        let mut s = live(engine, &room, &typed, &system, &say);
+        turn_live(&mut s, Some(true)).unwrap();
+        ticks(&mut s, 12);
+        assert!(s.current.is_some());
+        assert_eq!((say.held(), say.hushes()), (1, 1));
+    }
+
+    /// Speech that gives no word, a cough or a chair, is dropped.
+    #[test]
+    fn a_turn_with_no_word_is_dropped() {
+        let (room, typed, say) = (OpenMic::default(), Typed::default(), Say::default());
+        room.then(500, 400);
+        let mut s = live(
+            Box::new(Turns(vec![], false)),
+            &room,
+            &typed,
+            &System::default(),
+            &say,
+        );
+        turn_live(&mut s, Some(true)).unwrap();
+        ticks(&mut s, 12);
+        assert!(s.current.is_some());
+        s.tick();
+        assert!(s.current.is_some(), "dropped before a word could come");
+        let d = s.current.as_mut().unwrap();
+        d.started -= live::CONFIRM;
+        d.last_speech = d.started;
+        s.tick();
+        assert!(s.current.is_none() && is_live(&s));
+        assert_eq!(say.held(), 0);
+        assert_eq!(typed_now(&typed), "");
+    }
+
+    /// Music or chatter keeps the audio from going quiet after a finished
+    /// turn: once the words have stopped as long as the recogniser takes
+    /// to give a pause's last, the turn is judged, and sent.
+    #[test]
+    fn in_a_noisy_room_a_turn_ends_once_its_words_stop() {
+        let (room, typed, say) = (OpenMic::default(), Typed::default(), Say::default());
+        room.then(600, 400).babble(8000);
+        let engine = Box::new(Turns(vec!["Change the port to 2255. "], false));
+        let mut s = live(engine, &room, &typed, &System::default(), &say);
+        turn_live(&mut s, Some(true)).unwrap();
+        let started = (0..12).any(|_| {
+            s.tick();
+            s.current.is_some()
+        });
+        assert!(started, "no turn started");
+        let took = until_typed(&mut s, &typed, 60).expect("never typed");
+        assert_eq!(typed_now(&typed), "Change the port to 2255.\n");
+        // Its word came on its first take; the words' pause, then the
+        // tail, which the noise grows to its longest.
+        let after = Duration::from_millis(80) * took as u32;
+        let words = turn::heard_out(engine::step(Config::default().language));
+        let at = words.max(turn::FINISHED + live::GRACE) + tail::LONGEST;
+        assert!(
+            after >= at && after < at + Duration::from_millis(240),
+            "{after:?}"
+        );
+    }
+
+    /// Chatter that started a turn with no word starts no more while it
+    /// goes on; speech louder than it does.
+    #[test]
+    fn a_noise_that_gave_no_word_starts_no_more_turns() {
+        let (room, typed, say) = (OpenMic::default(), Typed::default(), Say::default());
+        room.then(500, 0).babble(4000);
+        let mut s = live(
+            Box::new(Turns(vec![], false)),
+            &room,
+            &typed,
+            &System::default(),
+            &say,
+        );
+        turn_live(&mut s, Some(true)).unwrap();
+        let started = (0..12).any(|_| {
+            s.tick();
+            s.current.is_some()
+        });
+        assert!(started, "the chatter started no turn");
+        ticks(&mut s, 30);
+        let d = s.current.as_mut().unwrap();
+        d.started -= live::CONFIRM;
+        d.last_speech = d.started;
+        s.tick();
+        assert!(s.current.is_none(), "a turn with no word kept");
+        room.babble(4000).then(0, 400);
+        while room.left() > 5 {
+            s.tick();
+            assert!(s.current.is_none(), "the chatter started a turn again");
+        }
+        ticks(&mut s, 5);
+        assert!(
+            s.current.is_some(),
+            "speech over the chatter started no turn"
+        );
+    }
+
+    /// A tap sends the turn at once.
+    #[test]
+    fn a_tap_sends_the_turn_at_once() {
+        let (room, typed, say) = (OpenMic::default(), Typed::default(), Say::default());
+        room.then(500, 2000);
+        let engine = Box::new(Turns(vec!["I think we "], false));
+        let mut s = live(engine, &room, &typed, &System::default(), &say);
+        turn_live(&mut s, Some(true)).unwrap();
+        ticks(&mut s, 15);
+        let t = Instant::now();
+        s.key(KeyEvent::Down, t);
+        s.key(KeyEvent::Up, t + Duration::from_millis(80));
+        assert!(s.ending(), "the tap sent nothing");
+        until_typed(&mut s, &typed, 12).expect("never typed");
+        assert_eq!(typed_now(&typed), "I think we\n");
+        assert!(is_live(&s));
+    }
+
+    /// Esc drops the turn being said and leaves.
+    #[test]
+    fn esc_leaves_live_mode() {
+        let (room, typed, say) = (OpenMic::default(), Typed::default(), Say::default());
+        room.then(500, 2000);
+        let engine = Box::new(Turns(vec!["I think we "], false));
+        let mut s = live(engine, &room, &typed, &System::default(), &say);
+        turn_live(&mut s, Some(true)).unwrap();
+        ticks(&mut s, 15);
+        s.key(KeyEvent::Escape, Instant::now());
+        assert!(!is_live(&s) && s.current.is_none());
+        assert_eq!((room.closed(), say.held()), (1, 0));
+        ticks(&mut s, 30);
+        assert_eq!(typed_now(&typed), "");
+    }
+
+    #[test]
+    fn live_mode_ends_after_5_minutes_without_a_turn() {
+        let (room, typed, say) = (OpenMic::default(), Typed::default(), Say::default());
+        let mut s = live(
+            Box::new(Turns(vec![], false)),
+            &room,
+            &typed,
+            &System::default(),
+            &say,
+        );
+        turn_live(&mut s, Some(true)).unwrap();
+        s.tick();
+        assert!(is_live(&s));
+        s.live.as_mut().unwrap().heard -= live::IDLE;
+        s.tick();
+        assert!(!is_live(&s));
+        assert_eq!(room.closed(), 1);
+    }
+
+    #[test]
+    fn live_mode_ends_as_the_screen_locks() {
+        let (room, typed, say) = (OpenMic::default(), Typed::default(), Say::default());
+        let system = System::default();
+        let mut s = live(Box::new(Turns(vec![], false)), &room, &typed, &system, &say);
+        turn_live(&mut s, Some(true)).unwrap();
+        s.tick();
+        System::set(&system.locked, true);
+        s.live.as_mut().unwrap().checked -= live::CHECK;
+        s.tick();
+        assert!(!is_live(&s));
+    }
+
+    /// A turn being said as the screen locks is dropped with live mode:
+    /// nothing is heard on, and nothing typed, at a locked screen.
+    #[test]
+    fn a_turn_said_as_the_screen_locks_is_dropped() {
+        let (room, typed, say) = (OpenMic::default(), Typed::default(), Say::default());
+        let system = System::default();
+        room.then(1000, 600);
+        let engine = withholding(vec!["Change the port"], " to 2255.");
+        let mut s = live(engine, &room, &typed, &system, &say);
+        turn_live(&mut s, Some(true)).unwrap();
+        ticks(&mut s, 16);
+        assert!(s.current.is_some(), "no turn started");
+        System::set(&system.locked, true);
+        s.live.as_mut().unwrap().checked -= live::CHECK;
+        s.tick();
+        assert!(!is_live(&s));
+        assert!(s.current.is_none(), "the turn is heard on");
+        assert_eq!(say.held(), 0);
+        ticks(&mut s, 60);
+        assert_eq!(typed_now(&typed), "");
+    }
+
+    /// The menu bar's switch: on, off, or flipped; not while a key or a
+    /// client dictates, and no client dictates while it is on.
+    #[test]
+    fn live_mode_from_the_menu_bar() {
+        let (room, typed, say) = (OpenMic::default(), Typed::default(), Say::default());
+        let mut s = live(
+            Box::new(Turns(vec![], false)),
+            &room,
+            &typed,
+            &System::default(),
+            &say,
+        );
+        assert_eq!(turn_live(&mut s, None), Ok(true));
+        assert_eq!(turn_live(&mut s, Some(true)), Ok(true));
+        assert_eq!(s.hear(Box::new(Typed::default()), 1), Err(Refusal::Busy));
+        assert_eq!(turn_live(&mut s, None), Ok(false));
+        assert_eq!(turn_live(&mut s, Some(false)), Ok(false));
+        press(&mut s, Duration::from_millis(100));
+        assert_eq!(turn_live(&mut s, Some(true)), Err(Refusal::Busy));
+        assert!(!is_live(&s));
     }
 
     /// A client has its words as they come: at a pause, the word held
@@ -1680,6 +3508,88 @@ pub(crate) mod tests {
         past_the_tail(&mut s);
         assert!(s.current.is_none(), "still in its tail");
         assert_eq!(typed_now(&typed), "");
+        assert_eq!(notice(&s), Some(Why::Window));
+    }
+
+    /// A dictation ending with another window in front, as another
+    /// agent's script brings its own: its window is brought back, typed
+    /// into, and the other given the front back.
+    #[test]
+    fn a_dictation_brings_its_window_back_and_gives_the_front_back() {
+        let typed = Typed::default();
+        *typed.front.lock().unwrap() = Some(1);
+        *typed.windows.lock().unwrap() = vec![1, 2];
+        let mut s = session(vec!["one ", "two "], &typed);
+        press(&mut s, Duration::from_millis(100));
+        s.tick();
+        s.tick();
+        *typed.front.lock().unwrap() = Some(2);
+        press(&mut s, Duration::from_millis(50));
+        past_the_tail(&mut s);
+        assert_eq!(typed_now(&typed), "one two ");
+        assert_eq!(*typed.typed_in.lock().unwrap(), [Some(1)]);
+        assert_eq!(*typed.raised.lock().unwrap(), [1, 2]);
+        assert_eq!(typed.front(), Some(2));
+        assert_eq!(notice(&s), None, "typed");
+    }
+
+    /// Its window closed meanwhile: nothing is typed, and the front is
+    /// left as it is.
+    #[test]
+    fn a_dictation_whose_window_is_gone_is_not_typed() {
+        let typed = Typed::default();
+        *typed.front.lock().unwrap() = Some(1);
+        *typed.windows.lock().unwrap() = vec![2];
+        let mut s = session(vec!["one ", "two "], &typed);
+        press(&mut s, Duration::from_millis(100));
+        s.tick();
+        *typed.front.lock().unwrap() = Some(2);
+        press(&mut s, Duration::from_millis(50));
+        past_the_tail(&mut s);
+        assert_eq!(typed_now(&typed), "");
+        assert_eq!(*typed.raised.lock().unwrap(), [1]);
+        assert_eq!(typed.front(), Some(2));
+        assert_eq!(notice(&s), Some(Why::Window));
+    }
+
+    /// A window that does not come to the front in time is not typed
+    /// into, and the other is given the front back all the same.
+    #[test]
+    fn a_dictation_whose_window_stays_behind_is_not_typed() {
+        let typed = Typed::default();
+        *typed.front.lock().unwrap() = Some(1);
+        *typed.windows.lock().unwrap() = vec![1, 2];
+        typed.stays.store(true, Ordering::SeqCst);
+        let mut s = session(vec!["one ", "two "], &typed);
+        press(&mut s, Duration::from_millis(100));
+        s.tick();
+        *typed.front.lock().unwrap() = Some(2);
+        press(&mut s, Duration::from_millis(50));
+        past_the_tail(&mut s);
+        assert_eq!(typed_now(&typed), "");
+        assert_eq!(*typed.raised.lock().unwrap(), [1, 2]);
+        assert_eq!(notice(&s), Some(Why::Window));
+    }
+
+    /// A password field with the keyboard in the window brought back is
+    /// still not typed into.
+    #[test]
+    fn a_password_field_in_the_window_brought_back_is_not_typed_into() {
+        let typed = Typed::default();
+        *typed.front.lock().unwrap() = Some(1);
+        *typed.windows.lock().unwrap() = vec![1, 2];
+        typed.password.store(true, Ordering::SeqCst);
+        let mut s = session(vec!["one ", "two "], &typed);
+        press(&mut s, Duration::from_millis(100));
+        s.tick();
+        *typed.front.lock().unwrap() = Some(2);
+        press(&mut s, Duration::from_millis(50));
+        past_the_tail(&mut s);
+        assert_eq!(typed_now(&typed), "");
+        assert_eq!(*typed.raised.lock().unwrap(), [1, 2]);
+        assert_eq!(typed.front(), Some(2));
+        assert_eq!(notice(&s), Some(Why::Secure));
+        assert_eq!(s.status.lock().unwrap().notice.clone().unwrap().held, None);
     }
 
     /// Only the window in front as it ends counts: one left and come back
@@ -1711,6 +3621,246 @@ pub(crate) mod tests {
         past_the_tail(&mut s);
         assert!(s.current.is_none(), "still in its tail");
         assert_eq!(typed_now(&typed), "");
+        assert_eq!(notice(&s), Some(Why::Window));
+    }
+
+    /// Why the window says the last dictation typed nothing, if it does.
+    fn notice(s: &Session) -> Option<Why> {
+        s.status.lock().unwrap().notice.as_ref().map(|n| n.why)
+    }
+
+    /// A dictation that typed is no news, and nor is one that heard no
+    /// speech: a tap by mistake.
+    #[test]
+    fn a_dictation_typed_or_unspoken_says_nothing() {
+        let typed = past_held();
+        let mut s = session(vec!["Hello "], &typed);
+        held(&mut s);
+        past_the_tail(&mut s);
+        assert_eq!(typed_now(&typed), "Hello ");
+        assert_eq!(notice(&s), None);
+
+        let mut s = session(vec!["Okay. "], &typed);
+        s.capturer = Box::new(Room);
+        held(&mut s);
+        past_the_tail(&mut s);
+        assert_eq!(typed_now(&typed), "Hello ");
+        assert_eq!(notice(&s), None, "the room alone");
+    }
+
+    #[test]
+    fn typing_that_fails_says_so() {
+        let typed = past_held();
+        typed.fails.store(true, Ordering::SeqCst);
+        let mut s = session(vec!["Hello "], &typed);
+        held(&mut s);
+        past_the_tail(&mut s);
+        assert_eq!(notice(&s), Some(Why::Typing));
+    }
+
+    /// The words of a dictation not typed are kept, where history is on,
+    /// and the notice says so: the menu lists them.
+    #[test]
+    fn a_notice_says_whether_the_words_were_kept() {
+        let dir = tempfile::tempdir().unwrap();
+        for history in [true, false] {
+            let typed = past_held();
+            typed.fails.store(true, Ordering::SeqCst);
+            let mut s = session(vec!["Hello "], &typed);
+            s.config.history = history;
+            s.files.history = dir.path().join("history.txt");
+            held(&mut s);
+            past_the_tail(&mut s);
+            let notice = s.status.lock().unwrap().notice.clone().unwrap();
+            assert_eq!((notice.why, notice.kept), (Why::Typing, history));
+        }
+    }
+
+    /// Hears what it is given, then fails as it finishes.
+    struct FailsAtTheEnd(Script);
+    impl Recognizer for FailsAtTheEnd {
+        fn name(&self) -> &'static str {
+            "fails at the end"
+        }
+        fn reset(&mut self) {}
+        fn push(&mut self, samples: &[f32]) -> Result<String> {
+            self.0.push(samples)
+        }
+        fn finish(&mut self) -> Result<String> {
+            anyhow::bail!("the model fell over")
+        }
+    }
+
+    /// A recogniser that fails as the dictation ends says so where nothing
+    /// came of it; what it heard before is typed.
+    #[test]
+    fn a_recogniser_that_fails_at_the_end_says_so_if_nothing_came() {
+        let typed = past_held();
+        let mut s = session(vec![], &typed);
+        s.engine = Box::new(FailsAtTheEnd(Script(vec![])));
+        held(&mut s);
+        past_the_tail(&mut s);
+        assert_eq!(notice(&s), Some(Why::Recogniser));
+
+        let mut s = session(vec![], &typed);
+        s.engine = Box::new(FailsAtTheEnd(Script(vec!["Hello "])));
+        held(&mut s);
+        past_the_tail(&mut s);
+        assert_eq!(typed_now(&typed), "Hello ");
+        assert_eq!(notice(&s), None);
+    }
+
+    /// Fails as it hears.
+    struct Fails;
+    impl Recognizer for Fails {
+        fn name(&self) -> &'static str {
+            "fails"
+        }
+        fn reset(&mut self) {}
+        fn push(&mut self, _samples: &[f32]) -> Result<String> {
+            anyhow::bail!("the model fell over")
+        }
+        fn finish(&mut self) -> Result<String> {
+            Ok(String::new())
+        }
+    }
+
+    /// One that fails while you speak ends the dictation, and says why.
+    #[test]
+    fn a_recogniser_that_fails_while_you_speak_says_so() {
+        let typed = past_held();
+        let mut s = session(vec![], &typed);
+        s.engine = Box::new(Fails);
+        s.key(KeyEvent::Down, Instant::now());
+        s.tick();
+        assert!(s.current.is_none(), "it went on");
+        assert_eq!(notice(&s), Some(Why::Recogniser));
+    }
+
+    /// A microphone that sends exact zeros, as a muted one does.
+    struct Muted;
+    impl Capturer for Muted {
+        fn start(&self) -> Result<Box<dyn Recorded>> {
+            Ok(Box::new(Muted))
+        }
+    }
+    impl Recorded for Muted {
+        fn take_new(&mut self) -> Result<Vec<f32>> {
+            Ok(vec![0.0; 1280])
+        }
+        fn stop(self: Box<Self>) -> Result<Vec<f32>> {
+            Ok(vec![0.0; 1280])
+        }
+        fn cancel(self: Box<Self>) {}
+        fn zeros(&self) -> bool {
+            true
+        }
+    }
+
+    /// A microphone that sent only exact zeros heard nothing, and says so,
+    /// so it does not look as if callbox missed you.
+    #[test]
+    fn a_microphone_that_sent_only_zeros_says_so() {
+        let typed = past_held();
+        let mut s = session(vec![], &typed);
+        s.capturer = Box::new(Muted);
+        held(&mut s);
+        past_the_tail(&mut s);
+        assert_eq!(typed_now(&typed), "");
+        assert_eq!(notice(&s), Some(Why::Silence));
+    }
+
+    /// Each notice is told, numbered on from the last, so the same one
+    /// twice is told twice; the next dictation clears it.
+    #[test]
+    fn each_notice_is_told_and_numbered_and_the_next_dictation_clears_it() {
+        let told = Arc::new(AtomicUsize::new(0));
+        let count = told.clone();
+        let typed = past_held();
+        typed.fails.store(true, Ordering::SeqCst);
+        let mut s = session(vec![], &typed).telling(Changed::new(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+        }));
+        s.engine = Box::new(Script(vec!["Hello "]));
+        held(&mut s);
+        let before = told.load(Ordering::SeqCst);
+        past_the_tail(&mut s);
+        assert!(told.load(Ordering::SeqCst) > before, "not told");
+        let first = s.status.lock().unwrap().notice.clone().unwrap().n;
+        s.engine = Box::new(Script(vec!["Hello "]));
+        held(&mut s);
+        past_the_tail(&mut s);
+        let second = s.status.lock().unwrap().notice.clone().unwrap().n;
+        assert!(second > first, "{second} after {first}");
+        s.key(KeyEvent::Down, Instant::now());
+        assert_eq!(notice(&s), None, "a dictation started");
+    }
+
+    /// Secure input lasting, as the watch would say, held by `app`.
+    fn lasting(secure: &Secure, app: Option<&str>) {
+        secure.set(Some(Held {
+            app: app.map(str::to_string),
+        }));
+    }
+
+    /// While secure input lasts the key starts no dictation, as Esc could
+    /// not cancel it nor could it be typed, and says why; its release, and
+    /// any key meanwhile, go with it. Once let go, the key starts one.
+    #[test]
+    fn the_key_starts_no_dictation_while_secure_input_lasts() {
+        let typed = past_held();
+        let secure = Secure::default();
+        let mut s = session(vec!["Hello "], &typed).securing(secure.clone());
+        lasting(&secure, Some("iTerm2"));
+        let t = Instant::now();
+        s.key(KeyEvent::Down, t);
+        assert!(s.current.is_none() && !s.trigger.recording(), "it started");
+        assert!(!s.recording.load(Ordering::SeqCst));
+        let notice = s.status.lock().unwrap().notice.clone().unwrap();
+        assert_eq!(
+            (notice.why, notice.held.as_deref(), notice.kept),
+            (
+                Why::Blocked,
+                Some("iTerm2 has Secure Keyboard Entry on"),
+                false
+            )
+        );
+        s.key(KeyEvent::Other, t);
+        s.key(KeyEvent::Up, t + Duration::from_millis(100));
+        s.key(KeyEvent::Down, t + Duration::from_millis(300));
+        s.key(KeyEvent::Up, t + Duration::from_millis(400));
+        assert!(
+            s.current.is_none() && !s.trigger.recording(),
+            "a tap started one"
+        );
+        assert!(!is_live(&s), "a double tap turned live mode on");
+
+        secure.set(None);
+        held(&mut s);
+        past_the_tail(&mut s);
+        assert_eq!(typed_now(&typed), "Hello ");
+    }
+
+    /// A dictation already running as it comes to last is the key's to
+    /// stop all the same; typed under it, the notice names who holds it.
+    #[test]
+    fn a_dictation_under_way_as_secure_input_lasts_is_stopped_by_the_key() {
+        let typed = past_held();
+        let secure = Secure::default();
+        let mut s = session(vec!["Hello "], &typed).securing(secure.clone());
+        press(&mut s, Duration::from_millis(100));
+        s.tick();
+        lasting(&secure, None);
+        typed.password.store(true, Ordering::SeqCst);
+        press(&mut s, Duration::from_millis(80));
+        assert!(stopped(&s), "the key did not stop it");
+        past_the_tail(&mut s);
+        assert_eq!(typed_now(&typed), "");
+        let notice = s.status.lock().unwrap().notice.clone().unwrap();
+        assert_eq!(
+            (notice.why, notice.held.as_deref()),
+            (Why::Secure, Some("another app has secure input on"))
+        );
     }
 
     /// Nothing was typed, so Esc leaves nothing behind, not even the
@@ -1726,6 +3876,7 @@ pub(crate) mod tests {
         assert_eq!(typed_now(&typed), "");
         assert!(!s.trigger.recording());
         assert!(s.current.is_none());
+        assert_eq!(notice(&s), None, "Esc says it all");
     }
 
     #[test]
@@ -2457,7 +4608,7 @@ pub(crate) mod tests {
     #[test]
     fn a_tail_is_waited_for_to_its_end() {
         let mut s = taped(vec![], &Typed::default(), &Tape::default());
-        assert_eq!(s.wait(Instant::now()), POLL, "nothing records");
+        assert_eq!(s.wait(Instant::now()), Duration::MAX, "nothing records");
         held(&mut s);
         let stopped = s.current.as_ref().and_then(|d| d.stopped).unwrap();
         assert_eq!(s.wait(stopped), POLL, "more than a poll to go");
@@ -2465,6 +4616,27 @@ pub(crate) mod tests {
         assert_eq!(s.wait(stopped + tail::BASE - left), left);
         // Speech may run into its end and hold the tail open.
         assert_eq!(s.wait(stopped + tail::BASE), POLL, "past the base");
+    }
+
+    /// Idle, nothing wakes the session but an event: no clock, but for
+    /// the one that lets the last dictation go. Live mode polls its
+    /// microphone.
+    #[test]
+    fn an_idle_session_waits_for_an_event() {
+        let mut s = taped(vec!["Hello "], &Typed::default(), &Tape::default());
+        assert_eq!(s.wait(Instant::now()), Duration::MAX);
+        let ended = Instant::now();
+        s.last = Some(Last {
+            text: String::new(),
+            front: None,
+            touches: 0,
+            ended,
+        });
+        let wait = s.wait(ended);
+        assert!(wait > JOINS && wait <= JOINS + POLL, "{wait:?}");
+        s.last = None;
+        s.begin_live(Box::new(live::Relay::default()));
+        assert_eq!(s.wait(Instant::now()), POLL);
     }
 
     #[test]

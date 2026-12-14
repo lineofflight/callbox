@@ -9,8 +9,9 @@ import CallboxMenuBarKit
 /// keeps `/level` open for the icon, and `/words` for the window while it
 /// is on: neither sends anything while nothing is heard, so the first word
 /// of a dictation comes with no connection to make first.
-/// Every ask is retried 5 s after callbox doesn't answer. Never logs the
-/// words.
+/// Every ask is retried 5 s after callbox doesn't answer. When a
+/// dictation typed nothing, it shows why for a few seconds (`Notices`).
+/// Never logs the words.
 final class Hud {
     private static let retry: TimeInterval = 5
 
@@ -49,8 +50,16 @@ final class Hud {
     /// as it goes.
     var onLevel: (Double) -> Void = { _ in }
 
+    /// Told, on the main thread, whether live mode is on, each time
+    /// callbox says what it is doing: the menu's switch follows it, open
+    /// too, as the main queue runs while a menu tracks.
+    var onLive: (Bool) -> Void = { _ in }
+
     private var dictating = false
     private var words = ""
+    /// The notice shown while no dictation is, until it is let go.
+    private var notice: NoticeLine?
+    private var letGo: DispatchWorkItem?
 
     init(callboxPath: String, enabled: Bool) {
         shell = Shell(path: callboxPath)
@@ -91,8 +100,10 @@ final class Hud {
         var n: UInt64?
         var answered = true
         var muted: Bool?
+        var notices = Notices()
         while !stopped {
             guard let now = client.now(after: n) else {
+                notices.heard(nil)
                 n = nil
                 if answered { log("hud: callbox does not answer; asking again every 5 s") }
                 answered = false
@@ -107,7 +118,20 @@ final class Hud {
             if !answered { log("hud: callbox answers") }
             answered = true
             n = now.n
-            DispatchQueue.main.async { self.dictating = now.dictating; self.update(); self.onNow(now) }
+            let notice = notices.heard(now)
+            DispatchQueue.main.async {
+                // A dictation starting is the news now.
+                if now.dictating && !self.dictating {
+                    self.forget()
+                }
+                self.dictating = now.dictating
+                if let notice {
+                    self.noticed(notice)
+                }
+                self.update()
+                self.onNow(now)
+                self.onLive(now.live)
+            }
             if muted != now.muted {
                 muted = now.muted
                 DispatchQueue.main.async { self.onMuteChanged() }
@@ -115,15 +139,43 @@ final class Hud {
         }
     }
 
-    /// Shows or hides the window as callbox is and Settings say.
+    /// Shows or hides the window as callbox is and Settings say: your
+    /// words while you dictate, else a notice while there is one.
     private func update() {
         // The words are kept: they may come a moment before callbox says a
         // dictation started, and the last of each is "" anyway.
-        guard enabled && dictating else {
+        guard enabled else {
             panel.hide()
             return
         }
-        panel.show(words)
+        if dictating {
+            panel.show(words)
+        } else if let notice {
+            panel.show(notice: notice)
+        } else {
+            panel.hide()
+        }
+    }
+
+    /// Shows `notice` for `noticeSeconds`; the reason is logged, never
+    /// the words.
+    private func noticed(_ notice: Notice) {
+        log("hud: nothing typed: \(notice.why)")
+        self.notice = noticeLine(notice)
+        letGo?.cancel()
+        let letGo = DispatchWorkItem { [weak self] in
+            self?.forget()
+            self?.update()
+        }
+        self.letGo = letGo
+        DispatchQueue.main.asyncAfter(deadline: .now() + noticeSeconds, execute: letGo)
+    }
+
+    /// Lets the notice go.
+    private func forget() {
+        letGo?.cancel()
+        letGo = nil
+        notice = nil
     }
 
     /// Follows `path` on speech's port while it answers, each message to

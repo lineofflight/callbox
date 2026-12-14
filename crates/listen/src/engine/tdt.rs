@@ -429,6 +429,37 @@ impl<B: Backend> Recognizer for Tdt<B> {
         self.reset();
         text
     }
+
+    /// The window ending at the audio heard, decoded whole as the last
+    /// would be, and of it what is not typed yet; nothing is typed, and
+    /// the stream goes on as it was.
+    fn peek(&mut self) -> Result<Option<String>> {
+        let total = self.start + self.samples.len();
+        if total == 0 {
+            return Ok(Some(String::new()));
+        }
+        let start = total.saturating_sub(self.layout.window_samples());
+        let start = (start.div_ceil(FRAME_SAMPLES) * FRAME_SAMPLES).max(self.start);
+        let valid = total - start;
+        let from = start - self.start;
+        self.window.fill(0.0);
+        self.window[..valid].copy_from_slice(&self.samples[from..]);
+        let encoded = self.backend.encode(&self.window, valid)?;
+        let heard = encoded.valid.min(valid.div_ceil(FRAME_SAMPLES));
+        let first = start / FRAME_SAMPLES;
+        let tokens: Vec<(i32, usize)> = decode(&mut self.backend, &encoded, 0..heard, true)?
+            .into_iter()
+            .map(|(token, frame)| (token, first + frame))
+            .collect();
+        let (new, _) = seam(&tokens, &self.pieces, &self.typed, first + heard, true);
+        Ok(Some(
+            tokens[new]
+                .iter()
+                .filter_map(|&(token, _)| self.pieces.get(token as usize))
+                .map(String::as_str)
+                .collect(),
+        ))
+    }
 }
 
 #[cfg(test)]
@@ -837,6 +868,23 @@ mod tests {
         whole.extend([(ING, 12), (500, 25), (DOT, 26)]);
         text.push_str(&tdt.finish_with(&whole));
         assert_eq!(text, format!("{} w500.", spoken(12)));
+    }
+
+    /// The words the right context holds back, looked at early, are what
+    /// the end would give, and the look types none of them.
+    #[test]
+    fn a_look_at_the_words_held_back_types_none_of_them() {
+        let mut tdt = Tdt::new(Fake::default(), vocabulary(), Layout::v3(12, 12));
+        assert_eq!(tdt.peek().unwrap(), Some(String::new()));
+        let mut text = String::new();
+        for piece in numbered(30).chunks(1280) {
+            text.push_str(&tdt.push(piece).unwrap());
+        }
+        assert_eq!(text, spoken(12));
+        let held: String = (12..30).map(|i| format!(" w{i}")).collect();
+        assert_eq!(tdt.peek().unwrap(), Some(held.clone()));
+        assert_eq!(tdt.peek().unwrap(), Some(held.clone()), "looked twice");
+        assert_eq!(tdt.finish().unwrap(), held);
     }
 
     #[test]

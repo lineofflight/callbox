@@ -174,6 +174,12 @@ impl Recognizer for Pauses {
         Ok(text)
     }
 
+    /// The recogniser's look: a pause looked into is within its head,
+    /// which it was given whole.
+    fn peek(&mut self) -> Result<Option<String>> {
+        self.inner.peek()
+    }
+
     /// Heard again as the recogniser heard it, long pauses cut short.
     fn reread(&mut self) -> Result<Option<String>> {
         self.inner.reread()

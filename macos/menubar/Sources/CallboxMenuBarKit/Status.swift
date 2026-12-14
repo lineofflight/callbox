@@ -14,12 +14,16 @@ public enum DictationState: String, Equatable {
 }
 
 /// What the menu needs of `callbox status --json`: whether the daemon
-/// answers, whether agents are muted, dictation's state, the last mutes
-/// asked for, newest first, and when quiet hours or a timed mute end.
+/// answers, whether agents are muted, dictation's state and whether it is
+/// in live mode, the last mutes asked for, newest first, and when quiet
+/// hours or a timed mute end.
 public struct Status: Equatable {
     public let running: Bool
     public let muted: Bool
     public let dictation: DictationState
+    /// Whether dictation is in live mode; false while dictation is off,
+    /// and from a daemon older than live mode, which do not say.
+    public let live: Bool
     public let recentMutes: [MuteChoice]
     /// When quiet hours end, as the clock reads it, `07:00`, while they
     /// are what mutes; else nil.
@@ -31,14 +35,21 @@ public struct Status: Equatable {
     /// nil while it does not answer.
     public let speechPort: Int?
 
-    public init(running: Bool, muted: Bool, dictation: DictationState, recentMutes: [MuteChoice] = [], quietUntil: String? = nil, mutedUntil: String? = nil, speechPort: Int? = nil) {
+    public init(running: Bool, muted: Bool, dictation: DictationState, live: Bool = false, recentMutes: [MuteChoice] = [], quietUntil: String? = nil, mutedUntil: String? = nil, speechPort: Int? = nil) {
         self.running = running
         self.muted = muted
         self.dictation = dictation
+        self.live = live
         self.recentMutes = recentMutes
         self.quietUntil = quietUntil
         self.mutedUntil = mutedUntil
         self.speechPort = speechPort
+    }
+
+    /// This status with live mode on or off, as `callbox now` says it
+    /// turned since, by the key or `callbox live`.
+    public func with(live: Bool) -> Status {
+        Status(running: running, muted: muted, dictation: dictation, live: live, recentMutes: recentMutes, quietUntil: quietUntil, mutedUntil: mutedUntil, speechPort: speechPort)
     }
 
     /// `{"daemon": ..., "speech": ...}`, each null when it does not answer;
@@ -58,6 +69,7 @@ public struct Status: Equatable {
             running: raw.daemon != nil,
             muted: raw.speech?.muted ?? false,
             dictation: raw.daemon.flatMap { DictationState(rawValue: $0.dictation.state) } ?? .off,
+            live: raw.daemon?.dictation.live ?? false,
             recentMutes: (raw.recent_mutes ?? []).map { MuteChoice(title: $0.title, argument: $0.when) },
             quietUntil: quietUntil,
             mutedUntil: mutedUntil,
@@ -82,6 +94,7 @@ public struct Status: Equatable {
 
     private struct Part: Decodable {
         let state: String
+        let live: Bool?
     }
 
     private struct Speech: Decodable {

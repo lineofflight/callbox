@@ -149,6 +149,12 @@ public final class Client {
         failure(["dictation", on ? "on" : "off"])
     }
 
+    /// `callbox live on` or `callbox live off`; it fails while dictation
+    /// is off.
+    public func live(on: Bool) -> String? {
+        failure(["live", on ? "on" : "off"])
+    }
+
     /// `callbox say --voice ID "Hi, I'm Name."`, as `callbox config` previews
     /// a voice.
     public func preview(voice id: String, name: String) -> String? {

@@ -5,11 +5,26 @@
 //! Recording starts on the press, so no word is lost while the hold is
 //! being timed. A modifier pressed with another key was a shortcut, not a
 //! dictation, and is dropped.
+//!
+//! A double tap, the second press within `DOUBLE` of the first's release,
+//! turns live mode on: the microphone stays open and each turn said is
+//! sent (`live`). There a tap sends the turn being said, and a double tap
+//! or Esc leaves; a third tap on the heels of that double tap is dropped,
+//! not a dictation started.
 
 use std::time::{Duration, Instant};
 
 /// A press shorter than this is a tap.
 pub const HOLD: Duration = Duration::from_millis(500);
+/// A press this soon after a tap's release makes a double tap.
+pub const DOUBLE: Duration = Duration::from_millis(400);
+
+/// A press at `now` makes a double tap with the release at `up`: after
+/// it, and within `DOUBLE`.
+fn soon(up: Instant, now: Instant) -> bool {
+    now.checked_duration_since(up)
+        .is_some_and(|since| since < DOUBLE)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Input {
@@ -34,6 +49,10 @@ pub enum Action {
     Stop,
     /// Drop it: nothing is typed.
     Cancel,
+    /// Live mode on, or off.
+    Live(bool),
+    /// In live mode: end the turn being said, and send it.
+    Send,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,10 +60,23 @@ enum Phase {
     Idle,
     /// The key is down and recording; a tap or a hold, not yet known.
     Pressed(Instant),
-    /// Tapped: recording with the key up.
-    Latched,
+    /// Tapped: recording with the key up, since the release.
+    Latched(Instant),
     /// Done, waiting for the key to come up.
     Closing,
+    /// Live mode left by a double tap whose second press is still down.
+    Leaving,
+    /// Live mode left by a double tap that came up then: a press within
+    /// `DOUBLE` is a third tap, and dropped.
+    Left(Instant),
+    /// Live mode, just turned on by the press still down.
+    Entering,
+    /// Live mode: when the key went down, while it is, and when the last
+    /// tap came up.
+    Live {
+        pressed: Option<Instant>,
+        tapped: Option<Instant>,
+    },
 }
 
 #[derive(Debug)]
@@ -67,39 +99,132 @@ impl Trigger {
         use Action as A;
         use Input as I;
         use Phase as P;
+        if let P::Left(up) = self.phase {
+            if matches!(input, I::Down(now) if soon(up, now)) {
+                self.phase = P::Closing;
+                return A::None;
+            }
+            self.phase = P::Idle;
+        }
         let (phase, action) = match (self.phase, input) {
             (P::Idle, I::Down(at)) => (P::Pressed(at), A::Start),
             (P::Idle, _) => (P::Idle, A::None),
 
-            (P::Pressed(at), I::Up(now)) if now.duration_since(at) < HOLD => (P::Latched, A::Latch),
+            (P::Pressed(at), I::Up(now)) if now.duration_since(at) < HOLD => {
+                (P::Latched(now), A::Latch)
+            }
             (P::Pressed(_), I::Up(_)) => (P::Idle, A::Stop),
             (P::Pressed(_), I::Other | I::Escape) => (P::Closing, A::Cancel),
             (P::Pressed(_), I::Timeout) => (P::Closing, A::Stop),
             (P::Pressed(at), I::Down(_)) => (P::Pressed(at), A::None),
 
-            (P::Latched, I::Down(_)) => (P::Closing, A::Stop),
-            (P::Latched, I::Timeout) => (P::Idle, A::Stop),
-            (P::Latched, I::Other | I::Escape) => (P::Idle, A::Cancel),
-            (P::Latched, I::Up(_)) => (P::Latched, A::None),
+            (P::Latched(up), I::Down(now)) if soon(up, now) => (P::Entering, A::Live(true)),
+            (P::Latched(_), I::Down(_)) => (P::Closing, A::Stop),
+            (P::Latched(_), I::Timeout) => (P::Idle, A::Stop),
+            (P::Latched(_), I::Other | I::Escape) => (P::Idle, A::Cancel),
+            (P::Latched(up), I::Up(_)) => (P::Latched(up), A::None),
 
             (P::Closing, I::Up(_)) => (P::Idle, A::None),
             // Esc before the key that stopped it comes up drops what waits
             // for it.
             (P::Closing, I::Escape) => (P::Closing, A::Cancel),
             (P::Closing, _) => (P::Closing, A::None),
+
+            (P::Leaving, I::Up(now)) => (P::Left(now), A::None),
+            (P::Leaving, _) => (P::Leaving, A::None),
+            // Handled before the match.
+            (P::Left(_), _) => (P::Idle, A::None),
+
+            (P::Entering, I::Up(_)) => (
+                P::Live {
+                    pressed: None,
+                    tapped: None,
+                },
+                A::None,
+            ),
+            (P::Entering, I::Escape) => (P::Closing, A::Live(false)),
+            (P::Entering, _) => (P::Entering, A::None),
+
+            (
+                P::Live {
+                    pressed: None,
+                    tapped,
+                },
+                I::Down(now),
+            ) => match tapped {
+                Some(up) if soon(up, now) => (P::Leaving, A::Live(false)),
+                _ => (
+                    P::Live {
+                        pressed: Some(now),
+                        tapped,
+                    },
+                    A::None,
+                ),
+            },
+            (
+                P::Live {
+                    pressed: Some(_), ..
+                },
+                I::Up(now),
+            ) => (
+                P::Live {
+                    pressed: None,
+                    tapped: Some(now),
+                },
+                A::Send,
+            ),
+            (P::Live { pressed, .. }, I::Escape) => {
+                let phase = if pressed.is_some() {
+                    P::Closing
+                } else {
+                    P::Idle
+                };
+                (phase, A::Live(false))
+            }
+            (live @ P::Live { .. }, _) => (live, A::None),
         };
         self.phase = phase;
         action
     }
 
     pub fn recording(&self) -> bool {
-        matches!(self.phase, Phase::Pressed(_) | Phase::Latched)
+        matches!(self.phase, Phase::Pressed(_) | Phase::Latched(_))
     }
 
     /// The key is down: a held dictation doesn't stop for quiet, and where
     /// a held modifier would reach typed keys, nothing is typed.
     pub fn key_down(&self) -> bool {
-        matches!(self.phase, Phase::Pressed(_) | Phase::Closing)
+        matches!(
+            self.phase,
+            Phase::Pressed(_)
+                | Phase::Closing
+                | Phase::Leaving
+                | Phase::Entering
+                | Phase::Live {
+                    pressed: Some(_),
+                    ..
+                }
+        )
+    }
+
+    /// Live mode is on.
+    pub fn live(&self) -> bool {
+        matches!(self.phase, Phase::Entering | Phase::Live { .. })
+    }
+
+    /// Live mode on or off from elsewhere, as the menu bar turns it: a
+    /// dictation the key runs is the caller's to end first.
+    pub fn set_live(&mut self, on: bool) {
+        let down = self.key_down();
+        self.phase = match (on, down) {
+            (true, true) => Phase::Entering,
+            (true, false) => Phase::Live {
+                pressed: None,
+                tapped: None,
+            },
+            (false, true) => Phase::Closing,
+            (false, false) => Phase::Idle,
+        };
     }
 
     /// When the key went down, while the press is still being timed.
@@ -201,6 +326,105 @@ mod tests {
         assert_eq!(t.on(Input::Up(at(200, t0))), Action::Latch);
         assert_eq!(t.on(Input::Up(at(2000, t0))), Action::None);
         assert!(t.recording() && !t.key_down());
+    }
+
+    /// Two taps, the second pressed within `DOUBLE` of the first's
+    /// release, turn live mode on; the press's release is not a tap.
+    #[test]
+    fn a_double_tap_enters_live_mode() {
+        let t0 = Instant::now();
+        let mut t = Trigger::new();
+        assert_eq!(t.on(Input::Down(t0)), Action::Start);
+        assert_eq!(t.on(Input::Up(at(100, t0))), Action::Latch);
+        assert_eq!(t.on(Input::Down(at(300, t0))), Action::Live(true));
+        assert!(t.live() && t.key_down() && !t.recording());
+        assert_eq!(t.on(Input::Up(at(380, t0))), Action::None);
+        assert!(t.live() && !t.key_down());
+    }
+
+    /// A second press later than `DOUBLE` stops the tapped dictation, as
+    /// before there was live mode.
+    #[test]
+    fn a_slower_second_tap_stops() {
+        let t0 = Instant::now();
+        let mut t = Trigger::new();
+        t.on(Input::Down(t0));
+        t.on(Input::Up(at(100, t0)));
+        let late = 100 + DOUBLE.as_millis() as u64;
+        assert_eq!(t.on(Input::Down(at(late, t0))), Action::Stop);
+        assert!(!t.live());
+    }
+
+    /// In live mode a tap sends the turn being said, and a double tap
+    /// leaves; typing goes on as it would.
+    #[test]
+    fn in_live_mode_a_tap_sends_and_a_double_tap_leaves() {
+        let t0 = Instant::now();
+        let mut t = Trigger::new();
+        t.set_live(true);
+        assert!(t.live());
+        assert_eq!(t.on(Input::Other), Action::None);
+        assert_eq!(t.on(Input::Timeout), Action::None);
+        assert_eq!(t.on(Input::Down(t0)), Action::None);
+        assert_eq!(t.on(Input::Up(at(100, t0))), Action::Send);
+        // A hold is a tap too.
+        assert_eq!(t.on(Input::Down(at(2000, t0))), Action::None);
+        assert_eq!(t.on(Input::Up(at(3000, t0))), Action::Send);
+        assert_eq!(t.on(Input::Down(at(3200, t0))), Action::Live(false));
+        assert!(!t.live() && t.key_down());
+        assert_eq!(t.on(Input::Up(at(3280, t0))), Action::None);
+        assert!(!t.key_down());
+        assert_eq!(t.on(Input::Down(at(5000, t0))), Action::Start);
+    }
+
+    /// A third tap on the heels of the double tap that left live mode,
+    /// within `DOUBLE` of its release, starts no dictation; a press after
+    /// that does.
+    #[test]
+    fn a_third_tap_after_leaving_live_mode_starts_nothing() {
+        let t0 = Instant::now();
+        let mut t = Trigger::new();
+        t.set_live(true);
+        t.on(Input::Down(t0));
+        t.on(Input::Up(at(80, t0)));
+        assert_eq!(t.on(Input::Down(at(250, t0))), Action::Live(false));
+        assert_eq!(t.on(Input::Up(at(330, t0))), Action::None);
+        assert_eq!(t.on(Input::Down(at(480, t0))), Action::None);
+        assert!(!t.recording() && t.key_down());
+        assert_eq!(t.on(Input::Up(at(560, t0))), Action::None);
+        assert!(!t.key_down() && !t.live());
+        assert_eq!(t.on(Input::Down(at(1200, t0))), Action::Start);
+        // Left at once by a press later than `DOUBLE` after.
+        let mut t = Trigger::new();
+        t.set_live(true);
+        t.on(Input::Down(t0));
+        t.on(Input::Up(at(80, t0)));
+        t.on(Input::Down(at(250, t0)));
+        t.on(Input::Up(at(330, t0)));
+        let late = 330 + DOUBLE.as_millis() as u64;
+        assert_eq!(t.on(Input::Down(at(late, t0))), Action::Start);
+    }
+
+    #[test]
+    fn escape_leaves_live_mode() {
+        let mut t = Trigger::new();
+        t.set_live(true);
+        assert_eq!(t.on(Input::Escape), Action::Live(false));
+        assert!(!t.live());
+        assert_eq!(t.on(Input::Escape), Action::None);
+    }
+
+    /// Turned off from elsewhere with the key down, it waits for the key.
+    #[test]
+    fn live_mode_turned_off_with_the_key_down_waits_for_it() {
+        let t0 = Instant::now();
+        let mut t = Trigger::new();
+        t.set_live(true);
+        t.on(Input::Down(t0));
+        t.set_live(false);
+        assert!(!t.live() && t.key_down());
+        assert_eq!(t.on(Input::Up(at(100, t0))), Action::None);
+        assert_eq!(t.on(Input::Down(at(1000, t0))), Action::Start);
     }
 
     #[test]

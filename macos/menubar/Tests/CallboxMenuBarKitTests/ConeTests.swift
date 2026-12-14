@@ -56,6 +56,24 @@ import Testing
         #expect(iconState(dictating: false, speaking: true, muted: true, level: 0.5) == .agentSpeaking(level: 0.5))
     }
 
+    /// Live mode listening between turns is a dictation's cone, silent
+    /// or loud, over a mute too: the microphone is open.
+    @Test func liveModeListeningIsDictating() {
+        #expect(iconState(dictating: false, speaking: false, muted: false, live: true, level: 0) == .dictating(level: 0))
+        #expect(iconState(dictating: false, speaking: false, muted: true, live: true, level: 0.3) == .dictating(level: 0.3))
+        #expect(iconState(dictating: true, speaking: false, muted: false, live: true, level: 0.3) == .dictating(level: 0.3))
+    }
+
+    /// An agent speaking over live mode is the agent's cone, paused
+    /// before it sounds as ever, until a turn is said over it.
+    @Test func anAgentSpeaksOverLiveModeUntilATurnIsSaid() {
+        #expect(iconState(dictating: false, speaking: true, muted: false, live: true, level: 0) == .paused)
+        #expect(iconState(dictating: false, speaking: true, muted: false, live: true, level: 0.4) == .agentSpeaking(level: 0.4))
+        let was = CallboxIconState.agentSpeaking(level: 0.4)
+        #expect(iconState(dictating: false, speaking: true, muted: false, live: true, level: 0, was: was) == .agentSpeaking(level: 0))
+        #expect(iconState(dictating: true, speaking: true, muted: false, live: true, level: 0.4, was: was) == .dictating(level: 0.4))
+    }
+
     /// Only a dictation changes with time alone; the rest move with the
     /// level or not at all, so an idle icon needs no frames.
     @Test func onlyADictationBreathes() {

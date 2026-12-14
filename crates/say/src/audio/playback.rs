@@ -132,7 +132,7 @@ impl Feed {
         // Only what plays is heard: a stream left open with nothing to
         // play is quiet.
         if self.count != before && self.level.listened() {
-            self.level.heard(level::loudest(out, channels));
+            self.level.played(level::loudest(out, channels));
         }
     }
 

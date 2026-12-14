@@ -2,6 +2,9 @@ import Foundation
 
 /// One line of the dropdown, as the app draws it.
 public enum MenuEntry: Equatable {
+    /// Live Mode, a title over a line saying how it is, beside a switch
+    /// that runs `callbox live on` or `off`.
+    case live(LiveSwitch)
     /// A dictation; clicking it copies it, as `callbox history copy <number>`.
     case dictation(number: Int, label: String)
     /// Forget every dictation kept, as `callbox history clear`.
@@ -96,15 +99,52 @@ public func dictationSwitch(status: Status?, turning: Bool?) -> DictationSwitch 
     return DictationSwitch(on: status.dictation.isOn, enabled: true, note: note)
 }
 
+/// The Live Mode switch at the top of the dropdown: whether it is on,
+/// whether it can be flipped, and the line under its title, which says
+/// why when it cannot.
+public struct LiveSwitch: Equatable {
+    public let on: Bool
+    public let enabled: Bool
+    public let subtitle: String
+
+    public init(on: Bool, enabled: Bool, subtitle: String) {
+        self.on = on
+        self.enabled = enabled
+        self.subtitle = subtitle
+    }
+}
+
+/// The switch for `status`, nil when `callbox status` did not answer, while
+/// `turning` it on or off, or nil when nothing is: on while dictation is
+/// in live mode, held while `callbox live on` or `off` runs, and flipped
+/// only while dictation is on.
+public func liveSwitch(status: Status?, turning: Bool?) -> LiveSwitch {
+    guard let status, status.running else {
+        return LiveSwitch(on: false, enabled: false, subtitle: "Callbox is not running")
+    }
+    if let turning {
+        return LiveSwitch(on: turning, enabled: false, subtitle: turning ? "Turning on…" : "Turning off…")
+    }
+    switch status.dictation {
+    case .on:
+        return LiveSwitch(on: status.live, enabled: true, subtitle: status.live ? "Listening" : "Off")
+    case .starting:
+        return LiveSwitch(on: false, enabled: false, subtitle: "Dictation is starting")
+    case .off, .waiting, .failed:
+        return LiveSwitch(on: false, enabled: false, subtitle: "Dictation is off")
+    }
+}
+
 /// What the dropdown shows for `status`, nil when `callbox status` did not
-/// answer, and `history`: a line saying what clicking one does, the
-/// dictations, newest first, and Delete All History; `pending`, what
-/// an action still running is doing, such as `muting agents…`; then
-/// mute or unmute, under a line saying it is muted, and until when,
-/// disabled when callbox is not running, then Settings and
-/// Quit. Dictation's switch is on Settings' You tab.
-public func menuEntries(status: Status?, history: [Dictation], pending: String? = nil, now: Date = Date(), calendar: Calendar = .current) -> [MenuEntry] {
-    var entries: [MenuEntry] = []
+/// answer, and `history`: Live Mode's switch, held while `turningLive` it
+/// on or off; a line saying what clicking one does, the dictations,
+/// newest first, and Delete All History; `pending`, what an action still
+/// running is doing, such as `muting agents…`; then mute or unmute, under
+/// a line saying it is muted, and until when, disabled when callbox is
+/// not running, then Settings and Quit. Dictation's switch is on
+/// Settings' You tab.
+public func menuEntries(status: Status?, history: [Dictation], pending: String? = nil, turningLive: Bool? = nil, now: Date = Date(), calendar: Calendar = .current) -> [MenuEntry] {
+    var entries: [MenuEntry] = [.live(liveSwitch(status: status, turning: turningLive)), .separator]
     if !history.isEmpty {
         entries.append(contentsOf: [.disabled("Add to clipboard"), .separator])
         entries.append(contentsOf: history.map { .dictation(number: $0.number, label: menuLabel($0.text)) })
@@ -131,4 +171,24 @@ public func menuEntries(status: Status?, history: [Dictation], pending: String? 
     }
     entries.append(contentsOf: [.separator, .settings, .quit])
     return entries
+}
+
+/// Whether the dropdown went from `before` to `after` in Live Mode's line
+/// alone, which is then drawn again in place, so its switch slides, and
+/// the open menu is left as it is.
+public func onlyLiveChanged(_ before: [MenuEntry], _ after: [MenuEntry]) -> Bool {
+    guard before != after, before.count == after.count else { return false }
+    return zip(before, after).allSatisfy { was, now in
+        switch (was, now) {
+        case (.live, .live): true
+        default: was == now
+        }
+    }
+}
+
+/// The status once `callbox live` has answered the switch flipped `live`:
+/// turned so, unless it `failed`, so the switch is free again at once,
+/// not after the next read of the status.
+public func answered(_ status: Status?, live: Bool, failed: Bool) -> Status? {
+    failed ? status : status?.with(live: live)
 }

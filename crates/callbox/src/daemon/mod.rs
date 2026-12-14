@@ -55,6 +55,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use tokio::sync::{Notify, mpsc};
+use tokio::time::MissedTickBehavior;
 use tracing::{info, warn};
 
 /// How often the daemon looks for a part that ended on its own, and at
@@ -376,6 +377,17 @@ fn hush_for(slot: Hush) -> impl Fn() -> Box<dyn listen::session::Hush> + Send + 
     }
 }
 
+/// Whether say, in this process, speaks or has speech queued: live mode
+/// hears nothing then on speakers. In a run of listen alone, never.
+fn speaking_in(slot: Hush) -> impl Fn() -> bool + Send + 'static {
+    move || {
+        slot.lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .as_ref()
+            .is_some_and(|speech| speech.speaking())
+    }
+}
+
 /// say, held for a dictation: what agents say waits while this lives.
 struct Dictating {
     speech: Arc<Speech>,
@@ -491,6 +503,8 @@ impl Daemon {
         self.start().await;
         let mut tick = tokio::time::interval(TICK);
         let mut recheck = tokio::time::interval(RECHECK);
+        // Not for each second it was not asked.
+        recheck.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let stopped = stopped();
         tokio::pin!(stopped);
         let stirred = self.stirred.clone();
@@ -515,7 +529,7 @@ impl Daemon {
                     None => return Ok(()),
                 },
                 _ = tick.tick() => self.tick().await,
-                _ = recheck.tick() => self.recheck(),
+                _ = recheck.tick(), if matches!(self.listen, ListenPart::Waiting(_)) => self.recheck(),
                 () = stirred.notified() => {}
             }
         }
@@ -586,6 +600,35 @@ impl Daemon {
             Request::Grant(which) => grant(self.granter.as_ref(), which),
             Request::Record => self.record(connection),
             Request::Now(_) => self.now_line(),
+            Request::Live(on) => self.live(on),
+        }
+    }
+
+    /// Live mode on, off or flipped: `on` or `off`, as it now is; or why
+    /// not.
+    fn live(&self, on: Option<bool>) -> String {
+        let listen = match self.listening() {
+            Ok(listen) => listen,
+            Err(why) => return why,
+        };
+        match listen.live(on) {
+            Ok(on) => if on { "on" } else { "off" }.to_string(),
+            Err(e) => error(&format!("{e:#}")),
+        }
+    }
+
+    /// listen, while it is on; else the reply saying why it is not.
+    fn listening(&self) -> Result<&Listen, String> {
+        match &self.listen {
+            ListenPart::On { listen, .. } => Ok(listen),
+            ListenPart::Starting { .. } => Err(error("dictation is starting")),
+            ListenPart::Waiting(missing) => Err(error(&format!(
+                "dictation is waiting for {missing}; `callbox dictation on` asks for {}",
+                pronoun(missing)
+            ))),
+            ListenPart::Off | ListenPart::Failed { .. } => Err(error(
+                "dictation is off; `callbox dictation on` turns it on",
+            )),
         }
     }
 
@@ -598,8 +641,13 @@ impl Daemon {
     /// listen recording, and say's speech and mute, with no part on,
     /// nothing.
     fn doing(&self) -> Now {
-        let dictating =
-            matches!(&self.listen, ListenPart::On { listen, .. } if listen.status().recording);
+        let status = match &self.listen {
+            ListenPart::On { listen, .. } => Some(listen.status()),
+            _ => None,
+        };
+        let dictating = status.as_ref().is_some_and(|status| status.recording);
+        let live = status.as_ref().is_some_and(|status| status.live);
+        let notice = status.and_then(|status| status.notice);
         let speech = self
             .hush
             .lock()
@@ -611,6 +659,8 @@ impl Daemon {
             speaking: speech.as_ref().is_some_and(|speech| speech.speaking()),
             muted: speech.as_ref().is_some_and(|speech| speech.muted()),
             speaker: speech.and_then(|speech| speech.speaker()),
+            live,
+            notice,
         }
     }
 
@@ -819,11 +869,20 @@ impl Daemon {
         let doing = Arc::new(Mutex::new(if present { LOADING } else { FETCHING }));
         let (loading, said) = (config.clone(), doing.clone());
         let (options, hush) = (self.options.clone(), hush_for(self.hush.clone()));
+        let speaking = speaking_in(self.hush.clone());
         let (messages, changed) = (self.messages.clone(), self.changed());
         let feeds = self.feeds.clone();
         tokio::task::spawn_blocking(move || {
             let loaded = panic::catch_unwind(AssertUnwindSafe(|| {
-                load(loading, &options, &models, hush, changed, feeds, &said)
+                load(
+                    loading,
+                    &options,
+                    &models,
+                    (hush, speaking),
+                    changed,
+                    feeds,
+                    &said,
+                )
             }))
             .unwrap_or_else(|_| Err(anyhow::anyhow!("dictation panicked while starting")));
             let _ = messages.blocking_send(Message::Loaded {
@@ -885,18 +944,9 @@ impl Daemon {
     /// A dictation for the client on `connection`, whose words go back on
     /// it as they come: `ok`, its client watched for a `stop`; or why not.
     fn hear(&self, connection: &dyn Connection) -> String {
-        let listen = match &self.listen {
-            ListenPart::On { listen, .. } => listen,
-            ListenPart::Starting { .. } => return error("dictation is starting"),
-            ListenPart::Waiting(missing) => {
-                return error(&format!(
-                    "dictation is waiting for {missing}; `callbox dictation on` asks for {}",
-                    pronoun(missing)
-                ));
-            }
-            ListenPart::Off | ListenPart::Failed { .. } => {
-                return error("dictation is off; `callbox dictation on` turns it on");
-            }
+        let listen = match self.listening() {
+            Ok(listen) => listen,
+            Err(why) => return why,
         };
         let (output, watched) = match connection.try_clone().and_then(|output| {
             let watched = connection.try_clone()?;
@@ -1144,8 +1194,10 @@ impl Daemon {
                     recogniser: Some(status.engine),
                     key: Some(status.key),
                     recording: Some(status.recording),
+                    live: Some(status.live),
                     dictations: Some(status.dictations),
                     last_error: status.last_error,
+                    secure_input: status.secure_input.map(|held| held.words()),
                     ..PartStatus::default()
                 }
             }
@@ -1171,7 +1223,10 @@ fn load(
     config: listen::config::Config,
     options: &listen::part::Options,
     models: &Path,
-    hush: impl Fn() -> Box<dyn listen::session::Hush> + Send + 'static,
+    (hush, speaking): (
+        impl Fn() -> Box<dyn listen::session::Hush> + Send + 'static,
+        impl Fn() -> bool + Send + 'static,
+    ),
     changed: Changed,
     feeds: Feeds,
     doing: &Mutex<&'static str>,
@@ -1183,7 +1238,9 @@ fn load(
         config: common::paths::config_file(),
         history: common::paths::history_file(),
     };
-    Listen::on(config, options, models, files, hush, changed, feeds)
+    Listen::on(
+        config, options, models, files, hush, speaking, changed, feeds,
+    )
 }
 
 /// What `config` hears with, fetched if it is missing, by one load at a
@@ -1788,6 +1845,50 @@ mod tests {
         assert_eq!(refused(starting), "error: dictation is starting");
     }
 
+    /// Live mode, as `callbox live` and the menu bar's switch ask: refused
+    /// while dictation is off, else on and off, as it now is.
+    #[test]
+    fn live_mode_is_turned_on_and_off_while_listen_is_on() {
+        let off = daemon(ListenPart::Off, Grants::BOTH, true);
+        assert_eq!(
+            off.live(Some(true)),
+            "error: dictation is off; `callbox dictation on` turns it on"
+        );
+        let dir = tempfile::tempdir().unwrap();
+        let config = listen::config::Config {
+            sounds: false,
+            history: false,
+            ..listen::config::Config::default()
+        };
+        let files = listen::session::Files {
+            vocabulary: dir.path().join("vocabulary.txt"),
+            config: dir.path().join("config.toml"),
+            history: dir.path().join("history.txt"),
+        };
+        let listen = Listen::on_with(
+            config.clone(),
+            Box::new(Deaf),
+            Box::new(Tone::default()),
+            Box::new(SocketOutput(Box::new(Nowhere))),
+            files,
+            false,
+            || Box::new(()),
+            common::Changed::default(),
+            common::words::Words::default(),
+            None,
+        )
+        .unwrap();
+        let mut d = daemon(ListenPart::On { listen, config }, Grants::BOTH, true);
+        assert_eq!(d.live(Some(true)), "on");
+        assert!(d.doing().live);
+        assert_eq!(d.live(None), "off");
+        assert_eq!(d.live(Some(false)), "off");
+        assert!(!d.doing().live);
+        if let ListenPart::On { listen, .. } = std::mem::replace(&mut d.listen, ListenPart::Off) {
+            listen.off();
+        }
+    }
+
     /// The answer that has callbox start again says so, not that listen
     /// still waits for the grant it now has.
     #[cfg(target_os = "macos")]
@@ -2283,7 +2384,7 @@ mod tests {
         runtime.block_on(d.answer("now", Box::new(client.clone())));
         assert_eq!(
             sent(&client),
-            "{\"n\":0,\"dictating\":false,\"speaking\":false,\"speaker\":null,\"muted\":false}\n"
+            "{\"n\":0,\"dictating\":false,\"speaking\":false,\"speaker\":null,\"muted\":false,\"live\":false}\n"
         );
         let claude = claude_speaks(&mut d);
         let client = Kept::default();
@@ -2297,6 +2398,8 @@ mod tests {
                 speaking: true,
                 speaker: Some(claude),
                 muted: false,
+                live: false,
+                notice: None,
             }
         );
     }
@@ -2398,6 +2501,67 @@ mod tests {
         );
     }
 
+    /// Fails as it hears.
+    struct Broken;
+
+    impl listen::engine::Recognizer for Broken {
+        fn name(&self) -> &'static str {
+            "broken"
+        }
+
+        fn reset(&mut self) {}
+
+        fn push(&mut self, _samples: &[f32]) -> anyhow::Result<String> {
+            anyhow::bail!("the model fell over")
+        }
+
+        fn finish(&mut self) -> anyhow::Result<String> {
+            Ok(String::new())
+        }
+    }
+
+    /// Why the last dictation typed nothing is told with what callbox is
+    /// doing, for the window shown while you dictate to say.
+    #[test]
+    fn why_a_dictation_typed_nothing_reads_in_now() {
+        let dir = tempfile::tempdir().unwrap();
+        let config = listen::config::Config {
+            sounds: false,
+            history: false,
+            ..listen::config::Config::default()
+        };
+        let files = listen::session::Files {
+            vocabulary: dir.path().join("vocabulary.txt"),
+            config: dir.path().join("config.toml"),
+            history: dir.path().join("history.txt"),
+        };
+        let listen = Listen::on_with(
+            config.clone(),
+            Box::new(Broken),
+            Box::new(Tone::default()),
+            Box::new(SocketOutput(Box::new(Nowhere))),
+            files,
+            false,
+            || Box::new(()),
+            common::Changed::default(),
+            common::words::Words::default(),
+            None,
+        )
+        .unwrap();
+        listen.key(KeyEvent::Down).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while listen.status().notice.is_none() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let mut d = daemon(ListenPart::On { listen, config }, Grants::BOTH, true);
+        d.refresh();
+        let why = d.now.notice.as_ref().map(|notice| notice.why);
+        assert_eq!(why, Some(listen::notice::Why::Recogniser));
+        if let ListenPart::On { listen, .. } = std::mem::replace(&mut d.listen, ListenPart::Off) {
+            listen.off();
+        }
+    }
+
     /// A waiting client that goes away is let go at once, and never
     /// answered.
     #[test]
@@ -2432,7 +2596,7 @@ mod tests {
         d.expire(Instant::now() + WAIT);
         assert_eq!(
             sent(&waiting),
-            "{\"n\":0,\"dictating\":false,\"speaking\":false,\"speaker\":null,\"muted\":false}\n"
+            "{\"n\":0,\"dictating\":false,\"speaking\":false,\"speaker\":null,\"muted\":false,\"live\":false}\n"
         );
         assert!(d.waiting.is_empty());
         assert!(let_go(&waiting));

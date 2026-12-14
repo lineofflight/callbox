@@ -5,7 +5,7 @@ use anyhow::{Context, Result, bail};
 use common::level::Level;
 use common::resample::StreamResampler;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 
@@ -19,6 +19,42 @@ enum Cmd {
 
 pub struct Recording {
     cmd: Sender<Cmd>,
+    zeros: Arc<Zeros>,
+}
+
+/// Whether a recording's device has sent sound, exact zeros alone, or
+/// nothing yet: told by its callback, read as the dictation ends.
+struct Zeros(AtomicU8);
+
+impl Zeros {
+    const NOTHING: u8 = 0;
+    const ZEROS: u8 = 1;
+    const SOUND: u8 = 2;
+
+    /// Notes what the device sent in `data`; once sound has come, nothing
+    /// more is looked at.
+    fn heard(&self, data: &[f32]) {
+        if data.is_empty() || self.0.load(Ordering::Relaxed) == Self::SOUND {
+            return;
+        }
+        let sent = if data.iter().any(|&s| s != 0.0) {
+            Self::SOUND
+        } else {
+            Self::ZEROS
+        };
+        self.0.fetch_max(sent, Ordering::Relaxed);
+    }
+
+    /// Whether everything sent so far was exactly zero.
+    fn only(&self) -> bool {
+        self.0.load(Ordering::Relaxed) == Self::ZEROS
+    }
+}
+
+impl Default for Zeros {
+    fn default() -> Zeros {
+        Zeros(AtomicU8::new(Zeros::NOTHING))
+    }
 }
 
 /// The errors a recording's stream has reported. A sound card that loses
@@ -55,6 +91,8 @@ pub fn start(level: Level) -> Result<Recording> {
 pub fn start_at(target: u32, level: Level) -> Result<Recording> {
     let (cmd_tx, cmd_rx) = channel::<Cmd>();
     let (ready_tx, ready_rx) = channel::<Result<()>>();
+    let zeros = Arc::new(Zeros::default());
+    let sent = zeros.clone();
     std::thread::Builder::new()
         .name("listen-capture".into())
         .spawn(move || {
@@ -85,6 +123,7 @@ pub fn start_at(target: u32, level: Level) -> Result<Recording> {
                     config,
                     move |data: &[f32], _: &cpal::InputCallbackInfo| {
                         b.lock().unwrap().extend_from_slice(data);
+                        sent.heard(data);
                         if level.listened() {
                             level.heard(common::level::loudest(data, channels));
                         }
@@ -117,7 +156,7 @@ pub fn start_at(target: u32, level: Level) -> Result<Recording> {
             }
         })?;
     ready_rx.recv().context("capture thread died")??;
-    Ok(Recording { cmd: cmd_tx })
+    Ok(Recording { cmd: cmd_tx, zeros })
 }
 
 /// The buffer to ask of `host` for a recording at `rate`. On Linux the
@@ -226,6 +265,12 @@ pub trait Recorded: Send {
     /// Stops and returns the audio not yet taken.
     fn stop(self: Box<Self>) -> Result<Vec<f32>>;
     fn cancel(self: Box<Self>);
+    /// Whether every sample the device has sent was exactly zero: no room
+    /// is that quiet, but a muted microphone, the wrong one, or one whose
+    /// grant was taken back is. False where it cannot be told.
+    fn zeros(&self) -> bool {
+        false
+    }
 }
 
 pub trait Capturer: Send + Sync {
@@ -278,6 +323,10 @@ impl Recorded for Recording {
 
     fn cancel(self: Box<Self>) {
         Recording::cancel(*self)
+    }
+
+    fn zeros(&self) -> bool {
+        self.zeros.only()
     }
 }
 
@@ -341,6 +390,22 @@ mod tests {
             }
             assert_eq!(asked, cpal::BufferSize::Default, "{host:?}");
         }
+    }
+
+    /// Exact zeros alone are a microphone that sends nothing; the quietest
+    /// room still sends something.
+    #[test]
+    fn a_recording_of_exact_zeros_alone_is_told_from_a_quiet_room() {
+        let zeros = Zeros::default();
+        assert!(!zeros.only(), "nothing sent yet");
+        zeros.heard(&[0.0; 512]);
+        zeros.heard(&[]);
+        zeros.heard(&[-0.0; 4]);
+        assert!(zeros.only());
+        zeros.heard(&[0.0, 1e-7, 0.0]);
+        assert!(!zeros.only(), "the quietest room");
+        zeros.heard(&[0.0; 512]);
+        assert!(!zeros.only(), "once sound, always");
     }
 
     #[test]

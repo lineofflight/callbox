@@ -659,22 +659,34 @@ const LEVEL_EVERY: Duration = Duration::from_millis(50);
 
 /// What is heard, sent over a WebSocket as `{"level":0.42}`, 0 to 1:
 /// about 20 times a second while something is, once more as 0 once it
-/// ends, and nothing while nothing is. The level alone leaves, never the
-/// sound. Audio is measured only while a client listens, and each is let
+/// ends, and nothing while nothing is, with no clock running. Speech on
+/// its way is what is heard, nothing until it plays, over a microphone
+/// live mode keeps open. The level alone leaves, never the sound. Audio is measured only while a client listens, and each is let
 /// go once it goes away or say stops.
 async fn level_socket(State(state): State<AppState>, upgrade: WebSocketUpgrade) -> Response {
-    upgrade.on_upgrade(move |socket| send_level(socket, state.level, state.shutdown))
+    upgrade.on_upgrade(move |socket| send_level(socket, state.level, state.speech, state.shutdown))
 }
 
-async fn send_level(mut socket: WebSocket, level: Level, shutdown: CancellationToken) {
+async fn send_level(
+    mut socket: WebSocket,
+    level: Level,
+    speech: Arc<Speech>,
+    shutdown: CancellationToken,
+) {
     let _listening = level.listen();
     let mut tick = tokio::time::interval(LEVEL_EVERY);
     tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
     let (mut seen, _) = level.last();
     let mut quiet = true;
     loop {
+        // With nothing to send, no clock runs until there is.
+        let asleep = quiet && level.last().0 == seen;
         tokio::select! {
-            _ = tick.tick() => {}
+            _ = tick.tick(), if !asleep => {}
+            _ = level.stirred(seen), if asleep => {
+                tick.reset_immediately();
+                continue;
+            }
             _ = shutdown.cancelled() => break,
             // What the client sends is ignored; its going away ends this.
             received = socket.recv() => match received {
@@ -683,8 +695,11 @@ async fn send_level(mut socket: WebSocket, level: Level, shutdown: CancellationT
             },
         }
         let (count, loudness) = level.last();
-        let sent = if count != seen {
-            seen = count;
+        let heard = count != seen;
+        seen = count;
+        // Speech on its way is nothing until it plays: what an open
+        // microphone hears meanwhile is not its level.
+        let sent = if heard && (level.playing() || !speech.sounding()) {
             quiet = false;
             loudness
         } else if !quiet {
@@ -700,10 +715,6 @@ async fn send_level(mut socket: WebSocket, level: Level, shutdown: CancellationT
     }
     let _ = socket.send(Message::Close(None)).await;
 }
-
-/// How often the words are looked at for a change: 10 times a second,
-/// while a dictation's change about once a second.
-const WORDS_EVERY: Duration = Duration::from_millis(100);
 
 /// The words a dictation has heard so far, sent over a WebSocket as
 /// `{"words":"We split the daemon"}`, all of them each time they change
@@ -747,14 +758,12 @@ fn here(carrier: Option<bool>) -> Result<(), Box<Response>> {
 
 async fn send_words(mut socket: WebSocket, words: Words, shutdown: CancellationToken) {
     let _listening = words.listen();
-    let mut tick = tokio::time::interval(WORDS_EVERY);
-    tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
     // A dictation that ended before the client came is none of its.
     let mut seen = words.after(None).filter(|h| h.ended).map(|h| h.n);
     let mut sent = String::new();
     loop {
         tokio::select! {
-            _ = tick.tick() => {}
+            () = words.stirred(seen) => {}
             _ = shutdown.cancelled() => break,
             // What the client sends is ignored; its going away ends this.
             received = socket.recv() => match received {

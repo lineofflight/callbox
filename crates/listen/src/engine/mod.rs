@@ -65,6 +65,13 @@ pub trait Recognizer: Send {
     /// its text. The recogniser is then ready for the next dictation.
     fn finish(&mut self) -> Result<String>;
 
+    /// The words it holds back for audio after them, looked at now as if
+    /// the dictation ended here, without giving them: what `finish` would
+    /// add were nothing more said, as at a pause. `None` where it cannot.
+    fn peek(&mut self) -> Result<Option<String>> {
+        Ok(None)
+    }
+
     /// The dictation `finish` just ended, heard again whole, each word
     /// with all the others in view, which is typed in place of the
     /// stream, punctuation and capitals included: `None` where the

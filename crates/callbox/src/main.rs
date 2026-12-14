@@ -45,6 +45,12 @@ enum Command {
         #[arg(value_enum, value_name = "on|off")]
         switch: Switch,
     },
+    /// Turn live mode on or off, or flip it: the microphone stays open and
+    /// each turn you say is typed and sent with Return, until you leave it.
+    Live {
+        #[arg(value_enum, value_name = "on|off")]
+        switch: Option<Switch>,
+    },
     /// Show callbox and each part: speech's agents and dictation's key.
     Status {
         /// Print the daemon's status and speech's raw `/health` response as
@@ -630,6 +636,14 @@ fn now(json: bool, after: Option<u64>) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Live mode as `switch` says, or flipped: prints which it now is.
+fn live(switch: Option<Switch>) -> anyhow::Result<()> {
+    let on = switch.map(|switch| switch == Switch::On);
+    let reply = protocol::ask(&common::paths::socket(), &Request::Live(on))?;
+    out!("live mode {}", protocol::outcome(&reply)?);
+    Ok(())
+}
+
 fn key(verb: Verb) -> anyhow::Result<()> {
     let reply = protocol::ask(&common::paths::socket(), &Request::Key(verb))?;
     protocol::outcome(&reply)?;
@@ -793,6 +807,7 @@ fn dispatch(command: Command) -> anyhow::Result<()> {
         Command::Dictation {
             switch: Switch::Off,
         } => service::listen_off(),
+        Command::Live { switch } => live(switch),
         #[cfg(windows)]
         Command::Supervise => noted(service::supervise(), true),
         Command::Status { json } => runtime.block_on(status(&Config::load(), json)),
@@ -961,6 +976,23 @@ mod tests {
             })
         ));
         assert!(parse(&["callbox", "dictation"]).is_err(), "on or off");
+        assert!(matches!(
+            parse(&["callbox", "live"]),
+            Ok(Command::Live { switch: None })
+        ));
+        assert!(matches!(
+            parse(&["callbox", "live", "on"]),
+            Ok(Command::Live {
+                switch: Some(Switch::On)
+            })
+        ));
+        assert!(matches!(
+            parse(&["callbox", "live", "off"]),
+            Ok(Command::Live {
+                switch: Some(Switch::Off)
+            })
+        ));
+        assert!(parse(&["callbox", "live", "now"]).is_err());
         assert!(parse(&["callbox", "dictation", "now"]).is_err());
         assert!(parse(&["callbox", "listen", "on"]).is_err(), "the old name");
         // The doc comment's period is clap's to drop here.

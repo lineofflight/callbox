@@ -4,9 +4,9 @@ import CallboxMenuBarKit
 /// The status item's icon as callbox is: told what `callbox now` says and
 /// each level `/level` sends, it eases the level as a meter's needle
 /// would and draws the cone for it. Frames run, 30 a second, only while
-/// something moves: a dictation's breath, or the needle on its way to
-/// the last level. At rest, paused, muted, or an agent gone quiet, no
-/// timer runs. Under reduced motion it neither breathes nor swells.
+/// something moves: the breath of a dictation or of live mode listening,
+/// or the needle on its way to the last level. At rest, paused, muted,
+/// or an agent gone quiet, no timer runs. Under reduced motion it neither breathes nor swells.
 final class StatusIcon {
     private static let frame: TimeInterval = 1.0 / 30
 
@@ -14,6 +14,7 @@ final class StatusIcon {
     private var dictating = false
     private var speaking = false
     private var muted = false
+    private var live = false
     /// The last level heard, which the needle eases toward.
     private var target = 0.0
     private var needle = Ballistics()
@@ -35,15 +36,24 @@ final class StatusIcon {
 
     /// What `callbox now` said, nil when callbox does not answer.
     func show(_ now: Now?) {
-        show(dictating: now?.dictating ?? false, speaking: now?.speaking ?? false, muted: now?.muted ?? false)
+        show(dictating: now?.dictating ?? false, speaking: now?.speaking ?? false, muted: now?.muted ?? false, live: now?.live ?? false)
     }
 
-    func show(dictating: Bool, speaking: Bool, muted: Bool) {
+    func show(dictating: Bool, speaking: Bool, muted: Bool, live: Bool = false) {
+        // An agent's turn starts from nothing: what the microphone heard
+        // until then, as live mode does between turns, is not its voice.
+        let agent = speaking && !dictating
+        if agent && !(self.speaking && !self.dictating) {
+            needle = Ballistics()
+            target = 0
+        }
         self.dictating = dictating
         self.speaking = speaking
         self.muted = muted
-        // Nothing is heard between turns, whatever came last.
-        if !dictating && !speaking { target = 0 }
+        self.live = live
+        // Nothing is heard between turns, whatever came last, unless live
+        // mode listens.
+        if !dictating && !speaking && !live { target = 0 }
         update()
     }
 
@@ -87,7 +97,7 @@ final class StatusIcon {
     private func advance(by seconds: TimeInterval) {
         needle.step(toward: target, over: seconds)
         let was = state
-        state = iconState(dictating: dictating, speaking: speaking, muted: muted, level: needle.value, was: was)
+        state = iconState(dictating: dictating, speaking: speaking, muted: muted, live: live, level: needle.value, was: was)
         let now = CACurrentMediaTime()
         if state.breathes && !was.breathes { breathing = now }
         let shape = still

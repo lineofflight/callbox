@@ -13,7 +13,7 @@ mod keymap;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
-mod macos;
+pub(crate) mod macos;
 #[cfg(target_os = "linux")]
 mod wayland;
 #[cfg(windows)]
@@ -27,6 +27,18 @@ pub trait Output: Send {
     /// The app in front, by an id that is stable while it runs; `None`
     /// where the system will not say.
     fn front(&self) -> Option<i64>;
+
+    /// The window in front as a turn of live mode starts, passing over
+    /// callbox's own, as its menu bar's menu that turned it on.
+    fn front_other(&self) -> Option<i64> {
+        self.front()
+    }
+
+    /// Bring `window`, as `front` names one, and its app to the front:
+    /// whether it is still there to be. Where the system will not, never.
+    fn raise(&self, _window: i64) -> bool {
+        false
+    }
 
     /// The folder the app in front works in, as a terminal's directory or
     /// that of an editor's open file, for the vocabulary of the project
@@ -59,6 +71,12 @@ pub trait Output: Send {
     /// presses of Delete would, marked as its own as typed text is.
     fn erase(&mut self, _chars: usize) -> Result<()> {
         anyhow::bail!("this output cannot take back what it typed")
+    }
+
+    /// Press Return, marked as its own as typed text is: live mode sends
+    /// each turn so. Key dictations never press it.
+    fn enter(&mut self) -> Result<()> {
+        anyhow::bail!("this output cannot press Return")
     }
 }
 
