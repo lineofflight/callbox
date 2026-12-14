@@ -88,6 +88,12 @@ impl Level {
         self.wake();
     }
 
+    /// Whether speech plays, or did a moment ago: what was noted last is
+    /// then its own, not the microphone's.
+    pub fn playing(&self) -> bool {
+        now() < self.0.playing.load(Relaxed)
+    }
+
     /// The last buffer noted: how many have been, wrapping, and how loud
     /// it was, 0 to 1.
     pub fn last(&self) -> (u32, f32) {

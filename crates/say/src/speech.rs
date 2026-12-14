@@ -336,6 +336,12 @@ impl Speech {
         !self.line.places().is_empty()
     }
 
+    /// Whether speech is on its way: queued or playing, and not kept
+    /// waiting for a dictation by a `Deferred`.
+    pub fn sounding(&self) -> bool {
+        self.speaking() && !self.gate.closed()
+    }
+
     /// Whose reply is being synthesised or played. `None` when nothing
     /// is, for `/say`, and while a `Deferred` keeps what is said waiting
     /// for a dictation, when it is not heard.

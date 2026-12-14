@@ -659,15 +659,20 @@ const LEVEL_EVERY: Duration = Duration::from_millis(50);
 
 /// What is heard, sent over a WebSocket as `{"level":0.42}`, 0 to 1:
 /// about 20 times a second while something is, once more as 0 once it
-/// ends, and nothing while nothing is, with no clock running. Speech
-/// playing is what is heard, over a microphone live mode keeps open. The
-/// level alone leaves, never the sound. Audio is measured only while a client listens, and each is let
+/// ends, and nothing while nothing is, with no clock running. Speech on
+/// its way is what is heard, nothing until it plays, over a microphone
+/// live mode keeps open. The level alone leaves, never the sound. Audio is measured only while a client listens, and each is let
 /// go once it goes away or say stops.
 async fn level_socket(State(state): State<AppState>, upgrade: WebSocketUpgrade) -> Response {
-    upgrade.on_upgrade(move |socket| send_level(socket, state.level, state.shutdown))
+    upgrade.on_upgrade(move |socket| send_level(socket, state.level, state.speech, state.shutdown))
 }
 
-async fn send_level(mut socket: WebSocket, level: Level, shutdown: CancellationToken) {
+async fn send_level(
+    mut socket: WebSocket,
+    level: Level,
+    speech: Arc<Speech>,
+    shutdown: CancellationToken,
+) {
     let _listening = level.listen();
     let mut tick = tokio::time::interval(LEVEL_EVERY);
     tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
@@ -690,8 +695,11 @@ async fn send_level(mut socket: WebSocket, level: Level, shutdown: CancellationT
             },
         }
         let (count, loudness) = level.last();
-        let sent = if count != seen {
-            seen = count;
+        let heard = count != seen;
+        seen = count;
+        // Speech on its way is nothing until it plays: what an open
+        // microphone hears meanwhile is not its level.
+        let sent = if heard && (level.playing() || !speech.sounding()) {
             quiet = false;
             loudness
         } else if !quiet {
