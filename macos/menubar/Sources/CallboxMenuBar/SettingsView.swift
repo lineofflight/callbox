@@ -130,6 +130,11 @@ struct AgentsTab: View {
 struct YouTab: View {
     @ObservedObject var model: SettingsModel
 
+    /// Whether this Mac has the model that learns a vocabulary.
+    private var onDeviceModel: Bool {
+        if #available(macOS 26.0, *) { true } else { false }
+    }
+
     var body: some View {
         let dictation = model.dictation
         Rows {
@@ -179,12 +184,13 @@ struct YouTab: View {
                             set: { model.history = $0; model.change(.dictationHistory($0)) }
                         ))
                     }
-                    if let learn = config.dictation.learnVocabulary {
-                        Row("Vocabulary:", help: learn.help) {
-                            Toggle("Learn vocabulary from project docs", isOn: Binding(
+                    if config.dictation.learnVocabulary != nil {
+                        Row("Vocabulary:", help: learnVocabularyNote) {
+                            Toggle("Learn from project docs", isOn: Binding(
                                 get: { model.learnVocabulary },
                                 set: { model.learnVocabulary = $0; model.change(.dictationLearnVocabulary($0)) }
                             ))
+                            .disabled(!learnVocabularyEnabled(dictationOn: dictation.on, supported: onDeviceModel))
                         }
                     }
                 }

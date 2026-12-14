@@ -10,6 +10,6 @@ public func snapped(_ value: Double, step: Double, in range: ClosedRange<Double>
 /// stop at the end: `callbox config`'s dictation help is written as fragments.
 public func sentence(_ help: String) -> String {
     guard let first = help.first else { return help }
-    let capital = first.uppercased() + help.dropFirst()
+    let capital = help.hasPrefix("macOS") ? help : first.uppercased() + help.dropFirst()
     return capital.hasSuffix(".") ? capital : capital + "."
 }

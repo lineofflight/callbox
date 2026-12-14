@@ -163,6 +163,15 @@ public struct LevelSetting: Decodable, Equatable {
     }
 }
 
+/// The note under Vocabulary.
+public let learnVocabularyNote = "macOS 26 or higher"
+
+/// Whether Vocabulary can be switched: with dictation on, on a Mac
+/// `supported`, with the model that learns, which macOS 26 brought.
+public func learnVocabularyEnabled(dictationOn: Bool, supported: Bool) -> Bool {
+    dictationOn && supported
+}
+
 /// The voice picker's sections: each language's voices in the order
 /// given, then the user's own under "Your voices".
 public struct VoiceSection: Equatable {

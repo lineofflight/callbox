@@ -21,7 +21,7 @@ let sampleConfig = """
     "sounds": {"value": true, "help": "a sound as dictation starts and stops"},
     "background": {"volume": {"value": 30, "help": "how loud the Mac's other sound plays while you dictate, as a percentage of your volume", "min": 0, "max": 100, "step": 5}},
     "history": {"value": true, "help": "keeps the last 10 for callbox history; off forgets them"},
-    "learn_vocabulary": {"value": false, "help": "learns a project's names from its AGENTS.md, CLAUDE.md and README.md, with Apple's on-device model on macOS 26 and later"}
+    "learn_vocabulary": {"value": false, "help": "reads AGENTS.md and README.md locally (macOS 26 or higher)"}
   }
 }
 """
@@ -51,6 +51,14 @@ let sampleConfig = """
     @Test func learningAVocabularyIsOfferedOnlyByACallboxThatCan() throws {
         let older = sampleConfig.replacingOccurrences(of: "\"learn_vocabulary\"", with: "\"other\"")
         #expect(try Config.decode(older).dictation.learnVocabulary == nil)
+    }
+
+    /// Apple's on-device model, which learns, came with macOS 26.
+    @Test func learningAVocabularyNeedsDictationOnAndMacOS26() {
+        #expect(learnVocabularyNote == "macOS 26 or higher")
+        #expect(learnVocabularyEnabled(dictationOn: true, supported: true))
+        #expect(!learnVocabularyEnabled(dictationOn: true, supported: false))
+        #expect(!learnVocabularyEnabled(dictationOn: false, supported: true))
     }
 
     /// dictation's background volume slides with no tick marks, as speech's volume does, and is
