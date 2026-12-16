@@ -2,7 +2,7 @@
 
 callbox is GPL-3.0-only and uses the open source models, voices and code
 below, none of it GPL, LGPL or AGPL. Models and voices download as
-they're needed; the app ships only spaCy's small English tagger.
+they're needed.
 
 [CC BY 4.0]: https://creativecommons.org/licenses/by/4.0/
 [CC0]: https://creativecommons.org/publicdomain/zero/1.0/
@@ -17,7 +17,6 @@ they're needed; the app ships only spaCy's small English tagger.
  - [Parakeet Unified 0.6B](https://huggingface.co/nvidia/parakeet-unified-en-0.6b) by NVIDIA ([NVIDIA Open Model License](https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-open-model-license/)), in [ONNX](https://huggingface.co/bobNight/parakeet-unified-en-0.6b-onnx)
  - [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) by NVIDIA ([CC BY 4.0]), in [Core ML](https://huggingface.co/FluidInference/parakeet-tdt-0.6b-v3-coreml) and [ONNX](https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx)
  - [Parakeet Ultra](https://huggingface.co/moondream/parakeet-ultra) by Moondream ([CC BY 4.0]), a post-trained Parakeet TDT 0.6B v3, in [Core ML](https://huggingface.co/FluidInference/parakeet-ultra-coreml)
- - [en_core_web_sm](https://github.com/explosion/spacy-models/releases/tag/en_core_web_sm-3.8.0) 3.8.0 by ExplosionAI ([MIT](crates/say/assets/tagger/LICENSE)), its part-of-speech tagger only, embedded in the binary
 
 ## Voices
 
@@ -54,7 +53,6 @@ A voice you make with `callbox clone` is your own.
  - [transcribe.cpp](https://github.com/anomalyco/transcribe.cpp) by the transcribe.cpp authors ([MIT]), whose vocabulary rescoring for Parakeet listen's follows
  - [mobius](https://github.com/FluidInference/mobius) by FluidInference ([Apache-2.0]), for the Core ML conversion
  - [pocket-tts-onnx-export](https://github.com/lomotron/pocket-tts-onnx-export) by lomotron ([MIT]), for the ONNX export
- - [spaCy](https://github.com/explosion/spaCy) and [thinc](https://github.com/explosion/thinc) by ExplosionAI ([MIT]), whose tagger network, word attributes and hashes are ported to Rust
  - [SQLite](https://sqlite.org) ([public domain](https://sqlite.org/copyright.html))
  - [ONNX Runtime](https://github.com/microsoft/onnxruntime) by Microsoft ([MIT]), off the Mac
  - [Oniguruma](https://github.com/kkos/oniguruma) by K.Kosako ([BSD-2-Clause](https://github.com/kkos/oniguruma/blob/master/COPYING)), off the Mac
