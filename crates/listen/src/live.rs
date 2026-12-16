@@ -14,7 +14,8 @@
 //! nothing takes back a turn sent too soon, and a short one that answers
 //! no agent as words with no mark do (`SHORT`); one that gives no word
 //! within `CONFIRM` was a noise, and is dropped, and while that noise
-//! goes on, only speech louder than it by `OVER` starts a turn.
+//! goes on, only speech louder than it by `OVER` starts a turn, until
+//! one gives a word.
 //!
 //! On speakers the microphone is deaf while say speaks and `ECHO` after
 //! (`Duplex`), so an agent is never heard as you, but for the
@@ -70,13 +71,23 @@ pub struct Onset {
     /// A noise that started a turn with no word, in dBFS: music, a fan
     /// that rises and falls, the room's chatter.
     noise: Option<f32>,
+    /// The level it was ignored at: it follows no frame above this, or
+    /// your own voice would raise it.
+    cap: f32,
 }
 
 impl Onset {
     /// A turn started by a noise at `db` dBFS gave no word: speech is
     /// what is louder than it by `OVER`, while it goes on.
     pub fn ignore(&mut self, db: f32) {
-        self.noise = Some(self.noise.map_or(db, |noise| noise.max(db)));
+        let noise = self.noise.map_or(db, |noise| noise.max(db));
+        self.noise = Some(noise);
+        self.cap = noise;
+    }
+
+    /// Forget the noise ignored: you are heard over it.
+    pub fn clear_noise(&mut self) {
+        self.noise = None;
     }
 
     /// Hear `samples`: whether speech has now run for `ONSET`.
@@ -118,8 +129,8 @@ impl Onset {
 
     /// Whether a frame at `db` is louder by `OVER` than the noise ignored,
     /// if any. The noise follows the frames that are not, held at the
-    /// loudest and falling `FALL` a frame, and is forgotten once under
-    /// the floor: it stopped.
+    /// loudest up to the level ignored and falling `FALL` a frame, and is
+    /// forgotten once under the floor: it stopped.
     fn over_noise(&mut self, db: f32) -> bool {
         let Some(noise) = self.noise else {
             return true;
@@ -127,7 +138,7 @@ impl Onset {
         if db > noise + OVER {
             return true;
         }
-        let noise = db.max(noise - FALL);
+        let noise = db.min(self.cap).max(noise - FALL);
         self.noise = self
             .floor
             .db()
@@ -399,6 +410,55 @@ mod tests {
         );
         started(&mut onset, &noise(10_000, -60.0, &mut seed));
         assert_eq!(onset.noise, None);
+    }
+
+    /// Speech rising through the margin over a noise ignored never raises
+    /// what it must be louder than.
+    #[test]
+    fn speech_never_raises_the_noise_ignored() {
+        let mut seed = 8;
+        let mut onset = Onset::default();
+        started(&mut onset, &noise(1000, -60.0, &mut seed));
+        onset.ignore(-50.0);
+        assert!(!started(&mut onset, &noise(200, -45.0, &mut seed)));
+        assert!(
+            started(&mut onset, &noise(300, -43.0, &mut seed)),
+            "speech over it"
+        );
+    }
+
+    /// Speech growing louder from within the margin starts a turn.
+    #[test]
+    fn speech_growing_louder_than_the_noise_starts_a_turn() {
+        let mut seed = 9;
+        let mut onset = Onset::default();
+        started(&mut onset, &noise(1000, -60.0, &mut seed));
+        onset.ignore(-50.0);
+        let mut speech = Vec::new();
+        for db in [-45.0, -40.0, -35.0] {
+            speech.extend(noise(200, db, &mut seed));
+        }
+        assert!(started(&mut onset, &speech));
+    }
+
+    /// A steady noise stays ignored while it goes on.
+    #[test]
+    fn a_steady_noise_stays_ignored() {
+        let mut seed = 10;
+        let mut onset = Onset::default();
+        started(&mut onset, &noise(1000, -60.0, &mut seed));
+        onset.ignore(-50.0);
+        assert!(!started(&mut onset, &noise(10_000, -50.0, &mut seed)));
+    }
+
+    #[test]
+    fn a_noise_cleared_holds_nothing_back() {
+        let mut seed = 11;
+        let mut onset = Onset::default();
+        started(&mut onset, &noise(1000, -60.0, &mut seed));
+        onset.ignore(-30.0);
+        onset.clear_noise();
+        assert!(started(&mut onset, &noise(300, -30.0, &mut seed)));
     }
 
     #[test]

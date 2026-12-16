@@ -1147,6 +1147,9 @@ impl Session {
         // A turn of live mode shows once it has a word, so a cough never
         // does.
         let shown = first && d.worded();
+        if shown && let Some(live) = self.live.as_mut() {
+            live.onset.clear_noise();
+        }
         d.turn.push(&heard);
         let mut text = d.filter.push(&heard);
         // Only a client has its words as they come: what is typed waits
@@ -3518,6 +3521,36 @@ pub(crate) mod tests {
             s.current.is_some(),
             "speech over the chatter started no turn"
         );
+    }
+
+    /// A noise ignored is forgotten once a turn gives a word: you are
+    /// speaking over it, and it may long have stopped.
+    #[test]
+    fn a_word_forgets_the_noise_ignored() {
+        let (room, typed, say) = (OpenMic::default(), Typed::default(), Say::default());
+        room.then(500, 0).babble(4000);
+        let engine = Box::new(Turns(vec!["", "Hello there, how are you? "], false));
+        let mut s = live(engine, &room, &typed, &System::default(), &say);
+        turn_live(&mut s, Some(true)).unwrap();
+        let started = |s: &mut Session| {
+            (0..12).any(|_| {
+                s.tick();
+                s.current.is_some()
+            })
+        };
+        assert!(started(&mut s), "the chatter started no turn");
+        ticks(&mut s, 30);
+        let d = s.current.as_mut().unwrap();
+        d.started -= live::CONFIRM;
+        d.last_speech = d.started;
+        s.tick();
+        assert!(s.current.is_none(), "a turn with no word kept");
+        room.script.lock().unwrap().clear();
+        room.then(0, 400);
+        assert!(started(&mut s), "speech over the chatter started no turn");
+        until_typed(&mut s, &typed, 60).expect("never typed");
+        room.babble(1000);
+        assert!(started(&mut s), "the chatter still ignored");
     }
 
     /// A tap sends the turn at once.
