@@ -20,7 +20,7 @@ fn main() -> anyhow::Result<()> {
         .and_then(|a| a.parse().ok())
         .unwrap_or(15.0);
     let clip = std::env::args().nth(2);
-    let recording = capture::start(common::level::Level::default())?;
+    let mut recording = capture::start(common::level::Level::default())?;
     // Off, to compare what the microphone hears without it.
     let off = std::env::var("CALLBOX_PROBE_VAD").is_ok_and(|v| v == "off");
     let voice: vad::Voice = if off {

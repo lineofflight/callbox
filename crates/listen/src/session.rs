@@ -736,8 +736,7 @@ impl Session {
         // comes back up at once.
         let volume = self.config.background.volume;
         let lowered = (volume < 100).then(|| self.capturer.lower(volume as f32 / 100.0));
-        let opening = Instant::now();
-        let recording = match self.capturer.start() {
+        let recording = match self.record() {
             Ok(r) => r,
             Err(e) => {
                 self.fail(format!("cannot record: {e:#}"));
@@ -745,7 +744,6 @@ impl Session {
                 return;
             }
         };
-        let opened = opening.elapsed();
         if self.config.sounds && !self.sound_first {
             (self.play)(Cue::Start);
         }
@@ -777,10 +775,20 @@ impl Session {
             live: false,
             broke: false,
         });
-        tracing::info!(
-            "dictation started, the microphone open in {} ms",
-            opened.as_millis()
-        );
+        tracing::info!("dictation started");
+    }
+
+    /// A recording of the microphone. Where the start sound goes first,
+    /// it is not waited for: a Mac's takes half a second to start, and
+    /// the keys pressed meanwhile, a double tap's second among them, are
+    /// acted on at once, its recording hearing nothing until then. On
+    /// Linux it is, so the sound plays once it has.
+    fn record(&self) -> anyhow::Result<Box<dyn Recorded>> {
+        if self.sound_first {
+            self.capturer.open()
+        } else {
+            self.capturer.start()
+        }
     }
 
     /// Live mode on, off, or flipped with `None`, from the menu bar or
@@ -806,6 +814,8 @@ impl Session {
         if self.config.sounds && self.sound_first {
             (self.play)(Cue::LiveOn);
         }
+        // Waited for: the menu bar or `callbox live` asked, and is told
+        // if it cannot start.
         let recording = self.capturer.start().map_err(|e| {
             let why = format!("cannot record: {e:#}");
             self.fail(why.clone());
@@ -823,7 +833,7 @@ impl Session {
     fn enter_live(&mut self) {
         let recording = match self.current.take() {
             Some(d) => d.recording,
-            None => match self.capturer.start() {
+            None => match self.record() {
                 Ok(recording) => recording,
                 Err(e) => {
                     self.fail(format!("cannot record: {e:#}"));
@@ -2817,6 +2827,217 @@ pub(crate) mod tests {
         }
     }
 
+    /// How long a Mac's microphone takes to start, as `Slow`'s does.
+    const OPENING: Duration = Duration::from_millis(400);
+
+    /// A microphone that takes `opening` to start, as a Mac's does:
+    /// `start` waits for it, `open` does not, and its recording hands over
+    /// nothing until it has, then the room, or, if it `fails`, fails.
+    #[derive(Clone, Default)]
+    struct Slow {
+        opening: Duration,
+        fails: bool,
+        /// Recordings asked of `start`, of `open`, and cancelled.
+        started: Arc<AtomicUsize>,
+        opened: Arc<AtomicUsize>,
+        cancelled: Arc<AtomicUsize>,
+    }
+
+    impl Slow {
+        fn new(opening: Duration, fails: bool) -> Slow {
+            Slow {
+                opening,
+                fails,
+                ..Slow::default()
+            }
+        }
+
+        /// How many recordings were asked of `start` and of `open`.
+        fn asked(&self) -> (usize, usize) {
+            (
+                self.started.load(Ordering::SeqCst),
+                self.opened.load(Ordering::SeqCst),
+            )
+        }
+
+        fn cancelled(&self) -> usize {
+            self.cancelled.load(Ordering::SeqCst)
+        }
+
+        fn recording(&self, ready: Instant) -> Box<dyn Recorded> {
+            Box::new(Starting {
+                ready,
+                fails: self.fails,
+                cancelled: self.cancelled.clone(),
+            })
+        }
+    }
+
+    impl Capturer for Slow {
+        fn start(&self) -> Result<Box<dyn Recorded>> {
+            self.started.fetch_add(1, Ordering::SeqCst);
+            std::thread::sleep(self.opening);
+            if self.fails {
+                anyhow::bail!("no default input device");
+            }
+            Ok(self.recording(Instant::now()))
+        }
+
+        fn open(&self) -> Result<Box<dyn Recorded>> {
+            self.opened.fetch_add(1, Ordering::SeqCst);
+            Ok(self.recording(Instant::now() + self.opening))
+        }
+    }
+
+    /// `Slow`'s recording, its device started at `ready`.
+    struct Starting {
+        ready: Instant,
+        fails: bool,
+        cancelled: Arc<AtomicUsize>,
+    }
+
+    impl Recorded for Starting {
+        fn take_new(&mut self) -> Result<Vec<f32>> {
+            use crate::audio::speech::tests::noise;
+            if Instant::now() < self.ready {
+                return Ok(Vec::new());
+            }
+            if self.fails {
+                anyhow::bail!("the microphone did not open: no default input device");
+            }
+            Ok(noise(80, -60.0, &mut 5))
+        }
+        fn stop(self: Box<Self>) -> Result<Vec<f32>> {
+            std::thread::sleep(self.ready.saturating_duration_since(Instant::now()));
+            if self.fails {
+                anyhow::bail!("the microphone did not open: no default input device");
+            }
+            Ok(Vec::new())
+        }
+        fn cancel(self: Box<Self>) {
+            self.cancelled.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    /// A session on `slow`, with sounds on, played `first` or after the
+    /// microphone opens, and the cues it played.
+    fn slowly(slow: &Slow, first: bool) -> (Session, Arc<Mutex<Vec<Cue>>>) {
+        let config = Config {
+            sounds: false,
+            history: false,
+            ..Config::default()
+        };
+        let mut s = with_capturer(vec![], &Typed::default(), config, Box::new(slow.clone()));
+        // Past `new`, which would write the sounds to the cache.
+        s.config.sounds = true;
+        s.sound_first = first;
+        s.locked = Box::new(|| false);
+        s.headphones = Box::new(|| false);
+        let cues = Arc::new(Mutex::new(Vec::new()));
+        let played = cues.clone();
+        s.play = Arc::new(move |cue| played.lock().unwrap().push(cue));
+        (s, cues)
+    }
+
+    fn last_error(s: &Session) -> String {
+        s.status
+            .lock()
+            .unwrap()
+            .last_error
+            .clone()
+            .unwrap_or_default()
+    }
+
+    /// A double tap chimes live mode on at its second tap: the first
+    /// tap's microphone, still starting on a Mac, holds up neither tap.
+    #[test]
+    fn a_double_tap_chimes_live_mode_on_while_the_microphone_starts() {
+        let slow = Slow::new(OPENING, false);
+        let (mut s, cues) = slowly(&slow, true);
+        let asked = Instant::now();
+        let t = Instant::now();
+        s.key(KeyEvent::Down, t);
+        s.key(KeyEvent::Up, t + Duration::from_millis(60));
+        s.key(KeyEvent::Down, t + Duration::from_millis(120));
+        let took = asked.elapsed();
+        assert!(took < OPENING / 2, "live mode came on after {took:?}");
+        assert_eq!(*cues.lock().unwrap(), [Cue::Start, Cue::LiveOnTap]);
+        assert_eq!(slow.asked(), (0, 1));
+        s.key(KeyEvent::Up, t + Duration::from_millis(180));
+        ticks(&mut s, 3);
+        assert!(is_live(&s), "live mode ended as its microphone started");
+        assert!(last_error(&s).is_empty());
+    }
+
+    /// On Linux the microphone opens before the start sound, so a press
+    /// there waits for it.
+    #[test]
+    fn on_linux_a_press_waits_for_the_microphone_to_start() {
+        let slow = Slow::new(Duration::ZERO, false);
+        let (mut s, cues) = slowly(&slow, false);
+        s.key(KeyEvent::Down, Instant::now());
+        assert_eq!(slow.asked(), (1, 0));
+        assert_eq!(*cues.lock().unwrap(), [Cue::Start]);
+    }
+
+    /// A press that turns out a shortcut lets go of the microphone still
+    /// starting, without waiting for it.
+    #[test]
+    fn a_shortcut_lets_go_of_the_microphone_still_starting() {
+        let slow = Slow::new(OPENING, false);
+        let (mut s, _) = slowly(&slow, true);
+        let asked = Instant::now();
+        let t = Instant::now();
+        s.key(KeyEvent::Down, t);
+        s.key(KeyEvent::Other, t);
+        assert!(asked.elapsed() < OPENING / 2);
+        assert!(s.current.is_none());
+        assert_eq!(slow.cancelled(), 1);
+    }
+
+    /// A microphone that cannot start ends the dictation as one that
+    /// fails at once does, wherever it fails: the error said, nothing
+    /// typed, and the key free for the next.
+    #[test]
+    fn a_microphone_that_cannot_start_ends_the_dictation() {
+        for first in [true, false] {
+            let slow = Slow::new(Duration::from_millis(20), true);
+            let (mut s, _) = slowly(&slow, first);
+            let t = Instant::now();
+            s.key(KeyEvent::Down, t);
+            s.key(KeyEvent::Up, t + Duration::from_millis(60));
+            std::thread::sleep(Duration::from_millis(30));
+            ticks(&mut s, 2);
+            assert!(s.current.is_none(), "first {first}");
+            assert!(!s.trigger.recording(), "first {first}");
+            assert!(!s.recording.load(Ordering::SeqCst), "first {first}");
+            let e = last_error(&s);
+            assert!(e.contains("no default input device"), "{e}");
+        }
+    }
+
+    /// Live mode turned on by a double tap whose microphone cannot start
+    /// ends as it fails, the error said.
+    #[test]
+    fn live_mode_ends_as_its_microphone_cannot_start() {
+        let slow = Slow::new(Duration::from_millis(20), true);
+        let (mut s, cues) = slowly(&slow, true);
+        let t = Instant::now();
+        for (down, up) in [(0, 60), (120, 180)] {
+            s.key(KeyEvent::Down, t + Duration::from_millis(down));
+            s.key(KeyEvent::Up, t + Duration::from_millis(up));
+        }
+        assert!(is_live(&s), "live mode never came on");
+        std::thread::sleep(Duration::from_millis(30));
+        ticks(&mut s, 2);
+        assert!(!is_live(&s));
+        assert!(!s.recording.load(Ordering::SeqCst));
+        assert_eq!(slow.cancelled(), 1, "the microphone was let go");
+        assert_eq!(cues.lock().unwrap().last(), Some(&Cue::LiveOff));
+        let e = last_error(&s);
+        assert!(e.contains("no default input device"), "{e}");
+    }
+
     /// A turn starts as speech does, and ends a second later than a
     /// tapped dictation would: it is typed and sent with Return, and the
     /// next turn is waited for.
@@ -4299,7 +4520,7 @@ pub(crate) mod tests {
 
     /// Whether `done` comes true within 10 s: soon, but a loaded machine
     /// may be slow to get there.
-    pub(crate) fn within_10s(done: impl Fn() -> bool) -> bool {
+    pub(crate) fn within_10s(mut done: impl FnMut() -> bool) -> bool {
         let deadline = Instant::now() + Duration::from_secs(10);
         while !done() {
             if Instant::now() > deadline {
