@@ -20,6 +20,14 @@ public func locateCallbox(executableDirectory: String, home: String, exists: (St
     callboxCandidates(executableDirectory: executableDirectory, home: home).first(where: exists)
 }
 
+/// The app named `name`, for its icon, in the first of the Applications
+/// folders `exists` says has it: the Mac's, yours, then the system's.
+public func locateApp(_ name: String, home: String, exists: (String) -> Bool) -> String? {
+    ["/Applications", "\(home)/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities"]
+        .map { "\($0)/\(name).app" }
+        .first(where: exists)
+}
+
 /// Whether the app at `bundlePath` is installed, in /Applications or
 /// ~/Applications: only then does it start at login, so a run from a
 /// build directory changes nothing.

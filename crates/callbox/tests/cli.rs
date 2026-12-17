@@ -266,6 +266,16 @@ fn learning_line() -> &'static str {
     }
 }
 
+/// The apps live mode is kept to, which only a Mac offers, as `config get`
+/// prints them untouched.
+fn live_apps_line() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "dictation.live_apps = []\n"
+    } else {
+        ""
+    }
+}
+
 #[test]
 fn config_set_writes_a_setting_that_get_reads_back() {
     let home = tempfile::tempdir().unwrap();
@@ -305,10 +315,11 @@ fn config_set_writes_a_setting_that_get_reads_back() {
     assert_eq!(
         run(home.path(), &["config", "get"]).0,
         format!(
-            "speech.voice = \"charles\"\nspeech.volume = 0.5\nspeech.quiet_hours = \"off\"\nspeech.character = \"{}\"\ndictation.key = \"right-option\"\n{}dictation.sounds = true\ndictation.background.volume = 20\ndictation.history = true\n{}",
+            "speech.voice = \"charles\"\nspeech.volume = 0.5\nspeech.quiet_hours = \"off\"\nspeech.character = \"{}\"\ndictation.key = \"right-option\"\n{}dictation.sounds = true\ndictation.background.volume = 20\ndictation.history = true\n{}{}",
             say::mcp::PERSONA,
             language_line(),
             learning_line(),
+            live_apps_line(),
         )
     );
     assert_eq!(
@@ -347,10 +358,15 @@ fn config_set_refuses_what_a_setting_cannot_take_and_leaves_the_file() {
     } else {
         ", dictation.learn_vocabulary"
     };
+    let live = if live_apps_line().is_empty() {
+        ""
+    } else {
+        ", dictation.live_apps"
+    };
     assert_eq!(
         stderr,
         format!(
-            "callbox: no setting \"colour\"; the settings are speech.voice, speech.volume, speech.quiet_hours, speech.character, dictation.key, {language}dictation.sounds, dictation.background.volume, dictation.history{learning}\n"
+            "callbox: no setting \"colour\"; the settings are speech.voice, speech.volume, speech.quiet_hours, speech.character, dictation.key, {language}dictation.sounds, dictation.background.volume, dictation.history{learning}{live}\n"
         )
     );
 }
@@ -384,6 +400,9 @@ fn config_get_json_shows_every_setting_and_what_it_can_be() {
     }
     if !learning_line().is_empty() {
         dictation.push("learn_vocabulary");
+    }
+    if !live_apps_line().is_empty() {
+        dictation.push("live_apps");
     }
     dictation.sort();
     assert_eq!(keys("dictation"), dictation);

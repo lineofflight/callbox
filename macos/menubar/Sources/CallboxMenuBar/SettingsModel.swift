@@ -29,6 +29,10 @@ final class SettingsModel: ObservableObject {
     @Published var level = 50.0
     @Published var history = true
     @Published var learnVocabulary = false
+    /// The apps live mode is kept to, any when empty, and the one selected
+    /// in their list.
+    @Published private(set) var liveApps: [String] = []
+    @Published var selectedLiveApp: String?
     /// Whether the window shows while you dictate: the menu bar's own
     /// setting, in its defaults, as without it there is no window.
     @Published var showHud = showsHud(UserDefaults.standard.object(forKey: showsHudKey)) {
@@ -106,6 +110,10 @@ final class SettingsModel: ObservableObject {
         savedLevel = config.dictation.background.volume.value
         history = config.dictation.history.value
         learnVocabulary = config.dictation.learnVocabulary?.value ?? false
+        liveApps = adding(config.dictation.liveApps?.value ?? [], to: [])
+        if let selected = selectedLiveApp, !liveApps.contains(selected) {
+            selectedLiveApp = nil
+        }
         error = nil
     }
 
@@ -200,6 +208,51 @@ final class SettingsModel: ObservableObject {
         let level = steppedLevel
         guard level != savedLevel else { return }
         change(.dictationBackgroundVolume(level)) { self.savedLevel = level }
+    }
+
+    /// Asks for apps to keep live mode to, in a sheet on the window, and
+    /// adds those picked.
+    func pickLiveApps() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.application]
+        panel.allowsMultipleSelection = true
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.directoryURL = URL(fileURLWithPath: "/Applications")
+        panel.prompt = "Add"
+        let picked = { (response: NSApplication.ModalResponse) in
+            guard response == .OK else { return }
+            self.saveLiveApps(adding(panel.urls.compactMap(appName), to: self.liveApps))
+        }
+        if let window = NSApp.keyWindow {
+            panel.beginSheetModal(for: window, completionHandler: picked)
+        } else {
+            panel.begin(completionHandler: picked)
+        }
+    }
+
+    /// Takes the app selected off the list.
+    func removeLiveApp() {
+        guard let selected = selectedLiveApp else { return }
+        selectedLiveApp = nil
+        saveLiveApps(removing(selected, from: liveApps))
+    }
+
+    private func saveLiveApps(_ apps: [String]) {
+        guard apps != liveApps else { return }
+        liveApps = apps
+        change(.dictationLiveApps(apps))
+    }
+
+    /// The icon of the app named `name`, installed or running from
+    /// elsewhere; any app's when it is neither.
+    func icon(ofApp name: String) -> NSImage {
+        let workspace = NSWorkspace.shared
+        let path = locateApp(name, home: NSHomeDirectory(), exists: FileManager.default.fileExists)
+            ?? workspace.runningApplications.compactMap(\.bundleURL)
+                .first { appName($0)?.lowercased() == name.lowercased() }?.path
+        // Safari's in /Applications is a link, whose icon has an arrow.
+        return path.map { workspace.icon(forFile: ($0 as NSString).resolvingSymlinksInPath) } ?? workspace.icon(for: .applicationBundle)
     }
 
     /// Runs `work` 0.6 s from now, in place of any `key` still waiting.

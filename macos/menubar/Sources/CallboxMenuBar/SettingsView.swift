@@ -125,8 +125,9 @@ struct AgentsTab: View {
 }
 
 /// Dictation's switch, then the key, the volume while you dictate, the
-/// sound, history and, where callbox offers it, learning a project's
-/// vocabulary, grayed out while the switch is off.
+/// sound, history and, where callbox offers them, learning a project's
+/// vocabulary and the apps live mode is kept to, grayed out while the
+/// switch is off.
 struct YouTab: View {
     @ObservedObject var model: SettingsModel
 
@@ -193,6 +194,11 @@ struct YouTab: View {
                             .disabled(!learnVocabularyEnabled(dictationOn: dictation.on, supported: onDeviceModel))
                         }
                     }
+                    if config.dictation.liveApps != nil {
+                        Row("Live mode:", help: "Empty pins to whichever app you start in.") {
+                            LiveApps(model: model)
+                        }
+                    }
                 }
                 .disabled(!dictation.on)
                 Errors(error: model.error)
@@ -200,6 +206,64 @@ struct YouTab: View {
                 Loading(error: model.error)
             }
         }
+    }
+}
+
+/// The apps live mode is kept to, a list with + and − under it, as System
+/// Settings lists the apps it gives Accessibility.
+private struct LiveApps: View {
+    @ObservedObject var model: SettingsModel
+    @Environment(\.isEnabled) private var enabled
+
+    var body: some View {
+        VStack(spacing: 0) {
+            List(model.liveApps, id: \.self, selection: $model.selectedLiveApp) { app in
+                HStack(spacing: 6) {
+                    Image(nsImage: model.icon(ofApp: app))
+                        .resizable()
+                        .frame(width: 18, height: 18)
+                        .accessibilityHidden(true)
+                    Text(app)
+                        .lineLimit(1)
+                }
+                // A list doesn't gray its rows itself.
+                .opacity(enabled ? 1 : 0.4)
+            }
+            .listStyle(.plain)
+            .onDeleteCommand { model.removeLiveApp() }
+            .overlay {
+                if model.liveApps.isEmpty {
+                    Text("Any app")
+                        .foregroundStyle(.secondary)
+                        .allowsHitTesting(false)
+                }
+            }
+            .frame(height: 84)
+            Divider()
+            HStack(spacing: 0) {
+                button("plus", "Add apps") { model.pickLiveApps() }
+                Divider().frame(height: 14)
+                button("minus", "Remove the selected app") { model.removeLiveApp() }
+                    .disabled(model.selectedLiveApp == nil)
+                Spacer()
+            }
+            .buttonStyle(.borderless)
+        }
+        .frame(width: 260)
+        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(.separator))
+        // Lines the label up with the first app: a list has no baseline.
+        .alignmentGuide(.firstTextBaseline) { _ in 18 }
+    }
+
+    private func button(_ symbol: String, _ label: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: symbol)
+                .frame(width: 26, height: 22)
+                .contentShape(Rectangle())
+        }
+        .help(label)
+        .accessibilityLabel(label)
     }
 }
 

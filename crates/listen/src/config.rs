@@ -144,7 +144,7 @@ pub const TABLE: &str = "dictation";
 pub const BACKGROUND: &str = "background";
 
 /// The key under `TABLE` that holds `Config::live_apps`.
-const LIVE_APPS: &str = "live_apps";
+pub const LIVE_APPS: &str = "live_apps";
 
 /// The most the background's volume takes, as a whole percentage from 0:
 /// yours, left alone.
