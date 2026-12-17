@@ -190,7 +190,7 @@ import Testing
     /// surges toward the bezel and the bezel kicks out, whoever speaks.
     @Test func aFullVoiceThumps() {
         for state in [CallboxIconState.dictating(level: 1), .agentSpeaking(level: 1)] {
-            let shape = iconShape(state)
+            let shape = iconShape(state, strength: 1)
             #expect(abs(shape.driver - 4.6) < 1e-9, "\(state)")
             #expect(abs(shape.rings[0].radius - 6.9) < 1e-9, "\(state)")
             #expect(abs(shape.rings[0].width - 0.9) < 1e-9, "\(state)")
@@ -199,6 +199,27 @@ import Testing
             #expect(abs(shape.rings[1].width - 1.3) < 1e-9, "\(state)")
             #expect(abs(shape.rings[1].opacity - 1) < 1e-9, "\(state)")
         }
+    }
+
+    /// A peak goes part of the way from rest to the full one, by its
+    /// strength, a half unless told; the silent pose is rest whatever it.
+    @Test(arguments: [1.0 / 3, 0.5, 2.0 / 3])
+    func aPeakGoesPartOfTheWay(strength: Double) {
+        let rest = iconShape(.atRest)
+        let full = iconShape(.dictating(level: 1), strength: 1)
+        let way = { (from: Double, to: Double) in from + (to - from) * strength }
+        for state in [CallboxIconState.dictating(level: 1), .agentSpeaking(level: 1)] {
+            let shape = iconShape(state, strength: strength)
+            #expect(abs(shape.driver - way(rest.driver, full.driver)) < 1e-9, "\(state)")
+            for (ring, (from, to)) in zip(shape.rings, zip(rest.rings, full.rings)) {
+                #expect(abs(ring.radius - way(from.radius, to.radius)) < 1e-9, "\(state)")
+                #expect(abs(ring.width - way(from.width, to.width)) < 1e-9, "\(state)")
+            }
+            #expect(shape.opacity == 1, "\(state)")
+            #expect(iconShape(.dictating(level: 0), strength: strength) == iconShape(.dictating(level: 0)))
+        }
+        #expect(peakStrengths == [1.0 / 3, 0.5, 2.0 / 3])
+        #expect(iconShape(.dictating(level: 1)) == iconShape(.dictating(level: 1), strength: 0.5))
     }
 
     /// Louder, everything moves outward and thickens, never back in.
@@ -222,7 +243,7 @@ import Testing
     /// the peak, brighter with every step louder, so a hit flashes.
     @Test func aVoiceLightsTheWoofer() {
         for state in [{ CallboxIconState.dictating(level: $0) }, { .agentSpeaking(level: $0) }] {
-            #expect(iconShape(state(0)).opacity == 0.5)
+            #expect(iconShape(state(0)).opacity == 0.7)
             #expect(iconShape(state(1)).opacity == 1)
             var last = iconShape(state(0)).opacity
             for step in 1...100 {
@@ -233,13 +254,13 @@ import Testing
         }
     }
 
-    /// On a dark menu bar a voice dims less in silence, 0.7, so its
+    /// On a dark menu bar a voice dims less in silence, 0.8, so its
     /// colour stays clear of the bar, and still lights up to full.
     @Test func aDarkMenuBarDimsLess() {
         for state in [{ CallboxIconState.dictating(level: $0) }, { .agentSpeaking(level: $0) }] {
-            #expect(iconShape(state(0)).darkOpacity == 0.7)
+            #expect(iconShape(state(0)).darkOpacity == 0.8)
             #expect(iconShape(state(1)).darkOpacity == 1)
-            #expect(iconShape(state(0.5)).darkOpacity > 0.7)
+            #expect(iconShape(state(0.5)).darkOpacity > 0.8)
             #expect(iconShape(state(0.5)).darkOpacity < 1)
         }
     }
@@ -382,6 +403,12 @@ import Testing
             .agentSpeaking(level: 0), .agentSpeaking(level: 1),
             .paused, .muted,
         ])
+        #expect(Set(peakSheet.map(\.label)).count == peakSheet.count)
+        for strength in peakStrengths {
+            for state in [CallboxIconState.dictating(level: 0), .dictating(level: 1), .agentSpeaking(level: 0), .agentSpeaking(level: 1)] {
+                #expect(peakSheet.contains { $0.state == state && $0.strength == strength }, "\(state) \(strength)")
+            }
+        }
         #expect(Set(iconSheet.map(\.label)).count == iconSheet.count)
     }
 }

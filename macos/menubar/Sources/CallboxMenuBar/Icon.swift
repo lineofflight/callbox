@@ -46,13 +46,13 @@ enum Icon {
     /// `shape` in `color`, in `rect`'s 20 point space. The cone is drawn
     /// in a layer of its own, so the slash's margin cuts through it alone,
     /// and the layer laid down at the shape's opacity for the menu bar it
-    /// is drawn on, or `opacity`; the slash over it, whole.
-    static func draw(_ shape: IconShape, in rect: NSRect, color: NSColor, opacity: CGFloat? = nil) {
+    /// is drawn on; the slash over it, whole.
+    static func draw(_ shape: IconShape, in rect: NSRect, color: NSColor) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
         let center = NSPoint(x: rect.midX, y: rect.midY)
         let dark = NSAppearance.currentDrawing().bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         context.saveGState()
-        context.setAlpha(opacity ?? (dark ? shape.darkOpacity : shape.opacity))
+        context.setAlpha(dark ? shape.darkOpacity : shape.opacity)
         context.beginTransparencyLayer(auxiliaryInfo: nil)
         color.set()
         if shape.driver > 0 {
@@ -103,18 +103,20 @@ enum Icon {
 
     /// Every state on the sheet as a PNG at `scale` times, for a look:
     /// `CallboxMenuBar --icon out.png`. One row as a light menu bar shows
-    /// it, a template black, and one as a dark one does, white; then, on
-    /// the dark one, a voice silent and at its peak dimmed each way it
-    /// could be, A, B and C, B the one drawn; each named under it.
+    /// it, a template black, and one as a dark one does, white; then a
+    /// voice silent and at its peak at each strength weighed, light and
+    /// dark; each named under it.
     static func sheet(scale: CGFloat) -> Data? {
         let cell = NSSize(width: 52, height: 40)
-        let columns = max(iconSheet.count, darkOptions.count * 2)
-        let rows: [(NSAppearance.Name, NSColor, NSColor, NSColor, [(String, IconShape, NSColor?, CGFloat?)])] = [
-            (.aqua, rgb(0xF2F2F2), .black, rgb(0x6E6E73), states),
-            (.darkAqua, rgb(0x1F1F1F), .white, rgb(0x98989D), states),
-            (.darkAqua, rgb(0x1F1F1F), .white, rgb(0x98989D), options(.dictating)),
-            (.darkAqua, rgb(0x1F1F1F), .white, rgb(0x98989D), options(.agent)),
-        ]
+        let light: (NSAppearance.Name, NSColor, NSColor, NSColor) = (.aqua, rgb(0xF2F2F2), .black, rgb(0x6E6E73))
+        let dark: (NSAppearance.Name, NSColor, NSColor, NSColor) = (.darkAqua, rgb(0x1F1F1F), .white, rgb(0x98989D))
+        let states = iconSheet.map { ($0.label, iconShape($0.state)) }
+        var rows = [(light, states), (dark, states)]
+        for strength in peakStrengths {
+            let peaks = peakSheet.filter { $0.strength == strength }.map { ($0.label, iconShape($0.state, strength: strength)) }
+            rows += [(light, peaks), (dark, peaks)]
+        }
+        let columns = rows.map(\.1.count).max() ?? 0
         let width = Int(cell.width * CGFloat(columns) * scale)
         let height = Int(cell.height * CGFloat(rows.count) * scale)
         guard let rep = NSBitmapImageRep(
@@ -127,15 +129,15 @@ enum Icon {
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = context
         context.cgContext.scaleBy(x: scale, y: scale)
-        for (row, (name, bar, template, label, cells)) in rows.enumerated() {
+        for (row, ((name, bar, template, label), cells)) in rows.enumerated() {
             let y = CGFloat(rows.count - 1 - row) * cell.height
             bar.setFill()
             NSRect(x: 0, y: y, width: cell.width * CGFloat(columns), height: cell.height).fill()
             NSAppearance(named: name)?.performAsCurrentDrawingAppearance {
-                for (column, (title, shape, tint, opacity)) in cells.enumerated() {
+                for (column, (title, shape)) in cells.enumerated() {
                     let x = CGFloat(column) * cell.width
                     let tile = NSRect(x: x + (cell.width - size.width) / 2, y: y + 16, width: size.width, height: size.height)
-                    draw(shape, in: tile, color: tint ?? (shape.tint == .template ? template : color(shape.tint)), opacity: opacity)
+                    draw(shape, in: tile, color: shape.tint == .template ? template : color(shape.tint))
                     let text = NSAttributedString(string: title, attributes: [
                         .font: NSFont.systemFont(ofSize: 5.5, weight: .medium),
                         .foregroundColor: label,
@@ -147,33 +149,5 @@ enum Icon {
         }
         NSGraphicsContext.restoreGraphicsState()
         return rep.representation(using: .png, properties: [:])
-    }
-
-    private static var states: [(String, IconShape, NSColor?, CGFloat?)] {
-        iconSheet.map { ($0.label, iconShape($0.state), nil, nil) }
-    }
-
-    /// The ways a voice could dim in silence on a dark menu bar: as on a
-    /// light one, half; less, as drawn; or not at all, blended halfway
-    /// toward a gray instead.
-    private static let darkOptions: [(name: String, opacity: CGFloat?, gray: Bool)] = [
-        ("A 0.5", 0.5, false),
-        ("B 0.7", nil, false),
-        ("C gray", 1, true),
-    ]
-
-    /// A voice in `tint`, silent then at its peak, each way it could dim.
-    private static func options(_ tint: IconTint) -> [(String, IconShape, NSColor?, CGFloat?)] {
-        let state = { (level: Double) in tint == .agent ? CallboxIconState.agentSpeaking(level: level) : .dictating(level: level) }
-        let label = tint == .agent ? "agent" : "dictating"
-        return darkOptions.flatMap { option -> [(String, IconShape, NSColor?, CGFloat?)] in
-            let silent = iconShape(state(0))
-            let dark = rgb(tint == .agent ? 0x33A1FF : 0xFF7A00)
-            let gray = option.gray ? dark.blended(withFraction: 0.5, of: rgb(0x6E6E73)) : nil
-            return [
-                ("\(option.name) \(label)", silent, gray, option.opacity),
-                ("\(option.name) peak", iconShape(state(1)), nil, nil),
-            ]
-        }
     }
 }

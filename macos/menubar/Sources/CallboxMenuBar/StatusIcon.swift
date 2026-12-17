@@ -19,6 +19,10 @@ final class StatusIcon {
     private var target = 0.0
     private var needle = Ballistics()
     private var loudness = Loudness()
+    /// How far a peak goes from rest toward the full one.
+    var strength = peakStrength {
+        didSet { advance(by: 0) }
+    }
     private var state = CallboxIconState.atRest
     private var drawn: IconShape?
     private var timer: Timer?
@@ -99,7 +103,7 @@ final class StatusIcon {
         loudness.hear(needle.value)
         let was = state
         state = iconState(dictating: dictating, speaking: speaking, muted: muted, live: live, level: needle.value, was: was)
-        let shape = iconShape(still ? steady(state) : loudness.pose(state))
+        let shape = iconShape(still ? steady(state) : loudness.pose(state), strength: strength)
         guard shape != drawn, let button else { return }
         drawn = shape
         button.image = Icon.image(shape)
