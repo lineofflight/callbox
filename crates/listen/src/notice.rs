@@ -13,6 +13,9 @@ pub enum Why {
     /// The window it began in did not come back to the front, or the one
     /// in front could not be told.
     Window,
+    /// No window of an app in `live_apps` was there for a turn of live
+    /// mode.
+    App,
     /// Secure input had the keyboard: a password field, or an app that
     /// holds it for good (`crate::secure`), named in `held`.
     Secure,

@@ -122,36 +122,78 @@ fn window_of(app: &CFType, pid: i32) -> i64 {
     (i64::from(pid) << 32) | i64::from(hash)
 }
 
+/// The app and the window `id`, as `window_of` gives it, names: the app's
+/// pid and the window's hash, 0 for an app that names no window.
+fn parts(id: i64) -> (i32, u32) {
+    ((id >> 32) as i32, id as u32)
+}
+
+/// The app of process `pid`, as an element.
+fn app(pid: i32) -> Option<CFType> {
+    // SAFETY: the element is ours, released by wrapping it under the
+    // create rule.
+    unsafe {
+        let app = AXUIElementCreateApplication(pid);
+        (!app.is_null()).then(|| CFType::wrap_under_create_rule(app as CFTypeRef))
+    }
+}
+
+/// `app`'s windows, the focused one among them even where the list leaves
+/// it out; `None` where the app does not answer.
+fn windows(app: &CFType) -> Option<Vec<CFType>> {
+    // SAFETY: `app` is a valid element; the windows are the array's, each
+    // retained by wrapping it under the get rule.
+    unsafe {
+        let listed = attribute(app.as_CFTypeRef(), "AXWindows")?.downcast::<CFArray>()?;
+        let focused = attribute(app.as_CFTypeRef(), "AXFocusedWindow");
+        let listed = listed.iter().map(|w| CFType::wrap_under_get_rule(*w));
+        Some(focused.into_iter().chain(listed).collect())
+    }
+}
+
+/// Whether `window` is the one whose id ends in `hash`.
+fn is(window: &CFType, hash: u32) -> bool {
+    // SAFETY: `window` is a valid element.
+    unsafe { CFHash(window.as_CFTypeRef()) as u32 == hash }
+}
+
+/// Whether window `id` is closed: its app has quit, or answers and lists
+/// it no more. Not where the app does not answer.
+fn gone(id: i64) -> bool {
+    let (pid, hash) = parts(id);
+    if executable(pid).is_none() {
+        return true;
+    }
+    hash != 0
+        && app(pid)
+            .and_then(|app| windows(&app))
+            .is_some_and(|windows| !windows.iter().any(|window| is(window, hash)))
+}
+
 /// Brings `id`, a window as `window_of` names it, to the front: raised and
 /// made main in its app, and the app made frontmost. Whether the window
 /// is still there; the id of an app that names no window is the app's.
 fn raise(id: i64) -> bool {
-    let (pid, hash) = ((id >> 32) as i32, id as u32);
+    let (pid, hash) = parts(id);
     let yes = CFBoolean::true_value();
-    // SAFETY: the app element is ours, released by wrapping it under the
-    // create rule; the windows are the array's, which outlives their use.
+    let Some(app) = app(pid) else {
+        return false;
+    };
+    let window = windows(&app)
+        .into_iter()
+        .flatten()
+        .find(|window| is(window, hash));
+    if hash != 0 && window.is_none() {
+        return false;
+    }
+    // SAFETY: the app and the window are valid elements.
     unsafe {
-        let app = AXUIElementCreateApplication(pid);
-        if app.is_null() {
-            return false;
-        }
-        let app = CFType::wrap_under_create_rule(app as CFTypeRef);
-        if hash != 0 {
-            let Some(windows) = attribute(app.as_CFTypeRef(), "AXWindows")
-                .and_then(|windows| windows.downcast::<CFArray>())
-            else {
-                return false;
-            };
-            let Some(window) = windows
-                .iter()
-                .find(|window| CFHash(**window) as u32 == hash)
-            else {
-                return false;
-            };
+        if let Some(window) = window {
+            let window = window.as_CFTypeRef();
             let main = CFString::from_static_string("AXMain");
-            AXUIElementSetAttributeValue(*window, main.as_concrete_TypeRef(), yes.as_CFTypeRef());
+            AXUIElementSetAttributeValue(window, main.as_concrete_TypeRef(), yes.as_CFTypeRef());
             let action = CFString::from_static_string("AXRaise");
-            AXUIElementPerformAction(*window, action.as_concrete_TypeRef());
+            AXUIElementPerformAction(window, action.as_concrete_TypeRef());
         }
         let frontmost = CFString::from_static_string("AXFrontmost");
         AXUIElementSetAttributeValue(
@@ -170,45 +212,47 @@ fn ours(program: &Path, own: &Path) -> bool {
         .is_some_and(|folder| own.parent() == Some(folder))
 }
 
-/// The app in front as a turn of live mode starts (`pick`), as an element
-/// and its pid.
-fn front_other() -> Option<(CFType, i32)> {
-    let own = std::env::current_exe().ok()?;
+/// Whether process `pid` is callbox's own, or cannot be told from it.
+fn own(pid: i32) -> bool {
+    let Ok(own) = std::env::current_exe() else {
+        return true;
+    };
+    executable(pid).is_none_or(|program| ours(&program, &own))
+}
+
+/// Whether process `pid` is of an app in `apps`, and not callbox's own.
+fn allowed(pid: i32, apps: &[String]) -> bool {
+    !own(pid) && executable(pid).is_some_and(|program| super::named(&program, apps))
+}
+
+/// The window in front of the apps `skip` does not pass over (`pick`).
+fn front_but(skip: impl Fn(i32) -> bool) -> Option<i64> {
     let focused = focused_app();
-    let windows = on_screen()?;
-    let ours = |pid: i32| executable(pid).is_none_or(|program| ours(&program, &own));
-    let pid = pick(focused.as_ref().map(|&(_, pid)| pid), &windows, ours)?;
-    if let Some((app, focused)) = focused
-        && focused == pid
-    {
-        return Some((app, pid));
-    }
-    // SAFETY: the element is ours, released by wrapping it under the
-    // create rule.
-    unsafe {
-        let app = AXUIElementCreateApplication(pid);
-        (!app.is_null()).then(|| (CFType::wrap_under_create_rule(app as CFTypeRef), pid))
+    let pid = pick(focused.as_ref().map(|&(_, pid)| pid), &on_screen()?, skip)?;
+    match focused {
+        Some((app, focused)) if focused == pid => Some(window_of(&app, pid)),
+        _ => Some(window_of(&app(pid)?, pid)),
     }
 }
 
 /// Of `focused`, the app Accessibility says has focus, and `windows`, on
-/// screen front to back as (layer, pid), the app a turn of live mode is for:
-/// the focused one, if it has an ordinary window (layer 0) and is not
-/// callbox's own (`ours`); else the one with the frontmost such window.
+/// screen front to back as (layer, pid), the app live mode is for: the
+/// focused one, if it has an ordinary window (layer 0) and is not one to
+/// `skip`, as callbox's own is; else the one with the frontmost such window.
 /// While the menu bar's menu is open, focus is said to be on callbox's
 /// menu bar, or on the system's, which has none.
-fn pick(focused: Option<i32>, windows: &[(i32, i32)], ours: impl Fn(i32) -> bool) -> Option<i32> {
+fn pick(focused: Option<i32>, windows: &[(i32, i32)], skip: impl Fn(i32) -> bool) -> Option<i32> {
     let mut ordinary = windows
         .iter()
         .filter(|&&(layer, _)| layer == 0)
         .map(|&(_, pid)| pid);
     if let Some(pid) = focused
         && ordinary.clone().any(|owner| owner == pid)
-        && !ours(pid)
+        && !skip(pid)
     {
         return Some(pid);
     }
-    ordinary.find(|&pid| !ours(pid))
+    ordinary.find(|&pid| !skip(pid))
 }
 
 /// The app Accessibility says has focus, as an element and its pid.
@@ -242,15 +286,7 @@ fn system_focus() -> Option<(CFType, i32)> {
 /// with no main run loop, where `NSWorkspace` would go stale.
 fn frontmost() -> Option<(CFType, i32)> {
     owners(&on_screen()?).into_iter().find_map(|pid| {
-        // SAFETY: the element is ours, released by wrapping it under the
-        // create rule, and outlives the call on it.
-        let app = unsafe {
-            let app = AXUIElementCreateApplication(pid);
-            if app.is_null() {
-                return None;
-            }
-            CFType::wrap_under_create_rule(app as CFTypeRef)
-        };
+        let app = app(pid)?;
         // SAFETY: `app` is a valid element.
         let front = unsafe { attribute(app.as_CFTypeRef(), "AXFrontmost") }?
             .downcast::<CFBoolean>()
@@ -306,20 +342,48 @@ pub(crate) fn executable(pid: i32) -> Option<PathBuf> {
     Some(PathBuf::from(OsString::from_vec(buffer)))
 }
 
-/// The app in front and the document its focused window names, a `file:`
-/// URL, if it names one; `None` when Accessibility cannot say.
+/// The document `window` names, a `file:` URL, if it names one.
+fn document(window: &CFType) -> Option<String> {
+    // SAFETY: `window` is a valid element.
+    let document = unsafe { attribute(window.as_CFTypeRef(), "AXDocument") }?;
+    Some(document.downcast::<CFString>()?.to_string())
+}
+
+/// The app in front and the document its focused window names; `None` when
+/// Accessibility cannot say.
 fn front_app() -> Option<Front> {
     let (app, pid) = focused_app()?;
-    // SAFETY: `app` is a valid element, and the window one while held.
-    let document = unsafe {
-        attribute(app.as_CFTypeRef(), "AXFocusedWindow")
-            .and_then(|window| attribute(window.as_CFTypeRef(), "AXDocument"))
-            .and_then(|document| document.downcast::<CFString>())
-            .map(|url| url.to_string())
-    };
+    // SAFETY: `app` is a valid element.
+    let window = unsafe { attribute(app.as_CFTypeRef(), "AXFocusedWindow") };
     Some(Front {
         app: executable(pid)?,
-        document,
+        document: window.as_ref().and_then(document),
+    })
+}
+
+/// The app of window `id` and the document that window names, in front or
+/// not.
+fn app_of(id: i64) -> Option<Front> {
+    let (pid, hash) = parts(id);
+    let windows = app(pid).and_then(|app| windows(&app));
+    let window = windows
+        .into_iter()
+        .flatten()
+        .find(|window| is(window, hash));
+    Some(Front {
+        app: executable(pid)?,
+        document: window.as_ref().and_then(document),
+    })
+}
+
+/// The folder what `front` tells works in (`focus::folder`). Off this
+/// thread, as an app that does not answer keeps Accessibility waiting for
+/// seconds.
+fn folder(front: impl FnOnce() -> Option<Front> + Send + 'static) -> Option<PathBuf> {
+    let deadline = Instant::now() + focus::BUDGET;
+    focus::within(focus::BUDGET, move || {
+        let home = common::paths::home();
+        focus::folder(&front()?, &home, &focus::signed::herdr, deadline)
     })
 }
 
@@ -356,23 +420,31 @@ impl super::Output for Keyboard {
     }
 
     fn front_other(&self) -> Option<i64> {
-        front_other()
-            .map(|(app, pid)| window_of(&app, pid))
-            .or_else(focused_window)
+        front_but(own).or_else(|| focused_window().filter(|&window| !own(parts(window).0)))
     }
 
     fn raise(&self, window: i64) -> bool {
         raise(window)
     }
 
-    /// Off this thread, as an app that does not answer keeps Accessibility
-    /// waiting for seconds.
     fn folder(&self) -> Option<PathBuf> {
-        let deadline = Instant::now() + focus::BUDGET;
-        focus::within(focus::BUDGET, move || {
-            let home = common::paths::home();
-            focus::folder(&front_app()?, &home, &focus::signed::herdr, deadline)
-        })
+        folder(front_app)
+    }
+
+    fn folder_of(&self, window: i64) -> Option<PathBuf> {
+        folder(move || app_of(window))
+    }
+
+    fn of_app(&self, window: i64, apps: &[String]) -> bool {
+        allowed(parts(window).0, apps)
+    }
+
+    fn front_of(&self, apps: &[String]) -> Option<i64> {
+        front_but(|pid| !allowed(pid, apps))
+    }
+
+    fn gone(&self, window: i64) -> bool {
+        gone(window)
     }
 
     fn secure(&self) -> bool {
@@ -440,10 +512,10 @@ fn press(source: &CGEventSource, code: u16, make: impl Fn(&CGEvent)) -> Result<(
 
 #[cfg(test)]
 mod tests {
-    use super::{chunks, ours, owners, pick};
+    use super::{chunks, gone, ours, owners, pick};
     use std::path::Path;
 
-    /// A turn of live mode is for an app with an ordinary window, not
+    /// Live mode is for an app with an ordinary window, not
     /// callbox's own menu bar or the system's that hosts its menu, which
     /// Accessibility may say has focus while the menu is open.
     #[test]
@@ -459,6 +531,32 @@ mod tests {
         assert_eq!(pick(Some(25), &windows, ours), Some(60), "callbox's");
         assert_eq!(pick(None, &windows, ours), Some(60));
         assert_eq!(pick(Some(720), &[(25, 720), (0, 25)], ours), None);
+    }
+
+    /// With `live_apps`, the topmost of those apps, behind another or not.
+    #[test]
+    fn live_mode_picks_the_topmost_app_allowed() {
+        // Safari (21), then Herdr (60) and Zed (70).
+        let windows = [(25, 720), (0, 21), (0, 60), (0, 70), (0, 60)];
+        let skip = |pid| ![60, 70].contains(&pid);
+        assert_eq!(pick(Some(21), &windows, skip), Some(60));
+        assert_eq!(pick(Some(70), &windows, skip), Some(70));
+        assert_eq!(pick(Some(21), &windows[..2], skip), None);
+    }
+
+    /// A process that has ended has no window left; one that runs and
+    /// names none is there.
+    #[test]
+    fn a_window_is_gone_once_its_app_has_quit() {
+        let mut child = std::process::Command::new("/bin/cat")
+            .stdin(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let id = i64::from(child.id()) << 32;
+        assert!(!gone(id));
+        child.kill().unwrap();
+        child.wait().unwrap();
+        assert!(gone(id) && gone(id | 7));
     }
 
     /// The menu bar, beside callbox in its app, is callbox's own; an app
