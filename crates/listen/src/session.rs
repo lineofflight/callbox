@@ -1667,7 +1667,13 @@ impl Session {
     /// the other given the front back after, so the borrow is brief.
     /// Where it typed nothing, the window says why.
     fn type_at(&mut self, front: Option<i64>, erase: usize, text: &str, send: bool) -> bool {
-        let other = self.bring_back(front);
+        // Before any window is raised: the rest of a password being typed
+        // would go to that instead.
+        let other = if self.output.secure() {
+            None
+        } else {
+            self.bring_back(front)
+        };
         let typed = self.type_here(front, erase, text);
         let sent = typed.is_ok() && (!send || self.send_here(front));
         if let Some(other) = other {
@@ -1926,6 +1932,8 @@ pub(crate) mod tests {
         raised: Arc<Mutex<Vec<i64>>>,
         /// A password field has the keyboard.
         password: Arc<AtomicBool>,
+        /// The window whose password field has it while that is in front.
+        password_in: Arc<Mutex<Option<i64>>>,
         /// The window in front as each text and Return went in.
         typed_in: Arc<Mutex<Vec<Option<i64>>>>,
         /// Typing fails.
@@ -1993,7 +2001,8 @@ pub(crate) mod tests {
             self.closed.lock().unwrap().contains(&window)
         }
         fn secure(&self) -> bool {
-            self.password.load(Ordering::SeqCst)
+            let window = *self.password_in.lock().unwrap();
+            self.password.load(Ordering::SeqCst) || (window.is_some() && window == self.front())
         }
         fn type_text(&mut self, text: &str) -> Result<()> {
             if self.fails.load(Ordering::SeqCst) {
@@ -4167,6 +4176,25 @@ pub(crate) mod tests {
         assert_eq!(notice(&s), Some(Why::Window));
     }
 
+    /// While a password is typed in another window, the dictation's is not
+    /// brought back: the rest of the password would be typed into it.
+    #[test]
+    fn no_window_is_brought_back_over_a_password_field() {
+        let typed = Typed::default();
+        *typed.front.lock().unwrap() = Some(1);
+        *typed.windows.lock().unwrap() = vec![1, 2];
+        *typed.password_in.lock().unwrap() = Some(2);
+        let mut s = session(vec!["one ", "two "], &typed);
+        press(&mut s, Duration::from_millis(100));
+        s.tick();
+        *typed.front.lock().unwrap() = Some(2);
+        press(&mut s, Duration::from_millis(50));
+        past_the_tail(&mut s);
+        assert_eq!(typed_now(&typed), "");
+        assert!(typed.raised.lock().unwrap().is_empty(), "the front taken");
+        assert_eq!(notice(&s), Some(Why::Secure));
+    }
+
     /// A password field with the keyboard in the window brought back is
     /// still not typed into.
     #[test]
@@ -4174,7 +4202,7 @@ pub(crate) mod tests {
         let typed = Typed::default();
         *typed.front.lock().unwrap() = Some(1);
         *typed.windows.lock().unwrap() = vec![1, 2];
-        typed.password.store(true, Ordering::SeqCst);
+        *typed.password_in.lock().unwrap() = Some(1);
         let mut s = session(vec!["one ", "two "], &typed);
         press(&mut s, Duration::from_millis(100));
         s.tick();
