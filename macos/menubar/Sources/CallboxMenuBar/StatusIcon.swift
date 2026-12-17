@@ -4,10 +4,9 @@ import CallboxMenuBarKit
 /// The status item's icon as callbox is: told what `callbox now` says and
 /// each level `/level` sends, it eases the level as a meter's needle
 /// would and draws the woofer for it, silent or at its peak as the
-/// needle is loud. Frames run, 30 a second, only while
-/// something moves: the breath of a dictation or of live mode listening,
-/// or the needle on its way to the last level. At rest, paused, muted,
-/// or an agent gone quiet, no timer runs. Under reduced motion it neither breathes nor swells.
+/// needle is loud. Frames run, 30 a second, only while the needle is on
+/// its way to the last level: at rest, paused, muted, or a voice gone
+/// quiet, no timer runs. Under reduced motion it holds one size.
 final class StatusIcon {
     private static let frame: TimeInterval = 1.0 / 30
 
@@ -22,8 +21,6 @@ final class StatusIcon {
     private var loudness = Loudness()
     private var state = CallboxIconState.atRest
     private var drawn: IconShape?
-    /// When the dictation began, for where its breath is.
-    private var breathing: TimeInterval = 0
     private var timer: Timer?
     private var last: TimeInterval = 0
 
@@ -92,7 +89,7 @@ final class StatusIcon {
     }
 
     private var moving: Bool {
-        (state.breathes && !still) || !needle.settled(at: target)
+        !needle.settled(at: target)
     }
 
     /// Moves the needle `seconds` on, and draws the state it comes to if
@@ -102,11 +99,7 @@ final class StatusIcon {
         loudness.hear(needle.value)
         let was = state
         state = iconState(dictating: dictating, speaking: speaking, muted: muted, live: live, level: needle.value, was: was)
-        let now = CACurrentMediaTime()
-        if state.breathes && !was.breathes { breathing = now }
-        let shape = still
-            ? iconShape(steady(state), breath: 1)
-            : iconShape(loudness.pose(state), breath: breath(at: now - breathing))
+        let shape = iconShape(still ? steady(state) : loudness.pose(state))
         guard shape != drawn, let button else { return }
         drawn = shape
         button.image = Icon.image(shape)

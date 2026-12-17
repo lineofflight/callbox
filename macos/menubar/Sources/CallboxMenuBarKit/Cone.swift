@@ -21,13 +21,6 @@ public enum CallboxIconState: Equatable {
         case .muted: "Muted"
         }
     }
-
-    /// Whether it changes with time alone: a dictation, or live mode
-    /// listening, breathes while it hears nothing. The rest move with the level or not at all, so an
-    /// idle icon draws nothing.
-    public var breathes: Bool {
-        if case .dictating = self { true } else { false }
-    }
 }
 
 /// Quieter than this, an agent's turn has yet to sound.
@@ -130,15 +123,6 @@ public struct Loudness: Equatable {
     }
 }
 
-/// How long a breath takes while a dictation hears nothing.
-public let breathPeriod: TimeInterval = 2.4
-
-/// How far into a breath a dictation is, `seconds` after it began, 0 to
-/// 1: halfway at first, as at rest, then out, then in.
-public func breath(at seconds: TimeInterval) -> Double {
-    0.5 + 0.5 * sin(2 * .pi * seconds / breathPeriod)
-}
-
 /// The icon's side, in points: the bezel's outer edge comes within half
 /// a point of it.
 public let iconSize: Double = 20
@@ -209,37 +193,28 @@ private let flare = IconRing(radius: 5.85, width: 0.65, opacity: 0.85)
 private let bezel = IconRing(radius: 9.05, width: 1.1, opacity: 1)
 private let pause = IconPause(width: 1.6, height: 5.6, gap: 2)
 
-/// The woofer while a voice may be heard: drawn in tight while silent,
-/// breathing from `low` to `high` while a dictation is, so it has far to
-/// thump out to `peak`, a clear gap between each part even there.
-private let silent = (
-    driver: (low: 2.05, rest: 2.2, high: 2.35),
-    flare: (low: (radius: 5.2, opacity: 0.8), rest: IconRing(radius: 5.35, width: 0.55, opacity: 0.9), high: (radius: 5.5, opacity: 1.0)),
-    bezel: IconRing(radius: 8.65, width: 0.85, opacity: 1)
-)
+/// The woofer at a voice's peak: silent, it is the woofer at rest, so it
+/// thumps out from there, a clear gap between each part even at the peak.
 private let peak = (
     driver: 4.6,
     flare: IconRing(radius: 6.9, width: 0.9, opacity: 1),
     bezel: IconRing(radius: 9.2, width: 1.3, opacity: 1)
 )
 /// How lit the woofer is in silence: a voice brings it to full, so each
-/// hit flashes as well as thumps. Its rings stay near full in silence, so
-/// this alone dims them and they still show on a light menu bar. A dark
-/// menu bar dims them less: at 0.5 the colours sink to 2.5:1 against it,
+/// hit flashes as well as thumps. A dark menu bar dims it less: at 0.5 the colours sink to 2.5:1 against it,
 /// at 0.7 they hold 3.6:1 or more, and the peak is 6:1.
 private let dim = (light: 0.5, dark: 0.7)
 
-/// The shape for `state`, `breath` into a breath while a dictation hears
-/// nothing.
-public func iconShape(_ state: CallboxIconState, breath: Double = 0) -> IconShape {
+/// The shape for `state`.
+public func iconShape(_ state: CallboxIconState) -> IconShape {
     let rest = [flare, bezel]
     switch state {
     case .atRest:
         return IconShape(tint: .template, opacity: 0.75, driver: driver, pause: nil, rings: rest, slash: 0)
     case .dictating(let level):
-        return woofer(.dictating, level: level, breath: breath)
+        return woofer(.dictating, level: level)
     case .agentSpeaking(let level):
-        return woofer(.agent, level: level, breath: 0.5)
+        return woofer(.agent, level: level)
     case .paused:
         return IconShape(tint: .template, opacity: 1, driver: 0, pause: pause, rings: rest, slash: 0)
     case .muted:
@@ -247,24 +222,12 @@ public func iconShape(_ state: CallboxIconState, breath: Double = 0) -> IconShap
     }
 }
 
-/// The woofer for a voice at `level`, `breath` into a breath, as silent
-/// halfway, thumping out toward its peak and lighting up as the level
-/// rises, whatever the breath.
-private func woofer(_ tint: IconTint, level: Double, breath: Double) -> IconShape {
+/// The woofer for a voice at `level`: at rest, dimmed, while silent,
+/// thumping out toward its peak and lighting up as the level rises.
+private func woofer(_ tint: IconTint, level: Double) -> IconShape {
     let level = min(max(level, 0), 1)
-    let core = swing(breath, silent.driver.low, silent.driver.rest, silent.driver.high)
-    let quiet = IconRing(
-        radius: swing(breath, silent.flare.low.radius, silent.flare.rest.radius, silent.flare.high.radius),
-        width: silent.flare.rest.width,
-        opacity: swing(breath, silent.flare.low.opacity, silent.flare.rest.opacity, silent.flare.high.opacity)
-    )
-    let rings = [mix(quiet, peak.flare, level), mix(silent.bezel, peak.bezel, level)]
-    return IconShape(tint: tint, opacity: mix(dim.light, 1, level), darkOpacity: mix(dim.dark, 1, level), driver: mix(core, peak.driver, level), pause: nil, rings: rings, slash: 0)
-}
-
-/// `rest` halfway into a breath, `low` at its bottom, `high` at its top.
-private func swing(_ breath: Double, _ low: Double, _ rest: Double, _ high: Double) -> Double {
-    breath < 0.5 ? mix(low, rest, breath * 2) : mix(rest, high, (breath - 0.5) * 2)
+    let rings = [mix(flare, peak.flare, level), mix(bezel, peak.bezel, level)]
+    return IconShape(tint: tint, opacity: mix(dim.light, 1, level), darkOpacity: mix(dim.dark, 1, level), driver: mix(driver, peak.driver, level), pause: nil, rings: rings, slash: 0)
 }
 
 private func mix(_ from: Double, _ to: Double, _ amount: Double) -> Double {

@@ -150,7 +150,7 @@ enum Icon {
     }
 
     private static var states: [(String, IconShape, NSColor?, CGFloat?)] {
-        iconSheet.map { ($0.label, iconShape($0.state, breath: 1), nil, nil) }
+        iconSheet.map { ($0.label, iconShape($0.state), nil, nil) }
     }
 
     /// The ways a voice could dim in silence on a dark menu bar: as on a
@@ -167,7 +167,7 @@ enum Icon {
         let state = { (level: Double) in tint == .agent ? CallboxIconState.agentSpeaking(level: level) : .dictating(level: level) }
         let label = tint == .agent ? "agent" : "dictating"
         return darkOptions.flatMap { option -> [(String, IconShape, NSColor?, CGFloat?)] in
-            let silent = iconShape(state(0), breath: 1)
+            let silent = iconShape(state(0))
             let dark = rgb(tint == .agent ? 0x33A1FF : 0xFF7A00)
             let gray = option.gray ? dark.blended(withFraction: 0.5, of: rgb(0x6E6E73)) : nil
             return [
