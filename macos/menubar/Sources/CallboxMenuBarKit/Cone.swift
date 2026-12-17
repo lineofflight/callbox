@@ -72,13 +72,13 @@ private struct LevelMessage: Decodable {
     let level: Double
 }
 
-/// A meter's needle: up quickly as a voice comes, about a third of the
-/// way in a 60th of a second, and back slowly as it goes, so the woofer
-/// pumps with each word and ease off in the pauses. Each is an
-/// exponential with its own time constant.
+/// A meter's needle: up at once as a voice comes, nearly all the way in
+/// a frame, and back fast as it goes, in before the next syllable, so the
+/// woofer thumps with each. Each is an exponential with its own time
+/// constant.
 public struct Ballistics: Equatable {
-    static let attack: TimeInterval = 0.05
-    static let decay: TimeInterval = 0.15
+    static let attack: TimeInterval = 0.015
+    static let decay: TimeInterval = 0.08
 
     public private(set) var value: Double
 
@@ -164,11 +164,11 @@ public struct IconShape: Equatable {
     public let slash: Double
 }
 
-/// The woofer at rest, paused and muted: three bold parts, which read at
-/// 20 points where thin rings blur.
+/// The woofer at rest, paused and muted: three parts, which read at 20
+/// points where many thin rings blur.
 private let driver = 2.9
-private let flare = IconRing(radius: 5.6, width: 1.15, opacity: 0.85)
-private let bezel = IconRing(radius: 8.8, width: 1.6, opacity: 1)
+private let flare = IconRing(radius: 5.85, width: 0.65, opacity: 0.85)
+private let bezel = IconRing(radius: 9.05, width: 1.1, opacity: 1)
 private let pause = IconPause(width: 1.6, height: 5.6, gap: 2)
 
 /// The woofer while a voice may be heard: drawn in tight while silent,
@@ -176,17 +176,14 @@ private let pause = IconPause(width: 1.6, height: 5.6, gap: 2)
 /// thump out to `peak`, a clear gap between each part even there.
 private let silent = (
     driver: (low: 2.05, rest: 2.2, high: 2.35),
-    flare: (low: (radius: 4.95, opacity: 0.55), rest: IconRing(radius: 5.1, width: 1.05, opacity: 0.65), high: (radius: 5.25, opacity: 0.75)),
-    bezel: IconRing(radius: 8.4, width: 1.35, opacity: 0.75)
+    flare: (low: (radius: 5.2, opacity: 0.55), rest: IconRing(radius: 5.35, width: 0.55, opacity: 0.65), high: (radius: 5.5, opacity: 0.75)),
+    bezel: IconRing(radius: 8.65, width: 0.85, opacity: 0.75)
 )
 private let peak = (
     driver: 4.6,
-    flare: IconRing(radius: 6.65, width: 1.4, opacity: 1),
-    bezel: IconRing(radius: 8.95, width: 1.8, opacity: 1)
+    flare: IconRing(radius: 6.9, width: 0.9, opacity: 1),
+    bezel: IconRing(radius: 9.2, width: 1.3, opacity: 1)
 )
-/// How a level bends before it moves the woofer: under 1, so ordinary
-/// talk, not only the peaks, thumps it.
-private let snap = 0.65
 
 /// The shape for `state`, `breath` into a breath while a dictation hears
 /// nothing.
@@ -210,7 +207,7 @@ public func iconShape(_ state: CallboxIconState, breath: Double = 0) -> IconShap
 /// halfway, thumping out toward its peak as the level rises, whatever the
 /// breath.
 private func woofer(_ tint: IconTint, level: Double, breath: Double) -> IconShape {
-    let level = pow(min(max(level, 0), 1), snap)
+    let level = punch(level)
     let core = swing(breath, silent.driver.low, silent.driver.rest, silent.driver.high)
     let quiet = IconRing(
         radius: swing(breath, silent.flare.low.radius, silent.flare.rest.radius, silent.flare.high.radius),
@@ -219,6 +216,14 @@ private func woofer(_ tint: IconTint, level: Double, breath: Double) -> IconShap
     )
     let rings = [mix(quiet, peak.flare, level), mix(silent.bezel, peak.bezel, level)]
     return IconShape(tint: tint, opacity: 1, driver: mix(core, peak.driver, level), pause: nil, rings: rings, slash: 0)
+}
+
+/// How far out the woofer is at `level`, 0 to 1: a cubic ease-out, so
+/// ordinary talk punches it most of the way, 0.3 two thirds, while a
+/// hush barely stirs it.
+private func punch(_ level: Double) -> Double {
+    let x = min(max(level, 0), 1)
+    return 1 - pow(1 - x, 3)
 }
 
 /// `rest` halfway into a breath, `low` at its bottom, `high` at its top.

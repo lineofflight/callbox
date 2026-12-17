@@ -95,19 +95,22 @@ import Testing
 
     // MARK: The ballistics
 
-    /// A 60th of a second takes the level about a third of the way up.
-    @Test func theAttackIsQuick() {
+    /// A hit lands within a frame: one 30th of a second takes the level
+    /// nearly all the way up.
+    @Test func theAttackIsAlmostInstant() {
         var ballistics = Ballistics()
-        ballistics.step(toward: 1, over: 1.0 / 60)
-        #expect((0.25...0.35).contains(ballistics.value))
+        ballistics.step(toward: 1, over: 1.0 / 30)
+        #expect(ballistics.value > 0.85)
     }
 
-    /// It falls back over 0.15 s, a time constant: a third of the way
-    /// left after that long.
-    @Test func theDecayIsSmooth() {
+    /// It falls back over 0.08 s, a time constant, so the woofer is back
+    /// in before the next syllable.
+    @Test func theDecayIsQuick() {
         var ballistics = Ballistics(value: 1)
-        ballistics.step(toward: 0, over: 0.15)
+        ballistics.step(toward: 0, over: 0.08)
         #expect(abs(ballistics.value - exp(-1)) < 1e-9)
+        ballistics.step(toward: 0, over: 0.17)
+        #expect(ballistics.value < 0.05)
     }
 
     /// It lands on the level, so frames can stop.
@@ -140,7 +143,7 @@ import Testing
         #expect(iconSize == 20)
     }
 
-    /// A bold woofer: a driver, its flare and a heavy bezel at the edge,
+    /// A bold woofer: a driver, its flare and a bezel at the edge,
     /// in the menu bar's own colour, eased back so it doesn't blaze on a
     /// dark one.
     @Test func atRestIsTheBoldWoofer() {
@@ -151,8 +154,8 @@ import Testing
         #expect(shape.pause == nil)
         #expect(shape.slash == 0)
         #expect(shape.rings == [
-            IconRing(radius: 5.6, width: 1.15, opacity: 0.85),
-            IconRing(radius: 8.8, width: 1.6, opacity: 1),
+            IconRing(radius: 5.85, width: 0.65, opacity: 0.85),
+            IconRing(radius: 9.05, width: 1.1, opacity: 1),
         ])
     }
 
@@ -164,8 +167,8 @@ import Testing
             let shape = iconShape(state, breath: 0.5)
             #expect(shape.driver == 2.2, "\(state)")
             #expect(shape.rings == [
-                IconRing(radius: 5.1, width: 1.05, opacity: 0.65),
-                IconRing(radius: 8.4, width: 1.35, opacity: 0.75),
+                IconRing(radius: 5.35, width: 0.55, opacity: 0.65),
+                IconRing(radius: 8.65, width: 0.85, opacity: 0.75),
             ], "\(state)")
         }
     }
@@ -176,10 +179,10 @@ import Testing
         let held = iconShape(.dictating(level: 0), breath: 0.5)
         let out = iconShape(.dictating(level: 0), breath: 1)
         let back = iconShape(.dictating(level: 0), breath: 0)
-        #expect(abs(out.rings[0].radius - 5.25) < 1e-9)
+        #expect(abs(out.rings[0].radius - 5.5) < 1e-9)
         #expect(abs(out.rings[0].opacity - 0.75) < 1e-9)
         #expect(abs(out.driver - 2.35) < 1e-9)
-        #expect(abs(back.rings[0].radius - 4.95) < 1e-9)
+        #expect(abs(back.rings[0].radius - 5.2) < 1e-9)
         #expect(abs(back.rings[0].opacity - 0.55) < 1e-9)
         #expect(abs(back.driver - 2.05) < 1e-9)
         #expect(out.rings[1] == held.rings[1])
@@ -194,23 +197,32 @@ import Testing
             for state in [CallboxIconState.dictating(level: 1), .agentSpeaking(level: 1)] {
                 let shape = iconShape(state, breath: breath)
                 #expect(abs(shape.driver - 4.6) < 1e-9, "\(state)")
-                #expect(abs(shape.rings[0].radius - 6.65) < 1e-9, "\(state)")
-                #expect(abs(shape.rings[0].width - 1.4) < 1e-9, "\(state)")
+                #expect(abs(shape.rings[0].radius - 6.9) < 1e-9, "\(state)")
+                #expect(abs(shape.rings[0].width - 0.9) < 1e-9, "\(state)")
                 #expect(abs(shape.rings[0].opacity - 1) < 1e-9, "\(state)")
-                #expect(abs(shape.rings[1].radius - 8.95) < 1e-9, "\(state)")
-                #expect(abs(shape.rings[1].width - 1.8) < 1e-9, "\(state)")
+                #expect(abs(shape.rings[1].radius - 9.2) < 1e-9, "\(state)")
+                #expect(abs(shape.rings[1].width - 1.3) < 1e-9, "\(state)")
                 #expect(abs(shape.rings[1].opacity - 1) < 1e-9, "\(state)")
             }
         }
     }
 
-    /// Ordinary talk, not only the peaks, moves it a long way: at 0.3
-    /// the driver is well past a third of the way out.
-    @Test func ordinaryTalkMovesItFar() {
+    /// How far out the driver is at `level`, 0 to 1.
+    private func excursion(_ level: Double) -> Double {
         let silent = iconShape(.agentSpeaking(level: 0)).driver
         let full = iconShape(.agentSpeaking(level: 1)).driver
-        let talk = iconShape(.agentSpeaking(level: 0.3)).driver
-        #expect((talk - silent) / (full - silent) > 0.45)
+        return (iconShape(.agentSpeaking(level: level)).driver - silent) / (full - silent)
+    }
+
+    /// Ordinary talk, not only the peaks, punches it most of the way out.
+    @Test func ordinaryTalkMovesItFar() {
+        #expect(excursion(0.3) > 0.6)
+        #expect(excursion(0.5) > 0.85)
+    }
+
+    /// A room's hush barely stirs it.
+    @Test func aHushBarelyMovesIt() {
+        #expect(excursion(0.02) < 0.1)
     }
 
     /// Louder, everything moves outward and thickens, never back in.
@@ -233,7 +245,7 @@ import Testing
     /// Without a voice the bezel holds the bold resting edge.
     @Test func theBezelRestsAtTheEdge() {
         for state: CallboxIconState in [.atRest, .paused, .muted] {
-            #expect(iconShape(state).rings[1] == IconRing(radius: 8.8, width: 1.6, opacity: 1), "\(state)")
+            #expect(iconShape(state).rings[1] == IconRing(radius: 9.05, width: 1.1, opacity: 1), "\(state)")
         }
     }
 
@@ -289,8 +301,8 @@ import Testing
     }
 
     /// Whatever the state, level or breath: it fits within 9.85 points of
-    /// the centre, no stroke is thinner than a point, and a clear gap
-    /// stands between the driver, the flare and the bezel.
+    /// the centre, no stroke is thinner than a pixel at 1x, and a clear
+    /// gap stands between the driver, the flare and the bezel.
     @Test func everyShapeFitsAndStandsApart() {
         var states: [CallboxIconState] = [.atRest, .paused, .muted]
         for step in 0...20 {
@@ -303,14 +315,56 @@ import Testing
                 #expect(shape.rings.count == 2, "\(state)")
                 for ring in shape.rings {
                     #expect(ring.radius + ring.width / 2 <= 9.85 + 1e-9, "\(state)")
-                    #expect(ring.width >= 1, "\(state)")
+                    #expect(ring.width >= 0.55 - 1e-9, "\(state)")
                     #expect((0...1).contains(ring.opacity), "\(state)")
                 }
                 let (flare, bezel) = (shape.rings[0], shape.rings[1])
-                #expect(flare.radius - flare.width / 2 >= shape.driver + 1.3, "\(state)")
-                #expect((bezel.radius - bezel.width / 2) - (flare.radius + flare.width / 2) >= 0.7 - 1e-9, "\(state)")
+                #expect(flare.radius - flare.width / 2 >= shape.driver + 1.8, "\(state)")
+                #expect((bezel.radius - bezel.width / 2) - (flare.radius + flare.width / 2) >= 1.2 - 1e-9, "\(state)")
             }
         }
+    }
+
+    // MARK: The demo's voice
+
+    /// The level at each syllable's start, within one go of the voice.
+    private func onsets() -> [Double] {
+        var start = 0.0
+        return MadeUpVoice.syllables.map { syllable in
+            defer { start += syllable.length }
+            return MadeUpVoice.level(at: start)
+        }
+    }
+
+    /// Each syllable hits at once, at its own peak.
+    @Test func aMadeUpSyllableHitsAtOnce() {
+        #expect(onsets() == MadeUpVoice.syllables.map(\.peak))
+    }
+
+    /// Then falls away fast, to under a quarter by 0.15 s in.
+    @Test func aMadeUpSyllableFallsFast() {
+        var start = 0.0
+        for syllable in MadeUpVoice.syllables {
+            #expect(MadeUpVoice.level(at: start + 0.15) < syllable.peak / 4)
+            #expect(MadeUpVoice.level(at: start + 0.1) < MadeUpVoice.level(at: start + 0.07))
+            start += syllable.length
+        }
+    }
+
+    /// The peaks are uneven, soft to strong, as speech is.
+    @Test func theMadeUpPeaksAreUneven() {
+        let peaks = onsets()
+        #expect(Set(peaks).count >= 6)
+        #expect(peaks.max()! >= 0.9)
+        #expect(peaks.min()! <= 0.35)
+    }
+
+    /// It goes quiet between goes, then starts again.
+    @Test func theMadeUpVoicePausesAndRepeats() {
+        let spoken = MadeUpVoice.syllables.map(\.length).reduce(0, +)
+        #expect(MadeUpVoice.period - spoken >= 0.5)
+        #expect(MadeUpVoice.level(at: MadeUpVoice.period - 0.1) == 0)
+        #expect(MadeUpVoice.level(at: MadeUpVoice.period) == MadeUpVoice.level(at: 0))
     }
 
     // MARK: The sheet
