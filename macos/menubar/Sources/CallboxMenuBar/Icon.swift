@@ -1,8 +1,8 @@
 import AppKit
 import CallboxMenuBarKit
 
-/// The menu bar icon, the speaker cone, drawn from an `IconShape` in an
-/// 18 by 18 point image. At rest, paused and muted it is a template image,
+/// The menu bar icon, the speaker cone, drawn from an `IconShape` in a
+/// 20 by 20 point image. At rest, paused and muted it is a template image,
 /// so macOS colours it for the menu bar, light, dark or tinted; a
 /// dictation and an agent speaking take their own colours, a shade for a
 /// light menu bar and one for a dark, resolved as the image is drawn.
@@ -43,7 +43,7 @@ enum Icon {
         )
     }
 
-    /// `shape` in `color`, in `rect`'s 18 point space. The cone is drawn
+    /// `shape` in `color`, in `rect`'s 20 point space. The cone is drawn
     /// in a layer of its own, so the slash's margin cuts through it alone,
     /// and the layer laid down at the shape's opacity; the slash over it,
     /// whole.
@@ -64,7 +64,7 @@ enum Icon {
                 NSBezierPath(roundedRect: bar, xRadius: pause.width / 2, yRadius: pause.width / 2).fill()
             }
         }
-        for ring in shape.rings + shape.waves {
+        for ring in shape.rings {
             context.saveGState()
             context.setAlpha(ring.opacity)
             let path = NSBezierPath(ovalIn: circle(center, ring.radius))
@@ -85,9 +85,9 @@ enum Icon {
     }
 
     /// The slash, at 45 degrees from top left to bottom right, its round
-    /// ends on the outer ring.
+    /// ends on the bezel.
     private static func slash(_ center: NSPoint, width: CGFloat) -> NSBezierPath {
-        let reach: CGFloat = 5.9
+        let reach: CGFloat = 6.9
         let path = NSBezierPath()
         path.move(to: NSPoint(x: center.x - reach, y: center.y + reach))
         path.line(to: NSPoint(x: center.x + reach, y: center.y - reach))

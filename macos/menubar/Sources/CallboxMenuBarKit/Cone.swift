@@ -73,8 +73,8 @@ private struct LevelMessage: Decodable {
 }
 
 /// A meter's needle: up quickly as a voice comes, about a third of the
-/// way in a 60th of a second, and back slowly as it goes, so the rings
-/// swell with each word and ease off in the pauses. Each is an
+/// way in a 60th of a second, and back slowly as it goes, so the woofer
+/// pumps with each word and ease off in the pauses. Each is an
 /// exponential with its own time constant.
 public struct Ballistics: Equatable {
     static let attack: TimeInterval = 0.05
@@ -112,8 +112,9 @@ public func breath(at seconds: TimeInterval) -> Double {
     0.5 + 0.5 * sin(2 * .pi * seconds / breathPeriod)
 }
 
-/// The icon's side, in points.
-public let iconSize: Double = 18
+/// The icon's side, in points: the bezel's outer edge comes within half
+/// a point of it.
+public let iconSize: Double = 20
 
 /// The colour a shape is drawn in. `template` is the menu bar's own,
 /// black or white as macOS draws a template image; the others are the
@@ -149,91 +150,76 @@ public struct IconPause: Equatable {
     }
 }
 
-/// What to draw for a state, in the icon's 18 points about its centre:
-/// the driver, a disc of radius `driver`, none for 0, or a pause sign in
-/// its place; the cone's rings, the flare and, while no voice is out, a
-/// bold outer ring past it; a voice's waves, inner first; all at `opacity`;
-/// and a slash from top left to bottom right `slash` wide, none for 0.
+/// What to draw for a state, in the icon's 20 points about its centre:
+/// a woofer. The driver, a disc of radius `driver`, none for 0, or a pause
+/// sign in its place; its rings, the flare and the bezel at the edge; all
+/// at `opacity`; and a slash from top left to bottom right `slash` wide,
+/// none for 0.
 public struct IconShape: Equatable {
     public let tint: IconTint
     public let opacity: Double
     public let driver: Double
     public let pause: IconPause?
     public let rings: [IconRing]
-    public let waves: [IconRing]
     public let slash: Double
 }
 
-private let driver = 2.5
-private let pause = IconPause(width: 1.5, height: 5.25, gap: 1.5)
-private let flare = IconRing(radius: 5, width: 0.9, opacity: 0.8)
-private let outer = IconRing(radius: 7.55, width: 1.25, opacity: 1)
-
-/// The waves a voice sends out: where each ends up, how strong it is
-/// there, and how loud it takes to start it. Each comes out from behind
-/// the one inside it as the voice rises, the first from the flare.
-private let waves: [(radius: Double, opacity: Double, from: Double)] = [
-    (6.45, 0.9, 0.08),
-    (7.55, 0.65, 0.35),
-    (8.6, 0.4, 0.62),
-]
-private let waveWidth = 0.6
-/// How much louder it takes to bring a wave all the way out.
-private let waveSpan = 0.18
+/// The woofer's parts at rest, breathed in and out, and at full voice.
+/// Three bold parts read at 20 points where thin rings blur.
+private let driver = (rest: 2.9, low: 2.75, high: 3.05, peak: 4.05)
+private let flare = (
+    rest: IconRing(radius: 5.6, width: 1.15, opacity: 0.85),
+    low: (radius: 5.45, opacity: 0.72),
+    high: (radius: 5.8, opacity: 0.92),
+    peak: IconRing(radius: 6.65, width: 1.45, opacity: 1)
+)
+private let bezel = IconRing(radius: 8.8, width: 1.6, opacity: 1)
+/// The bezel's width at full voice: it swells in place.
+private let bezelPeak = 1.9
+private let pause = IconPause(width: 1.6, height: 5.6, gap: 2)
 
 /// The shape for `state`, `breath` into a breath while a dictation hears
 /// nothing.
 public func iconShape(_ state: CallboxIconState, breath: Double = 0) -> IconShape {
-    let rest = [flare, outer]
+    let rest = [flare.rest, bezel]
     switch state {
     case .atRest:
-        return IconShape(tint: .template, opacity: 0.75, driver: driver, pause: nil, rings: rest, waves: [], slash: 0)
+        return IconShape(tint: .template, opacity: 0.75, driver: driver.rest, pause: nil, rings: rest, slash: 0)
     case .dictating(let level):
-        return IconShape(tint: .dictating, opacity: 1, driver: driver, pause: nil, rings: cone(level, breath: breath), waves: voice(level), slash: 0)
+        return woofer(.dictating, level: level, breath: breath)
     case .agentSpeaking(let level):
-        return IconShape(tint: .agent, opacity: 1, driver: driver, pause: nil, rings: cone(level, breath: 0.5), waves: voice(level), slash: 0)
+        return woofer(.agent, level: level, breath: 0.5)
     case .paused:
-        return IconShape(tint: .template, opacity: 1, driver: 0, pause: pause, rings: rest, waves: [], slash: 0)
+        return IconShape(tint: .template, opacity: 1, driver: 0, pause: pause, rings: rest, slash: 0)
     case .muted:
-        return IconShape(tint: .template, opacity: 0.4, driver: driver, pause: nil, rings: rest, waves: [], slash: 1.2)
+        return IconShape(tint: .template, opacity: 0.4, driver: driver.rest, pause: nil, rings: rest, slash: 1.5)
     }
 }
 
-/// The cone's rings while a voice may be heard: the flare, and the outer
-/// ring, `breath` into a breath, dimming as it draws in, fading as the
-/// first wave comes out and gone once it is.
-private func cone(_ level: Double, breath: Double) -> [IconRing] {
-    let fade = 1 - out(waves[0].from, level)
-    guard fade > 0 else { return [flare] }
-    let swing = breath - 0.5
-    let ring = IconRing(radius: outer.radius + 0.5 * swing, width: outer.width, opacity: (outer.opacity + 0.6 * min(swing, 0)) * fade)
-    return [flare, ring]
+/// The woofer while a voice may be heard: `breath` into a breath when
+/// silent, as at rest halfway, pumping out toward its peak as `level`
+/// rises, whatever the breath.
+private func woofer(_ tint: IconTint, level: Double, breath: Double) -> IconShape {
+    let level = min(max(level, 0), 1)
+    let core = swing(breath, driver.low, driver.rest, driver.high)
+    let radius = swing(breath, flare.low.radius, flare.rest.radius, flare.high.radius)
+    let opacity = swing(breath, flare.low.opacity, flare.rest.opacity, flare.high.opacity)
+    let ring = IconRing(
+        radius: mix(radius, flare.peak.radius, level),
+        width: mix(flare.rest.width, flare.peak.width, level),
+        opacity: mix(opacity, flare.peak.opacity, level)
+    )
+    let edge = IconRing(radius: bezel.radius, width: mix(bezel.width, bezelPeak, level), opacity: bezel.opacity)
+    return IconShape(tint: tint, opacity: 1, driver: mix(core, driver.peak, level), pause: nil, rings: [ring, edge], slash: 0)
 }
 
-/// The waves out for `level`: one for a soft voice, two for a normal
-/// one, three at the peak.
-private func voice(_ level: Double) -> [IconRing] {
-    var inner = flare.radius + flare.width / 2
-    var rings: [IconRing] = []
-    for wave in waves {
-        let out = out(wave.from, level)
-        if out > 0 {
-            rings.append(IconRing(radius: inner + (wave.radius - inner) * out, width: waveWidth, opacity: wave.opacity * out))
-        }
-        inner = wave.radius
-    }
-    return rings
+/// `rest` halfway into a breath, `low` at its bottom, `high` at its top.
+private func swing(_ breath: Double, _ low: Double, _ rest: Double, _ high: Double) -> Double {
+    breath < 0.5 ? mix(low, rest, breath * 2) : mix(rest, high, (breath - 0.5) * 2)
 }
 
-/// How far out a wave that starts at `from` is at `level`, 0 to 1.
-private func out(_ from: Double, _ level: Double) -> Double {
-    smoothstep((level - from) / waveSpan)
-}
-
-/// 0 to 1 as `x` goes 0 to 1, easing in and out.
-private func smoothstep(_ x: Double) -> Double {
-    let x = min(max(x, 0), 1)
-    return x * x * (3 - 2 * x)
+private func mix(_ from: Double, _ to: Double, _ amount: Double) -> Double {
+    from + (to - from) * amount
 }
 
 /// What `--icon` draws: every state, a dictation silent, then a voice

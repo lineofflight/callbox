@@ -73,11 +73,12 @@ final class IconDemo: NSObject {
     }
 
     /// A voice, made up: about 3 syllables a second, swelling and fading
-    /// over a few seconds, and quiet for most of a second every 4.
+    /// over a few seconds, from 0.1 to 0.95 so the woofer pumps its full
+    /// range, and quiet for most of a second every 4.
     private static func voice(at seconds: TimeInterval) -> Double {
-        let syllable = max(0, sin(2 * .pi * 3.1 * seconds))
+        let syllable = 0.5 + 0.5 * sin(2 * .pi * 3.1 * seconds)
         let swell = 0.6 + 0.4 * sin(2 * .pi * 0.15 * seconds)
         let talking = seconds.truncatingRemainder(dividingBy: 4) < 3.2
-        return talking ? syllable * swell : 0
+        return talking ? 0.1 + 0.85 * syllable * swell : 0
     }
 }
