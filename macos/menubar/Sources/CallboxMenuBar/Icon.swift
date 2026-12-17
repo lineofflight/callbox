@@ -105,7 +105,7 @@ enum Icon {
     /// it, a template black, and one as a dark one does, white; each
     /// state named under it.
     static func sheet(scale: CGFloat) -> Data? {
-        let cell = NSSize(width: 46, height: 40)
+        let cell = NSSize(width: 52, height: 40)
         let width = Int(cell.width * CGFloat(iconSheet.count) * scale)
         let height = Int(cell.height * 2 * scale)
         guard let rep = NSBitmapImageRep(

@@ -103,6 +103,33 @@ public struct Ballistics: Equatable {
     }
 }
 
+/// Whether a voice is loud, from the needle's level: loud once it
+/// reaches `on`, and until it falls under `off`, so a level held near
+/// the line doesn't flicker.
+public struct Loudness: Equatable {
+    static let on = 0.35
+    static let off = 0.25
+
+    public private(set) var loud = false
+
+    public init() {}
+
+    public mutating func hear(_ level: Double) {
+        loud = loud ? level >= Self.off : level >= Self.on
+    }
+
+    /// `state` as the menu bar shows it: a voice in one of two poses,
+    /// silent or at its peak, nothing between, so each syllable thumps.
+    public func pose(_ state: CallboxIconState) -> CallboxIconState {
+        let level = loud ? 1.0 : 0
+        return switch state {
+        case .dictating: .dictating(level: level)
+        case .agentSpeaking: .agentSpeaking(level: level)
+        default: state
+        }
+    }
+}
+
 /// How long a breath takes while a dictation hears nothing.
 public let breathPeriod: TimeInterval = 2.4
 
@@ -211,7 +238,7 @@ public func iconShape(_ state: CallboxIconState, breath: Double = 0) -> IconShap
 /// halfway, thumping out toward its peak and lighting up as the level
 /// rises, whatever the breath.
 private func woofer(_ tint: IconTint, level: Double, breath: Double) -> IconShape {
-    let level = punch(level)
+    let level = min(max(level, 0), 1)
     let core = swing(breath, silent.driver.low, silent.driver.rest, silent.driver.high)
     let quiet = IconRing(
         radius: swing(breath, silent.flare.low.radius, silent.flare.rest.radius, silent.flare.high.radius),
@@ -220,14 +247,6 @@ private func woofer(_ tint: IconTint, level: Double, breath: Double) -> IconShap
     )
     let rings = [mix(quiet, peak.flare, level), mix(silent.bezel, peak.bezel, level)]
     return IconShape(tint: tint, opacity: mix(dim, 1, level), driver: mix(core, peak.driver, level), pause: nil, rings: rings, slash: 0)
-}
-
-/// How far out the woofer is at `level`, 0 to 1: a cubic ease-out, so
-/// ordinary talk punches it most of the way, 0.3 two thirds, while a
-/// hush barely stirs it.
-private func punch(_ level: Double) -> Double {
-    let x = min(max(level, 0), 1)
-    return 1 - pow(1 - x, 3)
 }
 
 /// `rest` halfway into a breath, `low` at its bottom, `high` at its top.
@@ -243,17 +262,14 @@ private func mix(_ from: IconRing, _ to: IconRing, _ amount: Double) -> IconRing
     IconRing(radius: mix(from.radius, to.radius, amount), width: mix(from.width, to.width, amount), opacity: mix(from.opacity, to.opacity, amount))
 }
 
-/// What `--icon` draws: every state, a dictation silent, then a voice
-/// low, mid and at its peak.
+/// What `--icon` draws: every state, a voice in both its poses, silent
+/// and at its peak, as the menu bar shows it.
 public let iconSheet: [(label: String, state: CallboxIconState)] = [
     ("At rest", .atRest),
     ("Dictating, silent", .dictating(level: 0)),
-    ("Dictating, low", .dictating(level: 0.25)),
-    ("Dictating, mid", .dictating(level: 0.55)),
-    ("Dictating, peak", .dictating(level: 0.95)),
-    ("Agent, low", .agentSpeaking(level: 0.25)),
-    ("Agent, mid", .agentSpeaking(level: 0.55)),
-    ("Agent, peak", .agentSpeaking(level: 0.95)),
+    ("Dictating, peak", .dictating(level: 1)),
+    ("Agent, silent", .agentSpeaking(level: 0)),
+    ("Agent, peak", .agentSpeaking(level: 1)),
     ("Paused", .paused),
     ("Muted", .muted),
 ]

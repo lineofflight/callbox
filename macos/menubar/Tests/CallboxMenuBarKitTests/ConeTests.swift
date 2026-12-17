@@ -124,6 +124,42 @@ import Testing
         #expect(ballistics.value == 0)
     }
 
+    // MARK: Loudness
+
+    /// A voice is loud once it reaches 0.35 and stays loud until it falls
+    /// under 0.25, so a level held near the line doesn't flicker.
+    @Test func loudnessHasHysteresis() {
+        var loudness = Loudness()
+        #expect(!loudness.loud)
+        loudness.hear(0.3)
+        #expect(!loudness.loud)
+        loudness.hear(0.35)
+        #expect(loudness.loud)
+        loudness.hear(0.3)
+        #expect(loudness.loud)
+        loudness.hear(0.26)
+        #expect(loudness.loud)
+        loudness.hear(0.24)
+        #expect(!loudness.loud)
+        loudness.hear(0.3)
+        #expect(!loudness.loud)
+    }
+
+    /// A voice shows one of two poses, silent or peak, nothing between;
+    /// the other states are as they are.
+    @Test func aVoiceSnapsToSilentOrPeak() {
+        var loudness = Loudness()
+        #expect(loudness.pose(.dictating(level: 0.3)) == .dictating(level: 0))
+        #expect(loudness.pose(.agentSpeaking(level: 0.3)) == .agentSpeaking(level: 0))
+        loudness.hear(0.6)
+        #expect(loudness.pose(.dictating(level: 0.6)) == .dictating(level: 1))
+        #expect(loudness.pose(.agentSpeaking(level: 0.4)) == .agentSpeaking(level: 1))
+        for state: CallboxIconState in [.atRest, .paused, .muted] {
+            #expect(loudness.pose(state) == state)
+            #expect(Loudness().pose(state) == state)
+        }
+    }
+
     // MARK: Breathing
 
     /// From the rest's own ring, out first, then in, every 2.4 s.
@@ -207,24 +243,6 @@ import Testing
         }
     }
 
-    /// How far out the driver is at `level`, 0 to 1.
-    private func excursion(_ level: Double) -> Double {
-        let silent = iconShape(.agentSpeaking(level: 0)).driver
-        let full = iconShape(.agentSpeaking(level: 1)).driver
-        return (iconShape(.agentSpeaking(level: level)).driver - silent) / (full - silent)
-    }
-
-    /// Ordinary talk, not only the peaks, punches it most of the way out.
-    @Test func ordinaryTalkMovesItFar() {
-        #expect(excursion(0.3) > 0.6)
-        #expect(excursion(0.5) > 0.85)
-    }
-
-    /// A room's hush barely stirs it.
-    @Test func aHushBarelyMovesIt() {
-        #expect(excursion(0.02) < 0.1)
-    }
-
     /// Louder, everything moves outward and thickens, never back in.
     @Test func theWooferGrowsWithTheVoice() {
         for state in [{ CallboxIconState.dictating(level: $0) }, { .agentSpeaking(level: $0) }] {
@@ -256,7 +274,6 @@ import Testing
                 #expect(opacity >= last)
                 last = opacity
             }
-            #expect(iconShape(state(0.3)).opacity > 0.75)
         }
     }
 
@@ -387,16 +404,16 @@ import Testing
 
     // MARK: The sheet
 
-    /// `--icon` draws every state: a dictation silent, then a voice low,
-    /// mid and at its peak, and an agent's.
+    /// `--icon` draws every state, a voice in both its poses, silent and
+    /// at its peak, and nothing between, as the menu bar shows it.
     @Test func theSheetShowsEveryState() {
         let states = iconSheet.map(\.state)
-        #expect(states.contains(.atRest))
-        #expect(states.contains(.dictating(level: 0)))
-        #expect(states.contains(.paused))
-        #expect(states.contains(.muted))
-        #expect(states.filter { if case .dictating = $0 { true } else { false } }.count == 4)
-        #expect(states.filter { if case .agentSpeaking = $0 { true } else { false } }.count == 3)
+        #expect(states == [
+            .atRest,
+            .dictating(level: 0), .dictating(level: 1),
+            .agentSpeaking(level: 0), .agentSpeaking(level: 1),
+            .paused, .muted,
+        ])
         #expect(Set(iconSheet.map(\.label)).count == iconSheet.count)
     }
 }
