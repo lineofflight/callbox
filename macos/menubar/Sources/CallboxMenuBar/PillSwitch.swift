@@ -1,4 +1,5 @@
 import AppKit
+import CallboxMenuBarKit
 
 /// Live Mode's switch, drawn here: AppKit grays a stock NSSwitch out
 /// whenever another app is in front, as one is while the menu is open, so
@@ -35,9 +36,7 @@ final class PillSwitch: NSView {
         didSet { needsDisplay = true }
     }
 
-    static let size = NSSize(width: 36, height: 20)
-    /// How far the knob sits in from the track's edge.
-    private static let inset: CGFloat = 2
+    static let size = Pill.size
 
     init() {
         super.init(frame: NSRect(origin: .zero, size: Self.size))
@@ -70,18 +69,12 @@ final class PillSwitch: NSView {
         pill.fill()
         NSColor.controlAccentColor.withAlphaComponent(position).setFill()
         pill.fill()
-        let side = track.height - Self.inset * 2
-        let travel = track.width - side - Self.inset * 2
-        let knob = NSRect(
-            x: track.minX + Self.inset + travel * position,
-            y: track.minY + Self.inset,
-            width: side,
-            height: side)
+        let knob = Pill.knob(in: track, at: position)
         NSGraphicsContext.saveGraphicsState()
         let shadow = NSShadow()
         shadow.shadowColor = NSColor.black.withAlphaComponent(0.3)
-        shadow.shadowOffset = NSSize(width: 0, height: -0.5)
-        shadow.shadowBlurRadius = 1.5
+        shadow.shadowOffset = NSSize(width: 0, height: -0.6)
+        shadow.shadowBlurRadius = 1.8
         shadow.set()
         NSColor.white.setFill()
         NSBezierPath(ovalIn: knob).fill()
