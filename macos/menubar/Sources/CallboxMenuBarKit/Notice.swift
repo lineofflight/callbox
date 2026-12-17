@@ -51,6 +51,7 @@ public struct NoticeLine: Equatable {
 public func noticeLine(_ notice: Notice) -> NoticeLine {
     let (text, symbol): (String, String) = switch (notice.why, notice.held) {
     case ("window", _): ("Not typed: its window didn't come back", "exclamationmark.circle")
+    case ("app", _): ("Not typed: no app for Live Mode is open", "exclamationmark.circle")
     case ("secure", nil): ("Not typed into a password field", "lock")
     case let ("secure", held?): ("Not typed: \(held)", "lock")
     case ("blocked", nil): ("Can't dictate: secure input is on", "lock")

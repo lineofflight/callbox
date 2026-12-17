@@ -3,10 +3,10 @@
 //! dictation ends. A dictation can also be started for a client, which
 //! takes its words, as they come, instead of the keyboard.
 //!
-//! Each is heard with the user's vocabulary, and, where the app in front
+//! Each is heard with the user's vocabulary, and, where the app it is for
 //! works in a folder the config file has a project for, with that
 //! project's own before it (`project`, `focus`); with `learn_vocabulary`
-//! on, with what the docs of the project in front taught between the two
+//! on, with what the docs of that project taught between the two
 //! (`learn`).
 //!
 //! A stopped dictation records on for a moment, its tail, longer while
@@ -24,6 +24,11 @@
 //! keyboard. Where a held modifier would reach the typed keys and
 //! make shortcuts of them (all but macOS, which types without modifiers),
 //! it waits for the key to come up.
+//!
+//! Every turn of live mode goes to the window in front as live mode began,
+//! brought back for it the same way, until that closes, which ends live
+//! mode; or, with `live_apps`, to the window of one of those apps you were
+//! last in, and never to another app's (`Session::aim`).
 //!
 //! A dictation that heard no speech (`Tail::spoken`) types nothing: on
 //! the room alone, under a second of it, Unified often hears "Okay." or
@@ -274,6 +279,9 @@ struct Live {
     /// say spoke since the last turn ended, or live mode began: the next
     /// turn answers an agent.
     spoke: bool,
+    /// The window its turns go to, as `Session::aim` last told it; `None`
+    /// while there is none.
+    target: Option<i64>,
 }
 
 /// Judges how likely a voice has finished, 0 to 1, from its last 8 s.
@@ -748,7 +756,7 @@ impl Session {
             (self.play)(Cue::Start);
         }
         self.engine.reset();
-        let vocabulary = self.vocabulary();
+        let vocabulary = self.vocabulary(None);
         self.engine.bias(&vocabulary);
         let now = Instant::now();
         // From the press, which the recording began with: a microphone
@@ -856,6 +864,7 @@ impl Session {
         // A turn sent goes on from no dictation before it.
         self.forget();
         let vad = (self.vad)();
+        let target = self.aim(None);
         tracing::info!(
             "live mode on, {}",
             if vad.is_some() {
@@ -874,11 +883,42 @@ impl Session {
             heard: now,
             checked: now,
             spoke: false,
+            target,
         });
         if !self.trigger.live() {
             self.trigger.set_live(true);
         }
         self.publish(false);
+    }
+
+    /// The window a turn of live mode starting now is for, its last one
+    /// `target`: that, or the one in front as live mode began, callbox's
+    /// own passed over. With `live_apps`, the one in front if it is of an
+    /// app there; else `target` until it closes; else the topmost of those
+    /// apps', if any is open.
+    fn aim(&self, target: Option<i64>) -> Option<i64> {
+        let apps = &self.config.live_apps;
+        if apps.is_empty() {
+            return target.or_else(|| self.output.front_other());
+        }
+        self.output
+            .front_other()
+            .filter(|&front| self.output.of_app(front, apps))
+            .or_else(|| target.filter(|&target| !self.output.gone(target)))
+            .or_else(|| self.output.front_of(apps))
+    }
+
+    /// Why a turn of live mode for `target` has no window to go to, if it
+    /// has none: never then typed into whatever is in front. Where the
+    /// system never says what is (Wayland), only `live_apps` needs it to.
+    fn nowhere(&self, target: Option<i64>) -> Option<Why> {
+        if target.is_some() {
+            None
+        } else if !self.config.live_apps.is_empty() {
+            Some(Why::App)
+        } else {
+            self.output.front().map(|_| Why::Window)
+        }
     }
 
     /// Live mode off, for `why`: a turn in its tail is sent, one still
@@ -984,23 +1024,27 @@ impl Session {
     }
 
     /// Speech in live mode: a turn starts, heard from the audio kept
-    /// before it, with say held and hushed, for the window now in front.
+    /// before it, with say held and hushed, for the window `aim` tells.
     fn start_turn(&mut self) {
         let say = self.hush.as_ref().map(|hush| hush());
         if let Some(say) = &say {
             say.hush();
         }
+        let Some(target) = self.live.as_ref().map(|live| live.target) else {
+            return;
+        };
+        let front = self.aim(target);
         let Some(live) = self.live.as_mut() else {
             return;
         };
         let now = Instant::now();
+        live.target = front;
         live.onset.reset();
         live.heard = now;
         live.relay.push(&live.ring.take());
         let relay = live.relay.clone();
-        let front = self.output.front_other();
         self.engine.reset();
-        let vocabulary = self.vocabulary();
+        let vocabulary = self.vocabulary(front);
         self.engine.bias(&vocabulary);
         self.current = Some(Dictation {
             recording: Box::new(relay),
@@ -1028,22 +1072,27 @@ impl Session {
     }
 
     /// Send a turn of live mode's `text`: typed into `front`, the window
-    /// it started in, and sent with Return, while that window is in front.
-    fn send_line(&mut self, front: Option<i64>, text: &str) {
-        self.type_at(front, 0, text, true);
+    /// it is for, and sent with Return, while that window is in front;
+    /// whether it was.
+    fn send_line(&mut self, front: Option<i64>, text: &str) -> bool {
+        self.type_at(front, 0, text, true)
     }
 
     /// The vocabulary a dictation starting now is heard with: the user's,
-    /// and before it that of the project the app in front works in, if
-    /// the system says where that is (`Output::folder`) and the config
-    /// file has an entry for it, then, with `learn_vocabulary` on, what
-    /// its docs taught. Anywhere else, the user's alone.
-    fn vocabulary(&self) -> Vocabulary {
+    /// and before it that of the project the app of `window`, or else the
+    /// one in front, works in, if the system says where that is
+    /// (`Output::folder_of`, `Output::folder`) and the config file has an
+    /// entry for it, then, with `learn_vocabulary` on, what its docs
+    /// taught. Anywhere else, the user's alone.
+    fn vocabulary(&self, window: Option<i64>) -> Vocabulary {
         let home = common::paths::home();
         let asked = Instant::now();
-        let folder = self.output.folder();
+        let folder = match window {
+            Some(window) => self.output.folder_of(window),
+            None => self.output.folder(),
+        };
         tracing::debug!(
-            "the folder in front {} in {} ms",
+            "the folder it is for {} in {} ms",
             if folder.is_some() {
                 "found"
             } else {
@@ -1075,7 +1124,7 @@ impl Session {
         }
         if let Some(learned) = &learned {
             tracing::info!(
-                "heard with {} terms learned from the project in front{}",
+                "heard with {} terms learned from that project{}",
                 learned.terms,
                 if learned.learning.is_some() {
                     ", learning them again"
@@ -1332,6 +1381,8 @@ impl Session {
             live.spoke = false;
         }
         let before = self.last.take();
+        // The window a turn of live mode was for, which did not take it.
+        let mut refused = None;
         let elapsed = d
             .stopped
             .unwrap_or_else(Instant::now)
@@ -1391,8 +1442,15 @@ impl Session {
             }
             if d.said.trim().is_empty() {
                 d.said.clear();
+            } else if d.live
+                && let Some(why) = self.nowhere(d.front)
+            {
+                tracing::info!("not sending: no window to send the turn to");
+                self.notice(why, self.config.history);
             } else if d.live && self.may_type() {
-                self.send_line(d.front, d.said.trim_end());
+                if !self.send_line(d.front, d.said.trim_end()) {
+                    refused = d.front;
+                }
             } else if self.may_type() {
                 let joined = before.and_then(|before| {
                     let join = self.join(&before, &d.said, d.started, d.front, &d.vocabulary)?;
@@ -1429,6 +1487,10 @@ impl Session {
             self.engine.forget();
         }
         self.remember(&d.said);
+        // With `live_apps`, the next turn finds another window.
+        if self.config.live_apps.is_empty() && refused.is_some_and(|w| self.output.gone(w)) {
+            self.leave_live("the window closed");
+        }
     }
 
     /// Let go of the last dictation's words and audio.
@@ -1847,6 +1909,11 @@ pub(crate) mod tests {
         other: Arc<Mutex<Option<i64>>>,
         /// The folder the app in front works in.
         folder: Arc<Mutex<Option<PathBuf>>>,
+        /// The windows on screen, front to back, each with its app's
+        /// executable and the folder it works in.
+        apps: Arc<Mutex<Vec<App>>>,
+        /// The windows closed since.
+        closed: Arc<Mutex<Vec<i64>>>,
         /// Types past a held key, as macOS does.
         past_held: bool,
         /// Characters taken back.
@@ -1864,6 +1931,26 @@ pub(crate) mod tests {
         /// Typing fails.
         fails: Arc<AtomicBool>,
     }
+    /// A window, its app's executable and the folder it works in.
+    type App = (i64, &'static str, Option<PathBuf>);
+
+    impl Typed {
+        /// `window` closes, and `next` comes to the front.
+        fn close(&self, window: i64, next: i64) {
+            self.closed.lock().unwrap().push(window);
+            self.windows.lock().unwrap().retain(|&w| w != window);
+            self.apps.lock().unwrap().retain(|app| app.0 != window);
+            *self.front.lock().unwrap() = Some(next);
+        }
+
+        /// `apps` are on screen, front to back, the first in front.
+        fn show(&self, apps: &[(i64, &'static str)]) {
+            *self.front.lock().unwrap() = apps.first().map(|app| app.0);
+            *self.windows.lock().unwrap() = apps.iter().map(|app| app.0).collect();
+            *self.apps.lock().unwrap() = apps.iter().map(|&(w, app)| (w, app, None)).collect();
+        }
+    }
+
     impl Output for Typed {
         fn front(&self) -> Option<i64> {
             *self.front.lock().unwrap()
@@ -1883,6 +1970,27 @@ pub(crate) mod tests {
         }
         fn folder(&self) -> Option<PathBuf> {
             self.folder.lock().unwrap().clone()
+        }
+        fn folder_of(&self, window: i64) -> Option<PathBuf> {
+            let apps = self.apps.lock().unwrap();
+            match apps.iter().find(|app| app.0 == window) {
+                Some((_, _, folder)) => folder.clone(),
+                None => self.folder(),
+            }
+        }
+        fn of_app(&self, window: i64, names: &[String]) -> bool {
+            let apps = self.apps.lock().unwrap();
+            let app = apps.iter().find(|app| app.0 == window);
+            app.is_some_and(|(_, app, _)| crate::output::named(app.as_ref(), names))
+        }
+        fn front_of(&self, names: &[String]) -> Option<i64> {
+            let apps = self.apps.lock().unwrap().clone();
+            apps.iter()
+                .map(|app| app.0)
+                .find(|&window| self.of_app(window, names))
+        }
+        fn gone(&self, window: i64) -> bool {
+            self.closed.lock().unwrap().contains(&window)
         }
         fn secure(&self) -> bool {
             self.password.load(Ordering::SeqCst)
@@ -3070,34 +3178,34 @@ pub(crate) mod tests {
         assert_eq!(say.held(), 0);
     }
 
+    /// Hears `Turns`, and keeps the terms it was biased with.
+    struct Heard(Turns, Arc<Mutex<Vec<String>>>);
+    impl Recognizer for Heard {
+        fn name(&self) -> &'static str {
+            "heard"
+        }
+        fn reset(&mut self) {
+            self.0.reset();
+        }
+        fn bias(&mut self, vocabulary: &Vocabulary) {
+            *self.1.lock().unwrap() = vocabulary.terms().to_vec();
+        }
+        fn push(&mut self, samples: &[f32]) -> Result<String> {
+            self.0.push(samples)
+        }
+        fn finish(&mut self) -> Result<String> {
+            self.0.finish()
+        }
+        fn peek(&mut self) -> Result<Option<String>> {
+            self.0.peek()
+        }
+    }
+
     /// A turn in live mode is heard as a key's dictation is: with the
-    /// vocabulary of the project in front as it starts, its entry's, then
-    /// what its docs taught, then the user's.
+    /// vocabulary of the project its window works in, its entry's, then what
+    /// its docs taught, then the user's.
     #[test]
     fn a_turn_is_heard_with_the_vocabulary_of_the_project_in_front() {
-        /// Hears `Turns`, and keeps the terms it was biased with.
-        struct Heard(Turns, Arc<Mutex<Vec<String>>>);
-        impl Recognizer for Heard {
-            fn name(&self) -> &'static str {
-                "heard"
-            }
-            fn reset(&mut self) {
-                self.0.reset();
-            }
-            fn bias(&mut self, vocabulary: &Vocabulary) {
-                *self.1.lock().unwrap() = vocabulary.terms().to_vec();
-            }
-            fn push(&mut self, samples: &[f32]) -> Result<String> {
-                self.0.push(samples)
-            }
-            fn finish(&mut self) -> Result<String> {
-                self.0.finish()
-            }
-            fn peek(&mut self) -> Result<Option<String>> {
-                self.0.peek()
-            }
-        }
-
         let root = tempfile::tempdir().unwrap();
         let app = root.path().join("isbnio");
         std::fs::create_dir_all(app.join(".git")).unwrap();
@@ -3239,25 +3347,259 @@ pub(crate) mod tests {
         assert_eq!(room.opened(), 1, "the microphone stays open");
     }
 
-    /// Each turn goes to the window in front as it starts, whatever the
-    /// one before went to.
-    #[test]
-    fn each_live_turn_goes_to_the_window_in_front_as_it_starts() {
-        let (room, typed, say) = (OpenMic::default(), Typed::default(), Say::default());
+    const HERDR: &str = "/Applications/Herdr.app/Contents/MacOS/Herdr";
+    const SAFARI: &str = "/Applications/Safari.app/Contents/MacOS/Safari";
+    const ZED: &str = "/Applications/Zed.app/Contents/MacOS/zed";
+
+    /// Says one turn, and ticks until it has ended, typed or not.
+    fn say_a_turn(s: &mut Session, room: &OpenMic) {
         room.then(600, 400);
-        let engine = Box::new(Turns(vec!["One. ", "Two. "], false));
-        let mut s = live(engine, &room, &typed, &System::default(), &say);
-        *typed.front.lock().unwrap() = Some(1);
-        turn_live(&mut s, Some(true)).unwrap();
-        until_typed(&mut s, &typed, 100).expect("never typed");
-        assert_eq!(typed_now(&typed), "One.\n");
-        *typed.front.lock().unwrap() = Some(2);
-        room.then(500, 400);
-        let sent = (0..100).any(|_| {
+        assert!((0..40).any(|_| {
             s.tick();
-            typed_now(&typed) == "One.\nTwo.\n"
-        });
-        assert!(sent, "{:?}", typed_now(&typed));
+            s.current.is_some()
+        }));
+        assert!((0..100).any(|_| {
+            s.tick();
+            s.current.is_none()
+        }));
+    }
+
+    /// Live mode on in a session that hears `turns`, typing into `typed`,
+    /// whose windows are `apps`, with `live_apps` set and its history kept
+    /// in `dir`.
+    fn live_in(
+        turns: Vec<&'static str>,
+        room: &OpenMic,
+        typed: &Typed,
+        apps: &[(i64, &'static str)],
+        live_apps: &[&str],
+        dir: &std::path::Path,
+    ) -> Session {
+        let engine = Box::new(Turns(turns, false));
+        let mut s = live(engine, room, typed, &System::default(), &Say::default());
+        typed.show(apps);
+        s.config.live_apps = live_apps.iter().map(|app| app.to_string()).collect();
+        s.config.history = true;
+        s.files.history = dir.join("history.txt");
+        turn_live(&mut s, Some(true)).unwrap();
+        s
+    }
+
+    /// What history keeps.
+    fn kept(s: &Session) -> String {
+        std::fs::read_to_string(&s.files.history).unwrap_or_default()
+    }
+
+    /// A turn is heard with the vocabulary of the project its own window
+    /// works in, though another, in another project, is in front.
+    #[test]
+    fn a_live_turn_is_heard_with_its_own_window_s_vocabulary() {
+        let (room, typed) = (OpenMic::default(), Typed::default());
+        let dir = tempfile::tempdir().unwrap();
+        let (app, web) = (dir.path().join("app"), dir.path().join("web"));
+        std::fs::create_dir_all(&app).unwrap();
+        std::fs::create_dir_all(&web).unwrap();
+        let terms = Arc::new(Mutex::new(Vec::new()));
+        for live_apps in [&[][..], &["Herdr"]] {
+            let apps = [(1, HERDR), (2, SAFARI)];
+            let mut s = live_in(vec![], &room, &typed, &apps, live_apps, dir.path());
+            typed.text.lock().unwrap().clear();
+            s.engine = Box::new(Heard(Turns(vec!["Ask herder."], true), terms.clone()));
+            s.files.config = dir.path().join("config.toml");
+            let web_project = format!(
+                "\n[projects.{:?}]\nvocabulary = [\"Harder: herder\"]\n",
+                web.to_str().unwrap()
+            );
+            std::fs::write(&s.files.config, project(&app) + &web_project).unwrap();
+            typed.apps.lock().unwrap()[0].2 = Some(app.clone());
+            typed.apps.lock().unwrap()[1].2 = Some(web.clone());
+            *typed.folder.lock().unwrap() = Some(web.clone());
+            *typed.front.lock().unwrap() = Some(2);
+            say_a_turn(&mut s, &room);
+            assert_eq!(typed_now(&typed), "Ask Herta.\n");
+            assert_eq!(*terms.lock().unwrap(), ["Herta", "Gülsu"]);
+        }
+    }
+
+    /// Every turn goes to the window in front as live mode began, though
+    /// another is in front before it is said: it is brought back for each,
+    /// and the other given the front back.
+    #[test]
+    fn live_turns_stay_with_the_window_live_mode_began_in() {
+        let (room, typed) = (OpenMic::default(), Typed::default());
+        let dir = tempfile::tempdir().unwrap();
+        let apps = [(1, HERDR), (2, SAFARI)];
+        let turns = vec!["One. ", "Two. ", "Three. "];
+        let mut s = live_in(turns, &room, &typed, &apps, &[], dir.path());
+        say_a_turn(&mut s, &room);
+        *typed.front.lock().unwrap() = Some(2);
+        say_a_turn(&mut s, &room);
+        say_a_turn(&mut s, &room);
+        assert_eq!(typed_now(&typed), "One.\nTwo.\nThree.\n");
+        assert_eq!(*typed.typed_in.lock().unwrap(), [Some(1); 6]);
+        assert_eq!(typed.front(), Some(2));
+    }
+
+    /// Where no window could be told as live mode began, the first turn
+    /// that can tell one pins it; what is said with none to go to is kept,
+    /// not typed into whatever comes to the front.
+    #[test]
+    fn live_mode_begun_in_no_window_pins_the_first_it_is_told() {
+        let (room, typed) = (OpenMic::default(), Typed::default());
+        let dir = tempfile::tempdir().unwrap();
+        let turns = vec!["One. ", "Two. ", "Three. "];
+        let mut s = live_in(turns, &room, &typed, &[], &[], dir.path());
+        room.then(600, 400);
+        assert!((0..40).any(|_| {
+            s.tick();
+            s.current.is_some()
+        }));
+        typed.show(&[(2, SAFARI), (1, HERDR)]);
+        ticks(&mut s, 80);
+        assert_eq!(typed_now(&typed), "");
+        assert_eq!(notice(&s), Some(Why::Window));
+        assert!(kept(&s).contains("One."));
+        *typed.front.lock().unwrap() = Some(1);
+        say_a_turn(&mut s, &room);
+        *typed.front.lock().unwrap() = Some(2);
+        say_a_turn(&mut s, &room);
+        assert_eq!(typed_now(&typed), "Two.\nThree.\n");
+        assert_eq!(*typed.typed_in.lock().unwrap(), [Some(1); 4]);
+    }
+
+    /// The window live mode is pinned to closed: what was said for it is
+    /// kept in history, and live mode ends.
+    #[test]
+    fn live_mode_ends_as_its_window_closes() {
+        let (room, typed) = (OpenMic::default(), Typed::default());
+        let dir = tempfile::tempdir().unwrap();
+        let apps = [(1, HERDR), (2, SAFARI)];
+        let turns = vec!["One. ", "Two. "];
+        let mut s = live_in(turns, &room, &typed, &apps, &[], dir.path());
+        say_a_turn(&mut s, &room);
+        assert!(is_live(&s));
+        typed.close(1, 2);
+        say_a_turn(&mut s, &room);
+        assert_eq!(typed_now(&typed), "One.\n", "typed into Safari");
+        assert!(kept(&s).contains("Two."));
+        assert_eq!(notice(&s), Some(Why::Window));
+        assert!(!is_live(&s) && s.current.is_none());
+        assert_eq!(room.closed(), 1, "the microphone stays open");
+        assert!(!s.trigger.live());
+    }
+
+    /// The window live mode is pinned to did not come back this once, or a
+    /// password field has the keyboard: the turn is kept, and live mode
+    /// goes on, as the window is still there.
+    #[test]
+    fn live_mode_outlasts_a_turn_its_window_did_not_take() {
+        let (room, typed) = (OpenMic::default(), Typed::default());
+        let dir = tempfile::tempdir().unwrap();
+        let apps = [(1, HERDR), (2, SAFARI)];
+        let turns = vec!["One. ", "Two. ", "Three. "];
+        let mut s = live_in(turns, &room, &typed, &apps, &[], dir.path());
+        *typed.front.lock().unwrap() = Some(2);
+        typed.stays.store(true, Ordering::SeqCst);
+        say_a_turn(&mut s, &room);
+        assert_eq!(notice(&s), Some(Why::Window));
+        typed.stays.store(false, Ordering::SeqCst);
+        typed.password.store(true, Ordering::SeqCst);
+        say_a_turn(&mut s, &room);
+        assert_eq!(notice(&s), Some(Why::Secure));
+        typed.password.store(false, Ordering::SeqCst);
+        assert_eq!(typed_now(&typed), "");
+        assert!(kept(&s).contains("One.") && kept(&s).contains("Two."));
+        assert!(is_live(&s));
+        say_a_turn(&mut s, &room);
+        assert_eq!(typed_now(&typed), "Three.\n");
+    }
+
+    /// With `live_apps`, live mode begun in another app is for the topmost
+    /// window of theirs behind it, stays with that while another app is in
+    /// front, and follows you to another of theirs.
+    #[test]
+    fn live_turns_go_to_the_apps_allowed() {
+        let (room, typed) = (OpenMic::default(), Typed::default());
+        let dir = tempfile::tempdir().unwrap();
+        let apps = [(2, SAFARI), (1, HERDR), (4, HERDR), (3, ZED)];
+        let turns = vec!["One. ", "Two. ", "Three. ", "Four. "];
+        let allowed = ["herdr", "Zed"];
+        let mut s = live_in(turns, &room, &typed, &apps, &allowed, dir.path());
+        assert_eq!(s.live.as_ref().unwrap().target, Some(1));
+        say_a_turn(&mut s, &room);
+        say_a_turn(&mut s, &room);
+        *typed.front.lock().unwrap() = Some(3);
+        say_a_turn(&mut s, &room);
+        *typed.front.lock().unwrap() = Some(2);
+        say_a_turn(&mut s, &room);
+        assert_eq!(typed_now(&typed), "One.\nTwo.\nThree.\nFour.\n");
+        let (herdr, zed) = (Some(1), Some(3));
+        assert_eq!(
+            *typed.typed_in.lock().unwrap(),
+            [herdr, herdr, herdr, herdr, zed, zed, zed, zed]
+        );
+        assert_eq!(typed.front(), Some(2));
+    }
+
+    /// With `live_apps`, a window of theirs that closes gives way to the
+    /// topmost other; with none open, what is said is kept, never typed
+    /// into another app, and live mode waits for one to open.
+    #[test]
+    fn a_live_turn_with_no_app_allowed_open_is_kept() {
+        let (room, typed) = (OpenMic::default(), Typed::default());
+        let dir = tempfile::tempdir().unwrap();
+        let apps = [(2, SAFARI), (1, HERDR), (4, HERDR)];
+        let turns = vec!["One. ", "Two. ", "Three. "];
+        let mut s = live_in(turns, &room, &typed, &apps, &["Herdr"], dir.path());
+        typed.close(1, 2);
+        say_a_turn(&mut s, &room);
+        assert_eq!(typed_now(&typed), "One.\n");
+        assert_eq!(*typed.typed_in.lock().unwrap(), [Some(4); 2]);
+        typed.close(4, 2);
+        say_a_turn(&mut s, &room);
+        assert_eq!(typed_now(&typed), "One.\n", "typed into Safari");
+        assert!(kept(&s).contains("Two."));
+        assert_eq!(notice(&s), Some(Why::App));
+        assert!(is_live(&s));
+        typed.show(&[(2, SAFARI), (5, HERDR)]);
+        say_a_turn(&mut s, &room);
+        assert_eq!(typed_now(&typed), "One.\nThree.\n");
+        assert!(typed.typed_in.lock().unwrap().ends_with(&[Some(5); 2]));
+    }
+
+    /// The same begun with none open, and where the system tells no window
+    /// at all, as Wayland: nothing says it is an app allowed.
+    #[test]
+    fn live_mode_begun_with_no_app_allowed_open_types_nothing() {
+        for apps in [&[(2, SAFARI)][..], &[]] {
+            let (room, typed) = (OpenMic::default(), Typed::default());
+            let dir = tempfile::tempdir().unwrap();
+            let mut s = live_in(vec!["One. "], &room, &typed, apps, &["Herdr"], dir.path());
+            assert_eq!(s.live.as_ref().unwrap().target, None);
+            say_a_turn(&mut s, &room);
+            assert_eq!(typed_now(&typed), "");
+            assert!(kept(&s).contains("One."));
+            assert_eq!(notice(&s), Some(Why::App));
+            assert!(is_live(&s));
+        }
+    }
+
+    /// A window that closes while a turn is said for it, with `live_apps`:
+    /// the turn is kept, not sent to another window, and live mode goes on.
+    #[test]
+    fn a_live_turn_is_not_sent_to_another_window_as_its_own_closes() {
+        let (room, typed) = (OpenMic::default(), Typed::default());
+        let dir = tempfile::tempdir().unwrap();
+        let apps = [(1, HERDR), (4, HERDR)];
+        let mut s = live_in(vec!["One. "], &room, &typed, &apps, &["Herdr"], dir.path());
+        room.then(600, 400);
+        ticks(&mut s, 12);
+        assert!(s.current.is_some(), "no turn started");
+        typed.close(1, 4);
+        ticks(&mut s, 80);
+        assert_eq!(typed_now(&typed), "");
+        assert!(kept(&s).contains("One."));
+        assert!(is_live(&s));
     }
 
     /// A turn started with callbox's own in front, as its menu bar's menu

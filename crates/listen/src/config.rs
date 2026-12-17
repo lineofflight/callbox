@@ -101,6 +101,9 @@ pub struct Config {
     /// Learn the names in a project's docs, with Apple's on-device model,
     /// for the vocabulary of what is dictated there (`learn`).
     pub learn_vocabulary: bool,
+    /// The only apps live mode types into, by name, as `Herdr`; empty, it
+    /// types into the window it began in.
+    pub live_apps: Vec<String>,
 }
 
 /// `[dictation.background]`: what the Mac's other sound does while you
@@ -128,6 +131,7 @@ impl Default for Config {
             background: Background::default(),
             history: true,
             learn_vocabulary: false,
+            live_apps: Vec::new(),
         }
     }
 }
@@ -138,6 +142,9 @@ pub const TABLE: &str = "dictation";
 
 /// The table under `TABLE` that holds `Background`.
 pub const BACKGROUND: &str = "background";
+
+/// The key under `TABLE` that holds `Config::live_apps`.
+const LIVE_APPS: &str = "live_apps";
 
 /// The most the background's volume takes, as a whole percentage from 0:
 /// yours, left alone.
@@ -170,6 +177,10 @@ impl Config {
         for (name, value) in table {
             if name == BACKGROUND {
                 config.background = Background::parse(value, &mut warnings);
+                continue;
+            }
+            if name == LIVE_APPS {
+                config.live_apps = live_apps(value, &mut warnings);
                 continue;
             }
             let one = toml::Table::from_iter([(name.clone(), value)]);
@@ -234,6 +245,31 @@ impl Background {
     }
 }
 
+/// `value`, `live_apps`, as the names in it, each trimmed, naming each
+/// that is none in `warnings`.
+fn live_apps(value: toml::Value, warnings: &mut Vec<String>) -> Vec<String> {
+    let toml::Value::Array(entries) = value else {
+        warnings.push(format!(
+            "ignoring `{TABLE}.{LIVE_APPS}`: expected an array, found {}",
+            value.type_str()
+        ));
+        return Vec::new();
+    };
+    let mut apps = Vec::new();
+    for (i, entry) in entries.iter().enumerate() {
+        let why = match entry.as_str().map(str::trim) {
+            Some("") => "an app's name is empty".to_string(),
+            Some(app) => {
+                apps.push(app.to_string());
+                continue;
+            }
+            None => format!("expected a string, found {}", entry.type_str()),
+        };
+        warnings.push(format!("ignoring `{TABLE}.{LIVE_APPS}[{i}]`: {why}"));
+    }
+    apps
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -268,6 +304,37 @@ mod tests {
         let (config, warnings) = Config::parse("[dictation]\nlearn_vocabulary = \"yes\"\n");
         assert!(!config.learn_vocabulary);
         assert_eq!(warnings.len(), 1, "{warnings:?}");
+    }
+
+    /// The apps live mode types into are named, each trimmed; one that is
+    /// no name is ignored, and said to be, and the others stand.
+    #[test]
+    fn live_mode_s_apps_are_a_list_of_names() {
+        assert!(Config::default().live_apps.is_empty());
+        let (config, warnings) = Config::parse("[dictation]\nlive_apps = []\n");
+        assert_eq!((config, warnings), (Config::default(), vec![]));
+        let (config, warnings) =
+            Config::parse("[dictation]\nlive_apps = [\"Herdr\", \" Visual Studio Code \"]\n");
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(config.live_apps, ["Herdr", "Visual Studio Code"]);
+        let (config, warnings) = Config::parse(
+            "[dictation]\nsounds = false\nlive_apps = [\"Herdr\", 3, \"  \", \"Zed\"]\n",
+        );
+        assert_eq!(config.live_apps, ["Herdr", "Zed"]);
+        assert!(!config.sounds);
+        assert_eq!(
+            warnings,
+            [
+                "ignoring `dictation.live_apps[1]`: expected a string, found integer",
+                "ignoring `dictation.live_apps[2]`: an app's name is empty",
+            ]
+        );
+        let (config, warnings) = Config::parse("[dictation]\nlive_apps = \"Herdr\"\n");
+        assert!(config.live_apps.is_empty());
+        assert_eq!(
+            warnings,
+            ["ignoring `dictation.live_apps`: expected an array, found string"]
+        );
     }
 
     #[test]
@@ -398,7 +465,7 @@ mod tests {
             warnings,
             [
                 "ignoring `dictation.background`: expected a table, found integer",
-                "ignoring `dictation.x`: unknown field `x`, expected one of `key`, `language`, `sounds`, `background`, `history`, `learn_vocabulary`",
+                "ignoring `dictation.x`: unknown field `x`, expected one of `key`, `language`, `sounds`, `background`, `history`, `learn_vocabulary`, `live_apps`",
             ]
         );
         let (config, warnings) =

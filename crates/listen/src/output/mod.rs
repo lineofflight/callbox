@@ -28,8 +28,8 @@ pub trait Output: Send {
     /// where the system will not say.
     fn front(&self) -> Option<i64>;
 
-    /// The window in front as a turn of live mode starts, passing over
-    /// callbox's own, as its menu bar's menu that turned it on.
+    /// The window in front, for live mode, passing over callbox's own, as
+    /// its menu bar's menu that turned it on.
     fn front_other(&self) -> Option<i64> {
         self.front()
     }
@@ -47,6 +47,29 @@ pub trait Output: Send {
     /// than `focus::BUDGET`.
     fn folder(&self) -> Option<PathBuf> {
         None
+    }
+
+    /// As `folder`, of the app `window` is of, in front or not.
+    fn folder_of(&self, _window: i64) -> Option<PathBuf> {
+        None
+    }
+
+    /// Whether `window` is of an app in `apps`, by name (`named`), and not
+    /// callbox's own. Where the system will not say whose a window is,
+    /// none is.
+    fn of_app(&self, _window: i64, _apps: &[String]) -> bool {
+        false
+    }
+
+    /// The topmost window on screen that is `of_app`.
+    fn front_of(&self, _apps: &[String]) -> Option<i64> {
+        None
+    }
+
+    /// Whether `window` is closed, or its app has quit: only where the
+    /// system says so, never as it does not answer.
+    fn gone(&self, _window: i64) -> bool {
+        false
     }
 
     /// A password field has the keyboard: type nothing.
@@ -94,6 +117,24 @@ pub fn system() -> Result<Box<dyn Output>> {
     }
 }
 
+/// Whether `program`, an app's executable, is of an app in `apps`: named,
+/// in any case, as the bundle it is in, `Visual Studio Code` for
+/// `Visual Studio Code.app/Contents/MacOS/Electron`, or as itself.
+#[cfg(any(target_os = "macos", test))]
+pub(crate) fn named(program: &std::path::Path, apps: &[String]) -> bool {
+    let bundle = program
+        .ancestors()
+        .find(|path| path.extension().is_some_and(|ext| ext == "app"));
+    let names = [
+        bundle.and_then(|bundle| bundle.file_stem()),
+        program.file_name(),
+    ];
+    names.into_iter().flatten().any(|name| {
+        let name = name.to_string_lossy().to_lowercase();
+        apps.iter().any(|app| app.to_lowercase() == name)
+    })
+}
+
 /// Appends what would be typed to a file: for tests, and for trying
 /// dictation without letting it type.
 pub struct Capture {
@@ -126,5 +167,35 @@ impl Output for Capture {
 
     fn ignores_held_keys(&self) -> bool {
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::named;
+    use std::path::Path;
+
+    /// An app is named as its bundle or its executable, in any case, whole.
+    #[test]
+    fn an_app_is_named_as_its_bundle_or_its_executable() {
+        let is = |program: &str, app: &str| named(Path::new(program), &[app.to_string()]);
+        let code = "/Applications/Visual Studio Code.app/Contents/MacOS/Electron";
+        assert!(is(code, "Visual Studio Code"));
+        assert!(is(code, "visual studio code"));
+        assert!(is(code, "electron"));
+        assert!(!is(code, "Visual Studio"));
+        assert!(!is(code, "MacOS"));
+        assert!(!is(code, "Applications"));
+        assert!(is("/Applications/Zed.app/Contents/MacOS/zed", "ZED"));
+        assert!(is("/Applications/ÉCRAN.app/Contents/MacOS/x", "écran"));
+        assert!(is("/usr/local/bin/alacritty", "Alacritty"));
+        // An app inside another is not the other.
+        let nested = "/Applications/Xcode.app/Contents/Applications/Simulator.app/Contents/MacOS/x";
+        assert!(is(nested, "Simulator"));
+        assert!(!is(nested, "Xcode"));
+        let herdr = Path::new("/Applications/Herdr.app/Contents/MacOS/Herdr");
+        assert!(named(herdr, &["Zed".into(), "Herdr".into()]));
+        assert!(!named(herdr, &["Zed".into()]));
+        assert!(!named(herdr, &[]));
     }
 }
