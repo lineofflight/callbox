@@ -160,15 +160,15 @@ import Testing
     }
 
     /// A silent voice, a dictation listening or an agent between
-    /// sentences, draws the woofer in tight and calm, so it has far to
-    /// thump; halfway into a breath, as an agent always is.
+    /// sentences, draws the woofer in tight, its rings near full, as the
+    /// whole is dimmed; halfway into a breath, as an agent always is.
     @Test func aSilentVoiceIsATightCone() {
         for state in [CallboxIconState.dictating(level: 0), .agentSpeaking(level: 0)] {
             let shape = iconShape(state, breath: 0.5)
             #expect(shape.driver == 2.2, "\(state)")
             #expect(shape.rings == [
-                IconRing(radius: 5.35, width: 0.55, opacity: 0.65),
-                IconRing(radius: 8.65, width: 0.85, opacity: 0.75),
+                IconRing(radius: 5.35, width: 0.55, opacity: 0.9),
+                IconRing(radius: 8.65, width: 0.85, opacity: 1),
             ], "\(state)")
         }
     }
@@ -180,10 +180,10 @@ import Testing
         let out = iconShape(.dictating(level: 0), breath: 1)
         let back = iconShape(.dictating(level: 0), breath: 0)
         #expect(abs(out.rings[0].radius - 5.5) < 1e-9)
-        #expect(abs(out.rings[0].opacity - 0.75) < 1e-9)
+        #expect(abs(out.rings[0].opacity - 1) < 1e-9)
         #expect(abs(out.driver - 2.35) < 1e-9)
         #expect(abs(back.rings[0].radius - 5.2) < 1e-9)
-        #expect(abs(back.rings[0].opacity - 0.55) < 1e-9)
+        #expect(abs(back.rings[0].opacity - 0.8) < 1e-9)
         #expect(abs(back.driver - 2.05) < 1e-9)
         #expect(out.rings[1] == held.rings[1])
         #expect(back.rings[1] == held.rings[1])
@@ -239,6 +239,24 @@ import Testing
                 }
                 last = shape
             }
+        }
+    }
+
+    /// A voice lights the woofer as it thumps: dim in silence, full at
+    /// the peak, brighter with every step louder, so a hit flashes.
+    @Test func aVoiceLightsTheWoofer() {
+        for state in [{ CallboxIconState.dictating(level: $0) }, { .agentSpeaking(level: $0) }] {
+            for breath in [0, 0.5, 1.0] {
+                #expect(iconShape(state(0), breath: breath).opacity == 0.5)
+                #expect(iconShape(state(1), breath: breath).opacity == 1)
+            }
+            var last = iconShape(state(0)).opacity
+            for step in 1...100 {
+                let opacity = iconShape(state(Double(step) / 100)).opacity
+                #expect(opacity >= last)
+                last = opacity
+            }
+            #expect(iconShape(state(0.3)).opacity > 0.75)
         }
     }
 

@@ -176,14 +176,18 @@ private let pause = IconPause(width: 1.6, height: 5.6, gap: 2)
 /// thump out to `peak`, a clear gap between each part even there.
 private let silent = (
     driver: (low: 2.05, rest: 2.2, high: 2.35),
-    flare: (low: (radius: 5.2, opacity: 0.55), rest: IconRing(radius: 5.35, width: 0.55, opacity: 0.65), high: (radius: 5.5, opacity: 0.75)),
-    bezel: IconRing(radius: 8.65, width: 0.85, opacity: 0.75)
+    flare: (low: (radius: 5.2, opacity: 0.8), rest: IconRing(radius: 5.35, width: 0.55, opacity: 0.9), high: (radius: 5.5, opacity: 1.0)),
+    bezel: IconRing(radius: 8.65, width: 0.85, opacity: 1)
 )
 private let peak = (
     driver: 4.6,
     flare: IconRing(radius: 6.9, width: 0.9, opacity: 1),
     bezel: IconRing(radius: 9.2, width: 1.3, opacity: 1)
 )
+/// How lit the woofer is in silence: a voice brings it to full, so each
+/// hit flashes as well as thumps. Its rings stay near full in silence, so
+/// this alone dims them and they still show on a light menu bar.
+private let dim = 0.5
 
 /// The shape for `state`, `breath` into a breath while a dictation hears
 /// nothing.
@@ -204,8 +208,8 @@ public func iconShape(_ state: CallboxIconState, breath: Double = 0) -> IconShap
 }
 
 /// The woofer for a voice at `level`, `breath` into a breath, as silent
-/// halfway, thumping out toward its peak as the level rises, whatever the
-/// breath.
+/// halfway, thumping out toward its peak and lighting up as the level
+/// rises, whatever the breath.
 private func woofer(_ tint: IconTint, level: Double, breath: Double) -> IconShape {
     let level = punch(level)
     let core = swing(breath, silent.driver.low, silent.driver.rest, silent.driver.high)
@@ -215,7 +219,7 @@ private func woofer(_ tint: IconTint, level: Double, breath: Double) -> IconShap
         opacity: swing(breath, silent.flare.low.opacity, silent.flare.rest.opacity, silent.flare.high.opacity)
     )
     let rings = [mix(quiet, peak.flare, level), mix(silent.bezel, peak.bezel, level)]
-    return IconShape(tint: tint, opacity: 1, driver: mix(core, peak.driver, level), pause: nil, rings: rings, slash: 0)
+    return IconShape(tint: tint, opacity: mix(dim, 1, level), driver: mix(core, peak.driver, level), pause: nil, rings: rings, slash: 0)
 }
 
 /// How far out the woofer is at `level`, 0 to 1: a cubic ease-out, so
