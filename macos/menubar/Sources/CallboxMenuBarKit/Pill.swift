@@ -14,3 +14,11 @@ public enum Pill {
         return CGRect(x: track.minX + inset + travel * position, y: track.minY + inset, width: side, height: side)
     }
 }
+
+/// Live Mode's line at `fitting`, the size its words and switch need, now
+/// it is `now`: as wide as the menu stretched it, or wider should the
+/// words need it, so the switch at its right stays put as the words
+/// change in an open menu, which never stretches it back.
+public func liveLineSize(now: CGSize, fitting: CGSize) -> CGSize {
+    CGSize(width: max(now.width, fitting.width), height: fitting.height)
+}

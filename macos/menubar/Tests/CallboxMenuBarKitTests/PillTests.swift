@@ -26,4 +26,15 @@ import Testing
         let half = Pill.knob(in: track, at: 0.5)
         #expect(abs(half.midX - track.midX) < 1e-9)
     }
+
+    /// Redrawn in an open menu, as its words change, the line keeps the
+    /// width the menu stretched it to, so the switch stays put at the
+    /// right; it only grows, should the words need more, and takes the
+    /// height its words do.
+    @Test func theLineKeepsTheMenusWidth() {
+        let stretched = CGSize(width: 300, height: 36)
+        #expect(liveLineSize(now: stretched, fitting: CGSize(width: 180, height: 36)) == CGSize(width: 300, height: 36))
+        #expect(liveLineSize(now: stretched, fitting: CGSize(width: 320, height: 38)) == CGSize(width: 320, height: 38))
+        #expect(liveLineSize(now: .zero, fitting: CGSize(width: 180, height: 36)) == CGSize(width: 180, height: 36))
+    }
 }

@@ -66,12 +66,13 @@ final class LiveView: NSView {
 
     /// Shows `state`: the title grayed out as a disabled item's is when
     /// the switch cannot be flipped, the line under it saying why. As wide
-    /// as it needs; the menu stretches it to its own width.
+    /// as it needs, or as the menu stretched it, which an open menu never
+    /// does again: shrunk to its words, the switch would slide left.
     func show(_ state: LiveSwitch) {
         toggle.isOn = state.on
         toggle.isEnabled = state.enabled
         title.textColor = state.enabled ? .labelColor : .disabledControlTextColor
         subtitle.stringValue = state.subtitle
-        setFrameSize(fittingSize)
+        setFrameSize(liveLineSize(now: frame.size, fitting: fittingSize))
     }
 }
