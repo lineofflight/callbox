@@ -180,15 +180,26 @@ public struct IconPause: Equatable {
 /// What to draw for a state, in the icon's 20 points about its centre:
 /// a woofer. The driver, a disc of radius `driver`, none for 0, or a pause
 /// sign in its place; its rings, the flare and the bezel at the edge; all
-/// at `opacity`; and a slash from top left to bottom right `slash` wide,
-/// none for 0.
+/// at `opacity`, `darkOpacity` on a dark menu bar; and a slash from top
+/// left to bottom right `slash` wide, none for 0.
 public struct IconShape: Equatable {
     public let tint: IconTint
     public let opacity: Double
+    public let darkOpacity: Double
     public let driver: Double
     public let pause: IconPause?
     public let rings: [IconRing]
     public let slash: Double
+
+    init(tint: IconTint, opacity: Double, darkOpacity: Double? = nil, driver: Double, pause: IconPause?, rings: [IconRing], slash: Double) {
+        self.tint = tint
+        self.opacity = opacity
+        self.darkOpacity = darkOpacity ?? opacity
+        self.driver = driver
+        self.pause = pause
+        self.rings = rings
+        self.slash = slash
+    }
 }
 
 /// The woofer at rest, paused and muted: three parts, which read at 20
@@ -213,8 +224,10 @@ private let peak = (
 )
 /// How lit the woofer is in silence: a voice brings it to full, so each
 /// hit flashes as well as thumps. Its rings stay near full in silence, so
-/// this alone dims them and they still show on a light menu bar.
-private let dim = 0.5
+/// this alone dims them and they still show on a light menu bar. A dark
+/// menu bar dims them less: at 0.5 the colours sink to 2.5:1 against it,
+/// at 0.7 they hold 3.6:1 or more, and the peak is 6:1.
+private let dim = (light: 0.5, dark: 0.7)
 
 /// The shape for `state`, `breath` into a breath while a dictation hears
 /// nothing.
@@ -246,7 +259,7 @@ private func woofer(_ tint: IconTint, level: Double, breath: Double) -> IconShap
         opacity: swing(breath, silent.flare.low.opacity, silent.flare.rest.opacity, silent.flare.high.opacity)
     )
     let rings = [mix(quiet, peak.flare, level), mix(silent.bezel, peak.bezel, level)]
-    return IconShape(tint: tint, opacity: mix(dim, 1, level), driver: mix(core, peak.driver, level), pause: nil, rings: rings, slash: 0)
+    return IconShape(tint: tint, opacity: mix(dim.light, 1, level), darkOpacity: mix(dim.dark, 1, level), driver: mix(core, peak.driver, level), pause: nil, rings: rings, slash: 0)
 }
 
 /// `rest` halfway into a breath, `low` at its bottom, `high` at its top.

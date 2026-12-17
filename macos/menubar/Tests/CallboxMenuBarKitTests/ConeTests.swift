@@ -277,6 +277,27 @@ import Testing
         }
     }
 
+    /// On a dark menu bar a voice dims less in silence, 0.7, so its
+    /// colour stays clear of the bar, and still lights up to full.
+    @Test func aDarkMenuBarDimsLess() {
+        for state in [{ CallboxIconState.dictating(level: $0) }, { .agentSpeaking(level: $0) }] {
+            for breath in [0, 0.5, 1.0] {
+                #expect(iconShape(state(0), breath: breath).darkOpacity == 0.7)
+                #expect(iconShape(state(1), breath: breath).darkOpacity == 1)
+            }
+            #expect(iconShape(state(0.5)).darkOpacity > 0.7)
+            #expect(iconShape(state(0.5)).darkOpacity < 1)
+        }
+    }
+
+    /// Without a voice the opacity is the same on either menu bar.
+    @Test func onlyAVoiceDimsByMenuBar() {
+        for state: CallboxIconState in [.atRest, .paused, .muted] {
+            let shape = iconShape(state)
+            #expect(shape.darkOpacity == shape.opacity, "\(state)")
+        }
+    }
+
     /// Without a voice the bezel holds the bold resting edge.
     @Test func theBezelRestsAtTheEdge() {
         for state: CallboxIconState in [.atRest, .paused, .muted] {
