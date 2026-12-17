@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import CallboxMenuBarKit
 
@@ -21,7 +22,8 @@ let sampleConfig = """
     "sounds": {"value": true, "help": "a sound as dictation starts and stops"},
     "background": {"volume": {"value": 30, "help": "how loud the Mac's other sound plays while you dictate, as a percentage of your volume", "min": 0, "max": 100, "step": 5}},
     "history": {"value": true, "help": "keeps the last 10 for callbox history; off forgets them"},
-    "learn_vocabulary": {"value": false, "help": "reads AGENTS.md and README.md locally (macOS 26 or higher)"}
+    "learn_vocabulary": {"value": false, "help": "reads AGENTS.md and README.md locally (macOS 26 or higher)"},
+    "live_apps": {"value": ["Herdr", "Zed"], "help": "only send live mode turns to these apps"}
   }
 }
 """
@@ -59,6 +61,49 @@ let sampleConfig = """
         #expect(learnVocabularyEnabled(dictationOn: true, supported: true))
         #expect(!learnVocabularyEnabled(dictationOn: true, supported: false))
         #expect(!learnVocabularyEnabled(dictationOn: false, supported: true))
+    }
+
+    /// The apps live mode is kept to, none from a callbox before the
+    /// command offered them.
+    @Test func liveModesAppsAreOfferedOnlyByACallboxThatHasThem() throws {
+        let apps = try Config.decode(sampleConfig).dictation.liveApps
+        #expect(apps?.value == ["Herdr", "Zed"])
+        #expect(apps?.help == "only send live mode turns to these apps")
+        let older = sampleConfig.replacingOccurrences(of: "\"live_apps\"", with: "\"other\"")
+        #expect(try Config.decode(older).dictation.liveApps == nil)
+    }
+
+    /// Each app once, however it is cased, as callbox compares them, and
+    /// never Callbox, which live mode passes over.
+    @Test func anAppIsAddedOnceAndCallboxNever() {
+        #expect(adding(["Zed", "Safari"], to: ["Herdr"]) == ["Herdr", "Zed", "Safari"])
+        #expect(adding(["herdr", " Zed ", "ZED"], to: ["Herdr"]) == ["Herdr", "Zed"])
+        #expect(adding(["Callbox", "callbox", "", "  "], to: ["Herdr"]) == ["Herdr"])
+    }
+
+    @Test func anAppIsRemovedAndTheOthersKeepTheirOrder() {
+        #expect(removing("Zed", from: ["Herdr", "Zed", "Safari"]) == ["Herdr", "Safari"])
+        #expect(removing("herdr", from: ["Herdr"]) == [])
+        #expect(removing("Mail", from: ["Herdr"]) == ["Herdr"])
+    }
+
+    /// The name callbox knows an app by is its bundle's, without `.app`.
+    @Test func anAppPickedIsNamedByItsBundle() {
+        #expect(appName(URL(fileURLWithPath: "/Applications/Herdr.app")) == "Herdr")
+        #expect(appName(URL(fileURLWithPath: "/Applications/Visual Studio Code.app", isDirectory: true)) == "Visual Studio Code")
+        #expect(appName(URL(fileURLWithPath: "/Applications/Foo 2.1.app")) == "Foo 2.1")
+        #expect(appName(URL(fileURLWithPath: "/Applications/Utilities")) == nil)
+    }
+
+    /// Where an app is, for its icon: your own Applications folder after
+    /// the Mac's, then the system's; nil where none has it.
+    @Test func anAppIsLookedForInTheApplicationsFolders() {
+        let there: Set = ["/Users/me/Applications/Zed.app", "/System/Applications/Utilities/Terminal.app", "/Applications/Herdr.app", "/Users/me/Applications/Herdr.app"]
+        let locate = { locateApp($0, home: "/Users/me", exists: there.contains) }
+        #expect(locate("Herdr") == "/Applications/Herdr.app")
+        #expect(locate("Zed") == "/Users/me/Applications/Zed.app")
+        #expect(locate("Terminal") == "/System/Applications/Utilities/Terminal.app")
+        #expect(locate("Mail") == nil)
     }
 
     /// dictation's background volume slides with no tick marks, as speech's volume does, and is
@@ -108,5 +153,7 @@ let sampleConfig = """
         #expect(Change.dictationBackgroundVolume(0).arguments == ["config", "set", "dictation.background.volume", "0"])
         #expect(Change.dictationHistory(true).arguments == ["config", "set", "dictation.history", "true"])
         #expect(Change.dictationLearnVocabulary(true).arguments == ["config", "set", "dictation.learn_vocabulary", "true"])
+        #expect(Change.dictationLiveApps(["Herdr", "A/B, \"C\""]).arguments == ["config", "set", "dictation.live_apps", #"["Herdr","A/B, \"C\""]"#])
+        #expect(Change.dictationLiveApps([]).arguments == ["config", "set", "dictation.live_apps", "[]"])
     }
 }

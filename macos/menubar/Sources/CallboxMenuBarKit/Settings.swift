@@ -1,7 +1,7 @@
 import Foundation
 
 /// The settings as `callbox config get --json` prints them: speech's three
-/// and dictation's four, each with its value, its help line and its choices
+/// and dictation's, each with its value, its help line and its choices
 /// or range, so the Settings window offers what `callbox config` does. The
 /// character agents speak in, which only `callbox config set` changes, is
 /// left out. There is no language to pick: on a Mac one model hears
@@ -31,6 +31,9 @@ public struct Config: Decodable, Equatable {
         /// Learning a project's vocabulary from its docs: none from a
         /// callbox before it could.
         public let learnVocabulary: BoolSetting?
+        /// The apps live mode is kept to, any when empty: none from a
+        /// callbox before the command offered them.
+        public let liveApps: StringListSetting?
 
         /// What plays under your dictation: more settings may follow.
         public struct Background: Decodable, Equatable {
@@ -40,6 +43,7 @@ public struct Config: Decodable, Equatable {
         private enum CodingKeys: String, CodingKey {
             case key, sounds, background, history
             case learnVocabulary = "learn_vocabulary"
+            case liveApps = "live_apps"
         }
     }
 
@@ -141,6 +145,39 @@ public struct BoolSetting: Decodable, Equatable {
     public let help: String
 }
 
+/// A setting that is a list of names.
+public struct StringListSetting: Decodable, Equatable {
+    public let value: [String]
+    public let help: String
+}
+
+/// `apps` with each of `names` after them, trimmed, unless it is there
+/// already however it is cased, as callbox compares them; and never
+/// Callbox, which live mode passes over.
+public func adding(_ names: [String], to apps: [String]) -> [String] {
+    names.reduce(into: apps) { apps, name in
+        let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, !same(name, "Callbox"), !apps.contains(where: { same($0, name) }) else { return }
+        apps.append(name)
+    }
+}
+
+/// `apps` without `app`, however it is cased.
+public func removing(_ app: String, from apps: [String]) -> [String] {
+    apps.filter { !same($0, app) }
+}
+
+private func same(_ one: String, _ other: String) -> Bool {
+    one.lowercased() == other.lowercased()
+}
+
+/// The name callbox knows the app at `url` by, its bundle's without
+/// `.app`; nil for anything else.
+public func appName(_ url: URL) -> String? {
+    guard url.pathExtension.lowercased() == "app" else { return nil }
+    return url.deletingPathExtension().lastPathComponent
+}
+
 /// How loud the Mac's other sound plays while you dictate, as a whole
 /// percentage of your volume from `min` to `max`, which the slider moves
 /// by `step`. It is not the microphone.
@@ -203,6 +240,8 @@ public enum Change: Equatable {
     case dictationBackgroundVolume(Int)
     case dictationHistory(Bool)
     case dictationLearnVocabulary(Bool)
+    /// None for any app.
+    case dictationLiveApps([String])
 
     /// The arguments to `callbox`.
     public var arguments: [String] {
@@ -215,8 +254,17 @@ public enum Change: Equatable {
         case .dictationBackgroundVolume(let percent): ("dictation.background.volume", String(percent))
         case .dictationHistory(let on): ("dictation.history", String(on))
         case .dictationLearnVocabulary(let on): ("dictation.learn_vocabulary", String(on))
+        case .dictationLiveApps(let apps): ("dictation.live_apps", Change.list(apps))
         }
         return ["config", "set", key, value]
+    }
+
+    /// Names as a JSON array, as a name may have a comma in it.
+    static func list(_ names: [String]) -> String {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = .withoutEscapingSlashes
+        // Strings always encode.
+        return (try? encoder.encode(names)).map { String(decoding: $0, as: UTF8.self) } ?? "[]"
     }
 
     /// A volume to 2 places, as the file writes it, with one trailing

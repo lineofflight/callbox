@@ -6,12 +6,12 @@ pub mod app;
 pub mod status;
 pub mod view;
 
-use crate::config::{BACKGROUND, TABLE};
+use crate::config::{BACKGROUND, LIVE_APPS, TABLE};
 use anyhow::{Context, Result};
 use app::{Key, Setting};
 use ratatui::crossterm::event::{KeyCode, KeyModifiers};
 use std::path::Path;
-use toml_edit::{DocumentMut, Item, Table, TableLike, value};
+use toml_edit::{Array, DocumentMut, Item, Table, TableLike, value};
 
 /// Write `setting` into `[dictation]` in the file at `path`, creating either
 /// if need be and touching nothing else.
@@ -53,6 +53,11 @@ pub fn save(path: &Path, setting: &Setting) -> Result<()> {
         }
         Setting::History(on) => set(table, "history", value(*on)),
         Setting::Vocabulary(on) => set(table, "learn_vocabulary", value(*on)),
+        Setting::LiveApps(apps) => set(
+            table,
+            LIVE_APPS,
+            value(apps.iter().map(String::as_str).collect::<Array>()),
+        ),
     }
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
@@ -160,6 +165,26 @@ mod tests {
         );
         assert!(!Config::load(&path).0.history);
         assert!(Config::load(&path).0.learn_vocabulary);
+    }
+
+    /// Live mode's apps are a list, and none an empty one, in the place
+    /// and beside the comment the file has for them.
+    #[test]
+    fn live_mode_s_apps_are_saved_as_a_list() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.toml");
+        let before =
+            "[dictation]\nkey = \"fn\"\nlive_apps = [\"Zed\"] # only these\nsounds = true\n";
+        std::fs::write(&path, before).unwrap();
+        for (apps, written) in [(&["Herdr", "Zed"][..], "[\"Herdr\", \"Zed\"]"), (&[], "[]")] {
+            let apps: Vec<String> = apps.iter().map(|app| app.to_string()).collect();
+            save(&path, &Setting::LiveApps(apps.clone())).unwrap();
+            assert_eq!(
+                std::fs::read_to_string(&path).unwrap(),
+                before.replace("[\"Zed\"]", written)
+            );
+            assert_eq!(Config::load(&path).0.live_apps, apps);
+        }
     }
 
     #[test]
