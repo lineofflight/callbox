@@ -126,7 +126,7 @@ struct AgentsTab: View {
 
 /// Dictation's switch, then the key, the volume while you dictate, the
 /// sound, history and, where callbox offers them, learning a project's
-/// vocabulary and the apps live mode is kept to, grayed out while the
+/// vocabulary and the apps dictation types into, grayed out while the
 /// switch is off.
 struct YouTab: View {
     @ObservedObject var model: SettingsModel
@@ -194,9 +194,9 @@ struct YouTab: View {
                             .disabled(!learnVocabularyEnabled(dictationOn: dictation.on, supported: onDeviceModel))
                         }
                     }
-                    if config.dictation.liveApps != nil {
-                        Row("Live mode:", help: "Empty pins to whichever app you start in.") {
-                            LiveApps(model: model)
+                    if config.dictation.apps != nil {
+                        Row("Type into:", help: "Dictation goes to the last of these you were in.") {
+                            AppList(model: model)
                         }
                     }
                 }
@@ -209,15 +209,15 @@ struct YouTab: View {
     }
 }
 
-/// The apps live mode is kept to, a list with + and − under it, as System
-/// Settings lists the apps it gives Accessibility.
-private struct LiveApps: View {
+/// The apps dictation types into, a list with + and − under it, as
+/// System Settings lists the apps it gives Accessibility.
+private struct AppList: View {
     @ObservedObject var model: SettingsModel
     @Environment(\.isEnabled) private var enabled
 
     var body: some View {
         VStack(spacing: 0) {
-            List(model.liveApps, id: \.self, selection: $model.selectedLiveApp) { app in
+            List(model.apps, id: \.self, selection: $model.selectedApp) { app in
                 HStack(spacing: 6) {
                     Image(nsImage: model.icon(ofApp: app))
                         .resizable()
@@ -230,9 +230,9 @@ private struct LiveApps: View {
                 .opacity(enabled ? 1 : 0.4)
             }
             .listStyle(.plain)
-            .onDeleteCommand { model.removeLiveApp() }
+            .onDeleteCommand { model.removeApp() }
             .overlay {
-                if model.liveApps.isEmpty {
+                if model.apps.isEmpty {
                     Text("Any app")
                         .foregroundStyle(.secondary)
                         .allowsHitTesting(false)
@@ -241,10 +241,10 @@ private struct LiveApps: View {
             .frame(height: 84)
             Divider()
             HStack(spacing: 0) {
-                button("plus", "Add apps") { model.pickLiveApps() }
+                button("plus", "Add apps") { model.pickApps() }
                 Divider().frame(height: 14)
-                button("minus", "Remove the selected app") { model.removeLiveApp() }
-                    .disabled(model.selectedLiveApp == nil)
+                button("minus", "Remove the selected app") { model.removeApp() }
+                    .disabled(model.selectedApp == nil)
                 Spacer()
             }
             .buttonStyle(.borderless)
