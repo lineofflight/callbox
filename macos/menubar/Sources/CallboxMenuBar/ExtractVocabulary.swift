@@ -1,5 +1,6 @@
 import AppKit
 import CallboxMenuBarKit
+import NaturalLanguage
 #if canImport(FoundationModels)
 import FoundationModels
 #endif
@@ -51,16 +52,35 @@ private enum OnDevice {
         }
         let words = Set(found.joined().flatMap { $0.lowercased().split(separator: " ").map(String.init) })
         let known = await MainActor.run { words.filter(english) }
-        return vocabularyTerms(found, ordinary: known.contains)
+        let acronyms = await MainActor.run { vocabularyAcronyms(documents, ordinary: word) }
+        return vocabularyTerms(found, documents: documents, acronyms: acronyms, ordinary: known.contains)
     }
+
+    /// Whether `acronym`, in lower case, is a word too. The spell checker
+    /// knows isbn and json, so English words are those Apple's word
+    /// vectors have, where they are on this Mac. 2 letters are a word in
+    /// some language dictated, as "de" is, far more often than a name
+    /// misheard, so any dictionary that knows them will do.
+    @MainActor private static func word(_ acronym: String) -> Bool {
+        if acronym.count == 2 {
+            return ["en", "fr", "de", "es", "pt", "it", "nl"].contains { known(acronym, language: $0) }
+        }
+        return vectors?.contains(acronym) ?? english(acronym)
+    }
+
+    @MainActor private static let vectors = NLEmbedding.wordEmbedding(for: .english)
 
     /// Whether the system's English dictionary knows `word`, the user's
     /// own words in it included. On the main thread, as the spell checker
     /// must be.
     @MainActor private static func english(_ word: String) -> Bool {
+        known(word, language: "en")
+    }
+
+    @MainActor private static func known(_ word: String, language: String) -> Bool {
         let checker = NSSpellChecker.shared
         let miss = checker.checkSpelling(
-            of: word, startingAt: 0, language: "en", wrap: false, inSpellDocumentWithTag: 0, wordCount: nil)
+            of: word, startingAt: 0, language: language, wrap: false, inSpellDocumentWithTag: 0, wordCount: nil)
         return miss.location == NSNotFound
     }
 
@@ -80,7 +100,9 @@ private enum OnDevice {
         let response = try await session.respond(
             to: vocabularyPrompt(chunk),
             schema: schema,
-            options: GenerationOptions(temperature: 0)
+            // A full list is far shorter. Without an end the model may
+            // repeat itself past the time callbox waits.
+            options: GenerationOptions(temperature: 0, maximumResponseTokens: 500)
         )
         return try response.content.value([String].self, forProperty: "terms")
     }

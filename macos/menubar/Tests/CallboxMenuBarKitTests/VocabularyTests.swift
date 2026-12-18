@@ -58,6 +58,83 @@ import Testing
         #expect(terms == ["Crossref", "BNB", "National Diet Library", "Kyutai Pocket TTS", "LIBRIS"])
     }
 
+    /// What a project's docs write in capitals again and again is said
+    /// aloud, whether the model lists it or not: most often first, its
+    /// plural the same, the first written where two are as often.
+    @Test func acronymsTheDocsUseOftenAreTerms() {
+        let doc = """
+            MARC and DNB. An ISBN, two ISBNs, the ISBN's digits (ISBN).
+
+            MARC, OAI-PMH, MARC. DNB, DNB: OAI-PMH and OAI-PMH. ONIX twice, ONIX.
+            """
+        #expect(vocabularyAcronyms([doc]) == ["ISBN", "MARC", "DNB", "OAI", "PMH"])
+        #expect(vocabularyAcronyms(["An ISBN.", "ISBN", "One ISBN more."]) == ["ISBN"], "across the docs")
+        let many = (0..<12).map { "AB\(Character(UnicodeScalar(65 + $0)!))" }
+        let often = many.map { "\($0) \($0) \($0)" }.joined(separator: "\n")
+        #expect(vocabularyAcronyms([often]) == Array(many.prefix(10)))
+    }
+
+    /// Only prose counts: not code blocks or spans, names with digits,
+    /// underscores or a file's ending, nor what is too long for an acronym.
+    @Test func acronymsInCodeAreNotCounted() {
+        let unsaid = ["`DNB`", "``DNB ` DNB``", "`a DNB\nb`", "DNB_URL", "DNB2", "DNB.md", "$DNB", "xDNB", "DNBx", "DNBDNBD"]
+        for code in unsaid {
+            #expect(vocabularyAcronyms(["DNB, DNB and \(code)"]) == [], "\(code)")
+        }
+        #expect(vocabularyAcronyms(["DNB DNB\n\n```\nDNB\n```\n"]) == [])
+        // A backtick left open ends with its paragraph.
+        #expect(vocabularyAcronyms(["A ` left open.\n\nDNB DNB DNB.\n\nAnother ` here."]) == ["DNB"])
+    }
+
+    /// Each term is typed as written wherever it is heard, so a word in
+    /// capitals would take over the word; nor is a numeral a name.
+    @Test func wordsInCapitalsAndNumeralsAreNoAcronyms() {
+        let doc = Array(repeating: "BY NEVER ISBN II IV XIV XL CLI", count: 3).joined(separator: "\n")
+        #expect(vocabularyAcronyms([doc], ordinary: ["by", "never"].contains) == ["ISBN", "CLI"])
+    }
+
+    /// The docs' acronyms go before what the model gives, each once
+    /// whatever its case, or as a plural, within the most kept.
+    @Test func acronymsGoBeforeTheModelsTerms() {
+        let terms = vocabularyTerms([["Crossref", "Isbn", "ISBNs", "Kamal", "isbnio", "ISBNIO"]], acronyms: ["ISBN", "MARC"])
+        #expect(terms == ["ISBN", "MARC", "Crossref", "Kamal", "ISBNIO"])
+        let many = (1...40).map { "Term\($0)" }
+        let most = vocabularyTerms([many], acronyms: ["ISBN", "MARC"])
+        #expect(most.count == 25)
+        #expect(most.prefix(3) == ["ISBN", "MARC", "Term1"])
+    }
+
+    /// The model lists code's names for all it is told: those in
+    /// lowerCamelCase or of a package are dropped by their shape.
+    @Test func codesNamesAreLeftOut() {
+        let terms = vocabularyTerms([[
+            "selectClaims", "parseLatin1", "oaiCatalogues", "parseDBC", "keys.Schema", "store.Schema",
+            "SQLite", "PyPI", "NuGet", "ShellCheck", "macOS", "iPhone", "jQuery", "Node.js", "PDL 1.0",
+        ]])
+        #expect(terms == ["SQLite", "PyPI", "NuGet", "ShellCheck", "macOS", "iPhone", "jQuery", "Node.js", "PDL 1.0"])
+    }
+
+    /// What the docs write only as code is code's name; what their prose
+    /// has too, or they nowhere have as given, stays.
+    @Test func termsOnlyInCodeAreLeftOut() {
+        let doc = """
+            `ProductCodeParser` reads it, and `TestLiveIsTheBuild` checks. ShellCheck runs, as `ShellCheck`,
+            on National Diet
+            Library's.
+
+            ```go
+            type UserAgent struct{}
+            ```
+
+            UserAgents are many.
+            """
+        let terms = vocabularyTerms(
+            [["ProductCodeParser", "TestLiveIsTheBuild", "UserAgent", "ShellCheck", "National Diet Library", "Kamal"]],
+            documents: [doc]
+        )
+        #expect(terms == ["ShellCheck", "National Diet Library", "Kamal"])
+    }
+
     @Test func atMost25AreKept() {
         let many = (1...40).map { "Term\($0)" }
         let terms = vocabularyTerms([many])
