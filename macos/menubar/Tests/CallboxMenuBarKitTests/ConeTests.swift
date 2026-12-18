@@ -186,40 +186,19 @@ import Testing
         }
     }
 
-    /// At full voice the driver pumps out to twice its size, the flare
-    /// surges toward the bezel and the bezel kicks out, whoever speaks.
+    /// At full voice the driver pumps out, the flare spreads toward the
+    /// bezel and the bezel kicks out a little, whoever speaks.
     @Test func aFullVoiceThumps() {
         for state in [CallboxIconState.dictating(level: 1), .agentSpeaking(level: 1)] {
-            let shape = iconShape(state, strength: 1)
-            #expect(abs(shape.driver - 4.6) < 1e-9, "\(state)")
-            #expect(abs(shape.rings[0].radius - 6.9) < 1e-9, "\(state)")
-            #expect(abs(shape.rings[0].width - 0.9) < 1e-9, "\(state)")
-            #expect(abs(shape.rings[0].opacity - 1) < 1e-9, "\(state)")
-            #expect(abs(shape.rings[1].radius - 9.2) < 1e-9, "\(state)")
-            #expect(abs(shape.rings[1].width - 1.3) < 1e-9, "\(state)")
+            let shape = iconShape(state)
+            #expect(abs(shape.driver - 3.75) < 1e-9, "\(state)")
+            #expect(abs(shape.rings[0].radius - 6.375) < 1e-9, "\(state)")
+            #expect(abs(shape.rings[0].width - 0.775) < 1e-9, "\(state)")
+            #expect(abs(shape.rings[0].opacity - 0.925) < 1e-9, "\(state)")
+            #expect(abs(shape.rings[1].radius - 9.125) < 1e-9, "\(state)")
+            #expect(abs(shape.rings[1].width - 1.2) < 1e-9, "\(state)")
             #expect(abs(shape.rings[1].opacity - 1) < 1e-9, "\(state)")
         }
-    }
-
-    /// A peak goes part of the way from rest to the full one, by its
-    /// strength, a half unless told; the silent pose is rest whatever it.
-    @Test(arguments: [1.0 / 3, 0.5, 2.0 / 3])
-    func aPeakGoesPartOfTheWay(strength: Double) {
-        let rest = iconShape(.atRest)
-        let full = iconShape(.dictating(level: 1), strength: 1)
-        let way = { (from: Double, to: Double) in from + (to - from) * strength }
-        for state in [CallboxIconState.dictating(level: 1), .agentSpeaking(level: 1)] {
-            let shape = iconShape(state, strength: strength)
-            #expect(abs(shape.driver - way(rest.driver, full.driver)) < 1e-9, "\(state)")
-            for (ring, (from, to)) in zip(shape.rings, zip(rest.rings, full.rings)) {
-                #expect(abs(ring.radius - way(from.radius, to.radius)) < 1e-9, "\(state)")
-                #expect(abs(ring.width - way(from.width, to.width)) < 1e-9, "\(state)")
-            }
-            #expect(shape.opacity == 1, "\(state)")
-            #expect(iconShape(.dictating(level: 0), strength: strength) == iconShape(.dictating(level: 0)))
-        }
-        #expect(peakStrengths == [1.0 / 3, 0.5, 2.0 / 3])
-        #expect(iconShape(.dictating(level: 1)) == iconShape(.dictating(level: 1), strength: 0.5))
     }
 
     /// Louder, everything moves outward and thickens, never back in.
@@ -391,6 +370,46 @@ import Testing
         #expect(MadeUpVoice.level(at: MadeUpVoice.period) == MadeUpVoice.level(at: 0))
     }
 
+    // MARK: The colours
+
+    /// WCAG's contrast between two sRGB colours, by their lightness.
+    private func contrast(_ a: (Double, Double, Double), _ b: (Double, Double, Double)) -> Double {
+        func luminance(_ c: (Double, Double, Double)) -> Double {
+            func linear(_ v: Double) -> Double { v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4) }
+            return 0.2126 * linear(c.0) + 0.7152 * linear(c.1) + 0.0722 * linear(c.2)
+        }
+        let (l, d) = (max(luminance(a), luminance(b)), min(luminance(a), luminance(b)))
+        return (l + 0.05) / (d + 0.05)
+    }
+
+    private func rgb(_ hex: Int) -> (Double, Double, Double) {
+        (Double(hex >> 16 & 0xFF) / 255, Double(hex >> 8 & 0xFF) / 255, Double(hex & 0xFF) / 255)
+    }
+
+    /// `hex` laid over `bar` at `opacity`.
+    private func over(_ hex: Int, _ bar: Int, _ opacity: Double) -> (Double, Double, Double) {
+        let (c, b) = (rgb(hex), rgb(bar))
+        return (c.0 * opacity + b.0 * (1 - opacity), c.1 * opacity + b.1 * (1 - opacity), c.2 * opacity + b.2 * (1 - opacity))
+    }
+
+    /// A dictation's orange is a light one on a dark menu bar, so it reads
+    /// clearly there silent and brighter still at its peak, and stands
+    /// apart from an agent's blue by lightness too; on a light bar it is
+    /// as it was.
+    @Test func dictationIsALightOrangeOnADarkBar() throws {
+        let orange = try #require(IconTint.dictating.shades)
+        let blue = try #require(IconTint.agent.shades)
+        #expect(orange.light == 0xE86A00)
+        #expect(orange.dark == 0xFFA94D)
+        #expect(IconTint.template.shades == nil)
+        let bar = 0x1F1F1F
+        let silent = contrast(over(orange.dark, bar, iconShape(.dictating(level: 0)).darkOpacity), rgb(bar))
+        let peak = contrast(over(orange.dark, bar, iconShape(.dictating(level: 1)).darkOpacity), rgb(bar))
+        #expect(silent >= 6)
+        #expect(peak >= silent * 1.4)
+        #expect(contrast(rgb(orange.dark), rgb(blue.dark)) >= 1.4)
+    }
+
     // MARK: The sheet
 
     /// `--icon` draws every state, a voice in both its poses, silent and
@@ -403,12 +422,6 @@ import Testing
             .agentSpeaking(level: 0), .agentSpeaking(level: 1),
             .paused, .muted,
         ])
-        #expect(Set(peakSheet.map(\.label)).count == peakSheet.count)
-        for strength in peakStrengths {
-            for state in [CallboxIconState.dictating(level: 0), .dictating(level: 1), .agentSpeaking(level: 0), .agentSpeaking(level: 1)] {
-                #expect(peakSheet.contains { $0.state == state && $0.strength == strength }, "\(state) \(strength)")
-            }
-        }
         #expect(Set(iconSheet.map(\.label)).count == iconSheet.count)
     }
 }

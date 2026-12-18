@@ -132,6 +132,19 @@ public let iconSize: Double = 20
 /// app's, a shade for light menu bars and one for dark.
 public enum IconTint: Equatable {
     case template, dictating, agent
+
+    /// The app's colours, as sRGB hex, for a light menu bar and a dark;
+    /// none for `template`. Warm orange, your voice; calm blue, an
+    /// agent's. Each darker on a light bar, to stand out on it; the
+    /// orange a light one on a dark bar, so it reads clearly there
+    /// silent and stands apart from the blue by lightness too.
+    public var shades: (light: Int, dark: Int)? {
+        switch self {
+        case .template: nil
+        case .dictating: (0xE86A00, 0xFFA94D)
+        case .agent: (0x007AFF, 0x33A1FF)
+        }
+    }
 }
 
 /// A circle stroked about the icon's centre, in points.
@@ -196,32 +209,26 @@ private let pause = IconPause(width: 1.6, height: 5.6, gap: 2)
 /// The woofer at a voice's peak: silent, it is the woofer at rest, so it
 /// thumps out from there, a clear gap between each part even at the peak.
 private let peak = (
-    driver: 4.6,
-    flare: IconRing(radius: 6.9, width: 0.9, opacity: 1),
-    bezel: IconRing(radius: 9.2, width: 1.3, opacity: 1)
+    driver: 3.75,
+    flare: IconRing(radius: 6.375, width: 0.775, opacity: 0.925),
+    bezel: IconRing(radius: 9.125, width: 1.2, opacity: 1)
 )
 /// How lit the woofer is in silence: a voice brings it to full, so each
 /// hit flashes as well as thumps. A dark menu bar dims it less, so the
-/// colours hold 4.3:1 against it; on either the peak is about 1.4 times
+/// colours hold 4.3:1 or more against it; the peak is about 1.4 times
 /// the contrast of silence.
 private let dim = (light: 0.7, dark: 0.8)
 
-/// How far a peak goes from rest toward the full one, each way weighed,
-/// and the one drawn.
-public let peakStrengths = [1.0 / 3, 0.5, 2.0 / 3]
-public let peakStrength = 0.5
-
-/// The shape for `state`, its peak `strength` of the way from rest to the
-/// full one.
-public func iconShape(_ state: CallboxIconState, strength: Double = peakStrength) -> IconShape {
+/// The shape for `state`.
+public func iconShape(_ state: CallboxIconState) -> IconShape {
     let rest = [flare, bezel]
     switch state {
     case .atRest:
         return IconShape(tint: .template, opacity: 0.75, driver: driver, pause: nil, rings: rest, slash: 0)
     case .dictating(let level):
-        return woofer(.dictating, level: level, strength: strength)
+        return woofer(.dictating, level: level)
     case .agentSpeaking(let level):
-        return woofer(.agent, level: level, strength: strength)
+        return woofer(.agent, level: level)
     case .paused:
         return IconShape(tint: .template, opacity: 1, driver: 0, pause: pause, rings: rest, slash: 0)
     case .muted:
@@ -230,17 +237,11 @@ public func iconShape(_ state: CallboxIconState, strength: Double = peakStrength
 }
 
 /// The woofer for a voice at `level`: at rest, dimmed, while silent,
-/// thumping out toward a peak `strength` of the way to the full one and
-/// lighting up as the level rises.
-private func woofer(_ tint: IconTint, level: Double, strength: Double) -> IconShape {
+/// thumping out toward its peak and lighting up as the level rises.
+private func woofer(_ tint: IconTint, level: Double) -> IconShape {
     let level = min(max(level, 0), 1)
-    let top = (
-        driver: mix(driver, peak.driver, strength),
-        flare: mix(flare, peak.flare, strength),
-        bezel: mix(bezel, peak.bezel, strength)
-    )
-    let rings = [mix(flare, top.flare, level), mix(bezel, top.bezel, level)]
-    return IconShape(tint: tint, opacity: mix(dim.light, 1, level), darkOpacity: mix(dim.dark, 1, level), driver: mix(driver, top.driver, level), pause: nil, rings: rings, slash: 0)
+    let rings = [mix(flare, peak.flare, level), mix(bezel, peak.bezel, level)]
+    return IconShape(tint: tint, opacity: mix(dim.light, 1, level), darkOpacity: mix(dim.dark, 1, level), driver: mix(driver, peak.driver, level), pause: nil, rings: rings, slash: 0)
 }
 
 private func mix(_ from: Double, _ to: Double, _ amount: Double) -> Double {
@@ -262,15 +263,3 @@ public let iconSheet: [(label: String, state: CallboxIconState)] = [
     ("Paused", .paused),
     ("Muted", .muted),
 ]
-
-/// What `--icon` draws below that: a voice silent and at its peak at
-/// each strength weighed.
-public let peakSheet: [(label: String, state: CallboxIconState, strength: Double)] = peakStrengths.flatMap { strength in
-    let percent = "\(Int((strength * 100).rounded()))%"
-    return [
-        ("Dict \(percent) silent", CallboxIconState.dictating(level: 0), strength),
-        ("Dict \(percent) peak", .dictating(level: 1), strength),
-        ("Agent \(percent) silent", .agentSpeaking(level: 0), strength),
-        ("Agent \(percent) peak", .agentSpeaking(level: 1), strength),
-    ]
-}

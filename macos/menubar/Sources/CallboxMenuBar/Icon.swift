@@ -18,14 +18,11 @@ enum Icon {
         return image
     }
 
-    /// Warm orange, your voice; calm blue, an agent's. Each darker on a
-    /// light menu bar, to stand out on it.
+    /// The tint's shades, resolved as the image is drawn; black for a
+    /// template, which macOS colours itself.
     static func color(_ tint: IconTint) -> NSColor {
-        switch tint {
-        case .template: .black
-        case .dictating: dynamic(light: 0xE86A00, dark: 0xFF7A00)
-        case .agent: dynamic(light: 0x007AFF, dark: 0x33A1FF)
-        }
+        guard let shades = tint.shades else { return .black }
+        return dynamic(light: shades.light, dark: shades.dark)
     }
 
     private static func dynamic(light: Int, dark: Int) -> NSColor {
@@ -103,19 +100,14 @@ enum Icon {
 
     /// Every state on the sheet as a PNG at `scale` times, for a look:
     /// `CallboxMenuBar --icon out.png`. One row as a light menu bar shows
-    /// it, a template black, and one as a dark one does, white; then a
-    /// voice silent and at its peak at each strength weighed, light and
-    /// dark; each named under it.
+    /// it, a template black, and one as a dark one does, white; each
+    /// state named under it.
     static func sheet(scale: CGFloat) -> Data? {
         let cell = NSSize(width: 52, height: 40)
         let light: (NSAppearance.Name, NSColor, NSColor, NSColor) = (.aqua, rgb(0xF2F2F2), .black, rgb(0x6E6E73))
         let dark: (NSAppearance.Name, NSColor, NSColor, NSColor) = (.darkAqua, rgb(0x1F1F1F), .white, rgb(0x98989D))
         let states = iconSheet.map { ($0.label, iconShape($0.state)) }
-        var rows = [(light, states), (dark, states)]
-        for strength in peakStrengths {
-            let peaks = peakSheet.filter { $0.strength == strength }.map { ($0.label, iconShape($0.state, strength: strength)) }
-            rows += [(light, peaks), (dark, peaks)]
-        }
+        let rows = [(light, states), (dark, states)]
         let columns = rows.map(\.1.count).max() ?? 0
         let width = Int(cell.width * CGFloat(columns) * scale)
         let height = Int(cell.height * CGFloat(rows.count) * scale)

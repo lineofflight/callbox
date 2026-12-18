@@ -28,8 +28,6 @@ final class IconDemo: NSObject {
     private var icon: StatusIcon?
     private var voice: Timer?
     private var started: TimeInterval = 0
-    /// How far a peak goes, picked from the menu.
-    private var strength = peakStrength
 
     override init() {
         super.init()
@@ -38,14 +36,6 @@ final class IconDemo: NSObject {
             let entry = NSMenuItem(title: choice.title, action: #selector(pick(_:)), keyEquivalent: "")
             entry.target = self
             entry.tag = index
-            menu.addItem(entry)
-        }
-        menu.addItem(.separator())
-        for (index, strength) in peakStrengths.enumerated() {
-            let entry = NSMenuItem(title: "Peak \(Int((strength * 100).rounded()))%", action: #selector(weigh(_:)), keyEquivalent: "")
-            entry.target = self
-            entry.tag = index
-            entry.state = strength == self.strength ? .on : .off
             menu.addItem(entry)
         }
         menu.addItem(.separator())
@@ -59,16 +49,6 @@ final class IconDemo: NSObject {
         show(sender.tag)
     }
 
-    /// Takes the peak's strength from the menu, for the icon shown and
-    /// those after.
-    @objc private func weigh(_ sender: NSMenuItem) {
-        strength = peakStrengths[sender.tag]
-        for entry in menu.items where entry.action == #selector(weigh(_:)) {
-            entry.state = entry.tag == sender.tag ? .on : .off
-        }
-        icon?.strength = strength
-    }
-
     /// Shows choice `index` afresh, as from rest, so a hand-off pauses
     /// before an agent speaks.
     private func show(_ index: Int) {
@@ -80,7 +60,6 @@ final class IconDemo: NSObject {
         voice = nil
         guard let button = item.button else { return }
         let icon = StatusIcon(button: button)
-        icon.strength = strength
         icon.show(dictating: choice.dictating, speaking: choice.speaking, muted: choice.muted)
         self.icon = icon
         guard choice.voice else { return }
