@@ -1,8 +1,8 @@
 import AppKit
 import CallboxMenuBarKit
 
-/// The menu bar icon, the speaker cone, drawn from an `IconShape` in an
-/// 18 by 18 point image. At rest, paused and muted it is a template image,
+/// The menu bar icon, the speaker cone, drawn from an `IconShape` in a
+/// 20 by 20 point image. At rest, paused and muted it is a template image,
 /// so macOS colours it for the menu bar, light, dark or tinted; a
 /// dictation and an agent speaking take their own colours, a shade for a
 /// light menu bar and one for a dark, resolved as the image is drawn.
@@ -18,14 +18,13 @@ enum Icon {
         return image
     }
 
-    /// Warm orange, your voice; calm blue, an agent's. Each darker on a
-    /// light menu bar, to stand out on it.
+    /// The tint's shades, resolved as the image is drawn; black for a
+    /// template, which macOS colours itself. A dictation is the system's
+    /// orange, so it tracks the microphone indicator beside it.
     static func color(_ tint: IconTint) -> NSColor {
-        switch tint {
-        case .template: .black
-        case .dictating: dynamic(light: 0xE86A00, dark: 0xFF7A00)
-        case .agent: dynamic(light: 0x007AFF, dark: 0x33A1FF)
-        }
+        if tint == .dictating { return .systemOrange }
+        guard let shades = tint.shades else { return .black }
+        return dynamic(light: shades.light, dark: shades.dark)
     }
 
     private static func dynamic(light: Int, dark: Int) -> NSColor {
@@ -43,15 +42,16 @@ enum Icon {
         )
     }
 
-    /// `shape` in `color`, in `rect`'s 18 point space. The cone is drawn
+    /// `shape` in `color`, in `rect`'s 20 point space. The cone is drawn
     /// in a layer of its own, so the slash's margin cuts through it alone,
-    /// and the layer laid down at the shape's opacity; the slash over it,
-    /// whole.
+    /// and the layer laid down at the shape's opacity for the menu bar it
+    /// is drawn on; the slash over it, whole.
     static func draw(_ shape: IconShape, in rect: NSRect, color: NSColor) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
         let center = NSPoint(x: rect.midX, y: rect.midY)
+        let dark = NSAppearance.currentDrawing().bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         context.saveGState()
-        context.setAlpha(shape.opacity)
+        context.setAlpha(dark ? shape.darkOpacity : shape.opacity)
         context.beginTransparencyLayer(auxiliaryInfo: nil)
         color.set()
         if shape.driver > 0 {
@@ -64,7 +64,7 @@ enum Icon {
                 NSBezierPath(roundedRect: bar, xRadius: pause.width / 2, yRadius: pause.width / 2).fill()
             }
         }
-        for ring in shape.rings + shape.waves {
+        for ring in shape.rings {
             context.saveGState()
             context.setAlpha(ring.opacity)
             let path = NSBezierPath(ovalIn: circle(center, ring.radius))
@@ -85,9 +85,9 @@ enum Icon {
     }
 
     /// The slash, at 45 degrees from top left to bottom right, its round
-    /// ends on the outer ring.
+    /// ends on the bezel.
     private static func slash(_ center: NSPoint, width: CGFloat) -> NSBezierPath {
-        let reach: CGFloat = 5.9
+        let reach: CGFloat = 6.9
         let path = NSBezierPath()
         path.move(to: NSPoint(x: center.x - reach, y: center.y + reach))
         path.line(to: NSPoint(x: center.x + reach, y: center.y - reach))
@@ -105,9 +105,14 @@ enum Icon {
     /// it, a template black, and one as a dark one does, white; each
     /// state named under it.
     static func sheet(scale: CGFloat) -> Data? {
-        let cell = NSSize(width: 46, height: 40)
-        let width = Int(cell.width * CGFloat(iconSheet.count) * scale)
-        let height = Int(cell.height * 2 * scale)
+        let cell = NSSize(width: 52, height: 40)
+        let light: (NSAppearance.Name, NSColor, NSColor, NSColor) = (.aqua, rgb(0xF2F2F2), .black, rgb(0x6E6E73))
+        let dark: (NSAppearance.Name, NSColor, NSColor, NSColor) = (.darkAqua, rgb(0x1F1F1F), .white, rgb(0x98989D))
+        let states = iconSheet.map { ($0.label, iconShape($0.state)) }
+        let rows = [(light, states), (dark, states)]
+        let columns = rows.map(\.1.count).max() ?? 0
+        let width = Int(cell.width * CGFloat(columns) * scale)
+        let height = Int(cell.height * CGFloat(rows.count) * scale)
         guard let rep = NSBitmapImageRep(
             bitmapDataPlanes: nil, pixelsWide: width, pixelsHigh: height,
             bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
@@ -118,21 +123,16 @@ enum Icon {
         NSGraphicsContext.saveGraphicsState()
         NSGraphicsContext.current = context
         context.cgContext.scaleBy(x: scale, y: scale)
-        let rows: [(NSAppearance.Name, NSColor, NSColor, NSColor)] = [
-            (.aqua, rgb(0xF2F2F2), .black, rgb(0x6E6E73)),
-            (.darkAqua, rgb(0x1F1F1F), .white, rgb(0x98989D)),
-        ]
-        for (row, (name, bar, template, label)) in rows.enumerated() {
+        for (row, ((name, bar, template, label), cells)) in rows.enumerated() {
             let y = CGFloat(rows.count - 1 - row) * cell.height
             bar.setFill()
-            NSRect(x: 0, y: y, width: cell.width * CGFloat(iconSheet.count), height: cell.height).fill()
+            NSRect(x: 0, y: y, width: cell.width * CGFloat(columns), height: cell.height).fill()
             NSAppearance(named: name)?.performAsCurrentDrawingAppearance {
-                for (column, sample) in iconSheet.enumerated() {
+                for (column, (title, shape)) in cells.enumerated() {
                     let x = CGFloat(column) * cell.width
                     let tile = NSRect(x: x + (cell.width - size.width) / 2, y: y + 16, width: size.width, height: size.height)
-                    let shape = iconShape(sample.state, breath: 1)
                     draw(shape, in: tile, color: shape.tint == .template ? template : color(shape.tint))
-                    let text = NSAttributedString(string: sample.label, attributes: [
+                    let text = NSAttributedString(string: title, attributes: [
                         .font: NSFont.systemFont(ofSize: 5.5, weight: .medium),
                         .foregroundColor: label,
                     ])

@@ -66,18 +66,9 @@ final class IconDemo: NSObject {
         started = CACurrentMediaTime()
         let timer = Timer(timeInterval: 0.05, repeats: true) { [weak self] _ in
             guard let self else { return }
-            self.icon?.heard(Self.voice(at: CACurrentMediaTime() - self.started))
+            self.icon?.heard(MadeUpVoice.level(at: CACurrentMediaTime() - self.started))
         }
         RunLoop.main.add(timer, forMode: .common)
         voice = timer
-    }
-
-    /// A voice, made up: about 3 syllables a second, swelling and fading
-    /// over a few seconds, and quiet for most of a second every 4.
-    private static func voice(at seconds: TimeInterval) -> Double {
-        let syllable = max(0, sin(2 * .pi * 3.1 * seconds))
-        let swell = 0.6 + 0.4 * sin(2 * .pi * 0.15 * seconds)
-        let talking = seconds.truncatingRemainder(dividingBy: 4) < 3.2
-        return talking ? syllable * swell : 0
     }
 }
