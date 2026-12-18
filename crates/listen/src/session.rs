@@ -44,6 +44,7 @@
 
 use crate::audio::cue::{self, Cue, sound};
 use crate::audio::{Capturer, Lowered, Recorded};
+use crate::builtin;
 use crate::config::Config;
 use crate::engine::{self, Recognizer};
 use crate::fix;
@@ -1106,7 +1107,8 @@ impl Session {
     /// (`Output::folder_of`, `Output::folder`) and the config file has an
     /// entry for it, then, with `learn_vocabulary` on, what its docs
     /// taught. Anywhere else, the user's alone. The terms agents said
-    /// lately go right after the project's.
+    /// lately go right after the project's, and with `builtin_vocabulary`
+    /// on, the built-in ones last.
     fn vocabulary(&self, window: Option<i64>) -> Vocabulary {
         let listed = self.listed(window);
         let before = listed.terms().len();
@@ -1116,7 +1118,11 @@ impl Session {
         if said > 0 {
             tracing::info!("heard with {said} terms an agent said");
         }
-        vocabulary
+        if self.config.builtin_vocabulary {
+            vocabulary.and_built_in(builtin::TERMS)
+        } else {
+            vocabulary
+        }
     }
 
     /// The vocabulary listed for a dictation starting now (`vocabulary`).
@@ -2269,6 +2275,7 @@ pub(crate) mod tests {
                 sounds: false,
                 history: false,
                 learn_vocabulary: on,
+                builtin_vocabulary: false,
                 ..Config::default()
             },
             files,
@@ -2377,6 +2384,36 @@ pub(crate) mod tests {
         assert_eq!(terms, ["Herta", "Gülsu", "Hetzner", "Herdr", "Kokoro"]);
         let (_, terms) = dictated_learning(None, "", heard, false, None, Spoken::default());
         assert_eq!(terms, ["Herdr", "Kokoro"]);
+    }
+
+    /// The built-in terms are heard after the user's and those agents
+    /// said, and are none once turned off.
+    #[test]
+    fn a_dictation_is_heard_with_the_built_in_terms_last() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = Files {
+            vocabulary: dir.path().join("vocabulary.txt"),
+            config: dir.path().join("config.toml"),
+            history: dir.path().join("history.txt"),
+        };
+        std::fs::write(&files.vocabulary, "Herdr: herder\n").unwrap();
+        let spoken = Spoken::default();
+        spoken.said("I moved it to Scaleway.");
+        let mut s = Session::new(
+            Config::default(),
+            files,
+            Box::new(Script(vec![])),
+            Box::new(Silence),
+            Box::new(past_held()),
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(Mutex::new(Status::default())),
+        )
+        .hearing(spoken);
+        let with = s.vocabulary(None);
+        assert_eq!(with.terms()[..2], ["Scaleway", "Herdr"]);
+        assert_eq!(with.terms()[2..], *builtin::TERMS);
+        s.config.builtin_vocabulary = false;
+        assert_eq!(s.vocabulary(None).terms(), ["Scaleway", "Herdr"]);
     }
 
     /// Anywhere else, and where the folder in front cannot be told, the
@@ -3300,6 +3337,7 @@ pub(crate) mod tests {
         let mut s = live(engine, &room, &typed, &System::default(), &say).learning(learner);
         s.files = files;
         s.config.learn_vocabulary = true;
+        s.config.builtin_vocabulary = false;
         assert_eq!(turn_live(&mut s, Some(true)), Ok(true));
         until_typed(&mut s, &typed, 80).expect("never typed");
         assert_eq!(typed_now(&typed), "Ask Herta about Kokoro.\n");
@@ -3470,6 +3508,7 @@ pub(crate) mod tests {
             let mut s = live_in(vec![], &room, &typed, &apps, allowed, dir.path());
             typed.text.lock().unwrap().clear();
             s.engine = Box::new(Heard(Turns(vec!["Ask herder."], true), terms.clone()));
+            s.config.builtin_vocabulary = false;
             s.files.config = dir.path().join("config.toml");
             let web_project = format!(
                 "\n[projects.{:?}]\nvocabulary = [\"Harder: herder\"]\n",
@@ -4400,6 +4439,7 @@ pub(crate) mod tests {
         let mut s = listed(vec![], &typed, &apps, &["Herdr"], dir.path());
         let terms = Arc::new(Mutex::new(Vec::new()));
         s.engine = Box::new(Biased(Script(vec!["ask herder "]), terms.clone()));
+        s.config.builtin_vocabulary = false;
         s.files.config = dir.path().join("config.toml");
         let web_project = format!(
             "\n[projects.{:?}]\nvocabulary = [\"Harder: herder\"]\n",

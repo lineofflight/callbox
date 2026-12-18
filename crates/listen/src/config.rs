@@ -98,6 +98,8 @@ pub struct Config {
     pub background: Background,
     /// Keep the last few dictations, for `callbox history`.
     pub history: bool,
+    /// Hear the built-in names (`builtin`) too, where the audio says so.
+    pub builtin_vocabulary: bool,
     /// Learn the names in a project's docs, with Apple's on-device model,
     /// for the vocabulary of what is dictated there (`learn`).
     pub learn_vocabulary: bool,
@@ -131,6 +133,7 @@ impl Default for Config {
             sounds: true,
             background: Background::default(),
             history: true,
+            builtin_vocabulary: true,
             learn_vocabulary: false,
             apps: Vec::new(),
         }
@@ -191,6 +194,9 @@ impl Config {
                     "language" => config.language = parsed.language,
                     "sounds" => config.sounds = parsed.sounds,
                     "history" => config.history = parsed.history,
+                    "builtin_vocabulary" => {
+                        config.builtin_vocabulary = parsed.builtin_vocabulary;
+                    }
                     "learn_vocabulary" => config.learn_vocabulary = parsed.learn_vocabulary,
                     _ => {}
                 },
@@ -296,6 +302,14 @@ mod tests {
 
     /// Learning a project's names from its docs runs Apple's model on
     /// them, so it is the user's to turn on.
+    #[test]
+    fn the_built_in_vocabulary_is_on_until_turned_off() {
+        assert!(Config::default().builtin_vocabulary);
+        let (config, warnings) = Config::parse("[dictation]\nbuiltin_vocabulary = false\n");
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert!(!config.builtin_vocabulary);
+    }
+
     #[test]
     fn a_project_s_vocabulary_is_learned_only_once_turned_on() {
         assert!(!Config::default().learn_vocabulary);
@@ -465,7 +479,7 @@ mod tests {
             warnings,
             [
                 "ignoring `dictation.background`: expected a table, found integer",
-                "ignoring `dictation.x`: unknown field `x`, expected one of `key`, `language`, `sounds`, `background`, `history`, `learn_vocabulary`, `apps`",
+                "ignoring `dictation.x`: unknown field `x`, expected one of `key`, `language`, `sounds`, `background`, `history`, `builtin_vocabulary`, `learn_vocabulary`, `apps`",
             ]
         );
         let (config, warnings) =

@@ -21,7 +21,7 @@
 //! A project's own lines, from its entry in the config file (see
 //! `project`), go before the user's: its terms and its ways of hearing a
 //! word stand where both list one. Terms learned from its docs (`learn`)
-//! go between the two.
+//! go between the two, and the built-in ones (`builtin`) after them all.
 
 use common::vocabulary::{Entry, MAX_TERMS, entries};
 use std::collections::HashSet;
@@ -126,6 +126,23 @@ impl Vocabulary {
             .cloned()
             .collect();
         self.terms.splice(self.project..self.project, said);
+        self.terms.truncate(MAX_TERMS);
+        self
+    }
+
+    /// With `terms`, the built-in ones (`builtin::TERMS`), after every
+    /// other, so they never take a place of the user's in the most the
+    /// recogniser rescores; less any listed in any case, and within
+    /// `MAX_TERMS`. As with `and_said`, no word is replaced by one
+    /// outright.
+    pub fn and_built_in(mut self, terms: &[&str]) -> Vocabulary {
+        let mut listed: HashSet<String> = self.terms.iter().map(|t| t.to_lowercase()).collect();
+        self.terms.extend(
+            terms
+                .iter()
+                .filter(|term| listed.insert(term.to_lowercase()))
+                .map(|term| term.to_string()),
+        );
         self.terms.truncate(MAX_TERMS);
         self
     }
@@ -351,6 +368,20 @@ mod tests {
         assert_eq!(v.terms().len(), MAX_TERMS);
         assert_eq!(v.terms()[..3], ["API", "Hetzner", "Term0"]);
         assert_eq!(v.terms().last().unwrap(), &format!("Term{}", MAX_TERMS - 3));
+    }
+
+    /// The built-in terms go after every other, so no term of the user's
+    /// gives up its place in the bias's limit or `MAX_TERMS` to one, each
+    /// once whatever its case, and replace nothing.
+    #[test]
+    fn the_built_in_terms_go_last_and_replace_nothing() {
+        let listed = Vocabulary::parse("Herdr: herder\nvercel: versal\n");
+        let v = listed.clone().and_built_in(&["Vercel", "Netlify"]);
+        assert_eq!(v.terms(), ["Herdr", "vercel", "Netlify"]);
+        assert_eq!(v.rules(), listed.rules());
+        let full: String = (0..MAX_TERMS).map(|i| format!("Term{i}\n")).collect();
+        let full = Vocabulary::parse(&full);
+        assert_eq!(full.clone().and_built_in(&["Vercel"]), full);
     }
 
     #[test]

@@ -6,6 +6,7 @@
 //! off.
 
 pub mod audio;
+pub mod builtin;
 pub mod config;
 pub mod engine;
 pub mod fix;

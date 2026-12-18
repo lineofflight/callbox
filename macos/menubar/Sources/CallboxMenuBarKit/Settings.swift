@@ -28,6 +28,9 @@ public struct Config: Decodable, Equatable {
         public let sounds: BoolSetting
         public let background: Background
         public let history: BoolSetting
+        /// Hearing the names callbox knows: none from a callbox before it
+        /// knew any.
+        public let builtinVocabulary: BoolSetting?
         /// Learning a project's vocabulary from its docs: none from a
         /// callbox before it could.
         public let learnVocabulary: BoolSetting?
@@ -42,6 +45,7 @@ public struct Config: Decodable, Equatable {
 
         private enum CodingKeys: String, CodingKey {
             case key, sounds, background, history
+            case builtinVocabulary = "builtin_vocabulary"
             case learnVocabulary = "learn_vocabulary"
             case apps
         }
@@ -239,6 +243,7 @@ public enum Change: Equatable {
     case dictationSounds(Bool)
     case dictationBackgroundVolume(Int)
     case dictationHistory(Bool)
+    case dictationBuiltinVocabulary(Bool)
     case dictationLearnVocabulary(Bool)
     /// None for any app.
     case dictationApps([String])
@@ -253,6 +258,7 @@ public enum Change: Equatable {
         case .dictationSounds(let on): ("dictation.sounds", String(on))
         case .dictationBackgroundVolume(let percent): ("dictation.background.volume", String(percent))
         case .dictationHistory(let on): ("dictation.history", String(on))
+        case .dictationBuiltinVocabulary(let on): ("dictation.builtin_vocabulary", String(on))
         case .dictationLearnVocabulary(let on): ("dictation.learn_vocabulary", String(on))
         case .dictationApps(let apps): ("dictation.apps", Change.list(apps))
         }

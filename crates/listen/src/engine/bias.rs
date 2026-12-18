@@ -49,7 +49,7 @@ pub const CASE: f32 = 1.0;
 /// The most words a term is heard as.
 pub const SPAN: usize = 4;
 /// The most terms rescored, and the most pieces one spells.
-const TERMS: usize = 64;
+pub(crate) const TERMS: usize = 64;
 const PIECES: usize = 12;
 /// The most spans scored at one go.
 const CANDIDATES: usize = 16;
