@@ -533,7 +533,7 @@ mod tests {
         assert_eq!(pick(Some(720), &[(25, 720), (0, 25)], ours), None);
     }
 
-    /// With `live_apps`, the topmost of those apps, behind another or not.
+    /// With `apps`, the topmost of those apps, behind another or not.
     #[test]
     fn live_mode_picks_the_topmost_app_allowed() {
         // Safari (21), then Herdr (60) and Zed (70).

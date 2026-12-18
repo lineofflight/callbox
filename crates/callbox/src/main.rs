@@ -222,7 +222,7 @@ enum ConfigAction {
         /// dictation.key, dictation.language (off a Mac),
         /// dictation.sounds, dictation.background.volume,
         /// dictation.history, dictation.learn_vocabulary (on a Mac) or
-        /// dictation.live_apps (on a Mac).
+        /// dictation.apps (on a Mac).
         key: Option<String>,
         /// Print JSON instead, with each setting's help and choices.
         #[arg(long)]
@@ -234,7 +234,7 @@ enum ConfigAction {
         key: String,
         /// Its new value; "" puts the default character back, off ends
         /// the quiet hours, which 22:00-07:00 sets. "Herdr, Zed" keeps
-        /// live mode to those apps; "" lets it into any.
+        /// dictation to those apps; "" lets it into any.
         #[arg(allow_hyphen_values = true)]
         value: String,
     },

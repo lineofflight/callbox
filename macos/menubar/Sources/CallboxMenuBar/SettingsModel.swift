@@ -29,10 +29,10 @@ final class SettingsModel: ObservableObject {
     @Published var level = 50.0
     @Published var history = true
     @Published var learnVocabulary = false
-    /// The apps live mode is kept to, any when empty, and the one selected
+    /// The apps dictation types into, any when empty, and the one selected
     /// in their list.
-    @Published private(set) var liveApps: [String] = []
-    @Published var selectedLiveApp: String?
+    @Published private(set) var apps: [String] = []
+    @Published var selectedApp: String?
     /// Whether the window shows while you dictate: the menu bar's own
     /// setting, in its defaults, as without it there is no window.
     @Published var showHud = showsHud(UserDefaults.standard.object(forKey: showsHudKey)) {
@@ -110,9 +110,9 @@ final class SettingsModel: ObservableObject {
         savedLevel = config.dictation.background.volume.value
         history = config.dictation.history.value
         learnVocabulary = config.dictation.learnVocabulary?.value ?? false
-        liveApps = adding(config.dictation.liveApps?.value ?? [], to: [])
-        if let selected = selectedLiveApp, !liveApps.contains(selected) {
-            selectedLiveApp = nil
+        apps = adding(config.dictation.apps?.value ?? [], to: [])
+        if let selected = selectedApp, !apps.contains(selected) {
+            selectedApp = nil
         }
         error = nil
     }
@@ -210,9 +210,9 @@ final class SettingsModel: ObservableObject {
         change(.dictationBackgroundVolume(level)) { self.savedLevel = level }
     }
 
-    /// Asks for apps to keep live mode to, in a sheet on the window, and
+    /// Asks for apps to type into, in a sheet on the window, and
     /// adds those picked.
-    func pickLiveApps() {
+    func pickApps() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.application]
         panel.allowsMultipleSelection = true
@@ -222,7 +222,7 @@ final class SettingsModel: ObservableObject {
         panel.prompt = "Add"
         let picked = { (response: NSApplication.ModalResponse) in
             guard response == .OK else { return }
-            self.saveLiveApps(adding(panel.urls.compactMap(appName), to: self.liveApps))
+            self.saveApps(adding(panel.urls.compactMap(appName), to: self.apps))
         }
         if let window = NSApp.keyWindow {
             panel.beginSheetModal(for: window, completionHandler: picked)
@@ -232,16 +232,16 @@ final class SettingsModel: ObservableObject {
     }
 
     /// Takes the app selected off the list.
-    func removeLiveApp() {
-        guard let selected = selectedLiveApp else { return }
-        selectedLiveApp = nil
-        saveLiveApps(removing(selected, from: liveApps))
+    func removeApp() {
+        guard let selected = selectedApp else { return }
+        selectedApp = nil
+        saveApps(removing(selected, from: apps))
     }
 
-    private func saveLiveApps(_ apps: [String]) {
-        guard apps != liveApps else { return }
-        liveApps = apps
-        change(.dictationLiveApps(apps))
+    private func saveApps(_ picked: [String]) {
+        guard picked != apps else { return }
+        apps = picked
+        change(.dictationApps(picked))
     }
 
     /// The icon of the app named `name`, installed or running from

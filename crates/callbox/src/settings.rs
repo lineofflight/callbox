@@ -1,15 +1,15 @@
 //! `callbox config get` and `callbox config set`: the settings the screen
-//! edits, the character agents speak in and the apps live mode is kept
-//! to, read and written one at a time, for scripts and the menu bar app.
+//! edits, the character agents speak in and the apps dictation types
+//! into, read and written one at a time, for scripts and the menu bar app.
 //! Each goes by its place in the file: say's four user-wide settings as
 //! `speech.<key>`, listen's as `dictation.<key>`, off a Mac `language`
-//! among them, where it picks the model, and on one `live_apps`; a
+//! among them, where it picks the model, and on one `apps`; a
 //! project's or an agent's entry is the screen's alone. A value is
 //! written as the screen writes it, keeping the file's comments, and a
 //! value the setting cannot take is refused, never clamped.
 
 use anyhow::{Context, Result, anyhow, bail};
-use listen::config::{Key as Hotkey, LIVE_APPS, Language, MAX_VOLUME, VOLUME_STEP};
+use listen::config::{APPS, Key as Hotkey, Language, MAX_VOLUME, VOLUME_STEP};
 use listen::tui::app::{Row, Setting as Listened, rows};
 use say::config::{self, CHARACTER, MAX_CHARACTER, SPEECH};
 use say::mcp::PERSONA;
@@ -45,8 +45,8 @@ fn file() -> Result<std::path::PathBuf> {
 /// What `get --json` says the character is for.
 const CHARACTER_HELP: &str = "Restart an agent to hear a change.";
 
-/// What `get --json` says live mode's apps are for.
-const LIVE_APPS_HELP: &str = "only send live mode turns to these apps";
+/// What `get --json` says dictation's apps are for.
+const APPS_HELP: &str = "only type into these apps";
 
 /// A setting, as `get` and `set` name it.
 #[derive(Clone, Copy)]
@@ -58,9 +58,9 @@ enum Key {
     Character,
     /// One of listen's, under `[dictation]`.
     Listen(Row),
-    /// The apps live mode is kept to, also under `[dictation]`, on a Mac
+    /// The apps dictation types into, also under `[dictation]`, on a Mac
     /// alone: a list, which no screen setting is.
-    LiveApps,
+    Apps,
 }
 
 impl Key {
@@ -71,7 +71,7 @@ impl Key {
             .map(Key::Say)
             .chain([Key::Character])
             .chain(rows().into_iter().map(Key::Listen))
-            .chain((Os::HERE == Os::Mac).then_some(Key::LiveApps))
+            .chain((Os::HERE == Os::Mac).then_some(Key::Apps))
     }
 
     /// Its key in its part's table of the file, dotted where it is in a
@@ -88,7 +88,7 @@ impl Key {
                 Row::History => "history",
                 Row::Vocabulary => "learn_vocabulary",
             },
-            Key::LiveApps => LIVE_APPS,
+            Key::Apps => APPS,
         }
     }
 
@@ -102,7 +102,7 @@ impl Key {
     fn table(self) -> &'static str {
         match self {
             Key::Say(_) | Key::Character => SPEECH,
-            Key::Listen(_) | Key::LiveApps => listen::config::TABLE,
+            Key::Listen(_) | Key::Apps => listen::config::TABLE,
         }
     }
 
@@ -174,7 +174,7 @@ impl Current {
                 Row::History => listen.history.into(),
                 Row::Vocabulary => listen.learn_vocabulary.into(),
             },
-            Key::LiveApps => listen.live_apps.clone().into(),
+            Key::Apps => listen.apps.clone().into(),
         }
     }
 
@@ -244,9 +244,9 @@ impl Current {
                     text: None,
                 }
             }
-            Key::LiveApps => Shown {
+            Key::Apps => Shown {
                 value,
-                help: LIVE_APPS_HELP,
+                help: APPS_HELP,
                 choices: None,
                 range: None,
                 text: None,
@@ -429,13 +429,13 @@ pub fn write(path: &Path, key: &str, value: &str) -> Result<()> {
             said::save_character(path, character.as_deref())
         }
         Key::Listen(row) => listen::tui::save(path, &listened(row, value)?),
-        Key::LiveApps => listen::tui::save(path, &Listened::LiveApps(live_apps(value)?)),
+        Key::Apps => listen::tui::save(path, &Listened::Apps(apps(value)?)),
     }
 }
 
-/// `value` as the apps live mode is kept to, each trimmed: a JSON array,
+/// `value` as the apps dictation types into, each trimmed: a JSON array,
 /// as `get` prints them, or names with commas between; none when empty.
-fn live_apps(value: &str) -> Result<Vec<String>> {
+fn apps(value: &str) -> Result<Vec<String>> {
     let apps = match value.trim() {
         "" => Some(Vec::new()),
         json if json.starts_with('[') => serde_json::from_str(json).ok(),
@@ -446,7 +446,7 @@ fn live_apps(value: &str) -> Result<Vec<String>> {
         .with_context(|| {
             format!(
                 "{}: {value:?} is not a list of apps; try \"Herdr, Zed\"",
-                Key::LiveApps.name()
+                Key::Apps.name()
             )
         })
 }
@@ -564,9 +564,9 @@ mod tests {
         listen::tui::app::rows().contains(&Row::Vocabulary)
     }
 
-    /// Whether this system keeps live mode to the apps named, and so has
-    /// `dictation.live_apps`: a Mac alone.
-    const LIVE_APPS: bool = cfg!(target_os = "macos");
+    /// Whether this system keeps dictation to the apps named, and so has
+    /// `dictation.apps`: a Mac alone.
+    const LISTED: bool = cfg!(target_os = "macos");
 
     /// dictation's settings this system has, as `get` names them, in order.
     fn listen_names() -> Vec<&'static str> {
@@ -582,8 +582,8 @@ mod tests {
         if learns() {
             names.push("dictation.learn_vocabulary");
         }
-        if LIVE_APPS {
-            names.push("dictation.live_apps");
+        if LISTED {
+            names.push("dictation.apps");
         }
         names
     }
@@ -602,8 +602,8 @@ mod tests {
         let learning = usize::from(learns());
         assert_eq!(
             names().len(),
-            8 + language + learning + usize::from(LIVE_APPS),
-            "language off a Mac alone, learning and live mode's apps on one"
+            8 + language + learning + usize::from(LISTED),
+            "language off a Mac alone, learning and dictation's apps on one"
         );
         assert_eq!(language + learning, 1);
     }
@@ -650,8 +650,8 @@ mod tests {
                 "false\n"
             );
         }
-        if LIVE_APPS {
-            assert_eq!(get(&path, Some("dictation.live_apps"), false), "[]\n");
+        if LISTED {
+            assert_eq!(get(&path, Some("dictation.apps"), false), "[]\n");
         }
     }
 
@@ -690,11 +690,7 @@ mod tests {
         } else {
             ""
         };
-        let live = if LIVE_APPS {
-            "dictation.live_apps = []\n"
-        } else {
-            ""
-        };
+        let live = if LISTED { "dictation.apps = []\n" } else { "" };
         assert_eq!(
             get(&path, None, false),
             format!(
@@ -753,8 +749,8 @@ mod tests {
         if learns() {
             want.insert(3, "learn_vocabulary");
         }
-        if LIVE_APPS {
-            want.insert(4, "live_apps");
+        if LISTED {
+            want.insert(0, "apps");
         }
         assert_eq!(dictation, want);
         let background: Vec<_> = json["dictation"]["background"]
@@ -786,7 +782,7 @@ mod tests {
                     "\"volume\"",
                     "\"history\"",
                     if learns() { "\"learn_vocabulary\"" } else { "" },
-                    if LIVE_APPS { "\"live_apps\"" } else { "" },
+                    if LISTED { "\"apps\"" } else { "" },
                 ]
             ),
             "in the file's order: {printed}"
@@ -864,23 +860,23 @@ mod tests {
                 json!({"value": false, "help": "reads AGENTS.md and README.md locally (macOS 26 or higher)"})
             );
         }
-        if LIVE_APPS {
+        if LISTED {
             assert_eq!(
-                listen["live_apps"],
-                json!({"value": [], "help": "only send live mode turns to these apps"})
+                listen["apps"],
+                json!({"value": [], "help": "only type into these apps"})
             );
         }
     }
 
-    /// Live mode's apps are set as JSON, as `get` prints them and the menu
+    /// Dictation's apps are set as JSON, as `get` prints them and the menu
     /// bar writes them, or with commas between, as typed; none clears them.
     #[test]
     #[cfg(target_os = "macos")]
     fn live_mode_s_apps_are_set_as_json_or_with_commas_between() {
         let (_dir, path) = file(
-            "# mine\n[dictation]\nsounds = false\nlive_apps = [\"Zed\"] # only these\nhistory = true\n",
+            "# mine\n[dictation]\nsounds = false\napps = [\"Zed\"] # only these\nhistory = true\n",
         );
-        let key = "dictation.live_apps";
+        let key = "dictation.apps";
         for (value, want, written) in [
             ("Herdr", json!(["Herdr"]), r#"["Herdr"]"#),
             (
@@ -901,7 +897,7 @@ mod tests {
             assert_eq!(
                 text(&path),
                 format!(
-                    "# mine\n[dictation]\nsounds = false\nlive_apps = {written} # only these\nhistory = true\n"
+                    "# mine\n[dictation]\nsounds = false\napps = {written} # only these\nhistory = true\n"
                 )
             );
         }
@@ -920,7 +916,7 @@ mod tests {
             let e = write(&path, key, value).unwrap_err();
             assert_eq!(
                 e.to_string(),
-                format!("dictation.live_apps: {value:?} is not a list of apps; try \"Herdr, Zed\"")
+                format!("dictation.apps: {value:?} is not a list of apps; try \"Herdr, Zed\"")
             );
             assert_eq!(text(&path), before, "{value}");
         }
@@ -966,8 +962,8 @@ mod tests {
         if learns() {
             settings.push(("dictation.learn_vocabulary", "true"));
         }
-        if LIVE_APPS {
-            settings.push(("dictation.live_apps", "[\"Herdr\"]"));
+        if LISTED {
+            settings.push(("dictation.apps", "[\"Herdr\"]"));
         }
         for (key, value) in settings {
             write(&path, key, value).unwrap();
@@ -983,11 +979,7 @@ mod tests {
         } else {
             ""
         };
-        let live = if LIVE_APPS {
-            "live_apps = [\"Herdr\"]\n"
-        } else {
-            ""
-        };
+        let live = if LISTED { "apps = [\"Herdr\"]\n" } else { "" };
         assert_eq!(
             text(&path),
             format!(

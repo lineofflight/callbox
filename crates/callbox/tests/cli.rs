@@ -266,11 +266,11 @@ fn learning_line() -> &'static str {
     }
 }
 
-/// The apps live mode is kept to, which only a Mac offers, as `config get`
+/// The apps dictation types into, which only a Mac offers, as `config get`
 /// prints them untouched.
-fn live_apps_line() -> &'static str {
+fn apps_line() -> &'static str {
     if cfg!(target_os = "macos") {
-        "dictation.live_apps = []\n"
+        "dictation.apps = []\n"
     } else {
         ""
     }
@@ -319,7 +319,7 @@ fn config_set_writes_a_setting_that_get_reads_back() {
             say::mcp::PERSONA,
             language_line(),
             learning_line(),
-            live_apps_line(),
+            apps_line(),
         )
     );
     assert_eq!(
@@ -358,10 +358,10 @@ fn config_set_refuses_what_a_setting_cannot_take_and_leaves_the_file() {
     } else {
         ", dictation.learn_vocabulary"
     };
-    let live = if live_apps_line().is_empty() {
+    let live = if apps_line().is_empty() {
         ""
     } else {
-        ", dictation.live_apps"
+        ", dictation.apps"
     };
     assert_eq!(
         stderr,
@@ -401,8 +401,8 @@ fn config_get_json_shows_every_setting_and_what_it_can_be() {
     if !learning_line().is_empty() {
         dictation.push("learn_vocabulary");
     }
-    if !live_apps_line().is_empty() {
-        dictation.push("live_apps");
+    if !apps_line().is_empty() {
+        dictation.push("apps");
     }
     dictation.sort();
     assert_eq!(keys("dictation"), dictation);

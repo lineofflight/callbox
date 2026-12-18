@@ -23,7 +23,7 @@ let sampleConfig = """
     "background": {"volume": {"value": 30, "help": "how loud the Mac's other sound plays while you dictate, as a percentage of your volume", "min": 0, "max": 100, "step": 5}},
     "history": {"value": true, "help": "keeps the last 10 for callbox history; off forgets them"},
     "learn_vocabulary": {"value": false, "help": "reads AGENTS.md and README.md locally (macOS 26 or higher)"},
-    "live_apps": {"value": ["Herdr", "Zed"], "help": "only send live mode turns to these apps"}
+    "apps": {"value": ["Herdr", "Zed"], "help": "only type into these apps"}
   }
 }
 """
@@ -63,14 +63,14 @@ let sampleConfig = """
         #expect(!learnVocabularyEnabled(dictationOn: false, supported: true))
     }
 
-    /// The apps live mode is kept to, none from a callbox before the
+    /// The apps dictation types into, none from a callbox before the
     /// command offered them.
-    @Test func liveModesAppsAreOfferedOnlyByACallboxThatHasThem() throws {
-        let apps = try Config.decode(sampleConfig).dictation.liveApps
+    @Test func dictationsAppsAreOfferedOnlyByACallboxThatHasThem() throws {
+        let apps = try Config.decode(sampleConfig).dictation.apps
         #expect(apps?.value == ["Herdr", "Zed"])
-        #expect(apps?.help == "only send live mode turns to these apps")
-        let older = sampleConfig.replacingOccurrences(of: "\"live_apps\"", with: "\"other\"")
-        #expect(try Config.decode(older).dictation.liveApps == nil)
+        #expect(apps?.help == "only type into these apps")
+        let older = sampleConfig.replacingOccurrences(of: "\"apps\"", with: "\"other\"")
+        #expect(try Config.decode(older).dictation.apps == nil)
     }
 
     /// Each app once, however it is cased, as callbox compares them, and
@@ -153,7 +153,7 @@ let sampleConfig = """
         #expect(Change.dictationBackgroundVolume(0).arguments == ["config", "set", "dictation.background.volume", "0"])
         #expect(Change.dictationHistory(true).arguments == ["config", "set", "dictation.history", "true"])
         #expect(Change.dictationLearnVocabulary(true).arguments == ["config", "set", "dictation.learn_vocabulary", "true"])
-        #expect(Change.dictationLiveApps(["Herdr", "A/B, \"C\""]).arguments == ["config", "set", "dictation.live_apps", #"["Herdr","A/B, \"C\""]"#])
-        #expect(Change.dictationLiveApps([]).arguments == ["config", "set", "dictation.live_apps", "[]"])
+        #expect(Change.dictationApps(["Herdr", "A/B, \"C\""]).arguments == ["config", "set", "dictation.apps", #"["Herdr","A/B, \"C\""]"#])
+        #expect(Change.dictationApps([]).arguments == ["config", "set", "dictation.apps", "[]"])
     }
 }

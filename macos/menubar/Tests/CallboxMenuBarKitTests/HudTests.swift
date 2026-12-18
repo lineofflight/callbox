@@ -98,7 +98,7 @@ import Testing
         let line = { (why: String, kept: Bool) in noticeLine(Notice(n: 1, why: why, kept: kept)) }
         #expect(line("window", true) == NoticeLine(text: "Not typed: its window didn't come back", aside: "It's in the menu", symbol: "exclamationmark.circle"))
         #expect(line("window", false) == NoticeLine(text: "Not typed: its window didn't come back", aside: nil, symbol: "exclamationmark.circle"))
-        #expect(line("app", true).text == "Not typed: no app for Live Mode is open")
+        #expect(line("app", true).text == "Not typed: no app to type into is open")
         #expect(line("secure", true) == NoticeLine(text: "Not typed into a password field", aside: "It's in the menu", symbol: "lock"))
         #expect(line("typing", true).text == "Not typed: typing failed")
         #expect(line("recogniser", false) == NoticeLine(text: "Not heard: the recogniser failed", aside: nil, symbol: "exclamationmark.circle"))

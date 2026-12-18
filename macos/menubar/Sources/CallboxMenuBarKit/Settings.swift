@@ -31,9 +31,9 @@ public struct Config: Decodable, Equatable {
         /// Learning a project's vocabulary from its docs: none from a
         /// callbox before it could.
         public let learnVocabulary: BoolSetting?
-        /// The apps live mode is kept to, any when empty: none from a
+        /// The apps dictation types into, any when empty: none from a
         /// callbox before the command offered them.
-        public let liveApps: StringListSetting?
+        public let apps: StringListSetting?
 
         /// What plays under your dictation: more settings may follow.
         public struct Background: Decodable, Equatable {
@@ -43,7 +43,7 @@ public struct Config: Decodable, Equatable {
         private enum CodingKeys: String, CodingKey {
             case key, sounds, background, history
             case learnVocabulary = "learn_vocabulary"
-            case liveApps = "live_apps"
+            case apps
         }
     }
 
@@ -153,7 +153,7 @@ public struct StringListSetting: Decodable, Equatable {
 
 /// `apps` with each of `names` after them, trimmed, unless it is there
 /// already however it is cased, as callbox compares them; and never
-/// Callbox, which live mode passes over.
+/// Callbox, which dictation passes over.
 public func adding(_ names: [String], to apps: [String]) -> [String] {
     names.reduce(into: apps) { apps, name in
         let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -241,7 +241,7 @@ public enum Change: Equatable {
     case dictationHistory(Bool)
     case dictationLearnVocabulary(Bool)
     /// None for any app.
-    case dictationLiveApps([String])
+    case dictationApps([String])
 
     /// The arguments to `callbox`.
     public var arguments: [String] {
@@ -254,7 +254,7 @@ public enum Change: Equatable {
         case .dictationBackgroundVolume(let percent): ("dictation.background.volume", String(percent))
         case .dictationHistory(let on): ("dictation.history", String(on))
         case .dictationLearnVocabulary(let on): ("dictation.learn_vocabulary", String(on))
-        case .dictationLiveApps(let apps): ("dictation.live_apps", Change.list(apps))
+        case .dictationApps(let apps): ("dictation.apps", Change.list(apps))
         }
         return ["config", "set", key, value]
     }

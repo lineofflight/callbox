@@ -27,8 +27,9 @@
 //!
 //! Every turn of live mode goes to the window in front as live mode began,
 //! brought back for it the same way, until that closes, which ends live
-//! mode; or, with `live_apps`, to the window of one of those apps you were
-//! last in, and never to another app's (`Session::aim`).
+//! mode. With `apps`, every dictation, a key's or a turn, goes instead to
+//! the window of one of those apps you were last in, brought back the
+//! same way, and never to another app's (`Session::aim`).
 //!
 //! A dictation that heard no speech (`Tail::spoken`) types nothing: on
 //! the room alone, under a second of it, Unified often hears "Okay." or
@@ -756,7 +757,14 @@ impl Session {
             (self.play)(Cue::Start);
         }
         self.engine.reset();
-        let vocabulary = self.vocabulary(None);
+        // With `apps`, for the window of one of theirs that `aim` tells,
+        // heard with its project's vocabulary.
+        let (front, vocabulary) = if self.config.apps.is_empty() {
+            (self.output.front(), self.vocabulary(None))
+        } else {
+            let front = self.aim(None);
+            (front, self.vocabulary(front))
+        };
         self.engine.bias(&vocabulary);
         let now = Instant::now();
         // From the press, which the recording began with: a microphone
@@ -765,7 +773,7 @@ impl Session {
         self.current = Some(Dictation {
             recording,
             filter: TextFilter::new(&vocabulary),
-            front: self.output.front(),
+            front,
             said: String::new(),
             sent: 0,
             started,
@@ -893,11 +901,11 @@ impl Session {
 
     /// The window a turn of live mode starting now is for, its last one
     /// `target`: that, or the one in front as live mode began, callbox's
-    /// own passed over. With `live_apps`, the one in front if it is of an
-    /// app there; else `target` until it closes; else the topmost of those
-    /// apps', if any is open.
+    /// own passed over. With `apps`, as for any dictation, the one in
+    /// front if it is of an app there; else `target` until it closes; else
+    /// the topmost of those apps', if any is open.
     fn aim(&self, target: Option<i64>) -> Option<i64> {
-        let apps = &self.config.live_apps;
+        let apps = &self.config.apps;
         if apps.is_empty() {
             return target.or_else(|| self.output.front_other());
         }
@@ -908,16 +916,19 @@ impl Session {
             .or_else(|| self.output.front_of(apps))
     }
 
-    /// Why a turn of live mode for `target` has no window to go to, if it
-    /// has none: never then typed into whatever is in front. Where the
-    /// system never says what is (Wayland), only `live_apps` needs it to.
-    fn nowhere(&self, target: Option<i64>) -> Option<Why> {
+    /// Why a dictation for `target`, a turn of live mode if `live`, has no
+    /// window to go to, if it has none: never then typed into whatever is
+    /// in front. Where the system never says what is (Wayland), only
+    /// `apps` needs it to, and a key's dictation never does.
+    fn nowhere(&self, target: Option<i64>, live: bool) -> Option<Why> {
         if target.is_some() {
             None
-        } else if !self.config.live_apps.is_empty() {
+        } else if !self.config.apps.is_empty() {
             Some(Why::App)
-        } else {
+        } else if live {
             self.output.front().map(|_| Why::Window)
+        } else {
+            None
         }
     }
 
@@ -1442,10 +1453,8 @@ impl Session {
             }
             if d.said.trim().is_empty() {
                 d.said.clear();
-            } else if d.live
-                && let Some(why) = self.nowhere(d.front)
-            {
-                tracing::info!("not sending: no window to send the turn to");
+            } else if let Some(why) = self.nowhere(d.front, d.live) {
+                tracing::info!("not typing: no window to type into");
                 self.notice(why, self.config.history);
             } else if d.live && self.may_type() {
                 if !self.send_line(d.front, d.said.trim_end()) {
@@ -1487,8 +1496,8 @@ impl Session {
             self.engine.forget();
         }
         self.remember(&d.said);
-        // With `live_apps`, the next turn finds another window.
-        if self.config.live_apps.is_empty() && refused.is_some_and(|w| self.output.gone(w)) {
+        // With `apps`, the next turn finds another window.
+        if self.config.apps.is_empty() && refused.is_some_and(|w| self.output.gone(w)) {
             self.leave_live("the window closed");
         }
     }
@@ -3374,20 +3383,20 @@ pub(crate) mod tests {
     }
 
     /// Live mode on in a session that hears `turns`, typing into `typed`,
-    /// whose windows are `apps`, with `live_apps` set and its history kept
-    /// in `dir`.
+    /// whose windows are `apps`, with `allowed` as dictation's apps and
+    /// its history kept in `dir`.
     fn live_in(
         turns: Vec<&'static str>,
         room: &OpenMic,
         typed: &Typed,
         apps: &[(i64, &'static str)],
-        live_apps: &[&str],
+        allowed: &[&str],
         dir: &std::path::Path,
     ) -> Session {
         let engine = Box::new(Turns(turns, false));
         let mut s = live(engine, room, typed, &System::default(), &Say::default());
         typed.show(apps);
-        s.config.live_apps = live_apps.iter().map(|app| app.to_string()).collect();
+        s.config.apps = allowed.iter().map(|app| app.to_string()).collect();
         s.config.history = true;
         s.files.history = dir.join("history.txt");
         turn_live(&mut s, Some(true)).unwrap();
@@ -3409,9 +3418,9 @@ pub(crate) mod tests {
         std::fs::create_dir_all(&app).unwrap();
         std::fs::create_dir_all(&web).unwrap();
         let terms = Arc::new(Mutex::new(Vec::new()));
-        for live_apps in [&[][..], &["Herdr"]] {
+        for allowed in [&[][..], &["Herdr"]] {
             let apps = [(1, HERDR), (2, SAFARI)];
-            let mut s = live_in(vec![], &room, &typed, &apps, live_apps, dir.path());
+            let mut s = live_in(vec![], &room, &typed, &apps, allowed, dir.path());
             typed.text.lock().unwrap().clear();
             s.engine = Box::new(Heard(Turns(vec!["Ask herder."], true), terms.clone()));
             s.files.config = dir.path().join("config.toml");
@@ -3523,7 +3532,7 @@ pub(crate) mod tests {
         assert_eq!(typed_now(&typed), "Three.\n");
     }
 
-    /// With `live_apps`, live mode begun in another app is for the topmost
+    /// With dictation's apps, live mode begun in another app is for the topmost
     /// window of theirs behind it, stays with that while another app is in
     /// front, and follows you to another of theirs.
     #[test]
@@ -3550,7 +3559,7 @@ pub(crate) mod tests {
         assert_eq!(typed.front(), Some(2));
     }
 
-    /// With `live_apps`, a window of theirs that closes gives way to the
+    /// With dictation's apps, a window of theirs that closes gives way to the
     /// topmost other; with none open, what is said is kept, never typed
     /// into another app, and live mode waits for one to open.
     #[test]
@@ -3593,7 +3602,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// A window that closes while a turn is said for it, with `live_apps`:
+    /// A window that closes while a turn is said for it, with dictation's apps:
     /// the turn is kept, not sent to another window, and live mode goes on.
     #[test]
     fn a_live_turn_is_not_sent_to_another_window_as_its_own_closes() {
@@ -4246,6 +4255,116 @@ pub(crate) mod tests {
         assert!(s.current.is_none(), "still in its tail");
         assert_eq!(typed_now(&typed), "");
         assert_eq!(notice(&s), Some(Why::Window));
+    }
+
+    /// A session that hears `script`, typing into `typed`, whose windows
+    /// are `apps`, front to back, with `allowed` as dictation's apps and
+    /// its history kept in `dir`.
+    fn listed(
+        script: Vec<&'static str>,
+        typed: &Typed,
+        apps: &[(i64, &'static str)],
+        allowed: &[&str],
+        dir: &std::path::Path,
+    ) -> Session {
+        typed.show(apps);
+        let mut s = session(script, typed);
+        s.config.apps = allowed.iter().map(|app| app.to_string()).collect();
+        s.config.history = true;
+        s.files.history = dir.join("history.txt");
+        s
+    }
+
+    /// Tapped to start and to stop, then past its tail.
+    fn tap_a_dictation(s: &mut Session) {
+        press(s, Duration::from_millis(100));
+        s.tick();
+        s.tick();
+        press(s, Duration::from_millis(50));
+        past_the_tail(s);
+    }
+
+    /// With dictation's apps, a dictation started in another app, tapped
+    /// or held, goes to the topmost window of theirs: brought back for it,
+    /// and the front given back after.
+    #[test]
+    fn a_dictation_goes_to_the_apps_listed() {
+        let dir = tempfile::tempdir().unwrap();
+        let apps = [(2, SAFARI), (1, HERDR), (4, HERDR), (3, ZED)];
+        let typed = Typed::default();
+        let mut s = listed(vec!["one ", "two "], &typed, &apps, &["Herdr"], dir.path());
+        tap_a_dictation(&mut s);
+        assert_eq!(typed_now(&typed), "one two ");
+        assert_eq!(*typed.typed_in.lock().unwrap(), [Some(1)]);
+        assert_eq!(*typed.raised.lock().unwrap(), [1, 2]);
+        assert_eq!(typed.front(), Some(2));
+        let typed = Typed::default();
+        let mut s = listed(vec!["three "], &typed, &apps, &["Zed"], dir.path());
+        let t = Instant::now();
+        s.key(KeyEvent::Down, t);
+        ticks(&mut s, 3);
+        s.key(KeyEvent::Up, t + Duration::from_secs(1));
+        past_the_tail(&mut s);
+        assert_eq!(typed_now(&typed), "three ");
+        assert_eq!(*typed.typed_in.lock().unwrap(), [Some(3)]);
+        assert_eq!(typed.front(), Some(2));
+    }
+
+    /// One started in a window of theirs is typed there, nothing raised.
+    #[test]
+    fn a_dictation_in_an_app_listed_stays_there() {
+        let dir = tempfile::tempdir().unwrap();
+        let apps = [(4, HERDR), (2, SAFARI), (1, HERDR)];
+        let typed = Typed::default();
+        let mut s = listed(vec!["one ", "two "], &typed, &apps, &["Herdr"], dir.path());
+        tap_a_dictation(&mut s);
+        assert_eq!(typed_now(&typed), "one two ");
+        assert_eq!(*typed.typed_in.lock().unwrap(), [Some(4)]);
+        assert!(typed.raised.lock().unwrap().is_empty());
+    }
+
+    /// With none of them open, it is kept, and never typed into the app in
+    /// front, nor where the system tells no window at all, as Wayland.
+    #[test]
+    fn a_dictation_with_no_app_listed_open_is_kept() {
+        for apps in [&[(2, SAFARI)][..], &[]] {
+            let dir = tempfile::tempdir().unwrap();
+            let typed = Typed::default();
+            let mut s = listed(vec!["one ", "two "], &typed, apps, &["Herdr"], dir.path());
+            tap_a_dictation(&mut s);
+            assert!(s.current.is_none(), "still in its tail");
+            assert_eq!(typed_now(&typed), "");
+            assert!(kept(&s).contains("one two"));
+            let notice = s.status.lock().unwrap().notice.clone().unwrap();
+            assert_eq!((notice.why, notice.kept), (Why::App, true));
+        }
+    }
+
+    /// It is heard with the vocabulary of the project its window works in,
+    /// though another, in another project, is in front.
+    #[test]
+    fn a_dictation_is_heard_with_the_vocabulary_of_the_app_listed() {
+        let dir = tempfile::tempdir().unwrap();
+        let (app, web) = (dir.path().join("app"), dir.path().join("web"));
+        std::fs::create_dir_all(&app).unwrap();
+        std::fs::create_dir_all(&web).unwrap();
+        let typed = Typed::default();
+        let apps = [(2, SAFARI), (1, HERDR)];
+        let mut s = listed(vec![], &typed, &apps, &["Herdr"], dir.path());
+        let terms = Arc::new(Mutex::new(Vec::new()));
+        s.engine = Box::new(Biased(Script(vec!["ask herder "]), terms.clone()));
+        s.files.config = dir.path().join("config.toml");
+        let web_project = format!(
+            "\n[projects.{:?}]\nvocabulary = [\"Harder: herder\"]\n",
+            web.to_str().unwrap()
+        );
+        std::fs::write(&s.files.config, project(&app) + &web_project).unwrap();
+        typed.apps.lock().unwrap()[0].2 = Some(web.clone());
+        typed.apps.lock().unwrap()[1].2 = Some(app.clone());
+        *typed.folder.lock().unwrap() = Some(web.clone());
+        tap_a_dictation(&mut s);
+        assert_eq!(typed_now(&typed), "ask Herta ");
+        assert_eq!(*terms.lock().unwrap(), ["Herta", "Gülsu"]);
     }
 
     /// Why the window says the last dictation typed nothing, if it does.

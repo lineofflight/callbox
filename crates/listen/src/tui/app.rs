@@ -97,7 +97,7 @@ pub enum Setting {
     History(bool),
     Vocabulary(bool),
     /// No row of the screen's: only `callbox config set` changes it.
-    LiveApps(Vec<String>),
+    Apps(Vec<String>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
