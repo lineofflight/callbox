@@ -19,8 +19,10 @@ enum Icon {
     }
 
     /// The tint's shades, resolved as the image is drawn; black for a
-    /// template, which macOS colours itself.
+    /// template, which macOS colours itself. A dictation is the system's
+    /// orange, so it tracks the microphone indicator beside it.
     static func color(_ tint: IconTint) -> NSColor {
+        if tint == .dictating { return .systemOrange }
         guard let shades = tint.shades else { return .black }
         return dynamic(light: shades.light, dark: shades.dark)
     }

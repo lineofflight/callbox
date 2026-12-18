@@ -134,14 +134,14 @@ public enum IconTint: Equatable {
     case template, dictating, agent
 
     /// The app's colours, as sRGB hex, for a light menu bar and a dark;
-    /// none for `template`. Warm orange, your voice; calm blue, an
-    /// agent's. Each darker on a light bar, to stand out on it; the
-    /// orange a light one on a dark bar, so it reads clearly there
-    /// silent and stands apart from the blue by lightness too.
+    /// none for `template`. Warm orange, your voice: Apple's system
+    /// orange, as the menu bar's own microphone indicator, which the app
+    /// draws as `NSColor.systemOrange` to follow it. Calm blue, an
+    /// agent's, darker on a light bar to stand out on it.
     public var shades: (light: Int, dark: Int)? {
         switch self {
         case .template: nil
-        case .dictating: (0xE86A00, 0xFFA94D)
+        case .dictating: (0xFF8D28, 0xFF9230)
         case .agent: (0x007AFF, 0x33A1FF)
         }
     }

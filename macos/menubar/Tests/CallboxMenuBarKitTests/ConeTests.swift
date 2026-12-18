@@ -392,22 +392,22 @@ import Testing
         return (c.0 * opacity + b.0 * (1 - opacity), c.1 * opacity + b.1 * (1 - opacity), c.2 * opacity + b.2 * (1 - opacity))
     }
 
-    /// A dictation's orange is a light one on a dark menu bar, so it reads
-    /// clearly there silent and brighter still at its peak, and stands
-    /// apart from an agent's blue by lightness too; on a light bar it is
-    /// as it was.
-    @Test func dictationIsALightOrangeOnADarkBar() throws {
+    /// A dictation's orange is Apple's system orange, the colour of the
+    /// menu bar's own microphone indicator, in both its shades; on a dark
+    /// bar it reads clearly silent and brighter still at its peak, and
+    /// stands apart from an agent's blue by lightness there.
+    @Test func dictationIsTheSystemOrange() throws {
         let orange = try #require(IconTint.dictating.shades)
         let blue = try #require(IconTint.agent.shades)
-        #expect(orange.light == 0xE86A00)
-        #expect(orange.dark == 0xFFA94D)
+        #expect(orange.light == 0xFF8D28)
+        #expect(orange.dark == 0xFF9230)
         #expect(IconTint.template.shades == nil)
         let bar = 0x1F1F1F
         let silent = contrast(over(orange.dark, bar, iconShape(.dictating(level: 0)).darkOpacity), rgb(bar))
         let peak = contrast(over(orange.dark, bar, iconShape(.dictating(level: 1)).darkOpacity), rgb(bar))
-        #expect(silent >= 6)
+        #expect(silent >= 5)
         #expect(peak >= silent * 1.4)
-        #expect(contrast(rgb(orange.dark), rgb(blue.dark)) >= 1.4)
+        #expect(contrast(rgb(orange.dark), rgb(blue.dark)) >= 1.2)
     }
 
     // MARK: The sheet
