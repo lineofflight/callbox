@@ -1,9 +1,10 @@
 //! A project's vocabulary learned from its docs, once `[dictation]`'s
-//! `learn_vocabulary` is on: the names its AGENTS.md, CLAUDE.md and
-//! README.md use, which Apple's on-device model picks out on a Mac, and
-//! the project's own name, its root directory's. What is dictated in a
-//! project is heard with these after its entry's terms in the config file
-//! (`project`) and before the user's (`vocabulary`).
+//! `learn_vocabulary` is on: the names its AGENTS.md and README.md use,
+//! CLAUDE.md in AGENTS.md's place where there is none, which Apple's
+//! on-device model picks out on a Mac, and the project's own name, its
+//! root directory's. What is dictated in a project is heard with these
+//! after its entry's terms in the config file (`project`) and before the
+//! user's (`vocabulary`).
 //!
 //! The model takes seconds, and a dictation never waits for it. What it
 //! learned last is kept in the cache directory, a file a project, under
@@ -24,9 +25,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Instant, UNIX_EPOCH};
-
-/// A project's docs, by name, the most telling first.
-pub const DOCS: [&str; 3] = ["AGENTS.md", "CLAUDE.md", "README.md"];
 
 /// The most terms learned for a project.
 pub const MOST: usize = 25;
@@ -149,13 +147,17 @@ pub fn root(folder: &Path) -> PathBuf {
     found.unwrap_or(&folder).to_path_buf()
 }
 
-/// The docs of the project at `root`, in `DOCS`' order: those there, each
-/// once, as CLAUDE.md is often AGENTS.md through a link.
+/// The docs of the project at `root`, those there, the most telling first:
+/// AGENTS.md, or CLAUDE.md where there is none, then README.md, each file
+/// once, as one may be a link to the other.
 pub fn docs(root: &Path) -> Vec<PathBuf> {
+    let there = |name: &str| Some(root.join(name)).filter(|doc| doc.is_file());
+    let agents = there("AGENTS.md").or_else(|| there("CLAUDE.md"));
     let mut seen = HashSet::new();
-    DOCS.iter()
-        .map(|doc| root.join(doc))
-        .filter(|doc| doc.is_file() && seen.insert(common::project::canonical(doc)))
+    agents
+        .into_iter()
+        .chain(there("README.md"))
+        .filter(|doc| seen.insert(common::project::canonical(doc)))
         .collect()
 }
 
@@ -362,33 +364,31 @@ mod tests {
         assert_eq!(root(&other), other, "none above it");
     }
 
+    /// CLAUDE.md is mostly out of date where AGENTS.md is kept.
     #[test]
-    fn the_docs_are_agents_claude_and_readme_in_that_order_each_once() {
+    fn the_docs_are_agents_and_readme_with_claude_only_where_there_is_no_agents() {
         let tmp = tempfile::tempdir().unwrap();
-        let app = repository(
-            tmp.path(),
-            "app",
-            &[("README.md", "# App"), ("AGENTS.md", "# Agents")],
-        );
+        let app = repository(tmp.path(), "app", &[("README.md", "# App")]);
+        assert_eq!(docs(&app), [app.join("README.md")]);
+        fs::write(app.join("CLAUDE.md"), "# Claude").unwrap();
+        assert_eq!(docs(&app), [app.join("CLAUDE.md"), app.join("README.md")]);
+        fs::write(app.join("AGENTS.md"), "# Agents").unwrap();
         assert_eq!(docs(&app), [app.join("AGENTS.md"), app.join("README.md")]);
+        fs::remove_file(app.join("README.md")).unwrap();
+        assert_eq!(docs(&app), [app.join("AGENTS.md")]);
+        // A README.md that is the other through a link is read once.
         #[cfg(unix)]
         {
-            std::os::unix::fs::symlink(app.join("AGENTS.md"), app.join("CLAUDE.md")).unwrap();
-            assert_eq!(docs(&app), [app.join("AGENTS.md"), app.join("README.md")]);
-            fs::remove_file(app.join("CLAUDE.md")).unwrap();
+            std::os::unix::fs::symlink(app.join("AGENTS.md"), app.join("README.md")).unwrap();
+            assert_eq!(docs(&app), [app.join("AGENTS.md")]);
         }
-        fs::write(app.join("CLAUDE.md"), "@AGENTS.md").unwrap();
-        assert_eq!(
-            docs(&app),
-            [
-                app.join("AGENTS.md"),
-                app.join("CLAUDE.md"),
-                app.join("README.md")
-            ]
-        );
         let bare = repository(tmp.path(), "bare", &[]);
         dir(&bare, "README.md");
         assert!(docs(&bare).is_empty(), "a directory is no doc");
+        // Nor does one named AGENTS.md take CLAUDE.md's place.
+        dir(&bare, "AGENTS.md");
+        fs::write(bare.join("CLAUDE.md"), "# Claude").unwrap();
+        assert_eq!(docs(&bare), [bare.join("CLAUDE.md")]);
     }
 
     #[test]
