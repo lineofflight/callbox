@@ -426,7 +426,7 @@ impl Session {
     }
 
     /// Hear each dictation with `spoken`, the terms agents said lately,
-    /// after every term listed.
+    /// right after a project's entry's (`Vocabulary::and_said`).
     pub fn hearing(mut self, spoken: Spoken) -> Session {
         self.spoken = spoken;
         self
@@ -1105,8 +1105,8 @@ impl Session {
     /// one in front, works in, if the system says where that is
     /// (`Output::folder_of`, `Output::folder`) and the config file has an
     /// entry for it, then, with `learn_vocabulary` on, what its docs
-    /// taught. Anywhere else, the user's alone. After them all, the terms
-    /// agents said lately.
+    /// taught. Anywhere else, the user's alone. The terms agents said
+    /// lately go right after the project's.
     fn vocabulary(&self, window: Option<i64>) -> Vocabulary {
         let listed = self.listed(window);
         let before = listed.terms().len();
@@ -2361,7 +2361,7 @@ pub(crate) mod tests {
     }
 
     /// A dictation is heard with the terms agents said lately, after the
-    /// project's and the user's, each once, and none replaces a word
+    /// project's and before the user's, each once, and none replaces a word
     /// outright: "hetzner" stays as heard unless the audio says otherwise.
     #[test]
     fn a_dictation_is_heard_with_the_terms_an_agent_said() {
@@ -2374,7 +2374,7 @@ pub(crate) mod tests {
         let (typed, terms) =
             dictated_learning(Some(&app), &project(&app), heard, false, None, spoken);
         assert_eq!(typed, "is hetzner up ");
-        assert_eq!(terms, ["Herta", "Gülsu", "Herdr", "Kokoro", "Hetzner"]);
+        assert_eq!(terms, ["Herta", "Gülsu", "Hetzner", "Herdr", "Kokoro"]);
         let (_, terms) = dictated_learning(None, "", heard, false, None, Spoken::default());
         assert_eq!(terms, ["Herdr", "Kokoro"]);
     }
