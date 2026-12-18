@@ -8,6 +8,13 @@
 //! `~`, a word of its own the term is misheard as, is never replaced
 //! there, and always scored here.
 //!
+//! A word of a term's letters in another case is the text filter's to
+//! put right, where the vocabulary lists the term. A term an agent said
+//! has no such rule: heard in another case, it is scored as the term
+//! within `CASE`, as the joint writes a name it has never seen in lower
+//! case, which scores near it, and a word of a name's letters in it,
+//! which scores far below.
+//!
 //! Letters are compared with their accents folded away, ü as u and ç as
 //! c, so "Gülsu" is close to "gilso" and "gulsa", which is how a
 //! recogniser that has never seen the name writes it. The term itself
@@ -22,7 +29,7 @@
 //! either never fired or fired on ordinary speech. Here a dictation is
 //! scored once it has ended, heard whole, before any of it is typed.
 
-use crate::vocabulary::{Rule, Vocabulary};
+use crate::vocabulary::{Rule, Vocabulary, normalise};
 use anyhow::Result;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -34,6 +41,11 @@ use std::ops::Range;
 /// by macOS voices, 71 come out right with no list, 157 at 4, and 2.5,
 /// Hex's default, hears about 30 fewer.
 pub const BOOST: f32 = 4.0;
+/// Nats a piece may score below the words heard where only their case
+/// differs. Said by Pocket, Scaleway, Coolify and Hetzner in lower case
+/// score at most 0.2 below as written; "code", "settings", "studio",
+/// "display" and "mark" in an agent's case, 3.5 and more.
+pub const CASE: f32 = 1.0;
 /// The most words a term is heard as.
 pub const SPAN: usize = 4;
 /// The most terms rescored, and the most pieces one spells.
@@ -97,6 +109,9 @@ pub struct Term {
     sounds: Vec<(String, String)>,
     /// Written in capitals alone, as `ACRONYM` has them.
     acronym: bool,
+    /// Whether the text filter types its own words as written: it does a
+    /// term the vocabulary lists, never one an agent said.
+    cased: bool,
     /// Its plural, as the recogniser could spell it: the term and an s.
     plural: Option<Vec<i32>>,
 }
@@ -169,6 +184,13 @@ impl Terms {
                 heard,
                 sounds,
                 acronym: ACRONYM.contains(&text.len()) && capitals(text),
+                cased: vocabulary.rules().iter().any(|rule| {
+                    rule.term == *text
+                        && rule
+                            .heard
+                            .iter()
+                            .eq(&text.split_whitespace().map(normalise).collect::<Vec<_>>())
+                }),
                 plural,
             });
         }
@@ -701,13 +723,18 @@ impl<S: Clone> Pending<S> {
             let letters = span_letters(a..a + len);
             for (t, term) in self.terms.terms.iter().enumerate() {
                 // Said as listed: the text filter's, unless listed as a
-                // sound, which only the audio makes the term. A single
-                // word of the term's letters alone differs in case only,
-                // which is not an acoustic question; a split, a join, a
-                // hyphen or an accent is.
-                if term.heard.iter().any(|(l, _)| *l == letters)
-                    || (len == 1 && span[0].exact() == term.exact && span[0].plain())
-                {
+                // sound, which only the audio makes the term.
+                if term.heard.iter().any(|(l, _)| *l == letters) {
+                    continue;
+                }
+                // A single word of the term's letters alone differs in
+                // case only: the text filter's where it lists the term,
+                // else the audio's, within `CASE`. A split, a join, a
+                // hyphen or an accent is the audio's within the boost.
+                if recased(span, term) {
+                    if !term.cased && span[0].core() != term.text {
+                        found.push((1, t, 0.0, false));
+                    }
                     continue;
                 }
                 // An inflection of the term is the term, already written.
@@ -809,7 +836,12 @@ impl<S: Clone> Pending<S> {
             return Ok(None);
         };
         // As much as for the term alone: its s is heard as said.
-        let boost = self.boost * term.ids.len() as f32;
+        let boost = if recased(span, term) {
+            CASE
+        } else {
+            self.boost
+        };
+        let boost = boost * term.ids.len() as f32;
         let heard_lp = match scores.iter().find(|(l, _)| *l == len) {
             Some(&(_, lp)) => lp,
             None => {
@@ -842,6 +874,12 @@ impl<S: Clone> Pending<S> {
             term.text
         )))
     }
+}
+
+/// Whether `span` is one word of `term`'s letters, as written, in
+/// another case or the same.
+fn recased<S>(span: &[Word<S>], term: &Term) -> bool {
+    matches!(span, [word] if word.exact() == term.exact && word.plain())
 }
 
 /// The s that makes `word` a plural, as heard, where `plural`; nothing
@@ -1425,6 +1463,39 @@ mod tests {
         pending.push(token("lsu", 16));
         pending.push(token(" the", 18));
         assert!(pending.candidates(0, 1).is_empty(), "as written already");
+    }
+
+    /// Terms an agent said alone, which no rule of the text filter's puts
+    /// in case.
+    fn said(terms: &[&str]) -> Terms {
+        let said: Vec<String> = terms.iter().map(|t| t.to_string()).collect();
+        Terms::compile(&Vocabulary::default().and_said(&said), &pieces())
+    }
+
+    /// A term an agent said, heard in another case, has no rule of the
+    /// text filter's to put it right: the audio says whether it is the
+    /// term, within `CASE`, far less than for other letters, as an
+    /// ordinary word in a name's case scores far worse.
+    #[test]
+    fn a_term_said_heard_in_another_case_is_typed_as_spelled_where_the_audio_says() {
+        let heard = [(" ghost", 5), ("ty", 6)];
+        let term = [(" Ghost", 5)];
+        for (p, want) in [(0.5, " Ghostty the"), (0.01, " ghostty the")] {
+            let mut joint = fake(&heard, &term, p, 20);
+            let mut pending = Pending::new(said(&["Ghostty"]), BOOST);
+            for (piece, frame) in heard {
+                pending.push(token(piece, frame));
+            }
+            pending.push(token(" the", 10));
+            assert_eq!(pending.candidates(0, 2).len(), 1, "{p}");
+            assert_eq!(pending.resolve(&mut joint, 14).unwrap(), want, "{p}");
+        }
+        // Heard as spelled, there is nothing to score.
+        let mut pending = Pending::new(said(&["Ghostty"]), BOOST);
+        pending.push(token(" Ghost", 5));
+        pending.push(token("ty", 6));
+        pending.push(token(" the", 10));
+        assert!(pending.candidates(0, 2).is_empty());
     }
 
     #[test]
