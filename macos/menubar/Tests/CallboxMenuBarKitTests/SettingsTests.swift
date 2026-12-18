@@ -22,6 +22,7 @@ let sampleConfig = """
     "sounds": {"value": true, "help": "a sound as dictation starts and stops"},
     "background": {"volume": {"value": 30, "help": "how loud the Mac's other sound plays while you dictate, as a percentage of your volume", "min": 0, "max": 100, "step": 5}},
     "history": {"value": true, "help": "keeps the last 10 for callbox history; off forgets them"},
+    "builtin_vocabulary": {"value": true, "help": "knows names such as Vercel and Netlify"},
     "learn_vocabulary": {"value": false, "help": "reads AGENTS.md and README.md locally (macOS 26 or higher)"},
     "apps": {"value": ["Herdr", "Zed"], "help": "only type into these apps"}
   }
@@ -44,6 +45,7 @@ let sampleConfig = """
         #expect(config.dictation.background.volume.range == 0...100)
         #expect(config.dictation.background.volume.step == 5)
         #expect(config.dictation.history.help.hasPrefix("keeps"))
+        #expect(config.dictation.builtinVocabulary?.value == true)
         #expect(config.dictation.learnVocabulary?.value == false)
         #expect(config.dictation.learnVocabulary?.help.contains("AGENTS.md") == true)
     }
@@ -53,6 +55,12 @@ let sampleConfig = """
     @Test func learningAVocabularyIsOfferedOnlyByACallboxThatCan() throws {
         let older = sampleConfig.replacingOccurrences(of: "\"learn_vocabulary\"", with: "\"other\"")
         #expect(try Config.decode(older).dictation.learnVocabulary == nil)
+    }
+
+    /// Nor did one from before it knew any names.
+    @Test func theBuiltInVocabularyIsOfferedOnlyByACallboxThatHasOne() throws {
+        let older = sampleConfig.replacingOccurrences(of: "\"builtin_vocabulary\"", with: "\"other\"")
+        #expect(try Config.decode(older).dictation.builtinVocabulary == nil)
     }
 
     /// Apple's on-device model, which learns, came with macOS 26.
@@ -152,6 +160,7 @@ let sampleConfig = """
         #expect(Change.dictationSounds(false).arguments == ["config", "set", "dictation.sounds", "false"])
         #expect(Change.dictationBackgroundVolume(0).arguments == ["config", "set", "dictation.background.volume", "0"])
         #expect(Change.dictationHistory(true).arguments == ["config", "set", "dictation.history", "true"])
+        #expect(Change.dictationBuiltinVocabulary(false).arguments == ["config", "set", "dictation.builtin_vocabulary", "false"])
         #expect(Change.dictationLearnVocabulary(true).arguments == ["config", "set", "dictation.learn_vocabulary", "true"])
         #expect(Change.dictationApps(["Herdr", "A/B, \"C\""]).arguments == ["config", "set", "dictation.apps", #"["Herdr","A/B, \"C\""]"#])
         #expect(Change.dictationApps([]).arguments == ["config", "set", "dictation.apps", "[]"])

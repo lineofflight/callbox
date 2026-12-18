@@ -221,8 +221,9 @@ enum ConfigAction {
         /// speech.character,
         /// dictation.key, dictation.language (off a Mac),
         /// dictation.sounds, dictation.background.volume,
-        /// dictation.history, dictation.learn_vocabulary (on a Mac) or
-        /// dictation.apps (on a Mac).
+        /// dictation.history, dictation.builtin_vocabulary (on a Mac),
+        /// dictation.learn_vocabulary (on a Mac) or dictation.apps (on a
+        /// Mac).
         key: Option<String>,
         /// Print JSON instead, with each setting's help and choices.
         #[arg(long)]
