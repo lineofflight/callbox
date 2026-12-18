@@ -23,7 +23,7 @@
 //! word stand where both list one. Terms learned from its docs (`learn`)
 //! go between the two.
 
-use common::vocabulary::{Entry, entries};
+use common::vocabulary::{Entry, MAX_TERMS, entries};
 use std::collections::HashSet;
 use std::path::Path;
 
@@ -105,6 +105,23 @@ impl Vocabulary {
             .map(|entry| entry.term + "\n")
             .collect();
         Vocabulary::parse(&format!("{project}\n{learned}{user}"))
+    }
+
+    /// With `said`, terms an agent said lately, after every term listed,
+    /// within `MAX_TERMS`, less any listed in any case. They are terms
+    /// alone, which the recogniser takes only where the audio says so
+    /// (`engine::bias`): no word is replaced by one outright.
+    pub fn and_said(mut self, said: &[String]) -> Vocabulary {
+        let mut listed: HashSet<String> = self.terms.iter().map(|t| t.to_lowercase()).collect();
+        for term in said {
+            if self.terms.len() >= MAX_TERMS {
+                break;
+            }
+            if listed.insert(term.to_lowercase()) {
+                self.terms.push(term.clone());
+            }
+        }
+        self
     }
 
     /// Read `path`; a missing file is an empty vocabulary.
@@ -308,6 +325,23 @@ mod tests {
             Vocabulary::layered("Herta\n", "", "Kokoro\n"),
             Vocabulary::over("Herta\n", "Kokoro\n")
         );
+    }
+
+    /// Terms an agent said go after every listed one, within
+    /// `MAX_TERMS`, each once whatever its case, as terms the audio may
+    /// pick and never a replacement.
+    #[test]
+    fn terms_an_agent_said_go_last_and_replace_nothing() {
+        let listed = Vocabulary::layered("Herta: herder\n", "Zanzibar\n", "Herdr: herder\n");
+        let said = ["Hetzner", "HERDR", "zanzibar", "API", "Hetzner"].map(String::from);
+        let v = listed.clone().and_said(&said);
+        assert_eq!(v.terms(), ["Herta", "Zanzibar", "Herdr", "Hetzner", "API"]);
+        assert_eq!(v.rules(), listed.rules());
+        assert_eq!(v.sounds(), listed.sounds());
+        let full: String = (0..MAX_TERMS - 1).map(|i| format!("Term{i}\n")).collect();
+        let v = Vocabulary::parse(&full).and_said(&said);
+        assert_eq!(v.terms().len(), MAX_TERMS);
+        assert_eq!(v.terms().last().unwrap(), "Hetzner");
     }
 
     #[test]

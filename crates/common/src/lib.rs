@@ -14,6 +14,7 @@ pub mod onnx;
 pub mod paths;
 pub mod project;
 pub mod resample;
+pub mod spoken;
 pub mod verify;
 pub mod vocabulary;
 pub mod words;
@@ -56,14 +57,17 @@ pub fn port_from(value: Option<&str>) -> u16 {
         .unwrap_or(DEFAULT_PORT)
 }
 
-/// What say's WebSockets send a panel of the user's own: how loud what
-/// callbox hears or plays is, on `/level`, and a dictation's words, on
-/// `/words`. Each is noted only while a client listens. Cheap to clone;
-/// every clone shares them.
+/// What say and listen share in the one daemon: what say's WebSockets
+/// send a panel of the user's own, how loud what callbox hears or plays
+/// is, on `/level`, and a dictation's words, on `/words`, each noted only
+/// while a client listens; and the terms agents said lately, which say
+/// notes and dictations are heard with. Cheap to clone; every clone
+/// shares them.
 #[derive(Clone, Default)]
 pub struct Feeds {
     pub level: level::Level,
     pub words: words::Words,
+    pub spoken: spoken::Spoken,
 }
 
 /// Tells the daemon that what callbox is doing may have changed: speech's

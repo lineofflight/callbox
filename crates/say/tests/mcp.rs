@@ -349,6 +349,33 @@ async fn initialize_lists_speak_and_instructions() {
     shutdown.cancel();
 }
 
+/// What an agent says, as it sent it, leaves its unusual terms for the
+/// dictations that answer it; a `say` refused leaves none, nor does the
+/// user's own `/say`, which no agent said.
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+#[tokio::test]
+async fn what_an_agent_says_leaves_its_terms() {
+    let feeds = Feeds::default();
+    let spoken = feeds.spoken.clone();
+    let (port, shutdown) = serve_feeds(feeds, say::agents::AgentHosts::default()).await;
+    let transport = StreamableHttpClientTransport::from_uri(format!("http://127.0.0.1:{port}/mcp"));
+    let client = ().serve(transport).await.unwrap();
+
+    let ok = client
+        .call_tool(call("I moved it to Hetzner, and the API is up.".into()))
+        .await
+        .unwrap();
+    assert_eq!(ok.content[0].as_text().unwrap().text, "Queued.");
+    assert_eq!(spoken.terms(), ["Hetzner", "API"]);
+    let long = format!("the Zanzibar {}", "x".repeat(600));
+    assert!(client.call_tool(call(long)).await.is_err());
+    say(port, serde_json::json!({ "text": "ask Kokoro" })).await;
+    assert_eq!(spoken.terms(), ["Hetzner", "API"]);
+
+    client.cancel().await.unwrap();
+    shutdown.cancel();
+}
+
 /// The character in the user file is what a session is told as it
 /// starts; one written since reaches the next session, not this one.
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
