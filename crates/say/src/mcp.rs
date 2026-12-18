@@ -29,6 +29,7 @@ use axum::routing::{get, post};
 use axum::serve::IncomingStream;
 use common::Feeds;
 use common::level::Level;
+use common::spoken::Spoken;
 use common::words::{Heard, Words};
 use rmcp::handler::server::router::tool::ToolRouter;
 use rmcp::handler::server::wrapper::Parameters;
@@ -186,6 +187,8 @@ pub struct Speaker {
     agents: AgentHosts,
     /// How far the models have got, while they load behind the server.
     startup: Startup,
+    /// Where the terms of what agents say are noted, for dictations.
+    spoken: Spoken,
     tool_router: ToolRouter<Speaker>,
 }
 
@@ -202,12 +205,14 @@ impl Speaker {
         projects: Arc<Projects>,
         agents: AgentHosts,
         startup: Startup,
+        spoken: Spoken,
     ) -> Self {
         Self {
             speech,
             projects,
             agents,
             startup,
+            spoken,
             tool_router: Self::tool_router(),
         }
     }
@@ -266,7 +271,11 @@ impl Speaker {
             .speech
             .speak_for_with(&agent, speaker, &text, language, settings, &said)
         {
-            Ok(()) => Ok(queued()),
+            Ok(()) => {
+                // As the agent wrote it, not as respelled to be said.
+                self.spoken.said(&text);
+                Ok(queued())
+            }
             Err(e) if e.downcast_ref::<InvalidText>().is_some() => {
                 Err(McpError::invalid_params(e.to_string(), None))
             }
@@ -368,7 +377,8 @@ struct AppState {
 /// the user's, which should be `config`'s. `startup` says how far the
 /// models have got while they load behind the server: `/health` reports
 /// it, and `say` is refused while one downloads. `/level` and `/words`
-/// send what `feeds` hears.
+/// send what `feeds` hears, and the terms of what each `say` queues are
+/// noted in its spoken.
 pub fn router(
     speech: Arc<Speech>,
     agents: AgentHosts,
@@ -380,7 +390,7 @@ pub fn router(
 ) -> Router {
     let service = {
         let (speech, projects, agents) = (speech.clone(), projects.clone(), agents.clone());
-        let startup = startup.clone();
+        let (startup, spoken) = (startup.clone(), feeds.spoken.clone());
         StreamableHttpService::new(
             move || {
                 Ok(Speaker::new(
@@ -388,6 +398,7 @@ pub fn router(
                     projects.clone(),
                     agents.clone(),
                     startup.clone(),
+                    spoken.clone(),
                 ))
             },
             LocalSessionManager::default().into(),

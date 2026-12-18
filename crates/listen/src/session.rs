@@ -61,6 +61,7 @@ use crate::text::TextFilter;
 use crate::trigger::{Action, Input, Trigger};
 use crate::turn::{self, Turn};
 use crate::vocabulary::Vocabulary;
+use common::spoken::Spoken;
 use common::words::Words;
 use common::{Changed, Os};
 use std::path::PathBuf;
@@ -231,6 +232,8 @@ pub struct Session {
     changed: Changed,
     /// Where a dictation's words are noted, while a client listens.
     words: Words,
+    /// The terms agents said lately.
+    spoken: Spoken,
     /// What learns a project's vocabulary from its docs, if anything does.
     learner: Option<Learner>,
     /// How likely a voice, its last 8 s, has finished, where that can be
@@ -387,6 +390,7 @@ impl Session {
             sound_first: sound_first(Os::HERE),
             changed: Changed::default(),
             words: Words::default(),
+            spoken: Spoken::default(),
             learner: None,
             voice: None,
             live: None,
@@ -418,6 +422,13 @@ impl Session {
     /// Tell `changed` each time a dictation starts recording or stops.
     pub fn telling(mut self, changed: Changed) -> Session {
         self.changed = changed;
+        self
+    }
+
+    /// Hear each dictation with `spoken`, the terms agents said lately,
+    /// right after a project's entry's (`Vocabulary::and_said`).
+    pub fn hearing(mut self, spoken: Spoken) -> Session {
+        self.spoken = spoken;
         self
     }
 
@@ -1094,8 +1105,22 @@ impl Session {
     /// one in front, works in, if the system says where that is
     /// (`Output::folder_of`, `Output::folder`) and the config file has an
     /// entry for it, then, with `learn_vocabulary` on, what its docs
-    /// taught. Anywhere else, the user's alone.
+    /// taught. Anywhere else, the user's alone. The terms agents said
+    /// lately go right after the project's.
     fn vocabulary(&self, window: Option<i64>) -> Vocabulary {
+        let listed = self.listed(window);
+        let before = listed.terms().len();
+        let vocabulary = listed.and_said(&self.spoken.terms());
+        // How many, never which: they are what an agent said.
+        let said = vocabulary.terms().len() - before;
+        if said > 0 {
+            tracing::info!("heard with {said} terms an agent said");
+        }
+        vocabulary
+    }
+
+    /// The vocabulary listed for a dictation starting now (`vocabulary`).
+    fn listed(&self, window: Option<i64>) -> Vocabulary {
         let home = common::paths::home();
         let asked = Instant::now();
         let folder = match window {
@@ -2215,17 +2240,18 @@ pub(crate) mod tests {
         config: &str,
         heard: &'static str,
     ) -> (String, Vec<String>) {
-        dictated_learning(folder, config, heard, false, None)
+        dictated_learning(folder, config, heard, false, None, Spoken::default())
     }
 
     /// As `dictated_in`, with learning a project's vocabulary from its
-    /// docs `on` or off, by `learner`.
+    /// docs `on` or off, by `learner`, and `spoken` the terms agents said.
     fn dictated_learning(
         folder: Option<&std::path::Path>,
         config: &str,
         heard: &'static str,
         on: bool,
         learner: Option<Learner>,
+        spoken: Spoken,
     ) -> (String, Vec<String>) {
         let dir = tempfile::tempdir().unwrap();
         let files = Files {
@@ -2251,7 +2277,8 @@ pub(crate) mod tests {
             Box::new(typed.clone()),
             Arc::new(AtomicBool::new(false)),
             Arc::new(Mutex::new(Status::default())),
-        );
+        )
+        .hearing(spoken);
         if let Some(learner) = learner {
             s = s.learning(learner);
         }
@@ -2317,6 +2344,7 @@ pub(crate) mod tests {
                 heard,
                 on,
                 Some(learner),
+                Spoken::default(),
             )
         };
         let (typed, terms) = dictated(true);
@@ -2330,6 +2358,25 @@ pub(crate) mod tests {
         let (_, terms) = dictated(false);
         assert_eq!(terms, ["Herta", "Gülsu", "Herdr", "Kokoro"]);
         assert_eq!(asked.load(Ordering::SeqCst), 1);
+    }
+
+    /// A dictation is heard with the terms agents said lately, after the
+    /// project's and before the user's, each once, and none replaces a word
+    /// outright: "hetzner" stays as heard unless the audio says otherwise.
+    #[test]
+    fn a_dictation_is_heard_with_the_terms_an_agent_said() {
+        let root = tempfile::tempdir().unwrap();
+        let app = root.path().join("app");
+        std::fs::create_dir_all(&app).unwrap();
+        let spoken = Spoken::default();
+        spoken.said("I moved it to Hetzner, and asked Herdr about Gülsu.");
+        let heard = "is hetzner up ";
+        let (typed, terms) =
+            dictated_learning(Some(&app), &project(&app), heard, false, None, spoken);
+        assert_eq!(typed, "is hetzner up ");
+        assert_eq!(terms, ["Herta", "Gülsu", "Hetzner", "Herdr", "Kokoro"]);
+        let (_, terms) = dictated_learning(None, "", heard, false, None, Spoken::default());
+        assert_eq!(terms, ["Herdr", "Kokoro"]);
     }
 
     /// Anywhere else, and where the folder in front cannot be told, the

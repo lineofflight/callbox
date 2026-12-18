@@ -15,6 +15,7 @@ use crate::secure::{Secure, Watch};
 use crate::session::{Event, Files, Hush, Refusal, Session, Status, Voice};
 use anyhow::{Context, Result, anyhow, bail};
 use common::Feeds;
+use common::spoken::Spoken;
 use common::words::Words;
 use common::{Changed, Os};
 use std::any::Any;
@@ -106,7 +107,8 @@ impl Listen {
     /// the system's model (`learn::system`). With `config.history` off, the
     /// dictations kept are forgotten. `changed` is told as each dictation
     /// starts and stops, what the microphone hears is heard in `feeds`'
-    /// level, and each dictation's words are noted in its words. Live mode
+    /// level, each dictation's words are noted in its words, and each is
+    /// heard with the terms agents said, its spoken. Live mode
     /// asks `speaking` whether say speaks.
     #[allow(clippy::too_many_arguments)]
     pub fn on(
@@ -163,7 +165,7 @@ impl Listen {
             watch_key,
             (hush, speaking),
             changed,
-            feeds.words,
+            (feeds.words, feeds.spoken),
             learn::system(),
             (voice(models), vad),
         )
@@ -195,7 +197,7 @@ impl Listen {
             watch_key,
             (hush, never),
             changed,
-            words,
+            (words, Spoken::default()),
             learner,
             (None, || None),
         )
@@ -217,7 +219,7 @@ impl Listen {
             impl Fn() -> bool + Send + 'static,
         ),
         changed: Changed,
-        words: Words,
+        (words, spoken): (Words, Spoken),
         learner: Option<Learner>,
         (voice, vad): (Option<Voice>, fn() -> Option<crate::audio::vad::Voice>),
     ) -> Result<Listen> {
@@ -263,6 +265,7 @@ impl Listen {
         .minding(speaking)
         .telling(changed.clone())
         .showing(words)
+        .hearing(spoken)
         .detecting(vad);
         if let Some(learner) = learner {
             session = session.learning(learner);
