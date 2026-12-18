@@ -673,10 +673,12 @@ async fn send_level(
     speech: Arc<Speech>,
     shutdown: CancellationToken,
 ) {
+    // What was noted before, looked at before listening: a buffer the
+    // microphone notes once it is listened to is never taken as seen.
+    let (mut seen, _) = level.last();
     let _listening = level.listen();
     let mut tick = tokio::time::interval(LEVEL_EVERY);
     tick.set_missed_tick_behavior(MissedTickBehavior::Skip);
-    let (mut seen, _) = level.last();
     let mut quiet = true;
     loop {
         // With nothing to send, no clock runs until there is.
@@ -757,9 +759,10 @@ fn here(carrier: Option<bool>) -> Result<(), Box<Response>> {
 }
 
 async fn send_words(mut socket: WebSocket, words: Words, shutdown: CancellationToken) {
-    let _listening = words.listen();
-    // A dictation that ended before the client came is none of its.
+    // A dictation that ended before the client came is none of its,
+    // looked at before listening, as the level's is.
     let mut seen = words.after(None).filter(|h| h.ended).map(|h| h.n);
+    let _listening = words.listen();
     let mut sent = String::new();
     loop {
         tokio::select! {
