@@ -1,15 +1,15 @@
 //! A project's vocabulary learned from its docs, once `[dictation]`'s
 //! `learn_vocabulary` is on: the names its AGENTS.md and README.md use,
 //! CLAUDE.md in AGENTS.md's place where there is none, which Apple's
-//! on-device model picks out on a Mac, and the project's own name, its
-//! root directory's. What is dictated in a project is heard with these
-//! after its entry's terms in the config file (`project`) and before the
-//! user's (`vocabulary`).
+//! on-device model picks out on a Mac, after the acronyms they use often,
+//! and the project's own name, its root directory's. What is dictated in a
+//! project is heard with these after its entry's terms in the config file
+//! (`project`) and before the user's (`vocabulary`).
 //!
 //! The model takes seconds, and a dictation never waits for it. What it
 //! learned last is kept in the cache directory, a file a project, under
-//! the stamp of the docs it read: their paths, when each last changed and
-//! how long each is. A dictation reads that file, in well under a
+//! the stamp of the docs it read: how it learned (`LEARNED`), their paths,
+//! when each last changed and how long each is. A dictation reads that file, in well under a
 //! millisecond; where there is none yet, or the docs have changed since,
 //! the model reads them again on a thread of its own, for the dictations
 //! after, while the terms learned before still count. Each stamp of a
@@ -28,6 +28,10 @@ use std::time::{Instant, UNIX_EPOCH};
 
 /// The most terms learned for a project.
 pub const MOST: usize = 25;
+
+/// How terms are learned, in each stamp: raised when the docs would give
+/// others, so every project is learned again.
+const LEARNED: u32 = 2;
 
 /// Names a project's root may have that say nothing of it.
 const GENERIC: [&str; 16] = [
@@ -161,11 +165,12 @@ pub fn docs(root: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-/// What says whether `docs` have changed: each one's path, when it last
-/// changed and how long it is, a line each.
+/// What says whether to learn from `docs` again: how terms are learned,
+/// then each one's path, when it last changed and how long it is, a line
+/// each.
 pub fn stamp(docs: &[PathBuf]) -> String {
-    docs.iter()
-        .map(|doc| {
+    std::iter::once(format!("learned\t{LEARNED}\n"))
+        .chain(docs.iter().map(|doc| {
             let meta = std::fs::metadata(doc).ok();
             let changed = meta
                 .as_ref()
@@ -174,7 +179,7 @@ pub fn stamp(docs: &[PathBuf]) -> String {
                 .map_or(0, |at| at.as_nanos());
             let len = meta.map_or(0, |meta| meta.len());
             format!("{}\t{changed}\t{len}\n", doc.display())
-        })
+        }))
         .collect()
 }
 
@@ -398,6 +403,10 @@ mod tests {
         let before = stamp(&docs(&app));
         assert_eq!(stamp(&docs(&app)), before, "nothing changed");
         assert!(before.contains("README.md"), "{before}");
+        assert!(
+            before.starts_with(&format!("learned\t{LEARNED}\n")),
+            "and with how they are learned: {before}"
+        );
         fs::write(app.join("README.md"), "# App, longer").unwrap();
         let longer = stamp(&docs(&app));
         assert_ne!(longer, before);
@@ -497,6 +506,25 @@ mod tests {
         stale.learning.expect("learning again").join().unwrap();
         assert_eq!(learner.learned(&app).unwrap().lines, "isbnio\nDNB");
         assert_eq!(asked.load(Ordering::SeqCst), 2);
+    }
+
+    /// A project learned by an older callbox, under its docs' stamp alone,
+    /// is learned again as this one learns, its docs unchanged.
+    #[test]
+    fn a_project_learned_another_way_is_learned_again() {
+        let tmp = tempfile::tempdir().unwrap();
+        let app = repository(tmp.path(), "isbnio", &[("README.md", "# isbn.io")]);
+        let cache = tmp.path().join("cache");
+        let now = stamp(&docs(&app));
+        let before: String = now.lines().skip(1).map(|l| format!("{l}\n")).collect();
+        let file = cache.join(file_name(&root(&app)));
+        write(&file, &before, &["DNB".into()]).unwrap();
+        let asked = Arc::new(AtomicUsize::new(0));
+        let learner = Learner::new(cache, extract(Some(&["ISBN"]), asked));
+        let stale = learner.learned(&app).unwrap();
+        assert_eq!(stale.lines, "isbnio\nDNB", "the last terms, meanwhile");
+        stale.learning.expect("learning again").join().unwrap();
+        assert_eq!(learner.learned(&app).unwrap().lines, "isbnio\nISBN");
     }
 
     #[test]
