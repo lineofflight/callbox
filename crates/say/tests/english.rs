@@ -21,17 +21,18 @@ const HARD: [&str; 10] = [
     "Do you want me to roll back the migration, or leave it until tomorrow?",
 ];
 
-/// The rates first measured through Core ML, and through ONNX on Linux,
-/// the mean of two runs each. Most of what is missed: README, "Done. The
-/// tests pass." heard as passed, Kubernetes 1.31 read as one point thirty
+/// The rates last measured through Core ML, and first through ONNX on
+/// Linux, the mean of two runs each. Most of what is missed: "Done. The
+/// tests pass." heard as passed, docs as docks, cache as cash, a The that
+/// starts a sentence dropped, Kubernetes 1.31 read as one point thirty
 /// one, which the reader says digit by digit, and a percent sign dropped;
-/// through ONNX also build heard as bill and cache as cash.
+/// through ONNX also build heard as bill.
 const MAIN: Held = Held {
-    coreml: 0.03,
+    coreml: 0.020624999999999998,
     onnx: 0.01583333333333333,
 };
 const HARD_NOW: Held = Held {
-    coreml: 0.035625,
+    coreml: 0.0325,
     onnx: 0.03159722222222222,
 };
 
@@ -55,6 +56,16 @@ fn numbers_count_as_the_speech_says_them() {
     assert_eq!(wer("a b c d", "a x c d"), 0.25);
     assert_eq!(wer("a b c d", "a c d"), 0.25);
     assert_eq!(wer("a b", "a b c d"), 1.0);
+}
+
+/// say reads README as "reed me", which the ear writes as one word or two.
+#[test]
+fn readme_counts_as_it_is_said() {
+    let wer = |said, heard| wer(said, heard, read);
+    assert_eq!(wer("to the README and", "to the read me and"), 0.0);
+    assert_eq!(wer("to the README and", "to the Readme and"), 0.0);
+    assert_eq!(wer("both READMEs agree", "both read mes agree"), 0.0);
+    assert!(wer("to the README and", "to the red me and") > 0.0);
 }
 
 #[test]

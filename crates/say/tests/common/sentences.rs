@@ -31,9 +31,14 @@ static DATE: LazyLock<Regex> = LazyLock::new(|| {
 /// Per cent, as the ear spells percent at times.
 static PER_CENT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bper cent\b").unwrap());
 
+/// README as say says it, which the ear spells as two words at times.
+static READ_ME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bread me(s?)\b").unwrap());
+
 /// Numbers as English says them: say's reader, but for a date, whose day
 /// is said as an ordinal and whose year in pairs, as Pocket says them.
+/// README is one word however the ear spells it.
 pub fn read(text: &str) -> String {
     let text = PER_CENT.replace_all(text, "percent");
+    let text = READ_ME.replace_all(&text, "readme$1");
     normalize(&DATE.replace_all(&text, "$1 ${2}th, $3 $4"))
 }
