@@ -322,9 +322,9 @@ pub mod signed {
     use core_foundation::base::{CFType, CFTypeRef, TCFType};
     use core_foundation::string::{CFString, CFStringRef};
     use core_foundation::url::{CFURL, CFURLRef};
+    use std::os::unix::fs::MetadataExt;
     use std::path::{Path, PathBuf};
     use std::sync::{Mutex, PoisonError};
-    use std::time::SystemTime;
 
     #[link(name = "Security", kind = "framework")]
     unsafe extern "C" {
@@ -430,9 +430,14 @@ pub mod signed {
         own().is_some_and(|requirement| satisfies(path, &requirement))
     }
 
-    /// A program as last checked: where it is, when it changed and how
-    /// long it is, and whether it was whose it looked to be.
-    type Checked = (PathBuf, Option<SystemTime>, u64, bool);
+    /// The very file checked: its device, inode and length, and when it
+    /// last changed, in seconds and nanoseconds. That is not when it was
+    /// last written, which whoever writes it can set back.
+    type File = (u64, u64, u64, i64, i64);
+
+    /// A program as last checked: where it is, the file there, and
+    /// whether it was whose it looked to be.
+    type Checked = (PathBuf, File, bool);
 
     /// Whether the program at `path` is Herdr's own (`HERDR`), checked
     /// again only once the file has changed.
@@ -453,11 +458,17 @@ pub mod signed {
         let Ok(meta) = std::fs::metadata(path) else {
             return false;
         };
-        let (modified, len) = (meta.modified().ok(), meta.len());
+        let file = (
+            meta.dev(),
+            meta.ino(),
+            meta.len(),
+            meta.ctime(),
+            meta.ctime_nsec(),
+        );
         let known = |checked: &Vec<Checked>| {
             checked
                 .iter()
-                .find(|(p, m, l, _)| p == path && *m == modified && *l == len)
+                .find(|(p, f, _)| p == path && *f == file)
                 .map(|&(.., own)| own)
         };
         let checked = CHECKED.lock().unwrap_or_else(PoisonError::into_inner);
@@ -469,7 +480,7 @@ pub mod signed {
         let own = satisfies(path, requirement);
         let mut checked = CHECKED.lock().unwrap_or_else(PoisonError::into_inner);
         checked.retain(|(p, ..)| p != path);
-        checked.push((path.to_path_buf(), modified, len, own));
+        checked.push((path.to_path_buf(), file, own));
         own
     }
 
@@ -511,6 +522,25 @@ pub mod signed {
             // Built ad hoc, as a test is, by its own hash: itself alone.
             let own = own().unwrap();
             assert!(ours(&std::env::current_exe().unwrap()), "{own}");
+        }
+
+        /// Herdr's and Rex's are remembered, but no file swapped for one
+        /// checked passes for it, as long as it and its time set back.
+        #[test]
+        fn a_program_swapped_since_it_was_checked_is_checked_again() {
+            let dir = tempfile::tempdir().unwrap();
+            let copy = dir.path().join("rex");
+            std::fs::copy(std::env::current_exe().unwrap(), &copy).unwrap();
+            let own = own().unwrap();
+            assert!(checked(&copy, &own));
+            assert!(checked(&copy, &own), "as last checked");
+            let meta = std::fs::metadata(&copy).unwrap();
+            let mut swapped = b"#!/bin/sh\n".to_vec();
+            swapped.resize(meta.len() as usize, b' ');
+            std::fs::write(&copy, swapped).unwrap();
+            let file = std::fs::File::options().write(true).open(&copy).unwrap();
+            file.set_modified(meta.modified().unwrap()).unwrap();
+            assert!(!checked(&copy, &own));
         }
 
         /// What callbox runs has its grants, so its signature is checked

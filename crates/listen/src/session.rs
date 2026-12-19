@@ -120,6 +120,12 @@ const BRING: Duration = Duration::from_millis(500);
 /// front as it takes it, not as it was typed.
 const LAND: Duration = Duration::from_millis(150);
 
+/// A turn of live mode not sent to its terminal is typed into that
+/// window only this soon after it was said: later, as once it has waited
+/// for a draft, another terminal may have focus there, and Return would
+/// send it to that one's agent.
+const LATE: Duration = Duration::from_secs(5);
+
 /// How long a session that ends waits for the turns of live mode on their
 /// way to a terminal.
 const PARTING: Duration = Duration::from_secs(1);
@@ -324,6 +330,8 @@ struct Sending {
     /// The window it is for, to be typed into if it is not sent.
     front: Option<i64>,
     text: String,
+    /// When it was said.
+    since: Instant,
     /// The terminal, until it is told.
     terminal: Option<Box<dyn Terminal>>,
     /// What came of it, once told.
@@ -1239,6 +1247,7 @@ impl Session {
             self.sending.push_back(Sending {
                 front,
                 text: text.to_string(),
+                since: Instant::now(),
                 terminal,
                 sent: None,
             });
@@ -1250,8 +1259,8 @@ impl Session {
 
     /// Send the oldest turn on its way, on a thread of its own, and once
     /// it is sent the next. One that was not is typed as any other is,
-    /// unless the screen has locked since; live mode ends if its window
-    /// has closed.
+    /// unless the screen has locked since or it is `LATE`; live mode ends
+    /// if its window has closed.
     fn deliver(&mut self) {
         while let Some(first) = self.sending.front_mut() {
             if let Some(terminal) = first.terminal.take() {
@@ -1267,7 +1276,10 @@ impl Session {
                 Some(Err(TryRecvError::Empty)) => return,
                 Some(Err(TryRecvError::Disconnected)) | None => Sent::Unsure,
             };
-            let Some(Sending { front, text, .. }) = self.sending.pop_front() else {
+            let Some(Sending {
+                front, text, since, ..
+            }) = self.sending.pop_front()
+            else {
                 return;
             };
             if self.settled(sent) {
@@ -1275,6 +1287,9 @@ impl Session {
             }
             if (self.locked)() {
                 tracing::info!("not typing: the screen is locked");
+                self.notice(Why::Window, self.config.history);
+            } else if since.elapsed() >= LATE {
+                tracing::info!("not typing: too long since it was said");
                 self.notice(Why::Window, self.config.history);
             } else if !self.type_at(front, 0, &text, true) {
                 self.refused(front);
@@ -3952,6 +3967,25 @@ pub(crate) mod tests {
             assert_eq!(notice(&s), Some(Why::Window));
             assert_eq!(is_live(&s), lock);
         }
+    }
+
+    /// Refused only once it had waited a while: you may be in another
+    /// terminal of that window by then, so it is kept, not typed there.
+    #[test]
+    fn a_turn_refused_late_is_not_typed() {
+        let (room, (typed, terminal)) = (OpenMic::default(), straight(true));
+        let dir = tempfile::tempdir().unwrap();
+        let apps = [(1, HERDR)];
+        let mut s = live_in(vec!["One. "], &room, &typed, &apps, &[], dir.path());
+        *terminal.ends.lock().unwrap() = vec![Sent::No];
+        terminal.draft.store(true, Ordering::SeqCst);
+        say_a_turn(&mut s, &room);
+        s.sending[0].since -= LATE;
+        terminal.draft.store(false, Ordering::SeqCst);
+        until_sent(&mut s);
+        assert_eq!(typed_now(&typed), "");
+        assert_eq!(notice(&s), Some(Why::Window));
+        assert!(kept(&s).contains("One.") && is_live(&s));
     }
 
     /// A password being typed: nothing is sent, as nothing is typed.
