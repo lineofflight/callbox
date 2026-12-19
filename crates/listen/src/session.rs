@@ -2411,7 +2411,8 @@ pub(crate) mod tests {
         .hearing(spoken);
         let with = s.vocabulary(None);
         assert_eq!(with.terms()[..2], ["Scaleway", "Herdr"]);
-        assert_eq!(with.terms()[2..], *builtin::TERMS);
+        let built_in = Vocabulary::default().and_built_in(builtin::TERMS);
+        assert_eq!(with.terms()[2..], *built_in.terms());
         s.config.builtin_vocabulary = false;
         assert_eq!(s.vocabulary(None).terms(), ["Scaleway", "Herdr"]);
     }
