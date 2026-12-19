@@ -27,6 +27,7 @@ pub mod session;
 #[cfg(any(target_os = "macos", test))]
 pub mod smart_turn;
 pub mod tail;
+pub mod terminal;
 pub mod text;
 pub mod trigger;
 pub mod tui;

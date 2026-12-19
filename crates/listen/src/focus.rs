@@ -26,7 +26,7 @@
 //! calls to Accessibility.
 
 use std::ffi::OsStr;
-use std::io::Read;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{Receiver, channel};
@@ -118,9 +118,12 @@ pub(crate) struct Running {
 /// Starts `program` with `args`, with nothing to read and its errors
 /// dropped; `None` where it will not start.
 pub(crate) fn start(program: &Path, args: &[impl AsRef<OsStr>]) -> Option<Running> {
-    let mut child = Command::new(program)
-        .args(args)
-        .stdin(Stdio::null())
+    run(Command::new(program).args(args).stdin(Stdio::null()))
+}
+
+/// As `start`, `command` as it is made, its input told by it.
+pub(crate) fn run(command: &mut Command) -> Option<Running> {
+    let mut child = command
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
@@ -137,13 +140,20 @@ pub(crate) fn start(program: &Path, args: &[impl AsRef<OsStr>]) -> Option<Runnin
 }
 
 impl Running {
+    /// Gives it `text`, all it is to read.
+    pub(crate) fn give(&mut self, text: &str) -> std::io::Result<()> {
+        match self.child.stdin.take() {
+            Some(mut stdin) => stdin.write_all(text.as_bytes()),
+            None => Err(std::io::ErrorKind::BrokenPipe.into()),
+        }
+    }
+
     /// What it printed, if it has ended by `deadline`: else it is killed.
-    fn finish(self, deadline: Instant) -> Option<String> {
+    pub(crate) fn finish(self, deadline: Instant) -> Option<String> {
         self.end(deadline).0
     }
 
     /// As `finish`, if it also exited successfully.
-    #[cfg(any(target_os = "macos", test))]
     pub(crate) fn succeeded(self, deadline: Instant) -> Option<String> {
         match self.end(deadline) {
             (Some(text), Some(status)) if status.success() => Some(text),
@@ -153,7 +163,7 @@ impl Running {
 
     /// What it printed and how it exited, if it has ended by `deadline`:
     /// else it is killed.
-    fn end(mut self, deadline: Instant) -> (Option<String>, Option<ExitStatus>) {
+    pub(crate) fn end(mut self, deadline: Instant) -> (Option<String>, Option<ExitStatus>) {
         let left = deadline.saturating_duration_since(Instant::now());
         let text = self.output.recv_timeout(left).ok();
         if text.is_none() {
@@ -212,33 +222,45 @@ pub mod herdr {
     /// machine, whose folders are not this one's, or one not listed.
     pub fn place(ls: &str, focus: &Focus) -> Option<Place> {
         let ls: Value = serde_json::from_str(ls).ok()?;
-        let space = ls
-            .get("spaces")?
-            .as_array()?
-            .iter()
-            .find(|space| space.get("id").and_then(Value::as_str) == Some(&focus.space))?;
+        let space = space(&ls, focus)?;
         let here = |machine: &Value| machine.is_null() || machine.as_str() == Some("");
         if !space.get("machine").is_none_or(here) {
             return None;
         }
-        let terminals = space
-            .get("tabs")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(|tab| tab.get("terminals")?.as_array())
-            .flatten();
-        let terminal = terminals
-            .filter(|terminal| terminal.get("pane").and_then(Value::as_str) == Some(&focus.pane))
-            .find_map(|terminal| terminal.get("terminal")?.as_str())
-            // `machine/t7` is another machine's.
-            .filter(|terminal| !terminal.contains('/'))
-            .map(String::from);
         let folder = space.get("folder").and_then(Value::as_str);
         Some(Place {
-            terminal,
+            // `machine/t7` is another machine's.
+            terminal: shown(space, focus).filter(|terminal| !terminal.contains('/')),
             folder: folder.map(PathBuf::from),
         })
+    }
+
+    /// The terminal `herdr-app ls` says `focus` shows, as `hc` takes it:
+    /// `t7`, or `machine/t7` on another machine.
+    pub fn terminal(ls: &str, focus: &Focus) -> Option<String> {
+        let ls: Value = serde_json::from_str(ls).ok()?;
+        shown(space(&ls, focus)?, focus)
+    }
+
+    /// The space of `ls` that `focus` is in.
+    fn space<'a>(ls: &'a Value, focus: &Focus) -> Option<&'a Value> {
+        ls.get("spaces")?
+            .as_array()?
+            .iter()
+            .find(|space| space.get("id").and_then(Value::as_str) == Some(&focus.space))
+    }
+
+    /// The terminal `focus` shows in `space`, if it shows one.
+    fn shown(space: &Value, focus: &Focus) -> Option<String> {
+        space
+            .get("tabs")?
+            .as_array()?
+            .iter()
+            .filter_map(|tab| tab.get("terminals")?.as_array())
+            .flatten()
+            .filter(|terminal| terminal.get("pane").and_then(Value::as_str) == Some(&focus.pane))
+            .find_map(|terminal| terminal.get("terminal")?.as_str())
+            .map(String::from)
     }
 
     /// Where the terminal `hc get` describes works: the folder of the
@@ -263,15 +285,8 @@ pub mod herdr {
         trusted: Trusted,
         deadline: Instant,
     ) -> Option<PathBuf> {
-        if !trusted(app) {
-            return None;
-        }
-        // Both at once: neither needs the other's answer.
-        let status = start(app, &["status"]);
-        let ls = start(app, &["ls"]);
-        let status = status.and_then(|status| status.finish(deadline));
-        let ls = ls.and_then(|ls| ls.finish(deadline));
-        let place = place(&ls?, &focus(&status?)?)?;
+        let (focus, ls) = asked(app, trusted, deadline)?;
+        let place = place(&ls, &focus)?;
         let asked = place.terminal.as_deref().and_then(|terminal| {
             let core = core.iter().find(|core| core.exists())?;
             if !trusted(core) {
@@ -281,6 +296,24 @@ pub mod herdr {
         });
         asked.or(place.folder)
     }
+
+    /// What has focus in `app`, Herdr's command, and its listing, asked
+    /// until `deadline`; `app` is not run unless `trusted`.
+    pub(crate) fn asked(
+        app: &Path,
+        trusted: Trusted,
+        deadline: Instant,
+    ) -> Option<(Focus, String)> {
+        if !trusted(app) {
+            return None;
+        }
+        // Both at once: neither needs the other's answer.
+        let status = start(app, &["status"]);
+        let ls = start(app, &["ls"]);
+        let status = status.and_then(|status| status.finish(deadline));
+        let ls = ls.and_then(|ls| ls.finish(deadline));
+        Some((focus(&status?)?, ls?))
+    }
 }
 
 /// Whose a program is, by its signature, on a Mac.
@@ -289,9 +322,9 @@ pub mod signed {
     use core_foundation::base::{CFType, CFTypeRef, TCFType};
     use core_foundation::string::{CFString, CFStringRef};
     use core_foundation::url::{CFURL, CFURLRef};
+    use std::os::unix::fs::MetadataExt;
     use std::path::{Path, PathBuf};
     use std::sync::{Mutex, PoisonError};
-    use std::time::SystemTime;
 
     #[link(name = "Security", kind = "framework")]
     unsafe extern "C" {
@@ -322,6 +355,12 @@ pub mod signed {
         and certificate 1[field.1.2.840.113635.100.6.2.6] \
         and certificate leaf[field.1.2.840.113635.100.6.1.13] \
         and certificate leaf[subject.OU] = \"2W9652Q7QR\"";
+
+    /// The same of Rex's developer, as its app and its command are signed.
+    pub const REX: &str = "anchor apple generic \
+        and certificate 1[field.1.2.840.113635.100.6.2.6] \
+        and certificate leaf[field.1.2.840.113635.100.6.1.13] \
+        and certificate leaf[subject.OU] = \"AG92C3PT77\"";
 
     /// Whether the code at `path`, a program or the bundle it is in, is
     /// whole on disk as it was signed, and its signature meets
@@ -391,22 +430,45 @@ pub mod signed {
         own().is_some_and(|requirement| satisfies(path, &requirement))
     }
 
-    /// A program as last checked: where it is, when it changed and how
-    /// long it is, and whether it was Herdr's.
-    type Checked = (PathBuf, Option<SystemTime>, u64, bool);
+    /// The very file checked: its device, inode and length, and when it
+    /// last changed, in seconds and nanoseconds. That is not when it was
+    /// last written, which whoever writes it can set back.
+    type File = (u64, u64, u64, i64, i64);
+
+    /// A program as last checked: where it is, the file there, and
+    /// whether it was whose it looked to be.
+    type Checked = (PathBuf, File, bool);
 
     /// Whether the program at `path` is Herdr's own (`HERDR`), checked
     /// again only once the file has changed.
     pub fn herdr(path: &Path) -> bool {
+        checked(path, HERDR)
+    }
+
+    /// Whether the program at `path` is Rex's own (`REX`), as `herdr`
+    /// tells Herdr's.
+    pub fn rex(path: &Path) -> bool {
+        checked(path, REX)
+    }
+
+    /// Whether the program at `path` meets `requirement`, the one it is
+    /// always asked of, checked again only once the file has changed.
+    fn checked(path: &Path, requirement: &str) -> bool {
         static CHECKED: Mutex<Vec<Checked>> = Mutex::new(Vec::new());
         let Ok(meta) = std::fs::metadata(path) else {
             return false;
         };
-        let (modified, len) = (meta.modified().ok(), meta.len());
+        let file = (
+            meta.dev(),
+            meta.ino(),
+            meta.len(),
+            meta.ctime(),
+            meta.ctime_nsec(),
+        );
         let known = |checked: &Vec<Checked>| {
             checked
                 .iter()
-                .find(|(p, m, l, _)| p == path && *m == modified && *l == len)
+                .find(|(p, f, _)| p == path && *f == file)
                 .map(|&(.., own)| own)
         };
         let checked = CHECKED.lock().unwrap_or_else(PoisonError::into_inner);
@@ -415,10 +477,10 @@ pub mod signed {
         }
         // Not held while it checks, which takes a while.
         drop(checked);
-        let own = satisfies(path, HERDR);
+        let own = satisfies(path, requirement);
         let mut checked = CHECKED.lock().unwrap_or_else(PoisonError::into_inner);
         checked.retain(|(p, ..)| p != path);
-        checked.push((path.to_path_buf(), modified, len, own));
+        checked.push((path.to_path_buf(), file, own));
         own
     }
 
@@ -441,6 +503,8 @@ pub mod signed {
             assert!(!satisfies(&script, "anchor apple"));
             assert!(!herdr(&script));
             assert!(!herdr(&dir.path().join("none")));
+            let ls = Path::new("/bin/ls");
+            assert!(!satisfies(ls, REX) && !rex(ls));
             assert!(!satisfies(ls, "not a requirement"));
         }
 
@@ -458,6 +522,25 @@ pub mod signed {
             // Built ad hoc, as a test is, by its own hash: itself alone.
             let own = own().unwrap();
             assert!(ours(&std::env::current_exe().unwrap()), "{own}");
+        }
+
+        /// Herdr's and Rex's are remembered, but no file swapped for one
+        /// checked passes for it, as long as it and its time set back.
+        #[test]
+        fn a_program_swapped_since_it_was_checked_is_checked_again() {
+            let dir = tempfile::tempdir().unwrap();
+            let copy = dir.path().join("rex");
+            std::fs::copy(std::env::current_exe().unwrap(), &copy).unwrap();
+            let own = own().unwrap();
+            assert!(checked(&copy, &own));
+            assert!(checked(&copy, &own), "as last checked");
+            let meta = std::fs::metadata(&copy).unwrap();
+            let mut swapped = b"#!/bin/sh\n".to_vec();
+            swapped.resize(meta.len() as usize, b' ');
+            std::fs::write(&copy, swapped).unwrap();
+            let file = std::fs::File::options().write(true).open(&copy).unwrap();
+            file.set_modified(meta.modified().unwrap()).unwrap();
+            assert!(!checked(&copy, &own));
         }
 
         /// What callbox runs has its grants, so its signature is checked
@@ -646,6 +729,18 @@ mod tests {
         assert_eq!(herdr::place(LS, &focused("sp9", "p4")), None);
         assert_eq!(herdr::place("{}", &focused("sp2", "p4")), None);
         assert_eq!(herdr::place("", &focused("sp2", "p4")), None);
+    }
+
+    /// Words go to a terminal wherever it runs: its core reaches another
+    /// machine's.
+    #[test]
+    fn herdr_s_listing_names_a_terminal_on_any_machine() {
+        let terminal = |space, pane| herdr::terminal(LS, &focused(space, pane));
+        assert_eq!(terminal("sp2", "p4").as_deref(), Some("t4"));
+        assert_eq!(terminal("sp3", "p7").as_deref(), Some("vps/t7"));
+        assert_eq!(terminal("sp2", "p9"), None);
+        assert_eq!(terminal("sp9", "p4"), None);
+        assert_eq!(herdr::terminal("", &focused("sp2", "p4")), None);
     }
 
     // Its folders are Unix paths, which are not absolute on Windows.

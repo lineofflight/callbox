@@ -2,6 +2,7 @@
 //! app in front is noted as a dictation starts, so it is not typed into
 //! another app you switched to.
 
+use crate::terminal::Terminal;
 use anyhow::Result;
 use std::io::Write;
 use std::path::PathBuf;
@@ -70,6 +71,13 @@ pub trait Output: Send {
     /// system says so, never as it does not answer.
     fn gone(&self, _window: i64) -> bool {
         false
+    }
+
+    /// The terminal with focus in `window`, where its app takes the words
+    /// of a dictation, a turn of live mode if `live`, without the keyboard
+    /// (`crate::terminal`): in front or not.
+    fn terminal(&self, _window: i64, _live: bool) -> Option<Box<dyn Terminal>> {
+        None
     }
 
     /// A password field has the keyboard: type nothing.

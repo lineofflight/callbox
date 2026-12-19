@@ -6,6 +6,7 @@
 //! back to the front, for a dictation that began in it.
 
 use crate::focus::{self, Front};
+use crate::terminal::{self, App, Terminal};
 use anyhow::{Result, anyhow};
 use core_foundation::array::CFArray;
 use core_foundation::base::{CFType, CFTypeRef, TCFType};
@@ -66,8 +67,8 @@ const RETURN: u16 = 36;
 pub struct Keyboard;
 
 impl Keyboard {
-    /// Herdr's commands, where they are installed, are checked to be its
-    /// own now, on a thread of its own, and the app in front asked for
+    /// Herdr's commands and Rex's, where they are installed, are checked
+    /// to be their own now, on a thread of its own, and the app in front asked for
     /// once, which first connects to the window server, in about 70 ms:
     /// the first dictation would else spend its whole wait for the folder
     /// on those.
@@ -80,6 +81,10 @@ impl Keyboard {
                 let app = PathBuf::from("/Applications/Herdr.app/Contents/MacOS/Herdr");
                 for program in std::iter::once(app).chain(focus::herdr::core(&home)) {
                     focus::signed::herdr(&program);
+                }
+                let app = Path::new("/Applications/Rex.app/Contents/MacOS/Rex");
+                if let Some(rex) = terminal::rex_command(app) {
+                    focus::signed::rex(&rex);
                 }
             })?;
         Ok(Keyboard)
@@ -445,6 +450,17 @@ impl super::Output for Keyboard {
 
     fn gone(&self, window: i64) -> bool {
         gone(window)
+    }
+
+    fn terminal(&self, window: i64, live: bool) -> Option<Box<dyn Terminal>> {
+        let program = executable(parts(window).0)?;
+        let app = App::of(&program, live)?;
+        let trusted = match app {
+            App::Herdr => focus::signed::herdr,
+            App::Rex => focus::signed::rex,
+        };
+        let home = common::paths::home();
+        Some(terminal::focused(app, program, home, trusted))
     }
 
     fn secure(&self) -> bool {
