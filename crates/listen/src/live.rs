@@ -7,6 +7,12 @@
 //! without a turn or the screen locking turn it off, each with its own
 //! cue.
 //!
+//! Holding the key pauses it, for a word with someone in the room: a turn
+//! being said is sent, as a tap sends it, and nothing heard from the key
+//! going down until it comes up starts a turn, joins one or moves the
+//! room's floor. Live mode stays on, the microphone open, and the 5
+//! minutes start again as the key comes up.
+//!
 //! Between turns only the level is heard (`Onset`): a turn starts once
 //! speech has run over the room's floor for `ONSET`, and the recogniser
 //! hears it from `PREROLL` before then, so its first syllable is kept.
@@ -154,6 +160,12 @@ fn frames(span: Duration) -> usize {
 
 fn samples(span: Duration) -> usize {
     (span.as_secs_f64() * f64::from(SAMPLE_RATE)) as usize
+}
+
+/// Split off the last `after` of `samples`.
+pub fn split(samples: &mut Vec<f32>, after: Duration) -> Vec<f32> {
+    let at = samples.len().saturating_sub(self::samples(after));
+    samples.split_off(at)
 }
 
 /// The last `PREROLL` heard.
