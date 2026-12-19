@@ -1570,44 +1570,44 @@ impl Session {
         };
         let voice = &mut self.voice;
         let judge = |audio: &[f32]| voice.as_mut().and_then(|judge| judge(audio));
-        // Nothing takes back a turn of live mode sent too soon, so it
-        // waits longer unless its words and voice both say it ended; a
-        // short one that answers no agent waits as words with no mark do.
         let wait = |v: &turn::Verdict| {
-            let certain = v.ending == turn::Ending::Finished
-                && v.finished.is_some_and(|p| p >= turn::CERTAIN);
-            if !d.live {
-                v.wait
-            } else if v.words <= live::SHORT && !answers {
-                v.wait.max(turn::UNMARKED) + live::GRACE
-            } else if certain {
-                v.wait
+            if d.live {
+                live::wait(v, answers)
             } else {
-                v.wait + live::GRACE
+                v.wait
             }
         };
+        let who = if d.live { "a live turn" } else { "dictation" };
+        let answering = match (d.live, answers) {
+            (false, _) => "",
+            (true, true) => ", answering an agent",
+            (true, false) => ", answering no agent",
+        };
+        let heard = |pause: turn::Pause| {
+            if pause.by_words {
+                "heard in its words, the audio not quiet"
+            } else {
+                "heard in the audio"
+            }
+        };
+        // What a shorter wait would have cut off: none is under `FINISHED`.
+        if let Some((before, verdict)) = d.turn.spoke_on(pause)
+            && before.quiet >= turn::FINISHED
+        {
+            tracing::info!(
+                "{who} went on {:.1} s into a pause {} that would have ended it at {:.1} s, {verdict}{answering}",
+                before.quiet.as_secs_f32(),
+                heard(before),
+                wait(&verdict).as_secs_f32(),
+            );
+        }
         let quiet = pause.quiet;
-        match d.turn.verdict(pause.at, quiet, step, peek, judge) {
+        match d.turn.verdict(pause, step, peek, judge) {
             Some(verdict) if quiet >= wait(&verdict) => {
                 tracing::info!(
-                    "{} ended itself {:.1} s into a pause {}, its words {:?}, {} of them{}, its voice finished {}",
-                    if d.live { "a live turn" } else { "dictation" },
+                    "{who} ended itself {:.1} s into a pause {}, {verdict}{answering}",
                     quiet.as_secs_f32(),
-                    if pause.by_words {
-                        "heard in its words, the audio not quiet"
-                    } else {
-                        "heard in the audio"
-                    },
-                    verdict.ending,
-                    verdict.words,
-                    match (d.live, answers) {
-                        (false, _) => "",
-                        (true, true) => ", answering an agent",
-                        (true, false) => ", answering no agent",
-                    },
-                    verdict
-                        .finished
-                        .map_or("unheard".to_string(), |p| format!("at {p:.2}"))
+                    heard(pause),
                 );
                 true
             }
@@ -3667,6 +3667,81 @@ pub(crate) mod tests {
                 "{finished}: {pause:?}"
             );
         }
+    }
+
+    /// A finished thought whose voice sounded unfinished at first is heard
+    /// again a second into its pause: sent a grace later if it is then sure
+    /// of it, and after the long wait if not.
+    #[test]
+    fn a_turn_its_voice_doubted_is_heard_again() {
+        for (again, at) in [(0.9, turn::FINISHED), (0.7, turn::DOUBTED)] {
+            let (room, typed, say) = (OpenMic::default(), Typed::default(), Say::default());
+            room.then(1000, 600);
+            let engine = withholding(vec!["Change the port"], " to 2255.");
+            let mut scores = vec![again, 0.1];
+            let mut s = live(engine, &room, &typed, &System::default(), &say)
+                .judging(Box::new(move |_| scores.pop()));
+            turn_live(&mut s, Some(true)).unwrap();
+            ticks(&mut s, 16);
+            assert!(s.current.is_some(), "no turn started");
+            let took = until_typed(&mut s, &typed, 120).expect("never typed");
+            let pause =
+                Duration::from_millis(80) * (16 + took as u32) - Duration::from_millis(1600);
+            let at = at + live::GRACE;
+            assert!(
+                pause >= at && pause < at + Duration::from_millis(800),
+                "{again}: {pause:?}"
+            );
+        }
+    }
+
+    /// What is logged, a line each.
+    #[derive(Clone, Default)]
+    struct Log(Arc<Mutex<Vec<String>>>);
+    impl tracing::field::Visit for Log {
+        fn record_debug(&mut self, _: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+            self.0.lock().unwrap().push(format!("{value:?}"));
+        }
+    }
+    impl tracing::Subscriber for Log {
+        fn enabled(&self, _: &tracing::Metadata<'_>) -> bool {
+            true
+        }
+        fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::Id {
+            tracing::Id::from_u64(1)
+        }
+        fn record(&self, _: &tracing::Id, _: &tracing::span::Record<'_>) {}
+        fn record_follows_from(&self, _: &tracing::Id, _: &tracing::Id) {}
+        fn event(&self, event: &tracing::Event<'_>) {
+            event.record(&mut self.clone());
+        }
+        fn enter(&self, _: &tracing::Id) {}
+        fn exit(&self, _: &tracing::Id) {}
+    }
+
+    /// A pause spoken on after is logged with how long it lasted and what
+    /// it was judged, and none of the words.
+    #[test]
+    fn a_pause_a_turn_went_on_after_is_logged() {
+        let (room, typed, say) = (OpenMic::default(), Typed::default(), Say::default());
+        room.then(1000, 600).then(1700, 600);
+        let engine = withholding(vec!["Change the port"], " to 2255.");
+        let mut s =
+            live(engine, &room, &typed, &System::default(), &say).judging(Box::new(|_| Some(0.2)));
+        turn_live(&mut s, Some(true)).unwrap();
+        let log = Log::default();
+        tracing::subscriber::with_default(log.clone(), || ticks(&mut s, 46));
+        assert!(s.current.is_some(), "the turn ended in the pause");
+        let lines = log.0.lock().unwrap();
+        let went: Vec<_> = lines.iter().filter(|l| l.contains("went on")).collect();
+        assert_eq!(went.len(), 1, "{lines:?}");
+        let judged = "s into a pause heard in the audio that would have ended it at 6.0 s, its words Finished, \
+                      5 of them, its voice finished at 0.20, then at 0.20, answering no agent";
+        assert!(
+            went[0].starts_with("a live turn went on 1.") && went[0].ends_with(judged),
+            "{went:?}"
+        );
+        assert!(lines.iter().all(|l| !l.contains("port")), "{lines:?}");
     }
 
     /// A short turn that answers no agent may open a thought still being

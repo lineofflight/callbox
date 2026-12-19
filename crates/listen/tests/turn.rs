@@ -99,7 +99,7 @@ fn hands_free(ears: &mut Ears, audio: &[f32], with_voice: bool) -> Option<Ended>
         let text = engine.push(piece).unwrap();
         heard.push_str(&text);
         turn.push(&text);
-        let Some((pause, quiet)) = tail.quiet() else {
+        let Some(pause) = turn::pause(tail.quiet(), None, step) else {
             continue;
         };
         let peek = || {
@@ -118,13 +118,13 @@ fn hands_free(ears: &mut Ears, audio: &[f32], with_voice: bool) -> Option<Ended>
             judged = asked.elapsed();
             finished
         };
-        if let Some(verdict) = turn.verdict(pause, quiet, step, peek, judge)
-            && quiet >= verdict.wait
+        if let Some(verdict) = turn.verdict(pause, step, peek, judge)
+            && pause.quiet >= verdict.wait
         {
             engine.finish().unwrap();
             return Some(Ended {
                 at,
-                quiet,
+                quiet: pause.quiet,
                 verdict,
                 heard,
                 looked,
