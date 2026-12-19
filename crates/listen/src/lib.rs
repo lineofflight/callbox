@@ -33,3 +33,14 @@ pub mod trigger;
 pub mod tui;
 pub mod turn;
 pub mod vocabulary;
+
+/// Call before capturing what a test logs. While the capturing subscriber
+/// is the only one, `tracing` asks whichever thread first reaches a line
+/// whether anyone wants it, and keeps the answer: a test beside this one,
+/// with no subscriber, would silence the line for both. A second
+/// subscriber, kept for good, has it ask every one instead.
+#[cfg(test)]
+pub(crate) fn keep_every_line() {
+    static SECOND: std::sync::OnceLock<tracing::Dispatch> = std::sync::OnceLock::new();
+    SECOND.get_or_init(|| tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default()));
+}

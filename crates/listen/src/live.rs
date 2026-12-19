@@ -33,6 +33,7 @@
 use crate::audio::speech::{FRAME, Floor, level_db};
 use crate::audio::{Recorded, cue};
 use crate::engine::SAMPLE_RATE;
+use crate::turn::{self, Ending, Verdict};
 use anyhow::Result;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -65,6 +66,30 @@ const OVER: f32 = 6.0;
 /// How fast that noise, gone quieter, is let go of, a frame: 3 dB a
 /// second, as the floor rises.
 const FALL: f32 = 0.06;
+
+/// How long a pause ends a turn judged so, `answers` if an agent spoke
+/// before it: nothing takes back one sent too soon, so it waits `GRACE`
+/// longer than a tapped dictation unless its words and voice both say it
+/// ended at the first look, and a short one that answers no agent as
+/// words with no mark do. A voice doubted then, but sure once heard again,
+/// is doubted no more: of people's finished turns it doubted, that ends 2
+/// in 3 after 2 s, not 6, for 1 in 10 of the unfinished
+/// (`tests/turn_eval.rs`).
+pub fn wait(v: &Verdict, answers: bool) -> Duration {
+    let sure = |p: Option<f32>| p.is_some_and(|p| p >= turn::CERTAIN);
+    let wait = if sure(v.again) {
+        turn::FINISHED
+    } else {
+        v.wait
+    };
+    if v.words <= SHORT && !answers {
+        wait.max(turn::UNMARKED) + GRACE
+    } else if v.ending == Ending::Finished && sure(v.finished) {
+        wait
+    } else {
+        wait + GRACE
+    }
+}
 
 /// Speech starting, told from the room by its level, 20 ms at a time.
 #[derive(Debug, Default)]
@@ -305,6 +330,33 @@ mod tests {
             started |= onset.push(piece);
         }
         started
+    }
+
+    #[test]
+    fn a_turn_is_sent_sooner_the_surer_its_words_and_voice() {
+        let said = |ending, words, finished, again| Verdict {
+            ending,
+            words,
+            finished,
+            again,
+            wait: turn::wait(ending, finished),
+        };
+        use Ending::*;
+        for (verdict, answers, want) in [
+            (said(Finished, 9, Some(0.9), None), true, 1),
+            (said(Finished, 9, Some(0.6), None), true, 2),
+            (said(Finished, 9, None, None), true, 2),
+            (said(Finished, 9, Some(0.1), None), true, 6),
+            (said(Finished, 9, Some(0.1), Some(0.7)), true, 6),
+            (said(Finished, 9, Some(0.1), Some(0.8)), true, 2),
+            (said(Finished, 1, Some(0.1), Some(0.8)), false, 4),
+            (said(Finished, 1, Some(0.9), None), false, 4),
+            (said(Finished, 1, Some(0.9), None), true, 1),
+            (said(Unmarked, 9, Some(0.9), None), true, 4),
+            (said(Open, 9, Some(0.9), None), true, 9),
+        ] {
+            assert_eq!(wait(&verdict, answers), ms(want * 1000), "{verdict}");
+        }
     }
 
     #[test]

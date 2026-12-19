@@ -11,23 +11,33 @@
 //! Parakeet puts a full stop after almost any word a pause follows, so
 //! its mark alone ends most thoughts a pause interrupts; a stop the voice
 //! agrees with ends the dictation a second into the pause, and one it
-//! doesn't is waited on longer. The pause is measured on the audio
-//! (`Tail::quiet`), not on the words, which come up to two of the
-//! recogniser's steps late; but where music or a room's chatter keeps the
-//! audio from going quiet, on the words, once none has come for those
-//! steps (`pause`).
+//! doesn't is waited on longer. Such a voice is heard again with a second
+//! of quiet after it (`AGAIN`), which a live turn goes by. The pause is
+//! measured on the audio (`Tail::quiet`), not on the words, which
+//! come up to two of the recogniser's steps late; but where music or a
+//! room's chatter keeps the audio from going quiet, on the words, once
+//! none has come for those steps (`pause`).
 //!
 //! The recogniser holds a pause's last words back for audio after them
 //! until it has heard the pause out, two steps. They are looked at early
 //! instead (`Recognizer::peek`), as Kyutai's Unmute flushes its
 //! recogniser.
 
+use crate::audio::speech::FRAME;
+use crate::engine::SAMPLE_RATE;
 use std::collections::VecDeque;
+use std::fmt;
 use std::time::Duration;
 
 /// How far into a pause it is judged: Smart Turn hears the speech and a
 /// little of the pause, as Pipecat gives it 0.2 s of quiet.
 pub const LOOK: Duration = Duration::from_millis(300);
+/// How far into a pause a voice that sounded unfinished is heard again,
+/// where the words end a thought. At `LOOK` Smart Turn doubts 1 finished
+/// turn in 6, as too little quiet has followed it; a second in it is
+/// `CERTAIN` of most of those, and of few unfinished
+/// (`tests/turn_eval.rs`). Only a live turn is sent sooner for it.
+pub const AGAIN: Duration = Duration::from_secs(1);
 /// How long a pause ends a dictation whose words end a thought, and whose
 /// voice sounds finished or was not heard.
 pub const FINISHED: Duration = Duration::from_millis(1000);
@@ -40,10 +50,11 @@ pub const OPEN: Duration = Duration::from_secs(8);
 /// The voice sounds finished from this likelihood up, as Smart Turn has it.
 pub const SURE: f32 = 0.5;
 /// From this likelihood up, the voice is sure enough that a live turn
-/// whose words end a thought is sent with no grace.
+/// whose words end a thought is sent with no grace, or, heard `AGAIN`,
+/// that the doubt it left is dropped (`live::wait`).
 pub const CERTAIN: f32 = 0.8;
 /// The audio the voice is judged on: Smart Turn's 8 s.
-const HEARD: usize = 8 * crate::engine::SAMPLE_RATE as usize;
+const HEARD: usize = 8 * SAMPLE_RATE as usize;
 
 /// How what was said so far ends.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -169,7 +180,24 @@ pub struct Verdict {
     /// The words said so far, those held back with them.
     pub words: usize,
     pub finished: Option<f32>,
+    /// And heard again `AGAIN` into the pause, if it was doubted.
+    pub again: Option<f32>,
     pub wait: Duration,
+}
+
+/// For the log, so no words: how they end, how many, and the voice.
+impl fmt::Display for Verdict {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "its words {:?}, {} of them, ", self.ending, self.words)?;
+        match self.finished {
+            Some(p) => write!(f, "its voice finished at {p:.2}")?,
+            None => write!(f, "its voice finished unheard")?,
+        }
+        match self.again {
+            Some(p) => write!(f, ", then at {p:.2}"),
+            None => Ok(()),
+        }
+    }
 }
 
 /// What a pause was looked at for, once.
@@ -181,6 +209,7 @@ struct Look {
     /// were, if the recogniser could show them.
     said: Option<(Ending, usize)>,
     finished: Option<f32>,
+    again: Option<f32>,
 }
 
 /// A tapped dictation's words and its last 8 s so far, and the pause it
@@ -190,6 +219,8 @@ pub struct Turn {
     heard: String,
     audio: VecDeque<f32>,
     looked: Option<Look>,
+    /// The pause last judged, as it was then.
+    judged: Option<(Pause, Verdict)>,
 }
 
 impl Turn {
@@ -205,43 +236,58 @@ impl Turn {
         self.audio.drain(..over);
     }
 
-    /// The verdict `quiet` into the pause after speech that ended on frame
-    /// `pause`, from a recogniser that steps each `step` and shows what it
-    /// holds back through `peek`, and a voice judged by `judge`, given the
-    /// last 8 s: `None` before `LOOK`, and until the words' ending is
-    /// known. Each pause is looked at once.
+    /// The verdict on `pause` so far, from a recogniser that steps each
+    /// `step` and shows what it holds back through `peek`, and a voice
+    /// judged by `judge`, given the last 8 s: `None` before `LOOK`, and
+    /// until the words' ending is known. Each pause is looked at once, and
+    /// its voice, if it sounds unfinished where the words end a thought,
+    /// heard again at `AGAIN`.
     pub fn verdict(
         &mut self,
-        pause: usize,
-        quiet: Duration,
+        pause: Pause,
         step: Duration,
         peek: impl FnOnce() -> Option<String>,
-        judge: impl FnOnce(&[f32]) -> Option<f32>,
+        mut judge: impl FnMut(&[f32]) -> Option<f32>,
     ) -> Option<Verdict> {
-        if quiet < LOOK {
+        if pause.quiet < LOOK {
             return None;
         }
-        let look = match self.looked {
-            Some(look) if look.pause == pause => look,
-            _ => {
-                let look = Look {
-                    pause,
-                    said: peek().map(|held| said(&format!("{}{held}", self.heard))),
-                    finished: judge(self.audio.make_contiguous()),
-                };
-                self.looked = Some(look);
-                look
-            }
+        let mut look = match self.looked {
+            Some(look) if look.pause == pause.at => look,
+            _ => Look {
+                pause: pause.at,
+                said: peek().map(|held| said(&format!("{}{held}", self.heard))),
+                finished: judge(self.audio.make_contiguous()),
+                again: None,
+            },
         };
+        self.looked = Some(look);
         let (ending, words) = look
             .said
-            .or_else(|| (quiet >= heard_out(step)).then(|| said(&self.heard)))?;
-        Some(Verdict {
+            .or_else(|| (pause.quiet >= heard_out(step)).then(|| said(&self.heard)))?;
+        let doubted = ending == Ending::Finished && look.finished.is_some_and(|p| p < SURE);
+        if doubted && look.again.is_none() && pause.quiet >= AGAIN {
+            look.again = judge(self.audio.make_contiguous()).or(look.finished);
+            self.looked = Some(look);
+        }
+        let verdict = Verdict {
             ending,
             words,
             finished: look.finished,
+            again: look.again,
             wait: wait(ending, look.finished),
-        })
+        };
+        self.judged = Some((pause, verdict));
+        Some(verdict)
+    }
+
+    /// The pause last judged, and how, told once, where `now`, the one now
+    /// in, says speech went on after it: not where a room's noise has the
+    /// same pause heard from another frame.
+    pub fn spoke_on(&mut self, now: Pause) -> Option<(Pause, Verdict)> {
+        let (pause, verdict) = self.judged.take_if(|(pause, _)| pause.at != now.at)?;
+        let frames = pause.quiet.as_secs_f64() * f64::from(SAMPLE_RATE) / FRAME as f64;
+        (now.at > pause.at + frames.round() as usize).then_some((pause, verdict))
     }
 }
 
@@ -312,11 +358,24 @@ mod tests {
         Duration::from_millis(ms)
     }
 
+    fn audio(at: usize, quiet: Duration) -> Pause {
+        Pause {
+            at,
+            quiet,
+            by_words: false,
+        }
+    }
+
     #[test]
     fn nothing_is_judged_before_the_look() {
         let mut turn = Turn::default();
         turn.push("Change the port to 2255.");
-        let verdict = turn.verdict(10, LOOK - ms(20), STEP, || panic!("peeked"), |_| panic!());
+        let verdict = turn.verdict(
+            audio(10, LOOK - ms(20)),
+            STEP,
+            || panic!("peeked"),
+            |_| panic!(),
+        );
         assert_eq!(verdict, None);
     }
 
@@ -333,22 +392,123 @@ mod tests {
                 Some(held.to_string())
             }
         };
-        let verdict = turn.verdict(10, LOOK, STEP, peek(" to 2255."), |_| Some(0.8));
+        let verdict = turn.verdict(audio(10, LOOK), STEP, peek(" to 2255."), |_| Some(0.8));
         let want = Verdict {
             ending: Ending::Finished,
             words: 5,
             finished: Some(0.8),
+            again: None,
             wait: FINISHED,
         };
         assert_eq!(verdict, Some(want));
-        let again = turn.verdict(10, LOOK + ms(80), STEP, peek(" to"), |_| Some(0.1));
+        let again = turn.verdict(audio(10, LOOK + ms(80)), STEP, peek(" to"), |_| Some(0.1));
         assert_eq!(again, Some(want));
         assert_eq!(looks.get(), 1, "looked again in the same pause");
         // Speech again, and another pause.
         turn.push(" to");
-        let verdict = turn.verdict(40, LOOK, STEP, peek(""), |_| Some(0.9));
+        let verdict = turn.verdict(audio(40, LOOK), STEP, peek(""), |_| Some(0.9));
         assert_eq!(verdict.map(|v| v.ending), Some(Ending::Open));
         assert_eq!(looks.get(), 2);
+    }
+
+    /// A voice that sounds unfinished at the look, whose words end a
+    /// thought, is heard again `AGAIN` into the pause, once, with the
+    /// quiet since.
+    #[test]
+    fn a_doubted_voice_is_heard_again() {
+        let mut turn = Turn::default();
+        turn.push("Change the port to 2255.");
+        let heard = Cell::new(0);
+        let mut at = |quiet, score| {
+            let judge = |_: &[f32]| {
+                heard.set(heard.get() + 1);
+                Some(score)
+            };
+            let verdict = turn.verdict(audio(10, quiet), STEP, || Some(String::new()), judge);
+            verdict.unwrap()
+        };
+        let looked = at(LOOK, 0.2);
+        assert_eq!((looked.wait, looked.again), (DOUBTED, None));
+        assert_eq!(at(AGAIN - ms(20), 0.9), looked, "heard again too soon");
+        let verdict = at(AGAIN, 0.9);
+        assert_eq!((verdict.wait, verdict.again), (DOUBTED, Some(0.9)));
+        assert_eq!(verdict.finished, Some(0.2), "the look's is kept");
+        assert_eq!(at(AGAIN + ms(80), 0.1), verdict);
+        assert_eq!(heard.get(), 2);
+    }
+
+    /// A voice that sounded finished is not heard again, nor one whose
+    /// words are still going.
+    #[test]
+    fn only_a_doubt_about_finished_words_is_heard_again() {
+        for (text, score) in [
+            ("Change the port.", 0.6),
+            ("Change the", 0.2),
+            ("Change", 0.2),
+        ] {
+            let mut turn = Turn::default();
+            turn.push(text);
+            let look = turn.verdict(
+                audio(10, LOOK),
+                STEP,
+                || Some(String::new()),
+                |_| Some(score),
+            );
+            let later = turn.verdict(
+                audio(10, AGAIN),
+                STEP,
+                || panic!("peeked"),
+                |_| panic!("heard"),
+            );
+            assert_eq!(look, later, "{text:?}");
+        }
+    }
+
+    /// A pause speech went on after is told once, with how long it lasted
+    /// and what it was judged; one only told from other frames, as a room's
+    /// noise has it, is not.
+    #[test]
+    fn a_pause_spoken_on_after_is_told() {
+        let mut turn = Turn::default();
+        turn.push("Change the port.");
+        assert_eq!(turn.spoke_on(audio(10, LOOK)), None, "none judged");
+        let mut judged = None;
+        for quiet in [LOOK, ms(1500)] {
+            judged = turn.verdict(
+                audio(10, quiet),
+                STEP,
+                || Some(String::new()),
+                |_| Some(0.2),
+            );
+            assert_eq!(turn.spoke_on(audio(10, LOOK)), None, "still in it");
+        }
+        // 1.5 s is 75 frames: speech ends on one past them.
+        assert_eq!(
+            turn.spoke_on(audio(90, LOOK)),
+            Some((audio(10, ms(1500)), judged.unwrap()))
+        );
+        assert_eq!(turn.spoke_on(audio(94, LOOK)), None, "told twice");
+        turn.verdict(
+            audio(94, ms(1500)),
+            STEP,
+            || Some(String::new()),
+            |_| Some(0.2),
+        );
+        assert_eq!(turn.spoke_on(audio(100, LOOK)), None, "no speech since");
+    }
+
+    #[test]
+    fn a_verdict_is_logged_with_no_words() {
+        let mut turn = Turn::default();
+        turn.push("Change the port.");
+        let mut at = |quiet, score| {
+            let judge = |_: &[f32]| score;
+            let verdict = turn.verdict(audio(10, quiet), STEP, || Some(String::new()), judge);
+            verdict.unwrap().to_string()
+        };
+        let looked = "its words Finished, 3 of them, its voice finished at 0.20";
+        assert_eq!(at(LOOK, Some(0.2)), looked);
+        assert_eq!(at(AGAIN, Some(0.9)), format!("{looked}, then at 0.90"));
     }
 
     /// A recogniser that cannot show what it holds back is waited on until
@@ -357,10 +517,13 @@ mod tests {
     fn without_a_look_the_pause_is_heard_out_first() {
         let mut turn = Turn::default();
         turn.push("Change the port to 2255.");
-        assert_eq!(turn.verdict(10, LOOK, STEP, || None, |_| None), None);
+        assert_eq!(turn.verdict(audio(10, LOOK), STEP, || None, |_| None), None);
         let early = heard_out(STEP) - ms(20);
-        assert_eq!(turn.verdict(10, early, STEP, || None, |_| None), None);
-        let verdict = turn.verdict(10, heard_out(STEP), STEP, || panic!(), |_| panic!());
+        assert_eq!(
+            turn.verdict(audio(10, early), STEP, || None, |_| None),
+            None
+        );
+        let verdict = turn.verdict(audio(10, heard_out(STEP)), STEP, || panic!(), |_| panic!());
         assert_eq!(verdict.map(|v| v.wait), Some(FINISHED));
     }
 
@@ -376,11 +539,6 @@ mod tests {
     #[test]
     fn a_pause_is_heard_in_the_words_where_the_audio_never_goes_quiet() {
         let out = heard_out(STEP);
-        let audio = |at, quiet| Pause {
-            at,
-            quiet,
-            by_words: false,
-        };
         assert_eq!(pause(None, None, STEP), None);
         assert_eq!(
             pause(Some((10, ms(400))), None, STEP),
@@ -419,8 +577,7 @@ mod tests {
         turn.hear(&[2.0, 3.0]);
         let mut judged = Vec::new();
         turn.verdict(
-            10,
-            LOOK,
+            audio(10, LOOK),
             STEP,
             || Some(String::new()),
             |audio| {
