@@ -98,7 +98,7 @@ pub struct Config {
     pub background: Background,
     /// Keep the last few dictations, for `callbox history`.
     pub history: bool,
-    /// Hear the built-in names (`builtin`) too, where the audio says so.
+    /// Hear the built-in names (`builtin`) too.
     pub builtin_vocabulary: bool,
     /// Learn the names in a project's docs, with Apple's on-device model,
     /// for the vocabulary of what is dictated there (`learn`).

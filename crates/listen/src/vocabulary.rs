@@ -24,7 +24,7 @@
 //! go between the two, and the built-in ones (`builtin`) after them all.
 
 use common::vocabulary::{Entry, MAX_TERMS, entries};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 /// One replacement: the lowercased words heard, and what to type instead.
@@ -130,20 +130,48 @@ impl Vocabulary {
         self
     }
 
-    /// With `terms`, the built-in ones (`builtin::TERMS`), after every
-    /// other, so they never take a place of the user's in the most the
-    /// recogniser rescores; less any listed in any case, and within
-    /// `MAX_TERMS`. As with `and_said`, no word is replaced by one
-    /// outright.
+    /// With `terms`, the built-in ones (`builtin::TERMS`), each a line of
+    /// the format, after every other, so they never take a place of the
+    /// user's in the most the recogniser rescores; less any listed in any
+    /// case, and within `MAX_TERMS`. As with `and_said`, one alone
+    /// replaces no word outright. The ways one is heard go to the term as
+    /// listed, if it is, and never over a word listed as a term or as a
+    /// way of hearing one.
     pub fn and_built_in(mut self, terms: &[&str]) -> Vocabulary {
-        let mut listed: HashSet<String> = self.terms.iter().map(|t| t.to_lowercase()).collect();
-        self.terms.extend(
-            terms
-                .iter()
-                .filter(|term| listed.insert(term.to_lowercase()))
-                .map(|term| term.to_string()),
-        );
-        self.terms.truncate(MAX_TERMS);
+        let mut listed: HashMap<String, String> = self
+            .terms
+            .iter()
+            .map(|term| (term.to_lowercase(), term.clone()))
+            .collect();
+        for entry in entries(&terms.join("\n")).entries {
+            let key = entry.term.to_lowercase();
+            if !listed.contains_key(&key) {
+                if self.terms.len() >= MAX_TERMS {
+                    continue;
+                }
+                self.terms.push(entry.term.clone());
+                listed.insert(key.clone(), entry.term);
+            }
+            let term = &listed[&key];
+            for heard in entry.said.iter().filter_map(|way| heard(way)) {
+                let word = heard.join(" ");
+                if (word == key || !listed.contains_key(&word))
+                    && !self.rules.iter().any(|r| r.heard == heard)
+                {
+                    let term = term.clone();
+                    self.rules.push(Rule { heard, term });
+                }
+            }
+            for heard in entry.sounds.iter().filter_map(|way| heard(way)) {
+                if !self.sounds.iter().any(|r| r.heard == heard) {
+                    let term = term.clone();
+                    self.sounds.push(Rule { heard, term });
+                }
+            }
+        }
+        self.sounds
+            .retain(|s| !self.rules.iter().any(|r| r.heard == s.heard));
+        self.rules.sort_by_key(|r| std::cmp::Reverse(r.heard.len()));
         self
     }
 
@@ -372,7 +400,7 @@ mod tests {
 
     /// The built-in terms go after every other, so no term of the user's
     /// gives up its place in the bias's limit or `MAX_TERMS` to one, each
-    /// once whatever its case, and replace nothing.
+    /// once whatever its case, and a bare one replaces nothing.
     #[test]
     fn the_built_in_terms_go_last_and_replace_nothing() {
         let listed = Vocabulary::parse("Herdr: herder\nvercel: versal\n");
@@ -381,7 +409,49 @@ mod tests {
         assert_eq!(v.rules(), listed.rules());
         let full: String = (0..MAX_TERMS).map(|i| format!("Term{i}\n")).collect();
         let full = Vocabulary::parse(&full);
-        assert_eq!(full.clone().and_built_in(&["Vercel"]), full);
+        assert_eq!(full.clone().and_built_in(&["Vercel: versal"]), full);
+    }
+
+    /// A built-in term's ways of being heard count too, for a term listed
+    /// already as well, as it's written there; never one that is listed as
+    /// another term or as a way of hearing one.
+    #[test]
+    fn the_built_in_terms_bring_the_ways_they_are_heard() {
+        let listed =
+            Vocabulary::parse("Herdr: herder\nollama\nQuen\n").and_said(&["Ghosty".to_string()]);
+        let v = listed.clone().and_built_in(&[
+            "Ollama: ola ma, herder",
+            "Qwen: quen, ~kwen, ~herder, ~quin",
+            "Ghostty: ghosty",
+            "Kuen: ~quin",
+            "AGENTS.md: agents.md, agents md",
+        ]);
+        assert_eq!(
+            v.terms(),
+            [
+                "Ghosty",
+                "Herdr",
+                "ollama",
+                "Quen",
+                "Qwen",
+                "Ghostty",
+                "Kuen",
+                "AGENTS.md"
+            ]
+        );
+        let mut want = pairs(listed.rules());
+        want.push(("ola ma".to_string(), "ollama"));
+        want.push(("agents.md".to_string(), "AGENTS.md"));
+        want.push(("agents md".to_string(), "AGENTS.md"));
+        want.sort();
+        let mut got = pairs(v.rules());
+        got.sort();
+        assert_eq!(got, want);
+        assert_eq!(v.longest(), 2, "the longest first");
+        assert_eq!(
+            pairs(v.sounds()),
+            [("kwen".to_string(), "Qwen"), ("quin".to_string(), "Qwen")]
+        );
     }
 
     #[test]
