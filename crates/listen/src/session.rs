@@ -3720,7 +3720,9 @@ pub(crate) mod tests {
     }
 
     /// A pause spoken on after is logged with how long it lasted and what
-    /// it was judged, and none of the words.
+    /// it was judged, and none of the words. Heard in any language, as its
+    /// step is the same on every system: at English's elsewhere than a Mac
+    /// the pause would be the words' by its end, and none come after it.
     #[test]
     fn a_pause_a_turn_went_on_after_is_logged() {
         let (room, typed, say) = (OpenMic::default(), Typed::default(), Say::default());
@@ -3728,7 +3730,9 @@ pub(crate) mod tests {
         let engine = withholding(vec!["Change the port"], " to 2255.");
         let mut s =
             live(engine, &room, &typed, &System::default(), &say).judging(Box::new(|_| Some(0.2)));
+        s.config.language = Language::Any;
         turn_live(&mut s, Some(true)).unwrap();
+        crate::keep_every_line();
         let log = Log::default();
         tracing::subscriber::with_default(log.clone(), || ticks(&mut s, 46));
         assert!(s.current.is_some(), "the turn ended in the pause");
