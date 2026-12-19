@@ -31,6 +31,11 @@
 //! the window of one of those apps you were last in, brought back the
 //! same way, and never to another app's (`Session::aim`).
 //!
+//! A terminal that takes words without the keyboard (`crate::terminal`) is
+//! sent them, wherever its window is, and the typing above is for when it
+//! does not: in Rex for every dictation, in Herdr for the turns of live
+//! mode, which are sent while the next is heard (`Session::deliver`).
+//!
 //! A dictation that heard no speech (`Tail::spoken`) types nothing: on
 //! the room alone, under a second of it, Unified often hears "Okay." or
 //! "Yeah.". Where something is to blame for nothing being typed, the
@@ -58,6 +63,7 @@ use crate::pauses::Pauses;
 use crate::project;
 use crate::secure::Secure;
 use crate::tail::{self, Tail};
+use crate::terminal::{Sent, Terminal};
 use crate::text::TextFilter;
 use crate::trigger::{Action, Input, Trigger};
 use crate::turn::{self, Turn};
@@ -65,9 +71,10 @@ use crate::vocabulary::Vocabulary;
 use common::spoken::Spoken;
 use common::words::Words;
 use common::{Changed, Os};
+use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -112,6 +119,10 @@ const BRING: Duration = Duration::from_millis(500);
 /// before the front is given back: the system hands each to the app in
 /// front as it takes it, not as it was typed.
 const LAND: Duration = Duration::from_millis(150);
+
+/// How long a session that ends waits for the turns of live mode on their
+/// way to a terminal.
+const PARTING: Duration = Duration::from_secs(1);
 
 /// Whether the start sound plays before the microphone opens on `os`. On a
 /// Mac the microphone opens only once its device has started, about half
@@ -243,6 +254,10 @@ pub struct Session {
     voice: Option<Voice>,
     /// Live mode, while it is on.
     live: Option<Live>,
+    /// The turns of live mode on their way to a terminal that takes its
+    /// time (`Terminal::waits`), oldest first, sent one at a time so they
+    /// land in the order said.
+    sending: VecDeque<Sending>,
     /// Whether say is speaking, the output is in your ears, and the
     /// screen is locked, for live mode: the system's, or a test's.
     speaking: Ask,
@@ -267,6 +282,7 @@ pub struct Session {
 struct Waiting {
     text: String,
     front: Option<i64>,
+    terminal: Option<Box<dyn Terminal>>,
     live: bool,
 }
 
@@ -303,6 +319,17 @@ struct Live {
     target: Option<i64>,
 }
 
+/// A turn of live mode on its way to a terminal.
+struct Sending {
+    /// The window it is for, to be typed into if it is not sent.
+    front: Option<i64>,
+    text: String,
+    /// The terminal, until it is told.
+    terminal: Option<Box<dyn Terminal>>,
+    /// What came of it, once told.
+    sent: Option<Receiver<Sent>>,
+}
+
 /// Judges how likely a voice has finished, 0 to 1, from its last 8 s.
 pub type Voice = Box<dyn FnMut(&[f32]) -> Option<f32> + Send>;
 
@@ -324,6 +351,9 @@ struct Dictation {
     filter: TextFilter,
     /// The app in front when it started.
     front: Option<i64>,
+    /// The terminal that had focus there then, where it takes the words
+    /// without the keyboard.
+    terminal: Option<Box<dyn Terminal>>,
     /// Everything filtered so far.
     said: String,
     /// How much of `said` its client has, in bytes.
@@ -409,6 +439,7 @@ impl Session {
             learner: None,
             voice: None,
             live: None,
+            sending: VecDeque::new(),
             speaking: Box::new(|| false),
             headphones: Box::new(crate::audio::speakers::headphones),
             locked: Box::new(live::locked),
@@ -524,13 +555,26 @@ impl Session {
             self.publish(false);
         }
         self.leave_live("listen stopped");
+        // And what is on its way is seen off, if it soon is: a thread that
+        // has a turn sends it yet, but nothing would type it instead.
+        let stopped = Instant::now();
+        while !self.sending.is_empty() && stopped.elapsed() < PARTING {
+            std::thread::sleep(Duration::from_millis(10));
+            self.deliver();
+        }
+        if !self.sending.is_empty() {
+            tracing::info!("{} live turns not known to be sent", self.sending.len());
+        }
     }
 
     /// How long to wait, from `now`, for an event before the next tick: a
     /// poll, or until a dictation's base tail has passed, if sooner. With
-    /// no dictation and live mode off, only an event wakes it, but for
-    /// letting the last dictation go.
+    /// no dictation, live mode off and no turn on its way, only an event
+    /// wakes it, but for letting the last dictation go.
     fn wait(&self, now: Instant) -> Duration {
+        if !self.sending.is_empty() && self.current.is_none() {
+            return POLL;
+        }
         if self.current.is_none() && self.live.is_none() {
             // A poll past, as it is let go only once over `JOINS` old.
             return self.last.as_ref().map_or(Duration::MAX, |last| {
@@ -696,8 +740,8 @@ impl Session {
             && let Some(w) = self.waiting.take()
         {
             if !w.live {
-                self.type_at(w.front, 0, &w.text, false);
-            } else if !self.send_line(w.front, w.text.trim_end()) {
+                self.put(w.terminal, w.front, 0, &w.text, false);
+            } else if !self.send_line(w.front, w.text.trim_end(), w.terminal) {
                 self.refused(w.front);
             }
         }
@@ -801,6 +845,7 @@ impl Session {
             (front, self.vocabulary(front))
         };
         self.engine.bias(&vocabulary);
+        let terminal = front.and_then(|front| self.output.terminal(front, false));
         let now = Instant::now();
         // From the press, which the recording began with: a microphone
         // slow to open eats into `ANNOUNCE`, rather than adding to it.
@@ -809,6 +854,7 @@ impl Session {
             recording,
             filter: TextFilter::new(&vocabulary),
             front,
+            terminal,
             said: String::new(),
             sent: 0,
             started,
@@ -1153,10 +1199,12 @@ impl Session {
         self.engine.reset();
         let vocabulary = self.vocabulary(front);
         self.engine.bias(&vocabulary);
+        let terminal = front.and_then(|front| self.output.terminal(front, true));
         self.current = Some(Dictation {
             recording: Box::new(relay),
             filter: TextFilter::new(&vocabulary),
             front,
+            terminal,
             said: String::new(),
             sent: 0,
             started: now,
@@ -1178,11 +1226,94 @@ impl Session {
         self.publish(false);
     }
 
-    /// Send a turn of live mode's `text`: typed into `front`, the window
-    /// it is for, and sent with Return, while that window is in front;
-    /// whether it was.
-    fn send_line(&mut self, front: Option<i64>, text: &str) -> bool {
-        self.type_at(front, 0, text, true)
+    /// Send a turn of live mode's `text` for `front`, its window, with
+    /// Return: straight to `terminal`, or typed (`put`); whether it was,
+    /// or is on its way to one that takes its time (`deliver`).
+    fn send_line(
+        &mut self,
+        front: Option<i64>,
+        text: &str,
+        terminal: Option<Box<dyn Terminal>>,
+    ) -> bool {
+        if terminal.as_ref().is_some_and(|t| t.waits()) && !self.output.secure() {
+            self.sending.push_back(Sending {
+                front,
+                text: text.to_string(),
+                terminal,
+                sent: None,
+            });
+            self.deliver();
+            return true;
+        }
+        self.put(terminal, front, 0, text, true)
+    }
+
+    /// Send the oldest turn on its way, on a thread of its own, and once
+    /// it is sent the next. One that was not is typed as any other is,
+    /// unless the screen has locked since; live mode ends if its window
+    /// has closed.
+    fn deliver(&mut self) {
+        while let Some(first) = self.sending.front_mut() {
+            if let Some(terminal) = first.terminal.take() {
+                let (tell, sent) = channel();
+                let text = first.text.clone();
+                std::thread::spawn(move || {
+                    let _ = tell.send(terminal.send(0, &text, true));
+                });
+                first.sent = Some(sent);
+            }
+            let sent = match first.sent.as_ref().map(|sent| sent.try_recv()) {
+                Some(Ok(sent)) => sent,
+                Some(Err(TryRecvError::Empty)) => return,
+                Some(Err(TryRecvError::Disconnected)) | None => Sent::Unsure,
+            };
+            let Some(Sending { front, text, .. }) = self.sending.pop_front() else {
+                return;
+            };
+            if self.settled(sent) {
+                continue;
+            }
+            if (self.locked)() {
+                tracing::info!("not typing: the screen is locked");
+                self.notice(Why::Window, self.config.history);
+            } else if !self.type_at(front, 0, &text, true) {
+                self.refused(front);
+            }
+        }
+    }
+
+    /// Whether words `sent` so to a terminal are not to be typed: they are
+    /// there, or may be, which is told.
+    fn settled(&mut self, sent: Sent) -> bool {
+        match sent {
+            Sent::Yes => {}
+            Sent::Unsure => self.notice(Why::Typing, self.config.history),
+            Sent::No => tracing::info!("typing the words instead"),
+        }
+        sent != Sent::No
+    }
+
+    /// Put `text` in `front`, after taking back `erase` characters, with
+    /// Return if `send`: straight to `terminal`, if there is one, and
+    /// typed (`type_at`) if that took none of it; whether it was, all of
+    /// it. With a password field in front, as typed: not at all.
+    fn put(
+        &mut self,
+        terminal: Option<Box<dyn Terminal>>,
+        front: Option<i64>,
+        erase: usize,
+        text: &str,
+        send: bool,
+    ) -> bool {
+        if let Some(terminal) = terminal
+            && !self.output.secure()
+        {
+            let sent = terminal.send(erase, text, send);
+            if self.settled(sent) {
+                return sent == Sent::Yes;
+            }
+        }
+        self.type_at(front, erase, text, send)
     }
 
     /// The vocabulary a dictation starting now is heard with: the user's,
@@ -1281,6 +1412,7 @@ impl Session {
         if held != Action::None {
             self.act(held);
         }
+        self.deliver();
         self.listen_live(None);
         self.preview();
         let Some(d) = self.current.as_mut() else {
@@ -1578,7 +1710,7 @@ impl Session {
                 tracing::info!("not typing: no window to type into");
                 self.notice(why, self.config.history);
             } else if d.live && self.may_type() {
-                refused = !self.send_line(d.front, d.said.trim_end());
+                refused = !self.send_line(d.front, d.said.trim_end(), d.terminal.take());
             } else if self.may_type() {
                 let joined = before.and_then(|before| {
                     let join = self.join(&before, &d.said, d.started, d.front, &d.vocabulary)?;
@@ -1588,7 +1720,7 @@ impl Session {
                     Some((join, before)) => (join.erase, &join.text, join.apply(before)),
                     None => (0, &d.said, d.said.clone()),
                 };
-                if self.type_at(d.front, erase, text, false) {
+                if self.put(d.terminal.take(), d.front, erase, text, false) {
                     self.last = Some(Last {
                         text: stands,
                         front: d.front,
@@ -1600,6 +1732,7 @@ impl Session {
                 self.waiting = Some(Waiting {
                     text: d.said.clone(),
                     front: d.front,
+                    terminal: d.terminal.take(),
                     live: d.live,
                 });
             }
@@ -1974,6 +2107,7 @@ pub(crate) mod tests {
     use crate::config::Language;
     use crate::learn::{Extract, Learner};
     use crate::secure::{Held, Secure};
+    use crate::terminal::{Sent, Terminal};
     use crate::trigger::HOLD;
     use crate::turn;
     use anyhow::Context;
@@ -2078,7 +2212,51 @@ pub(crate) mod tests {
         typed_in: Arc<Mutex<Vec<Option<i64>>>>,
         /// Typing fails.
         fails: Arc<AtomicBool>,
+        /// A terminal that takes words without the keyboard, in every
+        /// window, if any is.
+        straight: Option<Straight>,
     }
+
+    /// Takes words as Herdr does, turns of live mode alone and in its own
+    /// time, or as Rex does.
+    #[derive(Clone, Default)]
+    struct Straight {
+        herdr: bool,
+        /// How each sending ends, then as sent.
+        ends: Arc<Mutex<Vec<Sent>>>,
+        /// What was sent, with how much was taken back for it and whether
+        /// Return was pressed.
+        got: Arc<Mutex<Vec<(usize, String, bool)>>>,
+        /// A draft is being written there: what is sent waits.
+        draft: Arc<AtomicBool>,
+    }
+    impl Straight {
+        fn got(&self) -> Vec<(usize, String, bool)> {
+            self.got.lock().unwrap().clone()
+        }
+    }
+    impl Terminal for Straight {
+        fn waits(&self) -> bool {
+            self.herdr
+        }
+        fn send(self: Box<Self>, erase: usize, text: &str, enter: bool) -> Sent {
+            while self.draft.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            let mut ends = self.ends.lock().unwrap();
+            let sent = if ends.is_empty() {
+                Sent::Yes
+            } else {
+                ends.remove(0)
+            };
+            if sent == Sent::Yes {
+                let got = (erase, text.to_string(), enter);
+                self.got.lock().unwrap().push(got);
+            }
+            sent
+        }
+    }
+
     /// A window, its app's executable and the folder it works in.
     type App = (i64, &'static str, Option<PathBuf>);
 
@@ -2139,6 +2317,10 @@ pub(crate) mod tests {
         }
         fn gone(&self, window: i64) -> bool {
             self.closed.lock().unwrap().contains(&window)
+        }
+        fn terminal(&self, _window: i64, live: bool) -> Option<Box<dyn Terminal>> {
+            let straight = self.straight.clone().filter(|s| live || !s.herdr)?;
+            Some(Box::new(straight))
         }
         fn secure(&self) -> bool {
             let window = *self.password_in.lock().unwrap();
@@ -3645,6 +3827,187 @@ pub(crate) mod tests {
         assert_eq!(typed.front(), Some(2));
     }
 
+    /// Typed output whose terminals take words straight, as Herdr's or
+    /// Rex's.
+    fn straight(herdr: bool) -> (Typed, Straight) {
+        let straight = Straight {
+            herdr,
+            ..Straight::default()
+        };
+        let typed = Typed {
+            straight: Some(straight.clone()),
+            ..past_held()
+        };
+        (typed, straight)
+    }
+
+    /// Ticks until no turn is on its way.
+    fn until_sent(s: &mut Session) {
+        assert!((0..500).any(|_| {
+            s.tick();
+            std::thread::sleep(Duration::from_millis(1));
+            s.sending.is_empty()
+        }));
+    }
+
+    /// A turn for a terminal that takes words goes straight there, with
+    /// Return, and whatever is in front stays there.
+    #[test]
+    fn a_live_turn_goes_straight_to_a_terminal_that_takes_it() {
+        for herdr in [true, false] {
+            let (room, (typed, terminal)) = (OpenMic::default(), straight(herdr));
+            let dir = tempfile::tempdir().unwrap();
+            let apps = [(2, SAFARI), (1, HERDR)];
+            let turns = vec!["One. ", "Two. "];
+            let mut s = live_in(turns, &room, &typed, &apps, &["Herdr"], dir.path());
+            say_a_turn(&mut s, &room);
+            say_a_turn(&mut s, &room);
+            until_sent(&mut s);
+            let turn = |text: &str| (0, text.to_string(), true);
+            assert_eq!(terminal.got(), [turn("One."), turn("Two.")]);
+            assert_eq!(typed_now(&typed), "");
+            assert!(typed.raised.lock().unwrap().is_empty(), "brought forward");
+            assert_eq!(notice(&s), None);
+            assert!(is_live(&s));
+        }
+    }
+
+    /// One that was not sent is typed as ever, in the window it was for,
+    /// and one that may have been is not, or it would be there twice.
+    #[test]
+    fn a_live_turn_not_sent_straight_is_typed() {
+        for herdr in [true, false] {
+            let (room, (typed, terminal)) = (OpenMic::default(), straight(herdr));
+            let dir = tempfile::tempdir().unwrap();
+            let apps = [(2, SAFARI), (1, HERDR)];
+            let turns = vec!["One. ", "Two. "];
+            let mut s = live_in(turns, &room, &typed, &apps, &["Herdr"], dir.path());
+            *terminal.ends.lock().unwrap() = vec![Sent::No, Sent::Unsure];
+            say_a_turn(&mut s, &room);
+            until_sent(&mut s);
+            assert_eq!(typed_now(&typed), "One.\n");
+            assert_eq!(*typed.typed_in.lock().unwrap(), [Some(1); 2]);
+            assert_eq!(typed.front(), Some(2));
+            assert_eq!(notice(&s), None);
+            say_a_turn(&mut s, &room);
+            until_sent(&mut s);
+            assert_eq!(typed_now(&typed), "One.\n");
+            assert_eq!(notice(&s), Some(Why::Typing));
+            assert!(kept(&s).contains("Two."));
+        }
+    }
+
+    /// While one waits for a draft, the next is heard, and follows it once
+    /// it has gone, typed or not; live mode may be off by then.
+    #[test]
+    fn live_turns_are_sent_straight_in_the_order_said() {
+        for first in [Sent::Yes, Sent::No] {
+            let (room, (typed, terminal)) = (OpenMic::default(), straight(true));
+            let dir = tempfile::tempdir().unwrap();
+            let apps = [(1, HERDR)];
+            let turns = vec!["One. ", "Two. "];
+            let mut s = live_in(turns, &room, &typed, &apps, &[], dir.path());
+            *terminal.ends.lock().unwrap() = vec![first];
+            terminal.draft.store(true, Ordering::SeqCst);
+            say_a_turn(&mut s, &room);
+            say_a_turn(&mut s, &room);
+            assert_eq!(s.sending.len(), 2);
+            turn_live(&mut s, Some(false)).unwrap();
+            assert!(s.wait(Instant::now()) <= POLL, "nothing wakes it");
+            assert!(terminal.got().is_empty());
+            terminal.draft.store(false, Ordering::SeqCst);
+            until_sent(&mut s);
+            let got: Vec<String> = terminal.got().into_iter().map(|got| got.1).collect();
+            if first == Sent::Yes {
+                assert_eq!(got, ["One.", "Two."]);
+            } else {
+                assert_eq!(
+                    (got, typed_now(&typed)),
+                    (vec!["Two.".into()], "One.\n".into())
+                );
+            }
+        }
+    }
+
+    /// Not sent, and the screen locked meanwhile: it is not typed there.
+    /// Its window closed, live mode ends, as it would for one typed.
+    #[test]
+    fn a_turn_not_sent_straight_is_typed_only_where_it_may_be() {
+        for lock in [true, false] {
+            let (room, (typed, terminal)) = (OpenMic::default(), straight(true));
+            let dir = tempfile::tempdir().unwrap();
+            let apps = [(1, HERDR), (2, SAFARI)];
+            let mut s = live_in(vec!["One. "], &room, &typed, &apps, &[], dir.path());
+            *terminal.ends.lock().unwrap() = vec![Sent::No];
+            terminal.draft.store(true, Ordering::SeqCst);
+            say_a_turn(&mut s, &room);
+            if lock {
+                s.locked = Box::new(|| true);
+            } else {
+                typed.close(1, 2);
+            }
+            terminal.draft.store(false, Ordering::SeqCst);
+            until_sent(&mut s);
+            assert_eq!(typed_now(&typed), "");
+            assert_eq!(notice(&s), Some(Why::Window));
+            assert_eq!(is_live(&s), lock);
+        }
+    }
+
+    /// A password being typed: nothing is sent, as nothing is typed.
+    #[test]
+    fn nothing_is_sent_straight_while_secure_input_lasts() {
+        for herdr in [true, false] {
+            let (room, (typed, terminal)) = (OpenMic::default(), straight(herdr));
+            let dir = tempfile::tempdir().unwrap();
+            let apps = [(1, HERDR)];
+            let mut s = live_in(vec!["One. "], &room, &typed, &apps, &[], dir.path());
+            typed.password.store(true, Ordering::SeqCst);
+            say_a_turn(&mut s, &room);
+            until_sent(&mut s);
+            assert!(terminal.got().is_empty() && typed_now(&typed).is_empty());
+            assert_eq!(notice(&s), Some(Why::Secure));
+        }
+    }
+
+    /// A key's dictation goes straight to Rex, with no Return, and is
+    /// typed into Herdr.
+    #[test]
+    fn a_key_s_dictation_goes_straight_to_rex_alone() {
+        for herdr in [true, false] {
+            let (typed, terminal) = straight(herdr);
+            typed.show(&[(1, HERDR)]);
+            let mut s = session(vec!["hello "], &typed);
+            press(&mut s, HOLD);
+            past_the_tail(&mut s);
+            if herdr {
+                assert_eq!(typed_now(&typed), "hello ");
+                assert!(terminal.got().is_empty());
+            } else {
+                assert_eq!(terminal.got(), [(0, "hello ".to_string(), false)]);
+                assert_eq!(typed_now(&typed), "");
+            }
+        }
+    }
+
+    /// One Rex did not type is typed as ever; one it may have is not.
+    #[test]
+    fn a_key_s_dictation_rex_did_not_type_is_typed() {
+        for (end, text, why) in [
+            (Sent::No, "hello ", None),
+            (Sent::Unsure, "", Some(Why::Typing)),
+        ] {
+            let (typed, terminal) = straight(false);
+            typed.show(&[(1, HERDR)]);
+            *terminal.ends.lock().unwrap() = vec![end];
+            let mut s = session(vec!["hello "], &typed);
+            press(&mut s, HOLD);
+            past_the_tail(&mut s);
+            assert_eq!(typed_now(&typed), text);
+            assert_eq!(notice(&s), why);
+        }
+    }
+
     /// Where no window could be told as live mode began, the first turn
     /// that can tell one pins it; what is said with none to go to is kept,
     /// not typed into whatever comes to the front.
@@ -4221,6 +4584,27 @@ pub(crate) mod tests {
         assert_eq!(typed_now(&typed), "I think we\n");
         assert_eq!(chat_in(&kept), 0.0, "the side chat was heard");
         assert_eq!(say.held(), 0, "agents may speak in a pause");
+    }
+
+    /// The turn a hold ends goes straight to a terminal that takes it, as
+    /// any other does, while live mode is paused.
+    #[test]
+    fn a_turn_sent_by_a_hold_goes_straight_to_its_terminal() {
+        for herdr in [true, false] {
+            let (room, say) = (OpenMic::default(), Say::default());
+            let (typed, terminal) = straight(herdr);
+            room.then(500, 2000);
+            let engine = Box::new(Turns(vec!["I think we "], false));
+            let mut s = live(engine, &room, &typed, &System::default(), &say);
+            turn_live(&mut s, Some(true)).unwrap();
+            ticks(&mut s, 15);
+            assert!(s.current.is_some(), "no turn started");
+            hold(&mut s, &room);
+            until_sent(&mut s);
+            assert!(s.trigger.paused() && is_live(&s));
+            assert_eq!(terminal.got(), [(0, "I think we".to_string(), true)]);
+            assert_eq!(typed_now(&typed), "");
+        }
     }
 
     /// Where a held key would reach the typing, a hold's turn is typed, and
@@ -6631,6 +7015,25 @@ pub(crate) mod tests {
             "Pay the installment but actually it waits. "
         );
         assert_eq!(erased(&typed), ". ".len(), "only the first's ending");
+    }
+
+    /// So in Rex, whose terminal takes the full stop back itself.
+    #[test]
+    fn a_sentence_said_over_two_dictations_is_joined_in_rex() {
+        let (typed, terminal) = straight(false);
+        typed.show(&[(1, HERDR)]);
+        let (mut s, _) = watched(&typed);
+        dictate(&mut s, "Pay the installment. ", ("", ""));
+        dictate(
+            &mut s,
+            "But actually it waits. ",
+            (" Pay the installment", " but actually it waits."),
+        );
+        let got = terminal.got();
+        assert_eq!(got[0], (0, "Pay the installment. ".to_string(), false));
+        assert_eq!(got[1].0, ". ".len());
+        assert_eq!(got[1].1, " but actually it waits. ");
+        assert_eq!(typed_now(&typed), "");
     }
 
     /// Heard as one stretch, two sentences stay two.
