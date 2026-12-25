@@ -35,7 +35,7 @@ woofer serves an MCP server at `http://127.0.0.1:9663/mcp` with one tool, `say`.
 
     claude mcp add -s user --transport http woofer http://127.0.0.1:9663/mcp
 
-Any other MCP client that speaks streamable HTTP can connect to the same URL (`woofer prompt` prints the agent instructions). Antigravity has a small plugin in [integrations/agy](integrations/agy/README.md).
+Any other MCP client that speaks streamable HTTP can connect to the same URL (`woofer prompt` prints the agent instructions). Antigravity also needs a small plugin, in [integrations/agy](integrations/agy/README.md).
 
 For agents running over SSH, forward port 9663.
 
