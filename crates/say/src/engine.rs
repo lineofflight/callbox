@@ -140,12 +140,22 @@ pub trait Output: Send + Sync {
         self.play_since(self.generation(), samples, rate)
     }
 
-    /// Queues `samples` to play straight after what was queued before them
-    /// and returns without waiting for them, so the next can be queued in
-    /// time. True when an interrupt after generation `since` means they
-    /// will not play. An output that cannot queue plays them whole first.
-    fn queue_since(&self, since: u64, samples: &[f32], rate: u32) -> anyhow::Result<bool> {
-        self.play_since(since, samples, rate)
+    /// Queues `samples` to play at `gain`, the user's volume, straight after
+    /// what was queued before them and returns without waiting for them, so
+    /// the next can be queued in time. True when an interrupt after
+    /// generation `since` means they will not play. The gain comes apart
+    /// from the samples so an output can meter speech as it is, whatever
+    /// the volume. An output that cannot queue plays them whole first,
+    /// scaled.
+    fn queue_since(
+        &self,
+        since: u64,
+        samples: &[f32],
+        rate: u32,
+        gain: f32,
+    ) -> anyhow::Result<bool> {
+        let scaled: Vec<f32> = samples.iter().map(|s| s * gain).collect();
+        self.play_since(since, &scaled, rate)
     }
 
     /// Blocks until everything queued has played. Returns true when

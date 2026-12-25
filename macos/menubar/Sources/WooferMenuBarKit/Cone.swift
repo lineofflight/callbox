@@ -26,18 +26,19 @@ public enum WooferIconState: Equatable {
 /// Quieter than this, an agent's turn has yet to sound.
 let quiet = 0.02
 
-/// The state for what `woofer now` says and the level heard, smoothed;
-/// `was`, the state last shown, keeps an agent speaking through the gaps
+/// The state for what `woofer now` says and how far the cone has moved,
+/// `level`; `heard`, the level as it was heard, `level` itself if not
+/// given, tells when an agent first sounds, however quiet; `was`, the state last shown, keeps an agent speaking through the gaps
 /// between its sentences. A dictation comes first, as what agents say
 /// waits for it, then an agent speaking, then `live`, live mode listening
 /// between turns as a dictation does, then a mute.
-public func iconState(dictating: Bool, speaking: Bool, muted: Bool, live: Bool = false, level: Double, was: WooferIconState = .atRest) -> WooferIconState {
+public func iconState(dictating: Bool, speaking: Bool, muted: Bool, live: Bool = false, level: Double, heard: Double? = nil, was: WooferIconState = .atRest) -> WooferIconState {
     if dictating {
         return .dictating(level: level)
     }
     if speaking {
         let held = if case .agentSpeaking = was { true } else { false }
-        return level > quiet || held ? .agentSpeaking(level: level) : .paused
+        return (heard ?? level) > quiet || held ? .agentSpeaking(level: level) : .paused
     }
     if live {
         return .dictating(level: level)
@@ -46,13 +47,23 @@ public func iconState(dictating: Bool, speaking: Bool, muted: Bool, live: Bool =
 }
 
 /// `state` under reduced motion: a voiced state at one size whatever the
-/// level, so only its colour says what it is.
+/// level, so its colour and its
+/// flare's gaps say what it is.
 public func steady(_ state: WooferIconState) -> WooferIconState {
     switch state {
     case .dictating: .dictating(level: 0.5)
     case .agentSpeaking: .agentSpeaking(level: 0.5)
     default: state
     }
+}
+
+/// How far, 0 to 1, a voice heard at `level` moves the cone. Speech an
+/// agent says stays within some 12 dB of its peaks, so it travels over
+/// -28 to -16 dBFS alone, and every syllable shows; `/level` reads -60 to
+/// -15. The window is fixed, so the cone never drifts as a voice goes on.
+/// The microphone, which hears any voice at any distance, uses it all.
+public func travel(_ level: Double, agent: Bool) -> Double {
+    agent ? min(max((45 * level - 32) / 12, 0), 1) : level
 }
 
 /// The level in a message of `/level`, `{"level":0.42}`, held to 0 to 1;
@@ -65,13 +76,12 @@ private struct LevelMessage: Decodable {
     let level: Double
 }
 
-/// A meter's needle: up at once as a voice comes, nearly all the way in
-/// a frame, and back fast as it goes, in before the next syllable, so the
-/// woofer thumps with each. Each is an exponential with its own time
-/// constant.
+/// A meter's needle: up fast as a voice comes and back a little slower as
+/// it goes, with no hold, so the cone follows each syllable out and in.
+/// Each way is an exponential with its own time constant.
 public struct Ballistics: Equatable {
-    static let attack: TimeInterval = 0.015
-    static let decay: TimeInterval = 0.08
+    static let attack: TimeInterval = 0.025
+    static let release: TimeInterval = 0.055
 
     public private(set) var value: Double
 
@@ -83,7 +93,7 @@ public struct Ballistics: Equatable {
     /// thousandth.
     public mutating func step(toward target: Double, over seconds: TimeInterval) {
         guard seconds > 0 else { return }
-        let constant = target > value ? Self.attack : Self.decay
+        let constant = target > value ? Self.attack : Self.release
         value += (target - value) * (1 - exp(-seconds / constant))
         if abs(target - value) < 0.001 {
             value = target
@@ -93,33 +103,6 @@ public struct Ballistics: Equatable {
     /// Whether it has landed on `target`, so frames can stop.
     public func settled(at target: Double) -> Bool {
         value == target
-    }
-}
-
-/// Whether a voice is loud, from the needle's level: loud once it
-/// reaches `on`, and until it falls under `off`, so a level held near
-/// the line doesn't flicker.
-public struct Loudness: Equatable {
-    static let on = 0.35
-    static let off = 0.25
-
-    public private(set) var loud = false
-
-    public init() {}
-
-    public mutating func hear(_ level: Double) {
-        loud = loud ? level >= Self.off : level >= Self.on
-    }
-
-    /// `state` as the menu bar shows it: a voice in one of two poses,
-    /// silent or at its peak, nothing between, so each syllable thumps.
-    public func pose(_ state: WooferIconState) -> WooferIconState {
-        let level = loud ? 1.0 : 0
-        return switch state {
-        case .dictating: .dictating(level: level)
-        case .agentSpeaking: .agentSpeaking(level: level)
-        default: state
-        }
     }
 }
 
@@ -134,29 +117,46 @@ public enum IconTint: Equatable {
     case template, dictating, agent
 
     /// The app's colours, as sRGB hex, for a light menu bar and a dark;
-    /// none for `template`. Warm orange, your voice: Apple's system
-    /// orange, as the menu bar's own microphone indicator, which the app
-    /// draws as `NSColor.systemOrange` to follow it. Calm blue, an
-    /// agent's, darker on a light bar to stand out on it.
+    /// none for `template`. Warm orange, your voice; calm blue, an
+    /// agent's. Each is dark enough on a light bar, and light enough on a
+    /// dark one, to stand out at 0.75, the faintest a part is drawn.
     public var shades: (light: Int, dark: Int)? {
         switch self {
         case .template: nil
-        case .dictating: (0xFF8D28, 0xFF9230)
-        case .agent: (0x007AFF, 0x33A1FF)
+        case .dictating: (0xAC4A00, 0xFF9230)
+        case .agent: (0x0056BE, 0x33A1FF)
         }
     }
 }
 
-/// A circle stroked about the icon's centre, in points.
+/// Where a ring is cut, each cut 36 degrees wide: nowhere, at 12 and 6
+/// o'clock, or at 3 and 9.
+public enum IconGaps: Equatable {
+    case none, topAndBottom, sides
+
+    /// What the cuts leave, in degrees anticlockwise from 3 o'clock; none
+    /// for a whole ring.
+    public var arcs: [ClosedRange<Double>] {
+        switch self {
+        case .none: []
+        case .topAndBottom: [108...252, 288...432]
+        case .sides: [18...162, 198...342]
+        }
+    }
+}
+
+/// A circle stroked about the icon's centre, in points, whole or cut.
 public struct IconRing: Equatable {
     public let radius: Double
     public let width: Double
     public let opacity: Double
+    public let gaps: IconGaps
 
-    public init(radius: Double, width: Double, opacity: Double) {
+    public init(radius: Double, width: Double, opacity: Double, gaps: IconGaps = .none) {
         self.radius = radius
         self.width = width
         self.opacity = opacity
+        self.gaps = gaps
     }
 }
 
@@ -175,24 +175,24 @@ public struct IconPause: Equatable {
 }
 
 /// What to draw for a state, in the icon's 20 points about its centre:
-/// a woofer. The driver, a disc of radius `driver`, none for 0, or a pause
-/// sign in its place; its rings, the flare and the bezel at the edge; all
-/// at `opacity`, `darkOpacity` on a dark menu bar; and a slash from top
+/// a woofer. The driver, a disc of radius `driver`, none for 0, at
+/// `driverOpacity`, or a pause sign in its place; its rings, the flare and
+/// the bezel at the edge; all at `opacity`; and a slash from top
 /// left to bottom right `slash` wide, none for 0.
 public struct IconShape: Equatable {
     public let tint: IconTint
     public let opacity: Double
-    public let darkOpacity: Double
     public let driver: Double
+    public let driverOpacity: Double
     public let pause: IconPause?
     public let rings: [IconRing]
     public let slash: Double
 
-    init(tint: IconTint, opacity: Double, darkOpacity: Double? = nil, driver: Double, pause: IconPause?, rings: [IconRing], slash: Double) {
+    init(tint: IconTint, opacity: Double, driver: Double, driverOpacity: Double = 1, pause: IconPause?, rings: [IconRing], slash: Double) {
         self.tint = tint
         self.opacity = opacity
-        self.darkOpacity = darkOpacity ?? opacity
         self.driver = driver
+        self.driverOpacity = driverOpacity
         self.pause = pause
         self.rings = rings
         self.slash = slash
@@ -206,18 +206,11 @@ private let flare = IconRing(radius: 5.85, width: 0.65, opacity: 0.85)
 private let bezel = IconRing(radius: 9.05, width: 1.1, opacity: 1)
 private let pause = IconPause(width: 1.6, height: 5.6, gap: 2)
 
-/// The woofer at a voice's peak: silent, it is the woofer at rest, so it
-/// thumps out from there, a clear gap between each part even at the peak.
-private let peak = (
-    driver: 3.75,
-    flare: IconRing(radius: 6.375, width: 0.775, opacity: 0.925),
-    bezel: IconRing(radius: 9.125, width: 1.2, opacity: 1)
-)
-/// How lit the woofer is in silence: a voice brings it to full, so each
-/// hit flashes as well as thumps. A dark menu bar dims it less, so the
-/// colours hold 4.3:1 or more against it; the peak is about 1.4 times
-/// the contrast of silence.
-private let dim = (light: 0.7, dark: 0.8)
+/// The woofer in a voice, silent and at its peak: the driver and the flare
+/// pump and brighten between the two, a clear gap between each part even
+/// at the peak, inside the bezel, which holds still so the movement shows.
+private let silent = (driver: 2.2, driverOpacity: 0.8, flare: IconRing(radius: 5.25, width: 0.9, opacity: 0.75))
+private let peak = (driver: 4.45, driverOpacity: 1.0, flare: IconRing(radius: 6.75, width: 1, opacity: 1))
 
 /// The shape for `state`.
 public func iconShape(_ state: WooferIconState) -> IconShape {
@@ -226,9 +219,9 @@ public func iconShape(_ state: WooferIconState) -> IconShape {
     case .atRest:
         return IconShape(tint: .template, opacity: 0.75, driver: driver, pause: nil, rings: rest, slash: 0)
     case .dictating(let level):
-        return woofer(.dictating, level: level)
+        return woofer(.dictating, gaps: .topAndBottom, level: level)
     case .agentSpeaking(let level):
-        return woofer(.agent, level: level)
+        return woofer(.agent, gaps: .sides, level: level)
     case .paused:
         return IconShape(tint: .template, opacity: 1, driver: 0, pause: pause, rings: rest, slash: 0)
     case .muted:
@@ -236,29 +229,37 @@ public func iconShape(_ state: WooferIconState) -> IconShape {
     }
 }
 
-/// The woofer for a voice at `level`: at rest, dimmed, while silent,
-/// thumping out toward its peak and lighting up as the level rises.
-private func woofer(_ tint: IconTint, level: Double) -> IconShape {
+/// The woofer for a voice at `level`, pumping out evenly toward its peak
+/// as the level rises, its flare cut at `gaps`: whose voice it is, without
+/// the colour.
+private func woofer(_ tint: IconTint, gaps: IconGaps, level: Double) -> IconShape {
     let level = min(max(level, 0), 1)
-    let rings = [mix(flare, peak.flare, level), mix(bezel, peak.bezel, level)]
-    return IconShape(tint: tint, opacity: mix(dim.light, 1, level), darkOpacity: mix(dim.dark, 1, level), driver: mix(driver, peak.driver, level), pause: nil, rings: rings, slash: 0)
+    let flare = IconRing(
+        radius: mix(silent.flare.radius, peak.flare.radius, level),
+        width: mix(silent.flare.width, peak.flare.width, level),
+        opacity: mix(silent.flare.opacity, peak.flare.opacity, level),
+        gaps: gaps
+    )
+    return IconShape(
+        tint: tint, opacity: 1,
+        driver: mix(silent.driver, peak.driver, level), driverOpacity: mix(silent.driverOpacity, peak.driverOpacity, level),
+        pause: nil, rings: [flare, bezel], slash: 0
+    )
 }
 
 private func mix(_ from: Double, _ to: Double, _ amount: Double) -> Double {
     from + (to - from) * amount
 }
 
-private func mix(_ from: IconRing, _ to: IconRing, _ amount: Double) -> IconRing {
-    IconRing(radius: mix(from.radius, to.radius, amount), width: mix(from.width, to.width, amount), opacity: mix(from.opacity, to.opacity, amount))
-}
-
-/// What `--icon` draws: every state, a voice in both its poses, silent
-/// and at its peak, as the menu bar shows it.
+/// What `--icon` draws: every state, a voice silent, halfway and at
+/// its peak.
 public let iconSheet: [(label: String, state: WooferIconState)] = [
     ("At rest", .atRest),
     ("Dictating, silent", .dictating(level: 0)),
+    ("Dictating, half", .dictating(level: 0.5)),
     ("Dictating, peak", .dictating(level: 1)),
     ("Agent, silent", .agentSpeaking(level: 0)),
+    ("Agent, half", .agentSpeaking(level: 0.5)),
     ("Agent, peak", .agentSpeaking(level: 1)),
     ("Paused", .paused),
     ("Muted", .muted),

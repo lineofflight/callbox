@@ -19,10 +19,8 @@ enum Icon {
     }
 
     /// The tint's shades, resolved as the image is drawn; black for a
-    /// template, which macOS colours itself. A dictation is the system's
-    /// orange, so it tracks the microphone indicator beside it.
+    /// template, which macOS colours itself.
     static func color(_ tint: IconTint) -> NSColor {
-        if tint == .dictating { return .systemOrange }
         guard let shades = tint.shades else { return .black }
         return dynamic(light: shades.light, dark: shades.dark)
     }
@@ -44,18 +42,20 @@ enum Icon {
 
     /// `shape` in `color`, in `rect`'s 20 point space. The cone is drawn
     /// in a layer of its own, so the slash's margin cuts through it alone,
-    /// and the layer laid down at the shape's opacity for the menu bar it
-    /// is drawn on; the slash over it, whole.
+    /// and the layer laid down at the shape's opacity; the slash over it,
+    /// whole.
     static func draw(_ shape: IconShape, in rect: NSRect, color: NSColor) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
         let center = NSPoint(x: rect.midX, y: rect.midY)
-        let dark = NSAppearance.currentDrawing().bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
         context.saveGState()
-        context.setAlpha(dark ? shape.darkOpacity : shape.opacity)
+        context.setAlpha(shape.opacity)
         context.beginTransparencyLayer(auxiliaryInfo: nil)
         color.set()
         if shape.driver > 0 {
+            context.saveGState()
+            context.setAlpha(shape.driverOpacity)
             NSBezierPath(ovalIn: circle(center, shape.driver)).fill()
+            context.restoreGState()
         }
         if let pause = shape.pause {
             for side in [-1.0, 1.0] {
@@ -67,7 +67,7 @@ enum Icon {
         for ring in shape.rings {
             context.saveGState()
             context.setAlpha(ring.opacity)
-            let path = NSBezierPath(ovalIn: circle(center, ring.radius))
+            let path = outline(ring, center)
             path.lineWidth = ring.width
             path.stroke()
             context.restoreGState()
@@ -93,6 +93,18 @@ enum Icon {
         path.line(to: NSPoint(x: center.x + reach, y: center.y - reach))
         path.lineWidth = width
         path.lineCapStyle = .round
+        return path
+    }
+
+    /// The ring's line: a whole circle, or the arcs its gaps leave.
+    private static func outline(_ ring: IconRing, _ center: NSPoint) -> NSBezierPath {
+        guard ring.gaps != .none else { return NSBezierPath(ovalIn: circle(center, ring.radius)) }
+        let path = NSBezierPath()
+        for arc in ring.gaps.arcs {
+            let start = arc.lowerBound * .pi / 180
+            path.move(to: NSPoint(x: center.x + ring.radius * cos(start), y: center.y + ring.radius * sin(start)))
+            path.appendArc(withCenter: center, radius: ring.radius, startAngle: arc.lowerBound, endAngle: arc.upperBound)
+        }
         return path
     }
 

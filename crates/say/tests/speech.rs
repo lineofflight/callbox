@@ -56,11 +56,18 @@ struct Kept {
 
 impl Output for Kept {
     fn play_since(&self, since: u64, samples: &[f32], rate: u32) -> anyhow::Result<bool> {
-        self.queue_since(since, samples, rate)
+        self.queue_since(since, samples, rate, 1.0)
     }
 
-    fn queue_since(&self, _since: u64, samples: &[f32], rate: u32) -> anyhow::Result<bool> {
-        let run = (Instant::now(), samples.to_vec(), rate);
+    fn queue_since(
+        &self,
+        _since: u64,
+        samples: &[f32],
+        rate: u32,
+        gain: f32,
+    ) -> anyhow::Result<bool> {
+        let scaled = samples.iter().map(|s| s * gain).collect();
+        let run = (Instant::now(), scaled, rate);
         self.runs.lock().unwrap().push(run);
         Ok(false)
     }
