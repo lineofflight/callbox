@@ -1,4 +1,4 @@
-//! Drawing listen's settings and status into a part of `callbox config`'s
+//! Drawing listen's settings and status into a part of `woofer config`'s
 //! screen.
 
 use super::app::{App, Mode, Row, rows};
@@ -35,7 +35,7 @@ fn hint(app: &App, row: Row) -> &'static str {
             100 => "the Mac's other sound is left at your volume",
             _ => "of your volume, for other sound while you dictate",
         },
-        Row::Key if !app.own_key => "bound there to callbox key press and release",
+        Row::Key if !app.own_key => "bound there to woofer key press and release",
         Row::Key | Row::Sounds | Row::History | Row::BuiltinVocabulary | Row::Vocabulary => {
             row.help()
         }
@@ -193,7 +193,7 @@ mod tests {
         let text = render(&App::keyed(&Config::default(), false));
         assert!(text.contains("your compositor's"), "{text}");
         assert!(
-            text.contains("bound there to callbox key press and release"),
+            text.contains("bound there to woofer key press and release"),
             "{text}"
         );
         assert!(!text.contains("Right Command"), "{text}");

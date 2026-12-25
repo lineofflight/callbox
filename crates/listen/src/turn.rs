@@ -299,8 +299,8 @@ mod tests {
     #[test]
     fn a_thought_said_as_finished_ends_at_its_mark() {
         for text in [
-            "Change the port to 2255.",
-            "Change the port to 2255. ",
+            "Change the port to 9663.",
+            "Change the port to 9663. ",
             "Why does it fail?",
             "What is this for?",
             "Ship it!",
@@ -369,7 +369,7 @@ mod tests {
     #[test]
     fn nothing_is_judged_before_the_look() {
         let mut turn = Turn::default();
-        turn.push("Change the port to 2255.");
+        turn.push("Change the port to 9663.");
         let verdict = turn.verdict(
             audio(10, LOOK - ms(20)),
             STEP,
@@ -392,7 +392,7 @@ mod tests {
                 Some(held.to_string())
             }
         };
-        let verdict = turn.verdict(audio(10, LOOK), STEP, peek(" to 2255."), |_| Some(0.8));
+        let verdict = turn.verdict(audio(10, LOOK), STEP, peek(" to 9663."), |_| Some(0.8));
         let want = Verdict {
             ending: Ending::Finished,
             words: 5,
@@ -417,7 +417,7 @@ mod tests {
     #[test]
     fn a_doubted_voice_is_heard_again() {
         let mut turn = Turn::default();
-        turn.push("Change the port to 2255.");
+        turn.push("Change the port to 9663.");
         let heard = Cell::new(0);
         let mut at = |quiet, score| {
             let judge = |_: &[f32]| {
@@ -516,7 +516,7 @@ mod tests {
     #[test]
     fn without_a_look_the_pause_is_heard_out_first() {
         let mut turn = Turn::default();
-        turn.push("Change the port to 2255.");
+        turn.push("Change the port to 9663.");
         assert_eq!(turn.verdict(audio(10, LOOK), STEP, || None, |_| None), None);
         let early = heard_out(STEP) - ms(20);
         assert_eq!(

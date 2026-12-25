@@ -20,7 +20,7 @@ pub enum Gender {
 }
 
 impl Gender {
-    /// As `callbox config` shows it beside a voice's name.
+    /// As `woofer config` shows it beside a voice's name.
     pub fn word(self) -> &'static str {
         match self {
             Gender::Female => "female",
@@ -35,7 +35,7 @@ pub struct Voice {
     pub id: &'static str,
     /// As the screen shows it.
     pub name: &'static str,
-    /// Kyutai's label for it, which `callbox config` groups the voices by;
+    /// Kyutai's label for it, which `woofer config` groups the voices by;
     /// `None` for the user's own.
     pub language: Option<Language>,
     pub gender: Option<Gender>,
@@ -49,7 +49,7 @@ pub const DEFAULT: &str = "charles";
 /// The longest id a user's voice may have.
 pub const MAX_ID: usize = 32;
 
-/// What `callbox config` heads the user's own voices with.
+/// What `woofer config` heads the user's own voices with.
 pub const OWN_HEADING: &str = "Your voices";
 
 const fn v(

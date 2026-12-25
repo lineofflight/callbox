@@ -1,22 +1,22 @@
 // swift-tools-version: 5.9
-// The menu bar: a small app that runs `callbox` commands. Two targets:
-// CallboxMenuBarKit, the logic with no AppKit in it, which `swift test`
-// checks, and CallboxMenuBar, the app, which scripts/bundle.sh makes
-// Callbox.app's executable, beside callbox.
+// The menu bar: a small app that runs `woofer` commands. Two targets:
+// WooferMenuBarKit, the logic with no AppKit in it, which `swift test`
+// checks, and WooferMenuBar, the app, which scripts/bundle.sh makes
+// Woofer.app's executable, beside woofer.
 import PackageDescription
 
 let package = Package(
-    name: "CallboxMenuBar",
+    name: "WooferMenuBar",
     platforms: [.macOS(.v14)],
     targets: [
-        .target(name: "CallboxMenuBarKit"),
+        .target(name: "WooferMenuBarKit"),
         .executableTarget(
-            name: "CallboxMenuBar",
-            dependencies: ["CallboxMenuBarKit"]
+            name: "WooferMenuBar",
+            dependencies: ["WooferMenuBarKit"]
         ),
         .testTarget(
-            name: "CallboxMenuBarKitTests",
-            dependencies: ["CallboxMenuBarKit"]
+            name: "WooferMenuBarKitTests",
+            dependencies: ["WooferMenuBarKit"]
         ),
     ]
 )

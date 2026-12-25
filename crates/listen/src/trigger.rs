@@ -367,7 +367,7 @@ mod tests {
     #[test]
     fn a_release_with_nothing_held_changes_nothing() {
         // On Linux the key's release is bound on its letter alone, so it
-        // fires for every one let go of, callbox's own typed ones included.
+        // fires for every one let go of, woofer's own typed ones included.
         let t0 = Instant::now();
         let mut t = Trigger::new();
         assert_eq!(t.on(Input::Up(t0)), Action::None);

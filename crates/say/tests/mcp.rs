@@ -324,7 +324,7 @@ async fn initialize_lists_speak_and_instructions() {
 
     let info = client.peer_info().unwrap().clone();
     let instructions = info.instructions.as_ref().unwrap();
-    assert_eq!(info.server_info.as_ref().unwrap().name, "callbox");
+    assert_eq!(info.server_info.as_ref().unwrap().name, "woofer");
     assert!(instructions.contains("call `say` before anything else"));
     assert!(instructions.contains("never speak more than twice in a turn"));
     assert!(instructions.contains(mcp::PERSONA));
@@ -422,7 +422,7 @@ async fn pi_is_pointed_at_a_guide_that_returns_the_instructions() {
     let info = client.peer_info().unwrap().clone();
     let pointer = info.instructions.as_deref().unwrap();
     assert!(
-        pointer.contains("`return await tools.mcp__callbox__guide({})`"),
+        pointer.contains("`return await tools.mcp__woofer__guide({})`"),
         "a script without `return` shows the model nothing: {pointer}"
     );
     assert!(!pointer.contains('\n'), "Pi shows the first line");
@@ -624,14 +624,14 @@ async fn health_says_which_agent_is_speaking() {
     shutdown.cancel();
 }
 
-/// A client whose requests carry `X-Callbox-Agent: <label>`, as an agent
+/// A client whose requests carry `X-Woofer-Agent: <label>`, as an agent
 /// set up to name itself sends them.
 fn labelled(port: u16, label: &str) -> StreamableHttpClientTransportConfig {
     use reqwest::header::{HeaderName, HeaderValue};
     let mut config =
         StreamableHttpClientTransportConfig::with_uri(format!("http://127.0.0.1:{port}/mcp"));
     config.custom_headers = [(
-        HeaderName::from_static("x-callbox-agent"),
+        HeaderName::from_static("x-woofer-agent"),
         HeaderValue::from_str(label).unwrap(),
     )]
     .into();
@@ -723,7 +723,7 @@ fn stateless(
             &serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": method, "params": params }),
         );
     if let Some(label) = label {
-        request = request.header("x-callbox-agent", label);
+        request = request.header("x-woofer-agent", label);
     }
     if method == "tools/call" {
         request = request.header("mcp-name", params["name"].as_str().unwrap());
@@ -771,7 +771,7 @@ async fn a_label_is_read_without_a_session() {
     shutdown.cancel();
 }
 
-/// A request that carries a known agent's label is callbox hearing from it,
+/// A request that carries a known agent's label is woofer hearing from it,
 /// which keeps an agent on another machine listed.
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 #[tokio::test]
@@ -1071,7 +1071,7 @@ async fn say_speaks_the_user_settings_with_the_request_over_them() {
         serde_json::json!({ "text": "hello" }),
         serde_json::json!({ "text": "hello", "volume": 0.5 }),
         serde_json::json!({ "text": "hello", "voice": "vera" }),
-        // A speed, as an older `callbox say` sent one, is passed over.
+        // A speed, as an older `woofer say` sent one, is passed over.
         serde_json::json!({ "text": "hello", "voice": "paul", "speed": 1.4 }),
     ] {
         assert_eq!(say(port, body).await, outcome("queued"));
@@ -1850,7 +1850,7 @@ async fn say_refuses_bad_text_voice_and_volume() {
         (serde_json::json!({ "text": "x".repeat(601) }), length),
         (
             serde_json::json!({ "text": "hello", "voice": "xx_nobody" }),
-            "voice: \"xx_nobody\" is not a voice (see `callbox config`)",
+            "voice: \"xx_nobody\" is not a voice (see `woofer config`)",
         ),
         (
             serde_json::json!({ "text": "hello", "volume": 0 }),
@@ -1887,7 +1887,7 @@ async fn health_and_loopback_guard() {
         .json()
         .await
         .unwrap();
-    assert_eq!(health["name"], "callbox");
+    assert_eq!(health["name"], "woofer");
     assert_eq!(health["state"], "idle");
     assert_eq!(health["speaking"], false);
     assert_eq!(health["voice"], "charles");
@@ -2101,7 +2101,7 @@ async fn a_missing_host_is_refused() {
 }
 
 /// A real client naming the server by `localhost` rather than
-/// `127.0.0.1`, as callbox never asks agents to, still gets in.
+/// `127.0.0.1`, as woofer never asks agents to, still gets in.
 #[tokio::test]
 async fn mcp_initialize_works_over_the_localhost_host() {
     let (port, shutdown) = start().await;
@@ -2113,7 +2113,7 @@ async fn mcp_initialize_works_over_the_localhost_host() {
     shutdown.cancel();
 }
 
-/// A daemon still starting, as `callbox run speech` serves one while it
+/// A daemon still starting, as `woofer run speech` serves one while it
 /// downloads and loads its models, on a free port: its speech waits on
 /// `pending` for the engine, and `startup` says how far the models have
 /// got.
@@ -2176,7 +2176,7 @@ async fn a_starting_daemon_says_how_far_it_has_got_and_speaks_once_the_models_ar
         shutdown,
     } = start_starting().await;
     let starting = health(port).await;
-    assert_eq!(starting["name"], "callbox");
+    assert_eq!(starting["name"], "woofer");
     assert_eq!(starting["state"], "starting");
     assert_eq!(starting["pid"], std::process::id());
     assert_eq!(starting["version"], env!("CARGO_PKG_VERSION"));
@@ -2282,7 +2282,7 @@ async fn a_starting_daemon_stops_on_shutdown() {
     assert_eq!(r.status(), 200);
     assert!(
         shutdown.is_cancelled(),
-        "so `callbox run speech` stops downloading"
+        "so `woofer run speech` stops downloading"
     );
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert_eq!(mcp::probe(port).await, Probe::Free);

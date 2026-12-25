@@ -25,7 +25,7 @@ pub use crate::tts::pocket::packs::{
 
 #[derive(Debug, Clone)]
 pub struct ModelFile {
-    /// What `callbox models`, the Status tab and a download's progress call
+    /// What `woofer models`, the Status tab and a download's progress call
     /// it: "Pocket TTS, English", or "voice".
     pub name: &'static str,
     pub file: Cow<'static, str>,
@@ -34,7 +34,7 @@ pub struct ModelFile {
     pub min_bytes: u64,
 }
 
-/// What `callbox models` and the Status tab list: each language's pack say
+/// What `woofer models` and the Status tab list: each language's pack say
 /// offers, by its name, where it is under `dir` and whether all of it is
 /// there; then `voice`, by its English state.
 pub fn listed(voice: &Voice, dir: &Path) -> Vec<(&'static str, PathBuf, bool)> {
@@ -54,7 +54,7 @@ pub fn listed(voice: &Voice, dir: &Path) -> Vec<(&'static str, PathBuf, bool)> {
     rows
 }
 
-/// callbox's cache directory (see `common::paths`), where the models are.
+/// woofer's cache directory (see `common::paths`), where the models are.
 pub fn cache_dir() -> anyhow::Result<PathBuf> {
     Ok(common::paths::cache_dir())
 }
@@ -64,7 +64,7 @@ pub fn path(file: &ModelFile) -> anyhow::Result<PathBuf> {
     Ok(cache_dir()?.join(file.file.as_ref()))
 }
 
-/// What an older callbox cached, relative to the cache directory, that
+/// What an older woofer cached, relative to the cache directory, that
 /// nothing fetches or reads now on this system, under any setting, tests
 /// included: only such a path goes here, as `prune` removes it, and one
 /// retired on one system alone goes behind its `cfg`.
@@ -134,7 +134,7 @@ fn retired() -> Vec<String> {
     paths
 }
 
-/// Removes each retired path `cache` holds, as callbox starts, logging
+/// Removes each retired path `cache` holds, as woofer starts, logging
 /// each and returning it with its size. One that is a link, or is
 /// reached through one, is left alone; one that can't be removed is
 /// warned of, and the rest go anyway.
@@ -225,7 +225,7 @@ pub async fn ensure(
 /// Downloads `model` into `dir` unless a copy that passes verification is
 /// already there. An exclusive lock on the `.part` file, or on Windows on
 /// a file beside it (see `lock_file`), makes this safe against a second
-/// downloader of the same model running at once (`callbox models` racing
+/// downloader of the same model running at once (`woofer models` racing
 /// the daemon's own first download): the second waits for the first to
 /// finish, then finds the finished, verified file instead of also
 /// downloading it. A download that was cut off is resumed from its
@@ -777,13 +777,13 @@ mod tests {
     }
 
     #[test]
-    fn cache_dir_ends_with_callbox() {
+    fn cache_dir_ends_with_woofer() {
         let dir = cache_dir().unwrap();
-        // `%LOCALAPPDATA%\callbox\cache` on Windows.
+        // `%LOCALAPPDATA%\woofer\cache` on Windows.
         let end = if cfg!(windows) {
-            "callbox/cache"
+            "woofer/cache"
         } else {
-            "callbox"
+            "woofer"
         };
         assert!(dir.ends_with(end), "{dir:?}");
         let charles = voice_file(Language::English, "charles").unwrap();
@@ -824,10 +824,10 @@ mod tests {
         paths
     }
 
-    /// What an older callbox cached goes, file or directory, and how much
+    /// What an older woofer cached goes, file or directory, and how much
     /// each was is told: a directory by all in it.
     #[test]
-    fn prune_removes_what_an_older_callbox_cached_and_says_how_much() {
+    fn prune_removes_what_an_older_woofer_cached_and_says_how_much() {
         let cache = tempfile::tempdir().unwrap();
         let kokoro = "pocket-tts-kokoro-voices-lineofflight";
         let emma =
@@ -919,7 +919,7 @@ mod tests {
     }
 
     /// The models say and listen read, the packs of other languages, what
-    /// callbox keeps as it runs, and anything else, nothing on the list,
+    /// woofer keeps as it runs, and anything else, nothing on the list,
     /// stay as they are, names close to a retired one's included.
     #[test]
     fn prune_leaves_everything_else() {
@@ -939,7 +939,7 @@ mod tests {
             "parakeet-unified-en-0.6b-onnx/vocab.txt",
             "sounds/start.wav",
             "agents.json",
-            "callbox.sock",
+            "woofer.sock",
             "kokoro-v1.0-fp32.onnx.bak",
             "kokoro-82m-coreml-mine/notes.txt",
             "pocket-tts-onnx-old/x",
@@ -1018,7 +1018,7 @@ mod tests {
     }
 
     /// The list holds plain paths inside the cache, and none of them is,
-    /// or holds, a file say fetches or reads: no pack's or callbox's, in
+    /// or holds, a file say fetches or reads: no pack's or woofer's, in
     /// any language or either format, nor a clone's.
     #[test]
     fn nothing_say_fetches_is_retired() {

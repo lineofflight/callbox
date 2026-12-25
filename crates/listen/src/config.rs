@@ -96,7 +96,7 @@ pub struct Config {
     pub sounds: bool,
     /// The Mac's other sound while you dictate.
     pub background: Background,
-    /// Keep the last few dictations, for `callbox history`.
+    /// Keep the last few dictations, for `woofer history`.
     pub history: bool,
     /// Hear the built-in names (`builtin`) too.
     pub builtin_vocabulary: bool,
@@ -440,7 +440,7 @@ mod tests {
         for text in [
             "[dictation]\nvolume = 20\n",
             "[dictation]\nlatency = 320\n",
-            "[dictation]\non_start = \"callbox hush\"\n",
+            "[dictation]\non_start = \"woofer hush\"\n",
             "[dictation]\nfix = false\n",
             "[dictation]\nfix = true\n",
         ] {

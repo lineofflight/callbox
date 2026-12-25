@@ -37,7 +37,7 @@ objc2-foundation = "0.3"
 ort.workspace = true
 parakeet-rs = "0.4.3"
 
-# Wayland's virtual keyboard, which callbox types through there; enigo
+# Wayland's virtual keyboard, which woofer types through there; enigo
 # keeps X11.
 [target.'cfg(target_os = "linux")'.dependencies]
 libc.workspace = true

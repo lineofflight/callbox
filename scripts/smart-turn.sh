@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 # Smart Turn v3.2 for hands-free dictation on a Mac: downloads Pipecat's
 # ONNX export (BSD-2-Clause, about 31 MB), converts it to Core ML in a
-# throwaway Python environment, and puts it with callbox's models, or in
+# throwaway Python environment, and puts it with woofer's models, or in
 # the directory given, as smart-turn-v3-coreml/SmartTurn.mlmodelc.
 #
 #   scripts/smart-turn.sh [models dir]
 #
-# Needs uv. callbox loads it as dictation turns on: restart dictation to
+# Needs uv. woofer loads it as dictation turns on: restart dictation to
 # pick it up. Without it, the words alone end a tapped dictation.
 set -euo pipefail
 
-models="${1:-$HOME/Library/Caches/callbox}"
+models="${1:-$HOME/Library/Caches/woofer}"
 here="$(cd "$(dirname "$0")" && pwd)"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT

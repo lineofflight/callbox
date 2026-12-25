@@ -1,6 +1,6 @@
-# callbox on Linux
+# woofer on Linux
 
-callbox builds and runs on Linux, though it ships for the Mac only. `scripts/check-linux.sh` builds and tests it in an Ubuntu VM.
+woofer builds and runs on Linux, though it ships for the Mac only. `scripts/check-linux.sh` builds and tests it in an Ubuntu VM.
 
 ## Build
 
@@ -22,7 +22,7 @@ The archive is a tar stream, so decompressing alone leaves a blob instead of the
 
 ## Run
 
-Nothing starts callbox at login on Linux, so run it from your compositor's session, where Wayland's variables are, as `exec callbox run` in sway's config. `callbox stop` stops that running callbox, and `callbox dictation on` turns dictation on in it. With none running, `callbox start` says how to start it.
+Nothing starts woofer at login on Linux, so run it from your compositor's session, where Wayland's variables are, as `exec woofer run` in sway's config. `woofer stop` stops that running woofer, and `woofer dictation on` turns dictation on in it. With none running, `woofer start` says how to start it.
 
 Pocket TTS and Parakeet run on the CPU through ONNX Runtime. Speech's English pack is about 170 MB here.
 
@@ -34,32 +34,32 @@ Dictation hears English by default, through Parakeet Unified, about 660 MB. With
 
 ## The key
 
-Wayland lets no app see global keys, so bind one in your compositor to `callbox key`, which reaches callbox over its socket:
+Wayland lets no app see global keys, so bind one in your compositor to `woofer key`, which reaches woofer over its socket:
 
-    callbox key press|release|toggle|cancel
+    woofer key press|release|toggle|cancel
 
 `toggle` starts a dictation or stops the one running, and `cancel` cancels one, as Esc does. In sway:
 
-    exec callbox run
-    bindsym --no-repeat F9 exec callbox key press
-    bindsym --release F9 exec callbox key release
+    exec woofer run
+    bindsym --no-repeat F9 exec woofer key press
+    bindsym --release F9 exec woofer key release
 
-callbox types through the compositor's virtual keyboard (sway, Hyprland), or through X11. Wayland doesn't say which app is in front, so a dictation is typed into whichever is when you stop.
+woofer types through the compositor's virtual keyboard (sway, Hyprland), or through X11. Wayland doesn't say which app is in front, so a dictation is typed into whichever is when you stop.
 
 In Hyprland the release needs the flags `rtin`, so it fires even when Super comes up first and a plain d still gets through:
 
-    exec-once = callbox run
-    bind = SUPER, D, exec, callbox key press
-    bindrtin = SUPER, D, exec, callbox key release
+    exec-once = woofer run
+    bind = SUPER, D, exec, woofer key press
+    bindrtin = SUPER, D, exec, woofer key release
 
 Or in Omarchy's `~/.config/hypr/bindings.lua`:
 
-    o.bind_hold("SUPER + D", "Start dictation", "callbox key press", "Stop dictation", "callbox key release")
+    o.bind_hold("SUPER + D", "Start dictation", "woofer key press", "Stop dictation", "woofer key release")
 
-While it types, callbox has Hyprland match no bind against its own keyboard, so a Super still held doesn't turn your words into shortcuts. If the log says Hyprland didn't, add this to `hyprland.conf`:
+While it types, woofer has Hyprland match no bind against its own keyboard, so a Super still held doesn't turn your words into shortcuts. If the log says Hyprland didn't, add this to `hyprland.conf`:
 
     device {
-        name = hl-virtual-keyboard-callbox
+        name = hl-virtual-keyboard-woofer
         keybinds = false
     }
 
@@ -67,9 +67,9 @@ While it types, callbox has Hyprland match no bind against its own keyboard, so 
 
 | What | Where |
 | --- | --- |
-| `config.toml`, `vocabulary.txt` | `$XDG_CONFIG_HOME/callbox` |
-| History, stats, your own voices | `$XDG_DATA_HOME/callbox` |
-| Models | `$XDG_CACHE_HOME/callbox` |
-| Logs | `$XDG_CACHE_HOME/callbox/logs` |
+| `config.toml`, `vocabulary.txt` | `$XDG_CONFIG_HOME/woofer` |
+| History, stats, your own voices | `$XDG_DATA_HOME/woofer` |
+| Models | `$XDG_CACHE_HOME/woofer` |
+| Logs | `$XDG_CACHE_HOME/woofer/logs` |
 
-The XDG directories fall back to `~/.config`, `~/.local/share` and `~/.cache`. callbox's socket is `$XDG_RUNTIME_DIR/callbox.sock`.
+The XDG directories fall back to `~/.config`, `~/.local/share` and `~/.cache`. woofer's socket is `$XDG_RUNTIME_DIR/woofer.sock`.

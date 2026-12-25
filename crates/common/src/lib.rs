@@ -1,4 +1,4 @@
-//! What say and listen share, and the `callbox` binary with them: where the
+//! What say and listen share, and the `woofer` binary with them: where the
 //! files live, say's port, the daemon's socket, how loud what is heard
 //! is and the words a dictation hears, for a panel, resampling, checking
 //! a download, the vocabulary file's format, which directory a project's
@@ -19,7 +19,7 @@ pub mod verify;
 pub mod vocabulary;
 pub mod words;
 
-/// The systems callbox runs on, as a value, so a test can ask for any of
+/// The systems woofer runs on, as a value, so a test can ask for any of
 /// them on any.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Os {
@@ -40,12 +40,12 @@ impl Os {
 }
 
 /// say's port, CALL on a phone keypad.
-pub const DEFAULT_PORT: u16 = 2255;
+pub const DEFAULT_PORT: u16 = 9663;
 
-/// say's port: `CALLBOX_PORT` moves say, and everything that talks to it,
-/// off 2255, so tests and a development build never reach the user's own.
+/// say's port: `WOOFER_PORT` moves say, and everything that talks to it,
+/// off 9663, so tests and a development build never reach the user's own.
 pub fn port() -> u16 {
-    port_from(std::env::var("CALLBOX_PORT").ok().as_deref())
+    port_from(std::env::var("WOOFER_PORT").ok().as_deref())
 }
 
 /// The port `value` names, trimmed; `DEFAULT_PORT` when it is missing,
@@ -58,7 +58,7 @@ pub fn port_from(value: Option<&str>) -> u16 {
 }
 
 /// What say and listen share in the one daemon: what say's WebSockets
-/// send a panel of the user's own, how loud what callbox hears or plays
+/// send a panel of the user's own, how loud what woofer hears or plays
 /// is, on `/level`, and a dictation's words, on `/words`, each noted only
 /// while a client listens; and the terms agents said lately, which say
 /// notes and dictations are heard with. Cheap to clone; every clone
@@ -70,8 +70,8 @@ pub struct Feeds {
     pub spoken: spoken::Spoken,
 }
 
-/// Tells the daemon that what callbox is doing may have changed: speech's
-/// line or its gate, a dictation starting or ending, so `callbox now` hears
+/// Tells the daemon that what woofer is doing may have changed: speech's
+/// line or its gate, a dictation starting or ending, so `woofer now` hears
 /// of it at once. It reads the parts again and counts a change only where
 /// they differ, so telling too often costs nothing. Nobody is told by
 /// default, as in tests and a part run alone.
@@ -98,12 +98,12 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[test]
-    fn callbox_port_moves_the_port() {
+    fn woofer_port_moves_the_port() {
         assert_eq!(port_from(Some("7790")), 7790);
         assert_eq!(port_from(Some(" 7790 ")), 7790);
-        assert_eq!(port_from(None), 2255);
+        assert_eq!(port_from(None), 9663);
         for bad in ["", "0", "x", "abc", "70000"] {
-            assert_eq!(port_from(Some(bad)), 2255, "{bad:?}");
+            assert_eq!(port_from(Some(bad)), 9663, "{bad:?}");
         }
     }
 

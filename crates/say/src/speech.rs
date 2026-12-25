@@ -148,7 +148,7 @@ impl Drop for Deferred {
 }
 
 /// Every agent reply, appended to a file as a line of JSON with its agent,
-/// text and language, for an eval to see what was said: the file `callbox
+/// text and language, for an eval to see what was said: the file `woofer
 /// run say --serve-only --speak-log FILE` names.
 pub struct Transcript(std::sync::Mutex<std::fs::File>);
 
@@ -248,7 +248,7 @@ impl Speech {
     }
 
     /// As it was, muted as `file` keeps the user's mute, and keeping it
-    /// there from now on, so callbox restarting leaves it as it was.
+    /// there from now on, so woofer restarting leaves it as it was.
     pub fn keeping_mute(self, file: PathBuf) -> Self {
         Self {
             mute: Mute::kept(file),
@@ -2069,8 +2069,8 @@ mod tests {
         let claude = Speaker {
             pid: 7,
             name: "claude".into(),
-            project: Some("~/code/callbox".into()),
-            folder: Some("/Users/me/code/callbox".into()),
+            project: Some("~/code/woofer".into()),
+            folder: Some("/Users/me/code/woofer".into()),
             label: Some("t3".into()),
         };
         s.speak_for(
@@ -2085,7 +2085,7 @@ mod tests {
     }
 
     /// Each place taken or given up in line, and the gate closing and
-    /// opening, is told, for `callbox now`.
+    /// opening, is told, for `woofer now`.
     #[test]
     fn a_change_to_the_line_or_the_gate_is_told() {
         let told = Arc::new(AtomicU64::new(0));
@@ -2106,7 +2106,7 @@ mod tests {
     }
 
     /// Muting, unmuting, and a mute ending by itself, as the clock that
-    /// sets the quiet hours finds it, are each told, for `callbox now`.
+    /// sets the quiet hours finds it, are each told, for `woofer now`.
     #[test]
     fn a_change_to_whether_speech_is_muted_is_told() {
         let told = Arc::new(AtomicU64::new(0));

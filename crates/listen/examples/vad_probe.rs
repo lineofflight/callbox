@@ -5,10 +5,10 @@
 //! and the level then, and the loudest level heard, never audio:
 //! `cargo run --release -p listen --example vad_probe -- [seconds] [clip]`.
 //! Play say's voice and keep quiet to see whether it trips detection;
-//! talk over it to see how fast it flips. `CALLBOX_PROBE_PLAYER` names
+//! talk over it to see how fast it flips. `WOOFER_PROBE_PLAYER` names
 //! another player, as `/usr/bin/say -a <device id>` given words for
 //! `clip`, to play a voice through an output detection doesn't cancel;
-//! `CALLBOX_PROBE_VAD=off` leaves detection off, to compare levels.
+//! `WOOFER_PROBE_VAD=off` leaves detection off, to compare levels.
 
 use listen::audio::{capture, vad};
 use std::process::Command;
@@ -22,7 +22,7 @@ fn main() -> anyhow::Result<()> {
     let clip = std::env::args().nth(2);
     let mut recording = capture::start(common::level::Level::default())?;
     // Off, to compare what the microphone hears without it.
-    let off = std::env::var("CALLBOX_PROBE_VAD").is_ok_and(|v| v == "off");
+    let off = std::env::var("WOOFER_PROBE_VAD").is_ok_and(|v| v == "off");
     let voice: vad::Voice = if off {
         Box::new(|| false)
     } else if let Some(voice) = vad::detect() {
@@ -31,7 +31,7 @@ fn main() -> anyhow::Result<()> {
         recording.cancel();
         anyhow::bail!("the default input has no voice detection");
     };
-    let player = std::env::var("CALLBOX_PROBE_PLAYER").unwrap_or("/usr/bin/afplay".into());
+    let player = std::env::var("WOOFER_PROBE_PLAYER").unwrap_or("/usr/bin/afplay".into());
     let mut player = match &clip {
         Some(clip) => {
             let mut words = player.split_whitespace();

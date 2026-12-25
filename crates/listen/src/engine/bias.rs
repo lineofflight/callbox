@@ -266,7 +266,7 @@ fn acronym(letters: &str, target: &str) -> Option<f32> {
         return None;
     }
     let d = edit_distance(letters, target);
-    (d <= 1).then(|| d as f32 / l as f32)
+    (d <= 1).then_some(d as f32 / l as f32)
 }
 
 /// Whether `text` is capitals alone, as an acronym is written.

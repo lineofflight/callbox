@@ -1,10 +1,10 @@
 # Config for `cargo about`, run by scripts/notices.sh to list the Rust
 # crates in a release archive's THIRD_PARTY_NOTICES.md.
 #
-# `targets` narrows the dependency graph to the platform callbox ships:
+# `targets` narrows the dependency graph to the platform woofer ships:
 # macOS on Apple Silicon (see the README's Install).
 # That drops crates that only apply to Windows or Linux builds CI also
-# exercises but callbox does not ship.
+# exercises but woofer does not ship.
 targets = ["aarch64-apple-darwin"]
 
 # Dev-dependencies (tests only) and build-dependencies (compiled and run
@@ -13,7 +13,7 @@ targets = ["aarch64-apple-darwin"]
 ignore-dev-dependencies = true
 ignore-build-dependencies = true
 
-# callbox's own crates, GPL-3.0-only, are not third-party: leaving them out
+# woofer's own crates, GPL-3.0-only, are not third-party: leaving them out
 # keeps GPL off the accepted list below, which is for dependencies.
 private = { ignore = true }
 
@@ -21,7 +21,7 @@ private = { ignore = true }
 # alternatives a few crates offer as one arm of an SPDX OR expression (so a
 # routine dependency bump doesn't suddenly fail here). All are permissive
 # or weak-copyleft-at-the-file-level (MPL-2.0); none is GPL, LGPL or AGPL,
-# which callbox forbids. cargo-about picks whichever accepted arm of an
+# which woofer forbids. cargo-about picks whichever accepted arm of an
 # OR expression is satisfied, so a crate offering, say, "MIT OR
 # Apache-2.0 OR LGPL-2.1-or-later" (r-efi, not in this target's graph
 # today) is taken under MIT, never under the LGPL arm.
