@@ -68,6 +68,18 @@ import Testing
         #expect(rows == [first, second])
     }
 
+    /// macOS 27 names Accessibility's pane anew; its address stays, as the
+    /// rows above open it.
+    @Test func eachPermissionIsNamedAsSystemSettingsNamesIt() {
+        #expect(Permission.accessibility.title(macOS27: false) == "Accessibility")
+        #expect(Permission.accessibility.title(macOS27: true) == "Device Control & Data Access")
+        for macOS27 in [false, true] {
+            #expect(Permission.microphone.title(macOS27: macOS27) == "Microphone")
+            #expect(permissionsHelp(macOS27: macOS27).contains(Permission.accessibility.title(macOS27: macOS27)))
+        }
+        #expect(permissionsHelp(macOS27: false) == "The Microphone to hear you, Accessibility to watch the key and type.")
+    }
+
     /// Only while dictation is on or on its way, and only while one is
     /// missing or dictation still waits.
     @Test func thePermissionsShowOnlyWhenTheyMatter() {

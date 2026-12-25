@@ -83,6 +83,19 @@ import Testing
         #expect(iconState(dictating: true, speaking: true, muted: false, live: true, level: 0.4, was: was) == .dictating(level: 0.4))
     }
 
+    /// Dictation waiting on permissions shows only over the icon at rest:
+    /// whatever woofer is doing, and a mute, come first.
+    @Test func waitingOnPermissionsShowsAtRestAlone() {
+        #expect(iconState(dictating: false, speaking: false, muted: false, waiting: true, level: 0) == .needsPermissions)
+        #expect(iconState(dictating: true, speaking: false, muted: false, waiting: true, level: 0) == .dictating(level: 0))
+        #expect(iconState(dictating: false, speaking: true, muted: false, waiting: true, level: 0) == .paused)
+        #expect(iconState(dictating: false, speaking: true, muted: false, waiting: true, level: 0.4) == .agentSpeaking(level: 0.4))
+        #expect(iconState(dictating: false, speaking: false, muted: false, live: true, waiting: true, level: 0) == .dictating(level: 0))
+        #expect(iconState(dictating: false, speaking: false, muted: true, waiting: true, level: 0) == .muted)
+        #expect(steady(.needsPermissions) == .needsPermissions)
+        #expect(WooferIconState.needsPermissions.label == "Needs permissions")
+    }
+
     /// Under reduced motion a voiced state holds one size whatever the
     /// level; the others are as they are.
     @Test func aSteadyIconHoldsOneLevel() {
@@ -293,11 +306,30 @@ import Testing
         #expect(shape.rings == iconShape(.atRest).rings)
     }
 
+    /// The woofer at rest with an orange dot on its bezel, inside the
+    /// icon, big enough to see at 1x.
+    @Test func needingPermissionsIsTheWooferAtRestWithADot() throws {
+        let (shape, rest) = (iconShape(.needsPermissions), iconShape(.atRest))
+        #expect(shape.tint == rest.tint && shape.opacity == rest.opacity)
+        #expect(shape.driver == rest.driver && shape.rings == rest.rings)
+        #expect(shape.pause == nil && shape.slash == 0)
+        let badge = try #require(shape.badge)
+        #expect(badge.tint == .dictating)
+        #expect(badge.radius >= 2.5 && badge.margin >= 1)
+        #expect(badge.offset + badge.radius <= iconSize / 2)
+        // Clear of the flare, its margin too.
+        let reach = badge.offset * 2.0.squareRoot() - badge.radius - badge.margin
+        #expect(reach >= rest.rings[0].radius - rest.rings[0].width / 2)
+        for state: WooferIconState in [.atRest, .paused, .muted, .dictating(level: 1), .agentSpeaking(level: 1)] {
+            #expect(iconShape(state).badge == nil, "\(state)")
+        }
+    }
+
     /// Whatever the state or level: it fits within 9.85 points of
     /// the centre, no stroke is thinner than a pixel at 1x, and a clear
     /// gap stands between the driver, the flare and the bezel.
     @Test func everyShapeFitsAndStandsApart() {
-        var states: [WooferIconState] = [.atRest, .paused, .muted]
+        var states: [WooferIconState] = [.atRest, .paused, .muted, .needsPermissions]
         for step in 0...20 {
             let level = Double(step) / 20
             states += [.dictating(level: level), .agentSpeaking(level: level)]
@@ -450,7 +482,7 @@ import Testing
             .atRest,
             .dictating(level: 0), .dictating(level: 0.5), .dictating(level: 1),
             .agentSpeaking(level: 0), .agentSpeaking(level: 0.5), .agentSpeaking(level: 1),
-            .paused, .muted,
+            .paused, .muted, .needsPermissions,
         ])
         #expect(Set(iconSheet.map(\.label)).count == iconSheet.count)
     }

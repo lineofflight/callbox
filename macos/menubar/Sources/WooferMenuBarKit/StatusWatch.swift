@@ -24,7 +24,7 @@ public struct StatusWatch {
     public mutating func read(_ read: Status?, at now: Date) {
         if let read, read.running {
             status = read
-            onItsWay = read.dictation == .waiting || read.dictation == .starting ? now : nil
+            onItsWay = read.dictation.isOnItsWay ? now : nil
         } else if let onItsWay, let status, now.timeIntervalSince(onItsWay) <= Self.patience {
             self.status = status.startingAgain()
         } else {

@@ -150,7 +150,7 @@ struct YouTab: View {
                 .disabled(!dictation.enabled)
             }
             if !model.permissions.isEmpty {
-                Row("Permissions:", help: "The Microphone to hear you, Accessibility to watch the key and type.") {
+                Row("Permissions:", help: permissionsHelp(macOS27: onMacOS27)) {
                     Permissions(rows: model.permissions) { model.give($0) }
                 }
             }
@@ -233,7 +233,7 @@ private struct Permissions: View {
         Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 10, verticalSpacing: 8) {
             ForEach(rows) { row in
                 GridRow {
-                    Text(row.permission.title)
+                    Text(row.permission.title(macOS27: onMacOS27))
                     Label {
                         Text(row.words).foregroundStyle(.secondary)
                     } icon: {
@@ -242,7 +242,7 @@ private struct Permissions: View {
                     }
                     if let button = row.button {
                         Button(button.title) { give(button) }
-                            .accessibilityLabel("\(button.title), \(row.permission.title)")
+                            .accessibilityLabel("\(button.title), \(row.permission.title(macOS27: onMacOS27))")
                     }
                 }
             }

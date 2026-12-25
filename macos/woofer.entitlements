@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
-	Hardened runtime entitlements for the woofer binary: one. say plays
+	Hardened runtime entitlements for the woofer binary and the menu bar
+	beside it: one. say plays
 	audio and serves a port on 127.0.0.1, and the hardened runtime asks
 	nothing for either; listen opens the microphone, which it does ask
 	for. Keep it so; an addition needs a note here saying what was
@@ -11,7 +12,9 @@
 
 	- com.apple.security.device.audio-input: listen records from the
 	  microphone while you hold or tap its key. Without it the hardened
-	  runtime refuses the capture, whatever the user has granted.
+	  runtime refuses the capture, whatever the user has granted. The
+	  menu bar never records but asks for the grant, which is refused
+	  with no dialog without it.
 
 	Deliberately absent:
 

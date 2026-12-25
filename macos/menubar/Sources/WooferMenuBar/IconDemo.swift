@@ -12,6 +12,7 @@ final class IconDemo: NSObject {
         let speaking: Bool
         let muted: Bool
         let voice: Bool
+        var waiting = false
     }
 
     private static let choices = [
@@ -21,6 +22,7 @@ final class IconDemo: NSObject {
         Choice(title: "Agent Speaking", dictating: false, speaking: true, muted: false, voice: true),
         Choice(title: "Paused", dictating: false, speaking: true, muted: false, voice: false),
         Choice(title: "Muted", dictating: false, speaking: false, muted: true, voice: false),
+        Choice(title: "Needs Permissions", dictating: false, speaking: false, muted: false, voice: false, waiting: true),
     ]
 
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -61,6 +63,7 @@ final class IconDemo: NSObject {
         guard let button = item.button else { return }
         let icon = StatusIcon(button: button)
         icon.show(dictating: choice.dictating, speaking: choice.speaking, muted: choice.muted)
+        icon.show(waiting: choice.waiting)
         self.icon = icon
         guard choice.voice else { return }
         started = CACurrentMediaTime()

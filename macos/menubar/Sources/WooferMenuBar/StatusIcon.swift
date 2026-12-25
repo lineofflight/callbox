@@ -15,6 +15,7 @@ final class StatusIcon {
     private var speaking = false
     private var muted = false
     private var live = false
+    private var waiting = false
     /// The last level heard.
     private var level = 0.0
     private var needle = Ballistics()
@@ -51,6 +52,13 @@ final class StatusIcon {
         // Nothing is heard between turns, whatever came last, unless live
         // mode listens.
         if !dictating && !speaking && !live { level = 0 }
+        update()
+    }
+
+    /// Whether dictation waits on permissions, which `woofer now` does not
+    /// say.
+    func show(waiting: Bool) {
+        self.waiting = waiting
         update()
     }
 
@@ -105,7 +113,7 @@ final class StatusIcon {
     private func advance(by seconds: TimeInterval) {
         needle.step(toward: target, over: seconds)
         let was = state
-        state = iconState(dictating: dictating, speaking: speaking, muted: muted, live: live, level: needle.value, heard: level, was: was)
+        state = iconState(dictating: dictating, speaking: speaking, muted: muted, live: live, waiting: waiting, level: needle.value, heard: level, was: was)
         let shape = iconShape(still ? steady(state) : state)
         guard shape != drawn, let button else { return }
         drawn = shape

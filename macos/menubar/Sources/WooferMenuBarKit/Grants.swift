@@ -29,24 +29,49 @@ public struct Grants: Equatable {
 public enum Permission: String, Equatable {
     case microphone, accessibility
 
-    /// As System Settings names it.
-    public var title: String {
+    /// As System Settings names it: Accessibility anew since `macOS27`.
+    public func title(macOS27: Bool) -> String {
         switch self {
         case .microphone: "Microphone"
-        case .accessibility: "Accessibility"
+        case .accessibility: macOS27 ? "Device Control & Data Access" : "Accessibility"
         }
     }
 
-    /// Its pane in System Settings' Privacy & Security.
+    /// Its pane in System Settings' Privacy & Security, whose address is
+    /// the same whatever macOS names it.
     var pane: URL? {
-        URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_\(title)")
+        let anchor = switch self {
+        case .microphone: "Privacy_Microphone"
+        case .accessibility: "Privacy_Accessibility"
+        }
+        return URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchor)")
+    }
+}
+
+/// The help under You's Permissions: what each is for.
+public func permissionsHelp(macOS27: Bool) -> String {
+    "The Microphone to hear you, \(Permission.accessibility.title(macOS27: macOS27)) to watch the key and type."
+}
+
+/// The dropdown's line while dictation waits for `grants`, nil when not
+/// known: the one missing by name. With none missing the daemon has yet to
+/// see them, and You says what to do.
+func permissionsTitle(_ grants: Grants?, macOS27: Bool) -> String {
+    guard let grants else { return "Grant dictation permissions…" }
+    switch (grants.microphone == .granted, grants.accessibility) {
+    case (false, false): return "Grant dictation permissions…"
+    case (false, true): return "Grant Microphone permission…"
+    case (true, false):
+        let title = Permission.accessibility.title(macOS27: macOS27)
+        return macOS27 ? "Grant \(title)…" : "Grant \(title) permission…"
+    case (true, true): return "Check dictation permissions…"
     }
 }
 
 /// What gives a permission that is missing.
 public struct PermissionButton: Equatable {
     public let title: String
-    /// What the daemon asks macOS for, showing its prompt, if anything.
+    /// What macOS is asked for, showing its prompt, if anything.
     public let asks: Permission?
     /// The pane of System Settings it then opens, if any.
     public let opens: URL?

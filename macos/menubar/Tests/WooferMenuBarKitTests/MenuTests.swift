@@ -231,6 +231,36 @@ import Testing
         #expect(liveSwitch(status: status(dictation: .waiting), turning: nil) == LiveSwitch(on: false, enabled: false, subtitle: "Needs permissions"))
     }
 
+    /// While dictation waits, a line under Live Mode names what it waits
+    /// for, and opens You.
+    @Test func waitingForPermissionsOffersToGrantThem() {
+        let held = MenuEntry.live(LiveSwitch(on: false, enabled: false, subtitle: "Needs permissions"))
+        let cases: [(Grants?, macOS27: Bool, title: String)] = [
+            (Grants(accessibility: true, microphone: .notAsked), false, "Grant Microphone permission…"),
+            (Grants(accessibility: true, microphone: .denied), true, "Grant Microphone permission…"),
+            (Grants(accessibility: false, microphone: .granted), false, "Grant Accessibility permission…"),
+            (Grants(accessibility: false, microphone: .granted), true, "Grant Device Control & Data Access…"),
+            (Grants(accessibility: false, microphone: .notAsked), true, "Grant dictation permissions…"),
+            (nil, false, "Grant dictation permissions…"),
+            // All there, but not seen yet: You says what to do.
+            (Grants(accessibility: true, microphone: .granted), false, "Check dictation permissions…"),
+        ]
+        for (grants, macOS27, title) in cases {
+            let waiting = status(dictation: .waiting, grants: grants)
+            let entries = menuEntries(status: waiting, history: two, macOS27: macOS27, now: at(12), calendar: calendar)
+            #expect(entries.prefix(5) == [held, .separator, .permissions(title: title), .separator, .disabled("Add to clipboard")])
+        }
+    }
+
+    @Test func onlyWaitingOffersToGrantPermissions() {
+        let missing = Grants(accessibility: false, microphone: .denied)
+        for state in [DictationState.off, .starting, .on, .failed] {
+            for entry in dropdown(status: status(dictation: state, grants: missing), history: two) {
+                if case .permissions = entry { Issue.record("offered while \(state)") }
+            }
+        }
+    }
+
     @Test func theLiveSwitchIsHeldWhileTurning() {
         #expect(liveSwitch(status: status(), turning: true) == LiveSwitch(on: true, enabled: false, subtitle: "Turning on…"))
         #expect(liveSwitch(status: status(live: true), turning: false) == LiveSwitch(on: false, enabled: false, subtitle: "Turning off…"))

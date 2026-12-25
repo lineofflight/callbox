@@ -1,8 +1,12 @@
 import AppKit
+import AVFoundation
 import ServiceManagement
 import SwiftUI
 import UniformTypeIdentifiers
 import WooferMenuBarKit
+
+/// Whether macOS names Accessibility as 27 does.
+let onMacOS27 = if #available(macOS 27, *) { true } else { false }
 
 /// The settings as the window shows them: read with `woofer config get
 /// --json` as it opens, each change written with `woofer config set`, off
@@ -50,7 +54,11 @@ final class SettingsModel: ObservableObject {
     var onHudSettingChanged: ((Bool) -> Void)?
     /// woofer's state as last read, for the Dictation switch and the
     /// Permissions under it.
-    @Published private(set) var status: Status?
+    @Published private(set) var status: Status? {
+        didSet { onStatus?(status) }
+    }
+    /// Told as `status` changes.
+    var onStatus: ((Status?) -> Void)?
     /// Decides that state, and whether to read it again soon.
     private var watch = StatusWatch()
     /// Which way the switch is being turned while `woofer dictation on` or
@@ -162,10 +170,12 @@ final class SettingsModel: ObservableObject {
         permissionRows(status: status)
     }
 
-    /// Gives a permission as `button` does: the daemon has macOS ask, and
-    /// System Settings opens at its pane. The daemon sees the grant come,
-    /// starting again for Accessibility, by itself.
+    /// Gives a permission as `button` does: macOS asks, and System Settings
+    /// opens at its pane. The daemon has it ask for Accessibility; for the
+    /// Microphone, this app does. The daemon sees the grant come, starting
+    /// again for Accessibility, by itself.
     func give(_ button: PermissionButton) {
+        if button.asks == .microphone { return askMicrophone() }
         guard let client else { return }
         DispatchQueue.global().async {
             let failed = button.asks.flatMap { client.ask(for: $0) }
@@ -177,6 +187,21 @@ final class SettingsModel: ObservableObject {
                 if let pane = button.opens {
                     NSWorkspace.shared.open(pane)
                 }
+                self.readStatus()
+            }
+        }
+    }
+
+    /// Has macOS show its Microphone dialog, for this app in front: asked
+    /// by the daemon, which launchd runs with no window, it refuses and
+    /// shows nothing. The grant is the daemon's too, as both are signed as
+    /// ht.lineofflig.woofer.
+    private func askMicrophone() {
+        NSApp.activate()
+        AVCaptureDevice.requestAccess(for: .audio) { granted in
+            DispatchQueue.main.async {
+                self.error = nil
+                log("the Microphone \(granted ? "granted" : "denied")")
                 self.readStatus()
             }
         }

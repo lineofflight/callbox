@@ -3,9 +3,9 @@
 # swift, in one Woofer.app inside the directory given. The menu bar is
 # its executable, what opening the app starts; woofer sits beside it,
 # where launchd runs it. Both are signed under the hardened runtime as
-# ht.lineofflig.woofer, the identifier macOS keeps the grants by:
-# woofer first, with the microphone entitlement, then the app around
-# it, whose menu bar needs none. Used by install.sh and release.sh.
+# ht.lineofflig.woofer, the identifier macOS keeps the grants by, with
+# the microphone entitlement: woofer first, then the app around it. Used
+# by install.sh and release.sh.
 #   scripts/bundle.sh <directory> [--require-timestamp]
 #
 # The identity is WOOFER_SIGN_IDENTITY (from the environment or .env),
@@ -64,12 +64,13 @@ fi
 # woofer is signed with the app's identifier, which codesign would take
 # from Info.plist anyway, said outright: macOS keeps the Microphone and
 # Accessibility by that identifier and the team, so the grants hold with
-# the menu bar as the app's executable. The entitlement is woofer's
-# alone: the hardened runtime reads it off the process that records,
-# which is woofer, run by launchd, never the menu bar.
+# the menu bar as the app's executable. Both carry the microphone
+# entitlement, which the hardened runtime reads off each process: the
+# menu bar asks for the grant, as macOS shows its dialog only for an app
+# in front, and woofer, run by launchd, records under it.
 sign "$app/Contents/MacOS/woofer" --identifier ht.lineofflig.woofer \
 	--entitlements "$root/macos/woofer.entitlements"
-sign "$app"
+sign "$app" --entitlements "$root/macos/woofer.entitlements"
 codesign --verify --deep --strict "$app"
 
 echo "$identity" >"$out/.signed-by"
