@@ -86,7 +86,6 @@ impl Key {
                 Row::Sounds => "sounds",
                 Row::BackgroundVolume => "background.volume",
                 Row::History => "history",
-                Row::BuiltinVocabulary => "builtin_vocabulary",
                 Row::Vocabulary => "learn_vocabulary",
             },
             Key::Apps => APPS,
@@ -173,7 +172,6 @@ impl Current {
                 Row::Sounds => listen.sounds.into(),
                 Row::BackgroundVolume => listen.background.volume.into(),
                 Row::History => listen.history.into(),
-                Row::BuiltinVocabulary => listen.builtin_vocabulary.into(),
                 Row::Vocabulary => listen.learn_vocabulary.into(),
             },
             Key::Apps => listen.apps.clone().into(),
@@ -231,11 +229,7 @@ impl Current {
                             })
                             .into(),
                     )),
-                    Row::Sounds
-                    | Row::BackgroundVolume
-                    | Row::History
-                    | Row::BuiltinVocabulary
-                    | Row::Vocabulary => None,
+                    Row::Sounds | Row::BackgroundVolume | Row::History | Row::Vocabulary => None,
                 };
                 let range = (row == Row::BackgroundVolume).then_some(Range::Percent {
                     min: 0,
@@ -512,7 +506,6 @@ fn listened(row: Row, value: &str) -> Result<Listened> {
                 })?,
         ),
         Row::History => Listened::History(truth()?),
-        Row::BuiltinVocabulary => Listened::BuiltinVocabulary(truth()?),
         Row::Vocabulary => Listened::Vocabulary(truth()?),
     })
 }
@@ -565,10 +558,8 @@ mod tests {
         Language::offered(common::Os::HERE)
     }
 
-    /// Whether this system learns a project's vocabulary from its docs
-    /// and scores terms against the audio, and so has
-    /// `dictation.learn_vocabulary` and `dictation.builtin_vocabulary`: a
-    /// Mac alone.
+    /// Whether this system learns a project's vocabulary from its docs,
+    /// and so has `dictation.learn_vocabulary`: a Mac alone.
     fn learns() -> bool {
         listen::tui::app::rows().contains(&Row::Vocabulary)
     }
@@ -589,7 +580,6 @@ mod tests {
             "dictation.history",
         ]);
         if learns() {
-            names.push("dictation.builtin_vocabulary");
             names.push("dictation.learn_vocabulary");
         }
         if LISTED {
@@ -612,8 +602,8 @@ mod tests {
         let learning = usize::from(learns());
         assert_eq!(
             names().len(),
-            8 + language + 2 * learning + usize::from(LISTED),
-            "language off a Mac alone, the vocabularies and dictation's apps on one"
+            8 + language + learning + usize::from(LISTED),
+            "language off a Mac alone, learning and dictation's apps on one"
         );
         assert_eq!(language + learning, 1);
     }
@@ -656,10 +646,6 @@ mod tests {
         }
         if learns() {
             assert_eq!(
-                get(&path, Some("dictation.builtin_vocabulary"), false),
-                "true\n"
-            );
-            assert_eq!(
                 get(&path, Some("dictation.learn_vocabulary"), false),
                 "false\n"
             );
@@ -700,7 +686,7 @@ mod tests {
             ""
         };
         let learning = if learns() {
-            "dictation.builtin_vocabulary = true\ndictation.learn_vocabulary = false\n"
+            "dictation.learn_vocabulary = false\n"
         } else {
             ""
         };
@@ -761,8 +747,7 @@ mod tests {
             want.insert(want.len() - 1, "language");
         }
         if learns() {
-            want.insert(1, "builtin_vocabulary");
-            want.insert(4, "learn_vocabulary");
+            want.insert(3, "learn_vocabulary");
         }
         if LISTED {
             want.insert(0, "apps");
@@ -796,11 +781,6 @@ mod tests {
                     "\"background\"",
                     "\"volume\"",
                     "\"history\"",
-                    if learns() {
-                        "\"builtin_vocabulary\""
-                    } else {
-                        ""
-                    },
                     if learns() { "\"learn_vocabulary\"" } else { "" },
                     if LISTED { "\"apps\"" } else { "" },
                 ]
@@ -875,10 +855,6 @@ mod tests {
             json!({"value": true, "help": "keeps the last 10 for woofer history; off forgets them"})
         );
         if learns() {
-            assert_eq!(
-                listen["builtin_vocabulary"],
-                json!({"value": true, "help": "knows names such as Vercel and Netlify"})
-            );
             assert_eq!(
                 listen["learn_vocabulary"],
                 json!({"value": false, "help": "reads AGENTS.md and README.md locally (macOS 26 or higher)"})
@@ -984,7 +960,6 @@ mod tests {
             settings.push(("dictation.language", "any"));
         }
         if learns() {
-            settings.push(("dictation.builtin_vocabulary", "false"));
             settings.push(("dictation.learn_vocabulary", "true"));
         }
         if LISTED {
@@ -1000,7 +975,7 @@ mod tests {
             ""
         };
         let learning = if learns() {
-            "builtin_vocabulary = false\nlearn_vocabulary = true\n"
+            "learn_vocabulary = true\n"
         } else {
             ""
         };

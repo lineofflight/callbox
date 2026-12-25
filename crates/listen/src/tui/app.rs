@@ -29,18 +29,16 @@ pub enum Row {
     Sounds,
     BackgroundVolume,
     History,
-    BuiltinVocabulary,
     Vocabulary,
 }
 
 /// Every row there is; `rows` gives those this system offers.
-pub const ALL: [Row; 7] = [
+pub const ALL: [Row; 6] = [
     Row::Key,
     Row::Language,
     Row::Sounds,
     Row::BackgroundVolume,
     Row::History,
-    Row::BuiltinVocabulary,
     Row::Vocabulary,
 ];
 
@@ -50,13 +48,12 @@ pub fn rows() -> Vec<Row> {
 }
 
 /// The rows offered on `os`: Language only where it picks the model, and
-/// the vocabularies only on a Mac, whose recogniser scores a term against
-/// the audio and whose model learns a project's.
+/// Vocabulary only on a Mac, whose model learns a project's.
 pub fn rows_on(os: Os) -> Vec<Row> {
     ALL.into_iter()
         .filter(|&row| match row {
             Row::Language => Language::offered(os),
-            Row::BuiltinVocabulary | Row::Vocabulary => os == Os::Mac,
+            Row::Vocabulary => os == Os::Mac,
             Row::Key | Row::Sounds | Row::BackgroundVolume | Row::History => true,
         })
         .collect()
@@ -70,7 +67,6 @@ impl Row {
             Row::Sounds => "Sounds",
             Row::BackgroundVolume => "Background",
             Row::History => "History",
-            Row::BuiltinVocabulary => "Tech names",
             Row::Vocabulary => "Vocabulary",
         }
     }
@@ -86,7 +82,6 @@ impl Row {
                 "how loud the Mac's other sound plays while you dictate, as a percentage of your volume"
             }
             Row::History => "keeps the last 10 for woofer history; off forgets them",
-            Row::BuiltinVocabulary => "knows names such as Vercel and Netlify",
             Row::Vocabulary => "reads AGENTS.md and README.md locally (macOS 26 or higher)",
         }
     }
@@ -100,7 +95,6 @@ pub enum Setting {
     Sounds(bool),
     BackgroundVolume(u32),
     History(bool),
-    BuiltinVocabulary(bool),
     Vocabulary(bool),
     /// No row of the screen's: only `woofer config set` changes it.
     Apps(Vec<String>),
@@ -131,7 +125,6 @@ pub struct App {
     pub sounds: bool,
     pub background_volume: u32,
     pub history: bool,
-    pub builtin_vocabulary: bool,
     pub learn_vocabulary: bool,
     pub cursor: usize,
     pub mode: Mode,
@@ -163,7 +156,6 @@ impl App {
             sounds: config.sounds,
             background_volume: config.background.volume,
             history: config.history,
-            builtin_vocabulary: config.builtin_vocabulary,
             learn_vocabulary: config.learn_vocabulary,
             cursor: 0,
             mode: Mode::List,
@@ -206,7 +198,6 @@ impl App {
                 | Row::Sounds
                 | Row::BackgroundVolume
                 | Row::History
-                | Row::BuiltinVocabulary
                 | Row::Vocabulary => {
                     return self.cycle(true);
                 }
@@ -241,10 +232,6 @@ impl App {
             Row::History => {
                 self.history = !self.history;
                 self.save(Setting::History(self.history))
-            }
-            Row::BuiltinVocabulary => {
-                self.builtin_vocabulary = !self.builtin_vocabulary;
-                self.save(Setting::BuiltinVocabulary(self.builtin_vocabulary))
             }
             Row::Vocabulary => {
                 self.learn_vocabulary = !self.learn_vocabulary;
@@ -360,26 +347,8 @@ mod tests {
                 "a sound as dictation starts and stops",
                 "how loud the Mac's other sound plays while you dictate, as a percentage of your volume",
                 "keeps the last 10 for woofer history; off forgets them",
-                "knows names such as Vercel and Netlify",
                 "reads AGENTS.md and README.md locally (macOS 26 or higher)",
             ]
-        );
-    }
-
-    /// On by default, and only where the recogniser scores terms.
-    #[test]
-    #[cfg(target_os = "macos")]
-    fn enter_toggles_the_built_in_vocabulary() {
-        let mut a = app();
-        assert!(a.builtin_vocabulary);
-        down_to(&mut a, Row::BuiltinVocabulary);
-        assert_eq!(
-            a.update(Key::Enter),
-            vec![Effect::Save(Setting::BuiltinVocabulary(false))]
-        );
-        assert_eq!(
-            a.update(Key::Left),
-            vec![Effect::Save(Setting::BuiltinVocabulary(true))]
         );
     }
 
@@ -413,7 +382,6 @@ mod tests {
                 Row::Sounds,
                 Row::BackgroundVolume,
                 Row::History,
-                Row::BuiltinVocabulary,
                 Row::Vocabulary
             ]
         );

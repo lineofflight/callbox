@@ -36,7 +36,6 @@ final class SettingsModel: ObservableObject {
     /// How loud the Mac's other sound plays while you dictate, as a percentage of your volume, where its slider stands.
     @Published var level = 50.0
     @Published var history = true
-    @Published var builtinVocabulary = true
     @Published var learnVocabulary = false
     /// The apps dictation types into, any when empty, and the one selected
     /// in their list.
@@ -131,7 +130,6 @@ final class SettingsModel: ObservableObject {
         level = Double(config.dictation.background.volume.value)
         savedLevel = config.dictation.background.volume.value
         history = config.dictation.history.value
-        builtinVocabulary = config.dictation.builtinVocabulary?.value ?? true
         learnVocabulary = config.dictation.learnVocabulary?.value ?? false
         apps = adding(config.dictation.apps?.value ?? [], to: [])
         if let selected = selectedApp, !apps.contains(selected) {

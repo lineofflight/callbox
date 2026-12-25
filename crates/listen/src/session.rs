@@ -1337,8 +1337,7 @@ impl Session {
     /// (`Output::folder_of`, `Output::folder`) and the config file has an
     /// entry for it, then, with `learn_vocabulary` on, what its docs
     /// taught. Anywhere else, the user's alone. The terms agents said
-    /// lately go right after the project's, and with `builtin_vocabulary`
-    /// on, the built-in ones last.
+    /// lately go right after the project's, and the built-in ones last.
     fn vocabulary(&self, window: Option<i64>) -> Vocabulary {
         let listed = self.listed(window);
         let before = listed.terms().len();
@@ -1348,11 +1347,7 @@ impl Session {
         if said > 0 {
             tracing::info!("heard with {said} terms an agent said");
         }
-        if self.config.builtin_vocabulary {
-            vocabulary.and_built_in(builtin::TERMS)
-        } else {
-            vocabulary
-        }
+        vocabulary.and_built_in(builtin::TERMS)
     }
 
     /// The vocabulary listed for a dictation starting now (`vocabulary`).
@@ -2572,7 +2567,6 @@ pub(crate) mod tests {
                 sounds: false,
                 history: false,
                 learn_vocabulary: on,
-                builtin_vocabulary: false,
                 ..Config::default()
             },
             files,
@@ -2590,8 +2584,16 @@ pub(crate) mod tests {
         s.tick();
         press(&mut s, Duration::from_millis(80));
         past_the_tail(&mut s);
-        let terms = terms.lock().unwrap().clone();
+        let terms = before_built_in(&terms.lock().unwrap());
         (typed_now(&typed), terms)
+    }
+
+    /// `terms`, which a dictation was heard with, less the built-in ones
+    /// it always ends with.
+    fn before_built_in(terms: &[String]) -> Vec<String> {
+        let built_in = Vocabulary::default().and_built_in(builtin::TERMS);
+        let before = terms.strip_suffix(built_in.terms());
+        before.expect("the built-in terms, last").to_vec()
     }
 
     /// The config file's entry for `dir`, whose vocabulary says "herder"
@@ -2684,7 +2686,7 @@ pub(crate) mod tests {
     }
 
     /// The built-in terms are heard after the user's and those agents
-    /// said, and are none once turned off.
+    /// said.
     #[test]
     fn a_dictation_is_heard_with_the_built_in_terms_last() {
         let dir = tempfile::tempdir().unwrap();
@@ -2696,7 +2698,7 @@ pub(crate) mod tests {
         std::fs::write(&files.vocabulary, "Herdr: herder\n").unwrap();
         let spoken = Spoken::default();
         spoken.said("I moved it to Scaleway.");
-        let mut s = Session::new(
+        let s = Session::new(
             Config::default(),
             files,
             Box::new(Script(vec![])),
@@ -2710,8 +2712,6 @@ pub(crate) mod tests {
         assert_eq!(with.terms()[..2], ["Scaleway", "Herdr"]);
         let built_in = Vocabulary::default().and_built_in(builtin::TERMS);
         assert_eq!(with.terms()[2..], *built_in.terms());
-        s.config.builtin_vocabulary = false;
-        assert_eq!(s.vocabulary(None).terms(), ["Scaleway", "Herdr"]);
     }
 
     /// Anywhere else, and where the folder in front cannot be told, the
@@ -3635,12 +3635,11 @@ pub(crate) mod tests {
         let mut s = live(engine, &room, &typed, &System::default(), &say).learning(learner);
         s.files = files;
         s.config.learn_vocabulary = true;
-        s.config.builtin_vocabulary = false;
         assert_eq!(turn_live(&mut s, Some(true)), Ok(true));
         until_typed(&mut s, &typed, 80).expect("never typed");
         assert_eq!(typed_now(&typed), "Ask Herta about Kokoro.\n");
         assert_eq!(
-            *terms.lock().unwrap(),
+            before_built_in(&terms.lock().unwrap()),
             ["Herta", "Gülsu", "isbnio", "Zanzibar", "Herdr", "Kokoro"]
         );
     }
@@ -3885,7 +3884,6 @@ pub(crate) mod tests {
             let mut s = live_in(vec![], &room, &typed, &apps, allowed, dir.path());
             typed.text.lock().unwrap().clear();
             s.engine = Box::new(Heard(Turns(vec!["Ask herder."], true), terms.clone()));
-            s.config.builtin_vocabulary = false;
             s.files.config = dir.path().join("config.toml");
             let web_project = format!(
                 "\n[projects.{:?}]\nvocabulary = [\"Harder: herder\"]\n",
@@ -3898,7 +3896,7 @@ pub(crate) mod tests {
             *typed.front.lock().unwrap() = Some(2);
             say_a_turn(&mut s, &room);
             assert_eq!(typed_now(&typed), "Ask Herta.\n");
-            assert_eq!(*terms.lock().unwrap(), ["Herta", "Gülsu"]);
+            assert_eq!(before_built_in(&terms.lock().unwrap()), ["Herta", "Gülsu"]);
         }
     }
 
@@ -5237,7 +5235,6 @@ pub(crate) mod tests {
         let mut s = listed(vec![], &typed, &apps, &["Herdr"], dir.path());
         let terms = Arc::new(Mutex::new(Vec::new()));
         s.engine = Box::new(Biased(Script(vec!["ask herder "]), terms.clone()));
-        s.config.builtin_vocabulary = false;
         s.files.config = dir.path().join("config.toml");
         let web_project = format!(
             "\n[projects.{:?}]\nvocabulary = [\"Harder: herder\"]\n",
@@ -5249,7 +5246,7 @@ pub(crate) mod tests {
         *typed.folder.lock().unwrap() = Some(web.clone());
         tap_a_dictation(&mut s);
         assert_eq!(typed_now(&typed), "ask Herta ");
-        assert_eq!(*terms.lock().unwrap(), ["Herta", "Gülsu"]);
+        assert_eq!(before_built_in(&terms.lock().unwrap()), ["Herta", "Gülsu"]);
     }
 
     /// Why the window says the last dictation typed nothing, if it does.

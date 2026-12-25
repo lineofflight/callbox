@@ -191,14 +191,6 @@ struct YouTab: View {
                             set: { model.history = $0; model.change(.dictationHistory($0)) }
                         ))
                     }
-                    if config.dictation.builtinVocabulary != nil {
-                        Row("Tech names:") {
-                            Toggle("Know names such as Vercel and Netlify", isOn: Binding(
-                                get: { model.builtinVocabulary },
-                                set: { model.builtinVocabulary = $0; model.change(.dictationBuiltinVocabulary($0)) }
-                            ))
-                        }
-                    }
                     if config.dictation.learnVocabulary != nil {
                         Row("Vocabulary:", help: learnVocabularyNote) {
                             Toggle("Learn from project docs", isOn: Binding(
