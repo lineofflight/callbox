@@ -42,6 +42,9 @@ public func registersAtLogin(installed: Bool, offered: Bool, registered: Bool) -
     installed && !offered && !registered
 }
 
+/// The flags that only do or show one thing, rather than open the app.
+let soleFlags = ["--icon", "--icon-demo", "--hud-preview", "--hud-notice", "--unregister", extractVocabularyFlag]
+
 /// Whether the app runs `woofer start` as it starts: installed, opened
 /// with none of the flags that only do or show one thing, and when the
 /// first status check finds woofer not running. That check alone
@@ -50,8 +53,7 @@ public struct Autostart {
     private var armed: Bool
 
     public init(installed: Bool, arguments: [String]) {
-        let flags = ["--icon", "--icon-demo", "--hud-preview", "--hud-notice", "--unregister", extractVocabularyFlag]
-        armed = installed && !arguments.contains(where: flags.contains)
+        armed = installed && !arguments.contains(where: soleFlags.contains)
     }
 
     /// Told each status read, nil when `woofer status` did not answer:

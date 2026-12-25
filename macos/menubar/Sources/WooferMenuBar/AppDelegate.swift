@@ -101,6 +101,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         if extracting { return }
         log("woofer menu bar \(Bundle.main.infoDictionary?["CFBundleShortVersionString"] ?? "") started; woofer is \(wooferPath ?? "not installed")")
+        if MoveToApplications.offer() { return }
         // `--hud-preview TEXT`: the window shown while you dictate, with
         // TEXT as your words, none for "", until the app is quit; nothing
         // else.
