@@ -53,6 +53,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var preview: HudPanel?
     /// The icon alone, with states to pick, shown by `--icon-demo`.
     private var demo: IconDemo?
+    /// Whether the Settings window must come forward again, after macOS
+    /// has left full screen to show it.
+    private var forward = ComeForward()
     /// Whether it runs only to learn a vocabulary (`--extract-vocab`):
     /// nothing shown, and no woofer command run, not even to read the
     /// settings.
@@ -135,6 +138,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         rebuild()
         refresh()
         registerAtLogin()
+        keepSettingsForward()
         if let wooferPath {
             let hud = Hud(wooferPath: wooferPath, enabled: settings.showHud)
             settings.onHudSettingChanged = { [weak hud] in hud?.enabled = $0 }
@@ -368,26 +372,58 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let pointer = NSEvent.mouseLocation
         let screen = NSScreen.screens.first { NSMouseInRect(pointer, $0.frame, false) } ?? NSScreen.main
         NSApp.settingsWindow.map(joinActiveSpace)
-        NSApp.activate()
         NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
         guard let window = NSApp.settingsWindow else { return }
         joinActiveSpace(window)
         if let screen, let frame = moved(window.frame, to: screen.frame, visible: screen.visibleFrame) {
             window.setFrameOrigin(frame.origin)
         }
-        window.makeKeyAndOrderFront(nil)
+        forward.opened(at: Date())
+        bringForward(window)
         DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
             let shown = NSApp.windows.filter(\.isVisible).map { "\($0.title) (\($0.identifier?.rawValue ?? "no id"))" }
             log("settings opened; windows showing: \(shown)")
         }
     }
 
-    /// Opens `window` in the Space you are in, over an app in full screen
-    /// too, rather than in the Space it was last in: a menu bar app has
-    /// no Space of its own, and macOS would show it in another, on
-    /// another screen or out of sight.
+    /// Opens `window` in the desktop Space you are in, rather than in the
+    /// one it was last in, perhaps out of sight. From an app in full
+    /// screen, macOS switches to a desktop to show it: it is kept out of
+    /// the full screen Space, the first time it opens and after.
     private func joinActiveSpace(_ window: NSWindow) {
-        window.collectionBehavior.insert([.moveToActiveSpace, .fullScreenAuxiliary])
+        window.collectionBehavior.remove(.fullScreenAuxiliary)
+        window.collectionBehavior.insert(.moveToActiveSpace)
+    }
+
+    /// Puts `window` over every other app's, ready to type in. A plain
+    /// `activate()` only asks, and the app in front need not yield to a
+    /// menu bar app, so it is told to ignore the others.
+    private func bringForward(_ window: NSWindow) {
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+        window.orderFrontRegardless()
+    }
+
+    /// Brings the Settings window forward again when opening it left full
+    /// screen: the switch ends after `showSettings` has, and macOS then
+    /// puts the app last used in that Space in front.
+    private func keepSettingsForward() {
+        let center = NSWorkspace.shared.notificationCenter
+        center.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+            guard let self, let window = NSApp.settingsWindow, window.isVisible,
+                  self.forward.switched(at: Date(), toWindow: window.isOnActiveSpace)
+            else { return }
+            log("the Space changed as settings opened, so bringing them forward")
+            self.bringForward(window)
+        }
+        center.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] note in
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            guard let self, app != .current, let window = NSApp.settingsWindow, window.isVisible,
+                  self.forward.overtaken(at: Date())
+            else { return }
+            log("another app came over settings, so bringing them forward")
+            self.bringForward(window)
+        }
     }
 
     /// Runs `action`, to `what`, off the main thread, the dropdown
