@@ -2,7 +2,7 @@ import Foundation
 
 /// woofer's status as You follows it: asked for again and again while
 /// dictation waits for a grant or starts, through woofer starting again
-/// once Accessibility comes, when it does not answer for a while.
+/// once a grant comes, when it does not answer for a while.
 public struct StatusWatch {
     /// How long woofer may go unanswering before it counts as gone, as
     /// long as `woofer dictation on` gives it.
