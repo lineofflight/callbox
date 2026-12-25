@@ -234,7 +234,7 @@ pub fn round_trip_on(
                 } else {
                     CLAUSE_PAUSE
                 };
-                let pcm = shaped(pcm, pause, 1.0);
+                let pcm = shaped(pcm, pause);
                 if split.len() > 1 {
                     alone.push(ear.hear(&pcm.samples));
                 }

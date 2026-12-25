@@ -8,7 +8,7 @@
 use crate::audio::resample::resample;
 use crate::engine::Output;
 use anyhow::{Context, Result, bail};
-use common::level::{self, Level};
+use common::level::Level;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender, SyncSender, TrySendError};
@@ -51,10 +51,12 @@ fn host() -> cpal::Host {
     cpal::default_host()
 }
 
-/// Samples at the stream's rate, queued under generation `since`.
+/// Samples at the stream's rate, queued under generation `since`, to play
+/// at `gain`, the user's volume.
 struct Chunk {
     since: u64,
     samples: Vec<f32>,
+    gain: f32,
 }
 
 /// A stream's first error that it cannot play on through, recorded by its
@@ -75,6 +77,29 @@ impl Fault {
 
     fn get(&self) -> Option<&cpal::Error> {
         self.0.get()
+    }
+}
+
+/// The mean square of the samples it hears, their offset taken out, as
+/// `common::level::loudest` reads a buffer. Allocates nothing.
+#[derive(Default)]
+struct Meter {
+    heard: usize,
+    sum: f32,
+    squares: f32,
+}
+
+impl Meter {
+    fn hear(&mut self, sample: f32) {
+        self.heard += 1;
+        self.sum += sample;
+        self.squares += sample * sample;
+    }
+
+    fn mean_square(&self) -> f32 {
+        let n = self.heard.max(1) as f32;
+        let mean = self.sum / n;
+        (self.squares / n - mean * mean).max(0.0)
     }
 }
 
@@ -122,21 +147,31 @@ impl Feed {
     }
 
     /// Fills `out`, `channels` samples to a frame, each channel alike.
+    /// Speech is metered before its gain, so its level is the same at any
+    /// volume.
     fn fill(&mut self, out: &mut [f32], channels: usize) {
         let now = self.generation.load(Ordering::SeqCst);
         let before = self.count;
+        let mut meter = self.level.listened().then(Meter::default);
         for frame in out.chunks_mut(channels.max(1)) {
-            frame.fill(self.next(now));
+            let (sample, gain) = self.next(now);
+            if let Some(meter) = &mut meter {
+                meter.hear(sample);
+            }
+            frame.fill(sample * gain);
         }
         self.consumed.store(self.count, Ordering::SeqCst);
         // Only what plays is heard: a stream left open with nothing to
         // play is quiet.
-        if self.count != before && self.level.listened() {
-            self.level.played(level::loudest(out, channels));
+        if let Some(meter) = meter
+            && self.count != before
+        {
+            self.level.played(meter.mean_square());
         }
     }
 
-    fn next(&mut self, now: u64) -> f32 {
+    /// The next sample and the gain to play it at.
+    fn next(&mut self, now: u64) -> (f32, f32) {
         loop {
             let Some(chunk) = &mut self.playing else {
                 match self.chunks.try_recv() {
@@ -146,7 +181,7 @@ impl Feed {
                         self.fading = None;
                         continue;
                     }
-                    Err(_) => return 0.0,
+                    Err(_) => return (0.0, 1.0),
                 }
             };
             // Older than the generation this fill began in: interrupted, so
@@ -167,7 +202,7 @@ impl Feed {
                 }
                 self.at += 1;
                 self.count += 1;
-                return sample;
+                return (sample, chunk.gain);
             }
             if let Some(chunk) = self.playing.take() {
                 // Never full: it holds one more than can be queued, and the
@@ -435,13 +470,13 @@ impl Player {
 
 impl Output for Player {
     fn play_since(&self, since: u64, samples: &[f32], rate: u32) -> Result<bool> {
-        if self.queue_since(since, samples, rate)? {
+        if self.queue_since(since, samples, rate, 1.0)? {
             return Ok(true);
         }
         self.drain_since(since)
     }
 
-    fn queue_since(&self, since: u64, samples: &[f32], rate: u32) -> Result<bool> {
+    fn queue_since(&self, since: u64, samples: &[f32], rate: u32, gain: f32) -> Result<bool> {
         if self.generation() != since {
             return Ok(true);
         }
@@ -450,7 +485,14 @@ impl Output for Player {
         let stream = guard.as_mut().context("no output stream")?;
         let samples = resample(samples, rate, stream.rate)?;
         let interrupted = || self.generation() != since;
-        let sent = stream.send(Chunk { since, samples }, interrupted);
+        let sent = stream.send(
+            Chunk {
+                since,
+                samples,
+                gain,
+            },
+            interrupted,
+        );
         if sent.is_err() {
             // Nothing more plays on it; the next queue opens a fresh one.
             guard.take();
@@ -511,7 +553,7 @@ impl Output for Player {
 mod tests {
     use super::*;
     use crate::engine::Tts;
-    use common::level::Level;
+    use common::level::{self, Level};
     use std::sync::atomic::AtomicUsize;
 
     use cpal::ErrorKind;
@@ -644,7 +686,13 @@ mod tests {
         let (mut feed, fed) = feed();
         let (a, b) = (ramp(0, 300), ramp(300, 200));
         for samples in [a.clone(), b.clone()] {
-            fed.chunks.send(Chunk { since: 0, samples }).unwrap();
+            fed.chunks
+                .send(Chunk {
+                    since: 0,
+                    samples,
+                    gain: 1.0,
+                })
+                .unwrap();
         }
         let heard = pull(&mut feed, 600, 128);
         assert_eq!(heard[..500], [a, b].concat()[..], "no gap between them");
@@ -657,7 +705,13 @@ mod tests {
         let (mut feed, fed) = feed();
         for _ in 0..3 {
             let samples = vec![0.5; 4 * FADE];
-            fed.chunks.send(Chunk { since: 0, samples }).unwrap();
+            fed.chunks
+                .send(Chunk {
+                    since: 0,
+                    samples,
+                    gain: 1.0,
+                })
+                .unwrap();
         }
         pull(&mut feed, 5 * FADE, 128);
         let first = fed.spent.try_recv().expect("the played one");
@@ -677,6 +731,7 @@ mod tests {
             .send(Chunk {
                 since: 0,
                 samples: samples.clone(),
+                gain: 1.0,
             })
             .unwrap();
         let mut out = vec![f32::NAN; 8 * 64];
@@ -691,7 +746,13 @@ mod tests {
         let (mut feed, fed) = feed();
         let send = |n| {
             let samples = ramp(0, n);
-            fed.chunks.send(Chunk { since: 0, samples }).unwrap();
+            fed.chunks
+                .send(Chunk {
+                    since: 0,
+                    samples,
+                    gain: 1.0,
+                })
+                .unwrap();
         };
         send(256);
         pull(&mut feed, 128, 128);
@@ -709,6 +770,52 @@ mod tests {
         assert_eq!(fed.level.last().0, 1, "nor speech once nobody listens");
     }
 
+    /// How loud speech reads is its own, whatever the user's volume, even
+    /// as an interrupt fades it; only what plays is scaled.
+    #[test]
+    fn the_level_is_the_speechs_own_at_any_volume() {
+        // Over an offset, which the level leaves out.
+        let tone: Vec<f32> = (0..1024)
+            .map(|i| 0.1 * (i as f32 * 0.3).sin() + 0.05)
+            .collect();
+        // What plays at `gain` on two channels, and the level after each
+        // buffer, the last two an interrupt's fade.
+        let play = |gain| {
+            let (mut feed, fed) = feed();
+            let _listening = fed.level.listen();
+            let samples = tone.clone();
+            fed.chunks
+                .send(Chunk {
+                    since: 0,
+                    samples,
+                    gain,
+                })
+                .unwrap();
+            let (mut heard, mut levels) = (Vec::new(), Vec::new());
+            for buffer in 0..4 {
+                if buffer == 2 {
+                    fed.generation.fetch_add(1, Ordering::SeqCst);
+                }
+                let mut out = vec![f32::NAN; 2 * 128];
+                feed.fill(&mut out, 2);
+                heard.extend(out);
+                levels.push(fed.level.last());
+            }
+            (heard, levels)
+        };
+        let (full, levels) = play(1.0);
+        let own = level::loudness(0.005);
+        assert!((levels[0].1 - own).abs() < 0.01, "{levels:?} for {own}");
+        assert!(levels[3].1 < levels[2].1 && levels[2].1 < levels[1].1);
+        for gain in [0.1, 0.8] {
+            let (heard, at) = play(gain);
+            assert_eq!(at, levels, "at {gain}");
+            for (&s, &f) in heard.iter().zip(&full) {
+                assert!((s - f * gain).abs() < 1e-6, "{s} for {f} at {gain}");
+            }
+        }
+    }
+
     #[test]
     fn a_chunk_that_comes_late_plays_after_silence() {
         let (mut feed, fed) = feed();
@@ -718,6 +825,7 @@ mod tests {
             .send(Chunk {
                 since: 0,
                 samples: samples.clone(),
+                gain: 1.0,
             })
             .unwrap();
         assert_eq!(pull(&mut feed, 100, 128), samples);
@@ -728,7 +836,13 @@ mod tests {
         let (mut feed, fed) = feed();
         for _ in 0..2 {
             let samples = vec![0.5; 4 * FADE];
-            fed.chunks.send(Chunk { since: 0, samples }).unwrap();
+            fed.chunks
+                .send(Chunk {
+                    since: 0,
+                    samples,
+                    gain: 1.0,
+                })
+                .unwrap();
         }
         let before = pull(&mut feed, 100, 100);
         assert!(before.iter().all(|&s| s == 0.5));
@@ -751,6 +865,7 @@ mod tests {
             .send(Chunk {
                 since: 1,
                 samples: samples.clone(),
+                gain: 1.0,
             })
             .unwrap();
         assert_eq!(pull(&mut feed, 50, 64), samples, "speech after it plays");
@@ -764,6 +879,7 @@ mod tests {
             .send(Chunk {
                 since: 1,
                 samples: samples.clone(),
+                gain: 1.0,
             })
             .unwrap();
         assert_eq!(pull(&mut feed, 50, 64), samples);
@@ -871,11 +987,23 @@ mod tests {
         let (player, fake) = player(Duration::from_secs(5));
         let pieces = [ramp(0, 2_400), ramp(2_400, 1_200), ramp(3_600, 2_400)];
         for piece in &pieces {
-            assert!(!player.queue_since(0, piece, 24_000).unwrap());
+            assert!(!player.queue_since(0, piece, 24_000, 1.0).unwrap());
         }
         assert!(!player.drain_since(0).unwrap(), "played to the end");
         assert_eq!(fake.opened.load(Ordering::SeqCst), 1);
         assert_eq!(sound(&fake)[..6_000], pieces.concat()[..]);
+    }
+
+    #[test]
+    fn a_reply_changes_volume_from_piece_to_piece() {
+        let (player, fake) = player(Duration::from_secs(5));
+        let piece = ramp(0, 480);
+        for gain in [1.0, 0.5] {
+            assert!(!player.queue_since(0, &piece, 24_000, gain).unwrap());
+        }
+        assert!(!player.drain_since(0).unwrap());
+        let half: Vec<f32> = piece.iter().map(|s| s * 0.5).collect();
+        assert_eq!(sound(&fake)[..960], [piece, half].concat()[..]);
     }
 
     #[test]
@@ -906,7 +1034,11 @@ mod tests {
     fn a_long_chunk_keeps_the_stream_open_while_it_plays() {
         let (player, fake) = player(Duration::from_millis(20));
         // 240 frames a millisecond: 24 000 take about 100 ms.
-        assert!(!player.queue_since(0, &ramp(0, 24_000), 24_000).unwrap());
+        assert!(
+            !player
+                .queue_since(0, &ramp(0, 24_000), 24_000, 1.0)
+                .unwrap()
+        );
         std::thread::sleep(Duration::from_millis(60));
         assert_eq!(fake.open.load(Ordering::SeqCst), 1, "still playing");
         assert!(!player.drain_since(0).unwrap());
@@ -916,13 +1048,17 @@ mod tests {
     #[test]
     fn an_interrupt_ends_the_wait_at_once_and_what_follows_plays() {
         let (player, fake) = player(Duration::from_secs(5));
-        assert!(!player.queue_since(0, &vec![0.5; 240_000], 24_000).unwrap());
+        assert!(
+            !player
+                .queue_since(0, &vec![0.5; 240_000], 24_000, 1.0)
+                .unwrap()
+        );
         player.interrupt();
         let started = Instant::now();
         assert!(player.drain_since(0).unwrap(), "reported the interrupt");
         assert!(started.elapsed() < Duration::from_millis(50));
         assert!(
-            player.queue_since(0, &[0.5; 10], 24_000).unwrap(),
+            player.queue_since(0, &[0.5; 10], 24_000, 1.0).unwrap(),
             "too late"
         );
         let after = ramp(0, 480);
@@ -955,7 +1091,7 @@ mod tests {
         let (player, fake) = player(Duration::from_secs(5));
         // 240 frames a millisecond: 24 000 take about 100 ms.
         let speech = ramp(0, 24_000);
-        assert!(!player.queue_since(0, &speech, 24_000).unwrap());
+        assert!(!player.queue_since(0, &speech, 24_000, 1.0).unwrap());
         fake.report(ErrorKind::DeviceChanged);
         fake.report(ErrorKind::Xrun);
         assert!(!player.drain_since(0).unwrap(), "played to the end");
@@ -967,7 +1103,11 @@ mod tests {
     #[test]
     fn a_stream_that_fails_while_speaking_is_closed_at_once() {
         let (player, fake) = player(Duration::from_secs(5));
-        assert!(!player.queue_since(0, &ramp(0, 240_000), 24_000).unwrap());
+        assert!(
+            !player
+                .queue_since(0, &ramp(0, 240_000), 24_000, 1.0)
+                .unwrap()
+        );
         fake.report(ErrorKind::DeviceNotAvailable);
         let started = Instant::now();
         let err = player.drain_since(0).unwrap_err().to_string();
@@ -981,7 +1121,7 @@ mod tests {
         let (player, fake) = player(Duration::from_secs(5));
         let pieces: Vec<Vec<f32>> = (0..2 * QUEUE).map(|i| ramp(i * 480, 480)).collect();
         for piece in &pieces {
-            assert!(!player.queue_since(0, piece, 24_000).unwrap());
+            assert!(!player.queue_since(0, piece, 24_000, 1.0).unwrap());
         }
         assert!(!player.drain_since(0).unwrap());
         assert_eq!(sound(&fake)[..pieces.len() * 480], pieces.concat()[..]);

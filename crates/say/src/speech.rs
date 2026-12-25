@@ -87,6 +87,8 @@ enum Synthesised {
     /// A piece of an utterance, ready to follow the one before it.
     Piece {
         pcm: Pcm,
+        /// The user's volume, for the output to play it at.
+        gain: f32,
         since: u64,
         speaker: Option<Id>,
     },
@@ -578,9 +580,10 @@ fn synthesise(
             } else {
                 CLAUSE_PAUSE
             };
-            let pcm = shaped(pcm, pause, settings.volume);
+            let pcm = shaped(pcm, pause);
             let piece = Synthesised::Piece {
                 pcm,
+                gain: settings.volume as f32,
                 since,
                 speaker: speaker.clone(),
             };
@@ -621,6 +624,7 @@ fn play(
         let played = match item {
             Synthesised::Piece {
                 mut pcm,
+                gain,
                 since,
                 speaker,
             } => {
@@ -633,7 +637,7 @@ fn play(
                     pcm.samples.splice(..0, std::iter::repeat_n(0.0, lead));
                     started = Some(Instant::now() + pause);
                 }
-                guarded(|| output.queue_since(since, &pcm.samples, pcm.rate))
+                guarded(|| output.queue_since(since, &pcm.samples, pcm.rate, gain))
             }
             Synthesised::End {
                 since,
@@ -699,10 +703,11 @@ fn silence(pause: Duration, rate: u32) -> usize {
 }
 
 /// `pcm` ready to follow the piece before it: the silence the engine
-/// leaves around its speech trimmed, its ends faded, scaled to `volume` of
-/// `LEVEL`, and `pause` of silence after it, so every piece is spaced
-/// alike. Public for the round trips, which hear what say plays.
-pub fn shaped(pcm: Pcm, pause: Duration, volume: f64) -> Pcm {
+/// leaves around its speech trimmed, its ends faded, scaled to `LEVEL`, and
+/// `pause` of silence after it, so every piece is spaced alike. The user's
+/// volume is the output's to apply. Public for the round trips, which hear
+/// what say plays.
+pub fn shaped(pcm: Pcm, pause: Duration) -> Pcm {
     let Pcm { samples, rate } = pcm;
     let window = silence(WINDOW, rate).max(1);
     let margin = silence(MARGIN, rate);
@@ -730,7 +735,7 @@ pub fn shaped(pcm: Pcm, pause: Duration, volume: f64) -> Pcm {
     };
     let mut out: Vec<f32> = samples[start..end]
         .iter()
-        .map(|s| s * (LEVEL * volume) as f32)
+        .map(|s| s * LEVEL as f32)
         .collect();
     let fade = silence(FADE, rate).min(out.len() / 2);
     let n = out.len();
@@ -977,18 +982,15 @@ mod tests {
     }
 
     #[test]
-    fn a_piece_is_scaled_to_its_volume() {
+    fn a_piece_is_shaped_to_half_of_full_scale() {
         let tone = Pcm {
             samples: vec![0.8; 4_800],
             rate: 24_000,
         };
-        let peak = |pcm: &Pcm| pcm.samples.iter().fold(0f32, |m, s| m.max(s.abs()));
+        let shaped = shaped(tone, Duration::ZERO);
+        let peak = shaped.samples.iter().fold(0f32, |m, s| m.max(s.abs()));
         // Pocket peaks near full scale; at 1.0 a piece plays at half of it.
-        let near = |got: f32, want: f32| (got - want).abs() < 1e-6;
-        let loud = peak(&shaped(tone.clone(), Duration::ZERO, 1.0));
-        assert!(near(loud, 0.4), "{loud}");
-        let half = peak(&shaped(tone, Duration::ZERO, 0.5));
-        assert!(near(half, 0.2), "{half}");
+        assert!((peak - 0.4).abs() < 1e-6, "{peak}");
     }
 
     fn settings(voice: &str) -> Settings {
@@ -1612,7 +1614,7 @@ mod tests {
             Ok(self.wait(since, now + Self::lasts(samples, rate)))
         }
 
-        fn queue_since(&self, since: u64, samples: &[f32], rate: u32) -> Result<bool> {
+        fn queue_since(&self, since: u64, samples: &[f32], rate: u32, _gain: f32) -> Result<bool> {
             if !self.streams {
                 return self.play_since(since, samples, rate);
             }
@@ -1757,11 +1759,16 @@ mod tests {
     struct Kept {
         generation: AtomicU64,
         runs: Mutex<Vec<Vec<f32>>>,
+        gains: Mutex<Vec<f32>>,
         given: Mutex<Vec<Instant>>,
     }
 
     impl Output for Kept {
-        fn play_since(&self, _since: u64, samples: &[f32], _rate: u32) -> Result<bool> {
+        fn play_since(&self, since: u64, samples: &[f32], rate: u32) -> Result<bool> {
+            self.queue_since(since, samples, rate, 1.0)
+        }
+        fn queue_since(&self, _: u64, samples: &[f32], _: u32, gain: f32) -> Result<bool> {
+            self.gains.lock().unwrap().push(gain);
             self.runs.lock().unwrap().push(samples.to_vec());
             self.given.lock().unwrap().push(Instant::now());
             Ok(false)
@@ -1851,8 +1858,8 @@ mod tests {
         let run = output.runs.lock().unwrap()[0].clone();
         let fade = silence(FADE, 24_000);
         let sound = &run[..6 * PER_CHAR];
-        // `Loud`'s 0.5, at the default volume.
-        let full = 0.5 * (LEVEL * crate::config::DEFAULT_VOLUME) as f32;
+        // `Loud`'s 0.5, the volume left to the output.
+        let full = 0.5 * LEVEL as f32;
         assert_eq!(sound[0], 0.0, "it starts from silence");
         for i in 1..fade {
             let (rising, falling) = (sound[i], sound[sound.len() - 1 - i]);
@@ -1864,6 +1871,24 @@ mod tests {
         }
         assert_eq!(sound[sound.len() - 1], 0.0, "it ends in silence");
         assert!(sound[fade..sound.len() - fade].iter().all(|&s| s == full));
+    }
+
+    /// The volume goes to the output beside the samples, not in them, so
+    /// what plays can be metered as it was spoken.
+    #[test]
+    fn a_piece_is_handed_over_whole_with_its_volume_beside_it() {
+        let output = Arc::new(Kept::default());
+        let s = Speech::new(Arc::new(Loud), output.clone(), 600, default_voice());
+        for volume in [0.1, 0.8, 1.0] {
+            let settings = Settings {
+                volume,
+                ..Settings::default()
+            };
+            s.speak("Hello.", ENGLISH, settings).unwrap();
+        }
+        let runs = runs(&s, &output);
+        assert_eq!(*output.gains.lock().unwrap(), [0.1, 0.8, 1.0]);
+        assert!(runs[0] == runs[1] && runs[1] == runs[2]);
     }
 
     /// Queues `text` as the reply of the agent `pid`, every one of them
