@@ -53,6 +53,7 @@ A voice you make with `woofer clone` is your own.
  - [transcribe.cpp](https://github.com/anomalyco/transcribe.cpp) by the transcribe.cpp authors ([MIT]), whose vocabulary rescoring for Parakeet listen's follows
  - [mobius](https://github.com/FluidInference/mobius) by FluidInference ([Apache-2.0]), for the Core ML conversion
  - [pocket-tts-onnx-export](https://github.com/lomotron/pocket-tts-onnx-export) by lomotron ([MIT]), for the ONNX export
+ - [Sparkle](https://github.com/sparkle-project/Sparkle) by the Sparkle Project ([MIT, and the licenses of the code it includes](licenses/Sparkle-MIT.txt)), which updates the Mac app
  - [SQLite](https://sqlite.org) ([public domain](https://sqlite.org/copyright.html))
  - [ONNX Runtime](https://github.com/microsoft/onnxruntime) by Microsoft ([MIT]), off the Mac
  - [Oniguruma](https://github.com/kkos/oniguruma) by K.Kosako ([BSD-2-Clause](https://github.com/kkos/oniguruma/blob/master/COPYING)), off the Mac

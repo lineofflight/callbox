@@ -58,40 +58,59 @@ import Testing
 
 @Suite struct AutostartTests {
     let stopped = Status(running: false, muted: false, dictation: .off)
-    let running = Status(running: true, muted: false, dictation: .off)
     let app = ["/Applications/Woofer.app/Contents/MacOS/WooferMenuBar"]
 
+    func running(_ version: String?) -> Status {
+        Status(running: true, version: version, muted: false, dictation: .off)
+    }
+
     @Test func startsAnInstalledAppsWooferThatIsNotRunning() {
-        #expect(first(installed: true, app, stopped))
+        #expect(first(installed: true, app, stopped) == .start)
     }
 
     @Test func neverFromABuildDirectory() {
-        #expect(!first(installed: false, app, stopped))
+        #expect(first(installed: false, app, stopped) == nil)
+        #expect(first(installed: false, app, running("0.1.0")) == nil)
     }
 
     @Test(arguments: ["--icon", "--icon-demo", "--hud-preview", "--hud-notice", "--unregister", "--extract-vocab"])
     func neverForAPreviewFlag(flag: String) {
-        #expect(!first(installed: true, app + [flag], stopped))
+        #expect(first(installed: true, app + [flag], stopped) == nil)
+        #expect(first(installed: true, app + [flag], running("0.1.0")) == nil)
     }
 
     @Test func notWhenRunningNorWhenStatusDidNotAnswer() {
-        #expect(!first(installed: true, app, running))
-        #expect(!first(installed: true, app, nil))
+        #expect(first(installed: true, app, running("0.2.0")) == nil)
+        #expect(first(installed: true, app, nil) == nil)
+    }
+
+    /// The app was updated under a woofer still running: it starts again
+    /// as the new one.
+    @Test func restartsAWooferOlderThanTheApp() {
+        #expect(first(installed: true, app, running("0.1.0")) == .restart)
+        #expect(first(installed: true, app, running("0.1.9")) == .restart)
+    }
+
+    /// A newer one is another install's, which would only restart it back.
+    @Test func leavesANewerWooferOrOneWithNoVersion() {
+        #expect(first(installed: true, app, running("0.10.0")) == nil)
+        #expect(first(installed: true, app, running(nil)) == nil)
+        #expect(first(installed: true, app, running("0.1.0"), version: nil) == nil)
     }
 
     /// Only the first status check decides: `woofer stop` later stays
     /// stopped.
     @Test(arguments: [true, false, nil] as [Bool?])
     func onlyOnceALaunch(running: Bool?) {
-        var autostart = Autostart(installed: true, arguments: app)
-        _ = autostart.starts(status: running.map { Status(running: $0, muted: false, dictation: .off) })
-        let again = autostart.starts(status: stopped)
-        #expect(!again)
+        var autostart = Autostart(installed: true, arguments: app, version: "0.2.0")
+        _ = autostart.action(status: running.map { Status(running: $0, muted: false, dictation: .off) })
+        let again = autostart.action(status: stopped)
+        #expect(again == nil)
     }
 
     /// What the first status read decides.
-    private func first(installed: Bool, _ arguments: [String], _ status: Status?) -> Bool {
-        var autostart = Autostart(installed: installed, arguments: arguments)
-        return autostart.starts(status: status)
+    private func first(installed: Bool, _ arguments: [String], _ status: Status?, version: String? = "0.2.0") -> Autostart.Action? {
+        var autostart = Autostart(installed: installed, arguments: arguments, version: version)
+        return autostart.action(status: status)
     }
 }

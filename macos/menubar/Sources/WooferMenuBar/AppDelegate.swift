@@ -75,7 +75,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         client = wooferPath.map { Client(runner: Shell(path: $0)) }
         settings = SettingsModel(client: client, installed: installed)
-        autostart = Autostart(installed: installed, arguments: CommandLine.arguments)
+        autostart = Autostart(installed: installed, arguments: CommandLine.arguments, version: Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String)
         super.init()
         client?.failed = { log($0) }
     }
@@ -147,6 +147,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self?.status = $0
             self?.rebuild()
         }
+        settings.updater = Updater(installed: installed)
         rebuild()
         refresh()
         registerAtLogin()
@@ -166,9 +167,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    /// Ends the window's wait on woofer, so quitting is at once.
+    /// Ends the window's wait on woofer, so quitting is at once; for an
+    /// update, woofer too.
     func applicationWillTerminate(_ notification: Notification) {
         hud?.stop()
+        settings.updater?.quitting()
     }
 
     // MARK: The dropdown
@@ -191,8 +194,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 self.rebuild()
                 let state = status.map { "\($0.running ? "running" : "not running"), \($0.muted ? "muted" : "not muted"), dictation \($0.dictation.rawValue)\($0.live ? ", live" : "")" } ?? "no status"
                 log("woofer \(state); \(history.count) dictations")
-                if self.autostart.starts(status: status) {
-                    self.start()
+                switch self.autostart.action(status: status) {
+                case .start: self.start()
+                case .restart: self.start(again: true)
+                case nil: break
                 }
             }
         }
@@ -232,7 +237,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let entries: [MenuEntry] = if client == nil {
             [.disabled("Woofer is not installed"), .separator, .quit]
         } else {
-            menuEntries(status: status, history: history, pending: pending ?? starting, turningLive: turningLive, macOS27: onMacOS27)
+            menuEntries(status: status, history: history, pending: pending ?? starting, turningLive: turningLive, updates: settings.updater?.canCheck ?? false, macOS27: onMacOS27)
         }
         if !menu.items.isEmpty && onlyLiveChanged(shown, entries) {
             for case .live(let state) in entries {
@@ -310,6 +315,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             case .settings:
                 let item = NSMenuItem(title: "Settings…", action: #selector(openSettings), keyEquivalent: ",")
                 item.target = self
+                menu.addItem(item)
+            case .checkForUpdates(let enabled):
+                let item = NSMenuItem(title: "Check for Updates…", action: #selector(checkForUpdates), keyEquivalent: "")
+                item.target = self
+                item.isEnabled = enabled
                 menu.addItem(item)
             case .quit:
                 menu.addItem(quit())
@@ -397,6 +407,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// Opens Settings on You, whose Permissions give what is missing.
     @objc private func openPermissions() {
         showSettings(on: .you)
+    }
+
+    @objc private func checkForUpdates() {
+        settings.updater?.check()
     }
 
     /// Opens Settings on the tab last shown, General at first.
@@ -495,15 +509,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     /// Runs `woofer start` off the main thread, apart from the actions,
-    /// so none waits out a first start's download; then reads the status
-    /// and the settings again.
-    private func start() {
+    /// so none waits out a first start's download, or stops an older woofer
+    /// first, to start `again`; then reads the status and the settings
+    /// again.
+    private func start(again: Bool = false) {
         guard let client else { return }
-        starting = "starting woofer…"
+        starting = again ? "updating woofer…" : "starting woofer…"
         rebuild()
-        log("woofer is not running, so starting it")
+        log(again ? "woofer is older than the app, so starting it again" : "woofer is not running, so starting it")
         DispatchQueue.global().async {
-            let failed = client.start()
+            let failed = again ? client.restart() : client.start()
             DispatchQueue.main.async {
                 self.starting = nil
                 if let failed {

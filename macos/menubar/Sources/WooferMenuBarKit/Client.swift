@@ -155,6 +155,12 @@ public final class Client {
         failure(["start"])
     }
 
+    /// `woofer stop`, then `woofer start`: the woofer beside the app in
+    /// place of the one running.
+    public func restart() -> String? {
+        failure(["stop"]) ?? start()
+    }
+
     /// `woofer dictation on` or `woofer dictation off`.
     public func dictation(on: Bool) -> String? {
         failure(["dictation", on ? "on" : "off"])

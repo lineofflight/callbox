@@ -19,6 +19,8 @@ public enum MenuEntry: Equatable {
     case mute(items: [MuteItem], enabled: Bool)
     case unmute
     case settings
+    /// Check for Updates…, which Sparkle answers.
+    case checkForUpdates(enabled: Bool)
     case quit
 }
 
@@ -157,9 +159,10 @@ public func liveSwitch(status: Status?, turning: Bool?) -> LiveSwitch {
 /// action still running is doing, such as `muting agents…`; then mute or unmute, under
 /// a line saying it is muted, and until when, disabled, under a line
 /// saying why, when woofer is not running or `woofer status` did not
-/// answer, then Settings and Quit. Dictation's switch is on
-/// Settings' You tab.
-public func menuEntries(status: Status?, history: [Dictation], pending: String? = nil, turningLive: Bool? = nil, macOS27: Bool = false, now: Date = Date(), calendar: Calendar = .current) -> [MenuEntry] {
+/// answer, then Settings, Check for Updates…, disabled unless the app
+/// can now, `updates`, and Quit. Dictation's switch is on Settings' You
+/// tab.
+public func menuEntries(status: Status?, history: [Dictation], pending: String? = nil, turningLive: Bool? = nil, updates: Bool = false, macOS27: Bool = false, now: Date = Date(), calendar: Calendar = .current) -> [MenuEntry] {
     var entries: [MenuEntry] = [.live(liveSwitch(status: status, turning: turningLive)), .separator]
     if let status, status.dictation == .waiting {
         entries.append(contentsOf: [.permissions(title: permissionsTitle(status.grants, macOS27: macOS27)), .separator])
@@ -188,7 +191,7 @@ public func menuEntries(status: Status?, history: [Dictation], pending: String? 
     } else {
         entries.append(.mute(items: muteItems(recent: status?.recentMutes ?? [], now: now, calendar: calendar), enabled: running))
     }
-    entries.append(contentsOf: [.separator, .settings, .quit])
+    entries.append(contentsOf: [.separator, .settings, .checkForUpdates(enabled: updates), .quit])
     return entries
 }
 

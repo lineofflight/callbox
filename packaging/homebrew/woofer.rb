@@ -9,6 +9,8 @@ cask "woofer" do
   desc "Voice in, voice out for agents"
   homepage "https://github.com/lineofflight/woofer"
 
+  # Sparkle updates it, so brew upgrade leaves it be.
+  auto_updates true
   depends_on arch: :arm64
   depends_on macos: ">= :sonoma"
 
@@ -30,6 +32,7 @@ cask "woofer" do
   zap trash: [
     "~/.config/woofer",
     "~/.local/share/woofer",
+    "~/Library/Caches/ht.lineofflig.woofer",
     "~/Library/Caches/woofer",
     "~/Library/Logs/woofer",
   ]

@@ -24,6 +24,10 @@ final class SettingsModel: ObservableObject {
     @Published var launchAtLogin = false
     /// Whether it can: only from an Applications folder.
     let canLaunchAtLogin: Bool
+    /// What updates the app; nil when it does not update itself.
+    var updater: Updater?
+    /// Whether it looks for updates once a day.
+    @Published private(set) var checksForUpdates = false
     @Published private(set) var config: Config?
     @Published var voice = ""
     @Published var volume = 0.8
@@ -97,6 +101,7 @@ final class SettingsModel: ObservableObject {
 
     func load() {
         launchAtLogin = canLaunchAtLogin && SMAppService.mainApp.status == .enabled
+        checksForUpdates = updater?.checksDaily ?? false
         guard let client else {
             error = "Woofer is not installed"
             return
@@ -389,6 +394,13 @@ final class SettingsModel: ObservableObject {
             SMAppService.openSystemSettingsLoginItems()
         }
         launchAtLogin = service.status == .enabled
+    }
+
+    /// Looks for updates once a day, or only on Check for Updates….
+    func setChecksForUpdates(_ on: Bool) {
+        updater?.checksDaily = on
+        checksForUpdates = on
+        log("checking for updates \(on ? "daily" : "only when asked")")
     }
 
     /// Has the chosen voice introduce itself, through woofer.

@@ -29,6 +29,8 @@ Dictation stays off until you turn it on, in Settings on the You tab or with:
 
 The first time, that downloads Parakeet (about 630 MB). Both then walk you through macOS Microphone and Accessibility permissions.
 
+Woofer checks for a new version once a day and asks before it installs one. Check for Updates… in the menu does it right away, and Settings > General turns the daily check off.
+
 ## Connect your agents
 
 woofer serves an MCP server at `http://127.0.0.1:9663/mcp` with one tool, `say`.
@@ -60,7 +62,7 @@ Or open woofer from the command palette (Cmd+Shift+P). It comes back with that l
 
 ## Privacy
 
-Everything runs locally on your Mac. Nothing you say or type, and nothing your agents say, leaves your machine or is written to a log. The only network traffic is downloading the models from Hugging Face once.
+Everything runs locally on your Mac. Nothing you say or type, and nothing your agents say, leaves your machine or is written to a log. The only network traffic is downloading the models from Hugging Face once, and a daily check on GitHub for a new version, which you can turn off.
 
 ## Uninstall
 

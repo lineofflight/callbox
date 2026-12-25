@@ -15,6 +15,13 @@ import Testing
         #expect(status.dictation == .on)
     }
 
+    /// The daemon's own, which an app updated under it is ahead of.
+    @Test func theDaemonsVersionIsDecoded() throws {
+        #expect(try Status.decode(running).version == "0.1.0")
+        #expect(try Status.decode(running).with(live: true).version == "0.1.0")
+        #expect(try Status.decode(#"{"daemon": null, "speech": null}"#).version == nil)
+    }
+
     @Test func aStoppedWooferIsNullsAllRound() throws {
         let status = try Status.decode(#"{"daemon": null, "speech": null}"#)
         #expect(!status.running)
