@@ -251,11 +251,11 @@ fn language_line() -> &'static str {
     }
 }
 
-/// The built-in vocabulary and learning a project's, which only a Mac
-/// offers, as `config get` prints them untouched.
+/// Learning a project's vocabulary, which only a Mac offers, as `config
+/// get` prints it untouched.
 fn learning_line() -> &'static str {
     if cfg!(target_os = "macos") {
-        "dictation.builtin_vocabulary = true\ndictation.learn_vocabulary = false\n"
+        "dictation.learn_vocabulary = false\n"
     } else {
         ""
     }
@@ -351,7 +351,7 @@ fn config_set_refuses_what_a_setting_cannot_take_and_leaves_the_file() {
     let learning = if learning_line().is_empty() {
         ""
     } else {
-        ", dictation.builtin_vocabulary, dictation.learn_vocabulary"
+        ", dictation.learn_vocabulary"
     };
     let live = if apps_line().is_empty() {
         ""
@@ -394,7 +394,6 @@ fn config_get_json_shows_every_setting_and_what_it_can_be() {
         dictation.push("language");
     }
     if !learning_line().is_empty() {
-        dictation.push("builtin_vocabulary");
         dictation.push("learn_vocabulary");
     }
     if !apps_line().is_empty() {

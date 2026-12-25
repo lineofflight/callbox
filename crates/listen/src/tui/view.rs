@@ -18,7 +18,6 @@ fn value(app: &App, row: Row) -> String {
         Row::Sounds => (if app.sounds { "on" } else { "off" }).to_string(),
         Row::BackgroundVolume => format!("{}%", app.background_volume),
         Row::History => (if app.history { "on" } else { "off" }).to_string(),
-        Row::BuiltinVocabulary => (if app.builtin_vocabulary { "on" } else { "off" }).to_string(),
         Row::Vocabulary => (if app.learn_vocabulary { "on" } else { "off" }).to_string(),
     }
 }
@@ -36,9 +35,7 @@ fn hint(app: &App, row: Row) -> &'static str {
             _ => "of your volume, for other sound while you dictate",
         },
         Row::Key if !app.own_key => "bound there to woofer key press and release",
-        Row::Key | Row::Sounds | Row::History | Row::BuiltinVocabulary | Row::Vocabulary => {
-            row.help()
-        }
+        Row::Key | Row::Sounds | Row::History | Row::Vocabulary => row.help(),
     }
 }
 
