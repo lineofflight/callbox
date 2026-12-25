@@ -83,10 +83,11 @@ import Testing
         #expect(entries[2...3] == [.disabled("Quiet hours until 07:00"), .unmute])
     }
 
-    @Test func notRunningDisablesMuteAndSaysSo() {
-        for status in [status(running: false), nil] {
+    /// Stopped, or `woofer status` not answering: each says which.
+    @Test func notRunningOrNotAnsweringDisablesMuteAndSaysSo() {
+        for (status, line) in [(status(running: false), "Woofer is not running"), (nil, "Can't reach Woofer")] {
             let entries = dropdown(status: status, history: two)
-            #expect(entries[9] == .disabled("Woofer is not running"))
+            #expect(entries[9] == .disabled(line))
             #expect(entries[10] == .mute(items: plain, enabled: false))
             #expect(entries.suffix(3) == [.separator, .settings, .quit])
         }
@@ -232,10 +233,12 @@ import Testing
         #expect(entries.first == .live(LiveSwitch(on: true, enabled: false, subtitle: "Turning on…")))
     }
 
-    @Test func notRunningLiveModeIsOffAndSaysSo() {
-        for status in [status(running: false), nil] {
-            #expect(liveSwitch(status: status, turning: nil) == LiveSwitch(on: false, enabled: false, subtitle: "Woofer is not running"))
-            #expect(menuEntries(status: status, history: []).prefix(2) == [.live(LiveSwitch(on: false, enabled: false, subtitle: "Woofer is not running")), .separator])
+    /// Why is said once, on the line below, not under Live Mode too.
+    @Test func notRunningOrNotAnsweringLiveModeIsJustOff() {
+        let held = LiveSwitch(on: false, enabled: false, subtitle: "Off")
+        for (status, line) in [(status(running: false), "Woofer is not running"), (nil, "Can't reach Woofer")] {
+            #expect(liveSwitch(status: status, turning: nil) == held)
+            #expect(dropdown(status: status, history: []).prefix(3) == [.live(held), .separator, .disabled(line)])
         }
     }
 }

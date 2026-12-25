@@ -102,39 +102,42 @@ final class Hud {
         var muted: Bool?
         var notices = Notices()
         while !stopped {
-            guard let now = client.now(after: n) else {
-                notices.heard(nil)
-                n = nil
-                if answered { log("hud: woofer does not answer; asking again every 5 s") }
-                answered = false
-                DispatchQueue.main.async { self.dictating = false; self.update(); self.onNow(nil) }
-                if muted != nil {
-                    muted = nil
+            // This thread never ends, so each turn drains its own pool.
+            autoreleasepool {
+                guard let now = client.now(after: n) else {
+                    notices.heard(nil)
+                    n = nil
+                    if answered { log("hud: woofer does not answer; asking again every 5 s") }
+                    answered = false
+                    DispatchQueue.main.async { self.dictating = false; self.update(); self.onNow(nil) }
+                    if muted != nil {
+                        muted = nil
+                        DispatchQueue.main.async { self.onMuteChanged() }
+                    }
+                    Thread.sleep(forTimeInterval: Self.retry)
+                    return
+                }
+                if !answered { log("hud: woofer answers") }
+                answered = true
+                n = now.n
+                let notice = notices.heard(now)
+                DispatchQueue.main.async {
+                    // A dictation starting is the news now.
+                    if now.dictating && !self.dictating {
+                        self.forget()
+                    }
+                    self.dictating = now.dictating
+                    if let notice {
+                        self.noticed(notice)
+                    }
+                    self.update()
+                    self.onNow(now)
+                    self.onLive(now.live)
+                }
+                if muted != now.muted {
+                    muted = now.muted
                     DispatchQueue.main.async { self.onMuteChanged() }
                 }
-                Thread.sleep(forTimeInterval: Self.retry)
-                continue
-            }
-            if !answered { log("hud: woofer answers") }
-            answered = true
-            n = now.n
-            let notice = notices.heard(now)
-            DispatchQueue.main.async {
-                // A dictation starting is the news now.
-                if now.dictating && !self.dictating {
-                    self.forget()
-                }
-                self.dictating = now.dictating
-                if let notice {
-                    self.noticed(notice)
-                }
-                self.update()
-                self.onNow(now)
-                self.onLive(now.live)
-            }
-            if muted != now.muted {
-                muted = now.muted
-                DispatchQueue.main.async { self.onMuteChanged() }
             }
         }
     }

@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import WooferMenuBarKit
 
@@ -84,5 +85,38 @@ final class FakeRunner: Runner {
         #expect(Client(runner: runner).copy(9) == "there is no dictation 9; see `woofer history`")
         runner.replies["unmute"] = Outcome(status: 1, stdout: "", stderr: "")
         #expect(Client(runner: runner).unmute() == "woofer unmute failed (exit 1)")
+    }
+}
+
+extension ShellTests {
+    /// The files this process has open.
+    static func openFiles() -> Int {
+        (0..<getdtablesize()).count { fcntl($0, F_GETFD) != -1 }
+    }
+
+    /// How many more files are open after `runs` runs of `path`, counted
+    /// on a thread of their own before it ends, as the one that waits on
+    /// `woofer now` never does: it has no autorelease pool but its last.
+    static func filesLeft(by path: String, runs: Int) async -> Int {
+        await withCheckedContinuation { done in
+            Thread {
+                let shell = Shell(path: path)
+                let before = openFiles()
+                for _ in 0..<runs { _ = shell.run([]) }
+                done.resume(returning: openFiles() - before)
+            }.start()
+        }
+    }
+
+    /// Room for what the tests beside it open meanwhile.
+    @Test(arguments: ["/usr/bin/true", "/nowhere/woofer"])
+    func runAfterRunLeavesNoFileOpen(path: String) async {
+        let left = await Self.filesLeft(by: path, runs: 100)
+        #expect(left < 20)
+    }
+
+    @Test func aRunIsItsStatusAndBothOutputs() {
+        let outcome = Shell(path: "/bin/sh").run(["-c", "echo out; echo err >&2; exit 3"])
+        #expect(outcome == Outcome(status: 3, stdout: "out\n", stderr: "err\n"))
     }
 }

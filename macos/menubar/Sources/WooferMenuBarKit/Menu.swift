@@ -101,7 +101,7 @@ public func dictationSwitch(status: Status?, turning: Bool?) -> DictationSwitch 
 
 /// The Live Mode switch at the top of the dropdown: whether it is on,
 /// whether it can be flipped, and the line under its title, which says
-/// why when it cannot.
+/// why when dictation is what holds it.
 public struct LiveSwitch: Equatable {
     public let on: Bool
     public let enabled: Bool
@@ -117,10 +117,11 @@ public struct LiveSwitch: Equatable {
 /// The switch for `status`, nil when `woofer status` did not answer, while
 /// `turning` it on or off, or nil when nothing is: on while dictation is
 /// in live mode, held while `woofer live on` or `off` runs, and flipped
-/// only while dictation is on.
+/// only while dictation is on. Woofer not running or not answering is
+/// said once, further down the dropdown, not here.
 public func liveSwitch(status: Status?, turning: Bool?) -> LiveSwitch {
     guard let status, status.running else {
-        return LiveSwitch(on: false, enabled: false, subtitle: "Woofer is not running")
+        return LiveSwitch(on: false, enabled: false, subtitle: "Off")
     }
     if let turning {
         return LiveSwitch(on: turning, enabled: false, subtitle: turning ? "Turning on…" : "Turning off…")
@@ -140,8 +141,9 @@ public func liveSwitch(status: Status?, turning: Bool?) -> LiveSwitch {
 /// on or off; a line saying what clicking one does, the dictations,
 /// newest first, and Delete All History; `pending`, what an action still
 /// running is doing, such as `muting agents…`; then mute or unmute, under
-/// a line saying it is muted, and until when, disabled when woofer is
-/// not running, then Settings and Quit. Dictation's switch is on
+/// a line saying it is muted, and until when, disabled, under a line
+/// saying why, when woofer is not running or `woofer status` did not
+/// answer, then Settings and Quit. Dictation's switch is on
 /// Settings' You tab.
 public func menuEntries(status: Status?, history: [Dictation], pending: String? = nil, turningLive: Bool? = nil, now: Date = Date(), calendar: Calendar = .current) -> [MenuEntry] {
     var entries: [MenuEntry] = [.live(liveSwitch(status: status, turning: turningLive)), .separator]
@@ -155,7 +157,7 @@ public func menuEntries(status: Status?, history: [Dictation], pending: String? 
     }
     let running = status?.running ?? false
     if !running {
-        entries.append(.disabled("Woofer is not running"))
+        entries.append(.disabled(status == nil ? "Can't reach Woofer" : "Woofer is not running"))
     }
     if running, status?.muted == true {
         if let until = status?.quietUntil {
