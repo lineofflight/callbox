@@ -1,4 +1,5 @@
 import Foundation
+import Security
 
 /// Where to offer to move the app at `bundle` to, or nil to offer
 /// nothing: Woofer.app in /Applications when that is `writable`, else in
@@ -37,16 +38,18 @@ public func downloadToTrash(bundle: String, original: String?, readOnly: (String
 
 /// Copies the app at `source` to `destination`, making its folder, and
 /// takes the quarantine off the copy, so macOS does not translocate it
-/// too. The copy is made beside `destination` first, so an older app there
+/// too, once `check` has not thrown: a download can be changed while the
+/// app runs from it, and macOS no longer looks at one not quarantined. The copy is made beside `destination` first, so an older app there
 /// goes to the `trash`, which answers where it put it, only once there is
 /// one to take its place, and comes back if that fails.
-public func installCopy(of source: URL, at destination: URL, trash: (URL) throws -> URL?) throws {
+public func installCopy(of source: URL, at destination: URL, check: (URL) throws -> Void, trash: (URL) throws -> URL?) throws {
     let files = FileManager.default
     let folder = destination.deletingLastPathComponent()
     try files.createDirectory(at: folder, withIntermediateDirectories: true)
     let staged = folder.appendingPathComponent(".Woofer-\(UUID().uuidString)")
     defer { try? files.removeItem(at: staged) }
     try files.copyItem(at: source, to: staged)
+    try check(staged)
     unquarantine(staged)
     let older = files.fileExists(atPath: destination.path) ? try trash(destination) : nil
     do {
@@ -84,5 +87,39 @@ private func unquarantine(_ app: URL) {
     let inside = FileManager.default.enumerator(at: app, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL } ?? []
     for url in [app] + inside {
         removexattr(url.path, "com.apple.quarantine", XATTR_NOFOLLOW)
+    }
+}
+
+/// Throws unless the app at `app` is whole, as it was signed, every
+/// architecture and the code inside it too, and meets `requirement`.
+public func checkSignature(of app: URL, meets requirement: SecRequirement) throws {
+    var code: SecStaticCode?
+    try succeed(SecStaticCodeCreateWithPath(app as CFURL, [], &code))
+    guard let code else { return try succeed(errSecInternalError) }
+    let flags = SecCSFlags(rawValue: kSecCSCheckAllArchitectures | kSecCSCheckNestedCode | kSecCSStrictValidate)
+    try succeed(SecStaticCodeCheckValidity(code, flags, requirement))
+}
+
+/// What a copy of this app must meet to be signed as it is; throws when
+/// its file is no longer the one that runs.
+public func ownRequirement() throws -> SecRequirement {
+    var running: SecCode?
+    try succeed(SecCodeCopySelf([], &running))
+    var onDisk: SecStaticCode?
+    var requirement: SecRequirement?
+    if let running {
+        try succeed(SecCodeCheckValidity(running, [], nil))
+        try succeed(SecCodeCopyStaticCode(running, [], &onDisk))
+    }
+    if let onDisk {
+        try succeed(SecCodeCopyDesignatedRequirement(onDisk, [], &requirement))
+    }
+    guard let requirement else { throw NSError(domain: NSOSStatusErrorDomain, code: Int(errSecInternalError)) }
+    return requirement
+}
+
+private func succeed(_ status: OSStatus) throws {
+    if status != errSecSuccess {
+        throw NSError(domain: NSOSStatusErrorDomain, code: Int(status))
     }
 }

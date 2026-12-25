@@ -28,9 +28,13 @@ enum MoveToApplications {
         }
         let destination = URL(fileURLWithPath: target)
         do {
-            // The copy is of the app that runs, which macOS has checked,
-            // not of what may be at its original path by now.
-            try installCopy(of: URL(fileURLWithPath: bundle), at: destination, trash: trash)
+            // The copy is of the app that runs, not of what may be at its
+            // original path by now.
+            let requirement = try ownRequirement()
+            try installCopy(
+                of: URL(fileURLWithPath: bundle), at: destination,
+                check: { try checkSignature(of: $0, meets: requirement) }, trash: trash
+            )
         } catch {
             log("could not move to \(target): \(error.localizedDescription)")
             tell("Could not move Woofer to Applications", error.localizedDescription)
@@ -39,7 +43,7 @@ enum MoveToApplications {
         log("copied to \(target)")
         let download = downloadToTrash(bundle: bundle, original: original, readOnly: isOnReadOnlyVolume)
         DispatchQueue.global().async {
-            endOthers()
+            endOthers(with: destination)
             open(destination, trashing: download)
         }
         return true
@@ -58,8 +62,8 @@ enum MoveToApplications {
     /// Ends the Woofer already running, if any: its menu bar, and woofer
     /// itself, taken out of launchd too, so the copy starts its own rather
     /// than leave an older one running from the Trash. The `woofer` run is
-    /// this app's own, never the older one's.
-    private static func endOthers() {
+    /// the copy's, whose signature was checked, never the older one's.
+    private static func endOthers(with app: URL) {
         let others = NSRunningApplication.runningApplications(withBundleIdentifier: Bundle.main.bundleIdentifier ?? "")
             .filter { $0 != .current }
         others.forEach { $0.terminate() }
@@ -68,8 +72,7 @@ enum MoveToApplications {
             Thread.sleep(forTimeInterval: 0.1)
         }
         others.filter { !$0.isTerminated }.forEach { $0.forceTerminate() }
-        guard let woofer = Bundle.main.url(forAuxiliaryExecutable: "woofer") else { return }
-        let stopped = Shell(path: woofer.path).run(["stop"])
+        let stopped = Shell(path: "\(app.path)/Contents/MacOS/woofer").run(["stop"])
         if stopped.status != 0 {
             log("could not stop woofer: \(stopped.stderr)")
         }

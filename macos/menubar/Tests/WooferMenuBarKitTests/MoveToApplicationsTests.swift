@@ -1,7 +1,10 @@
 import Foundation
+import Security
 import Testing
 @testable import WooferMenuBarKit
 
+/// As Safari writes it: FileManager copies only a whole one.
+private let quarantine = "0081;00000000;Safari;"
 private let translocated = "/private/var/folders/x1/abc/X/AppTranslocation/8D3C-11/d/Woofer.app"
 
 @Suite struct MoveTargetTests {
@@ -120,6 +123,70 @@ private let translocated = "/private/var/folders/x1/abc/X/AppTranslocation/8D3C-
     }
 }
 
+/// Apps made and signed ad hoc in a temporary directory, with a second
+/// program inside, as Woofer.app has.
+@Suite final class SignatureTests {
+    let files = FileManager.default
+    let root: URL
+    let app: URL
+
+    init() throws {
+        root = files.temporaryDirectory.appendingPathComponent("woofer-signed-\(UUID().uuidString)")
+        app = root.appendingPathComponent("Woofer.app")
+        try make(app, identifier: "test.woofer")
+    }
+
+    deinit {
+        try? files.removeItem(at: root)
+    }
+
+    @Test func aCopyMeetsTheRequirementOfTheAppItIsOf() throws {
+        let copy = root.appendingPathComponent("Copy.app")
+        try files.copyItem(at: app, to: copy)
+        setxattr(copy.path, "com.apple.quarantine", quarantine, quarantine.utf8.count, 0, 0)
+        try checkSignature(of: copy, meets: requirement(of: app))
+    }
+
+    @Test func anotherAppDoesNot() throws {
+        let other = root.appendingPathComponent("Other.app")
+        try make(other, identifier: "test.other")
+        #expect(throws: (any Error).self) { try checkSignature(of: other, meets: requirement(of: app)) }
+        #expect(throws: (any Error).self) { try checkSignature(of: other, meets: ownRequirement()) }
+    }
+
+    @Test(arguments: ["MacOS/woofer", "MacOS/Main", "Info.plist", "Resources/planted"])
+    func norOneChangedSinceItWasSigned(file: String) throws {
+        let requirement = try requirement(of: app)
+        let changed = app.appendingPathComponent("Contents/\(file)")
+        try files.createDirectory(at: changed.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let was = (try? Data(contentsOf: changed)) ?? Data()
+        try (was + Data("changed".utf8)).write(to: changed)
+        #expect(throws: (any Error).self) { try checkSignature(of: app, meets: requirement) }
+    }
+
+    private func make(_ app: URL, identifier: String) throws {
+        let programs = app.appendingPathComponent("Contents/MacOS")
+        try files.createDirectory(at: programs, withIntermediateDirectories: true)
+        for name in ["Main", "woofer"] {
+            try files.copyItem(at: URL(fileURLWithPath: "/usr/bin/true"), to: programs.appendingPathComponent(name))
+        }
+        let info = ["CFBundleExecutable": "Main", "CFBundleIdentifier": identifier, "CFBundlePackageType": "APPL"]
+        try PropertyListEncoder().encode(info).write(to: app.appendingPathComponent("Contents/Info.plist"))
+        for path in [programs.appendingPathComponent("woofer").path, app.path] {
+            let signed = Shell(path: "/usr/bin/codesign").run(["--force", "--identifier", identifier, "--sign", "-", path])
+            try #require(signed.status == 0, "\(signed.stderr)")
+        }
+    }
+
+    private func requirement(of app: URL) throws -> SecRequirement {
+        var code: SecStaticCode?
+        var requirement: SecRequirement?
+        #expect(SecStaticCodeCreateWithPath(app as CFURL, [], &code) == errSecSuccess)
+        #expect(SecCodeCopyDesignatedRequirement(try #require(code), [], &requirement) == errSecSuccess)
+        return try #require(requirement)
+    }
+}
+
 /// Real files, in a temporary directory, its own Trash included.
 @Suite final class InstallCopyTests {
     let files = FileManager.default
@@ -142,7 +209,7 @@ private let translocated = "/private/var/folders/x1/abc/X/AppTranslocation/8D3C-
     }
 
     @Test func copiesTheAppMakingTheFolder() throws {
-        try installCopy(of: source, at: destination, trash: trash)
+        try installCopy(of: source, at: destination, check: { _ in }, trash: trash)
         #expect(version(destination) == "new")
         #expect(version(source) == "new")
         #expect(try applications() == ["Woofer.app"])
@@ -150,17 +217,32 @@ private let translocated = "/private/var/folders/x1/abc/X/AppTranslocation/8D3C-
 
     @Test func theCopyIsNotQuarantined() throws {
         for path in [source.path, executable(source).path] {
-            #expect(setxattr(path, "com.apple.quarantine", "0081;", 5, 0, 0) == 0)
+            #expect(setxattr(path, "com.apple.quarantine", quarantine, quarantine.utf8.count, 0, 0) == 0)
         }
-        try installCopy(of: source, at: destination, trash: trash)
+        try installCopy(of: source, at: destination, check: { _ in }, trash: trash)
         #expect(!quarantined(destination))
         #expect(!quarantined(executable(destination)))
         #expect(quarantined(source))
     }
 
+    /// Checked while still quarantined, and before the older copy goes.
+    @Test func aCopyThatFailsItsCheckIsNeverInstalled() throws {
+        try app(at: destination, "old")
+        setxattr(source.path, "com.apple.quarantine", quarantine, quarantine.utf8.count, 0, 0)
+        #expect(throws: CocoaError.self) {
+            try installCopy(of: source, at: destination, check: {
+                #expect(self.version($0) == "new")
+                #expect(self.quarantined($0))
+                throw CocoaError(.fileReadCorruptFile)
+            }, trash: trash)
+        }
+        #expect(version(destination) == "old")
+        #expect(try applications() == ["Woofer.app"])
+    }
+
     @Test func anOlderCopyGoesToTheTrash() throws {
         try app(at: destination, "old")
-        try installCopy(of: source, at: destination, trash: trash)
+        try installCopy(of: source, at: destination, check: { _ in }, trash: trash)
         #expect(version(destination) == "new")
         #expect(version(trashed) == "old")
         #expect(try applications() == ["Woofer.app"])
@@ -169,7 +251,7 @@ private let translocated = "/private/var/folders/x1/abc/X/AppTranslocation/8D3C-
     @Test func anOlderCopyThatCannotBeTrashedStays() throws {
         try app(at: destination, "old")
         #expect(throws: CocoaError.self) {
-            try installCopy(of: source, at: destination) { _ in throw CocoaError(.fileWriteNoPermission) }
+            try installCopy(of: source, at: destination, check: { _ in }) { _ in throw CocoaError(.fileWriteNoPermission) }
         }
         #expect(version(destination) == "old")
         #expect(try applications() == ["Woofer.app"])
@@ -180,7 +262,7 @@ private let translocated = "/private/var/folders/x1/abc/X/AppTranslocation/8D3C-
     @Test func neverOverwritesWhatTookItsPlace() throws {
         try app(at: destination, "old")
         #expect(throws: (any Error).self) {
-            try installCopy(of: source, at: destination) {
+            try installCopy(of: source, at: destination, check: { _ in }) {
                 let at = try self.trash($0)
                 try self.app(at: self.destination, "another")
                 return at
@@ -196,7 +278,7 @@ private let translocated = "/private/var/folders/x1/abc/X/AppTranslocation/8D3C-
     @Test func theOlderCopyComesBackWhenTheNewOneCannotTakeItsPlace() throws {
         try app(at: destination, "old")
         #expect(throws: (any Error).self) {
-            try installCopy(of: source, at: destination) {
+            try installCopy(of: source, at: destination, check: { _ in }) {
                 let at = try self.trash($0)
                 let folder = self.destination.deletingLastPathComponent()
                 for staged in try self.applications() {
@@ -212,7 +294,7 @@ private let translocated = "/private/var/folders/x1/abc/X/AppTranslocation/8D3C-
     @Test func aCopyThatFailsLeavesTheOlderOne() throws {
         try app(at: destination, "old")
         #expect(throws: (any Error).self) {
-            try installCopy(of: root.appendingPathComponent("gone.app"), at: destination, trash: trash)
+            try installCopy(of: root.appendingPathComponent("gone.app"), at: destination, check: { _ in }, trash: trash)
         }
         #expect(version(destination) == "old")
         #expect(try applications() == ["Woofer.app"])
