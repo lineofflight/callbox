@@ -21,7 +21,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var statusItem: NSStatusItem?
     private var icon: StatusIcon?
     private let menu = NSMenu()
-    private var status: Status?
+    private var status: Status? {
+        didSet {
+            icon?.show(waiting: status?.dictation == .waiting)
+            follow()
+        }
+    }
+    /// The next read of the status while dictation is on its way.
+    private var following: DispatchWorkItem?
     private var history: [Dictation] = []
     /// The dropdown as last drawn, so a refresh that changes nothing
     /// leaves an open menu alone.
@@ -132,6 +139,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         item.menu = menu
         statusItem = item
         icon = item.button.map(StatusIcon.init)
+        settings.onStatus = { [weak self] in
+            self?.status = $0
+            self?.rebuild()
+        }
         rebuild()
         refresh()
         registerAtLogin()
@@ -182,6 +193,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
+    /// Reads the status again in 5 s while dictation is on its way, as
+    /// `woofer now` says nothing of a grant that comes, so the icon's dot
+    /// goes with it.
+    private func follow() {
+        following?.cancel()
+        following = nil
+        guard let client, status?.dictation.isOnItsWay == true else { return }
+        let item = DispatchWorkItem { [weak self] in
+            self?.queue.async {
+                let status = client.status()
+                DispatchQueue.main.async {
+                    self?.status = status
+                    self?.rebuild()
+                }
+            }
+        }
+        following = item
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5, execute: item)
+    }
+
     /// Live mode on or off as `woofer now` says, which may have turned by
     /// the key or `woofer live` while the menu is open: its switch follows.
     private func liveTurned(_ live: Bool) {
@@ -196,7 +227,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let entries: [MenuEntry] = if client == nil {
             [.disabled("Woofer is not installed"), .separator, .quit]
         } else {
-            menuEntries(status: status, history: history, pending: pending ?? starting, turningLive: turningLive)
+            menuEntries(status: status, history: history, pending: pending ?? starting, turningLive: turningLive, macOS27: onMacOS27)
         }
         if !menu.items.isEmpty && onlyLiveChanged(shown, entries) {
             for case .live(let state) in entries {
@@ -224,6 +255,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 if !keep {
                     menu.addItem(liveItem)
                 }
+            case .permissions(let title):
+                let item = NSMenuItem(title: title, action: #selector(openPermissions), keyEquivalent: "")
+                item.target = self
+                menu.addItem(item)
             case .dictation(let number, let label):
                 let item = NSMenuItem(title: label, action: #selector(copyDictation(_:)), keyEquivalent: "")
                 item.target = self
@@ -352,6 +387,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self.status = answered(self.status, live: on, failed: failed)
             self.rebuild()
         }
+    }
+
+    /// Opens Settings on You, whose Permissions give what is missing.
+    @objc private func openPermissions() {
+        showSettings(on: .you)
     }
 
     /// Opens Settings on the tab last shown, General at first.

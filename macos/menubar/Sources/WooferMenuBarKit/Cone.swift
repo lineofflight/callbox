@@ -2,14 +2,16 @@ import Foundation
 
 /// What the menu bar icon, the speaker cone, shows: woofer at rest, a
 /// dictation or live mode listening, silent or hearing your voice, an
-/// agent's turn before it sounds or as it does, or agents muted. A voiced state carries how loud
-/// it is, 0 to 1.
+/// agent's turn before it sounds or as it does, agents muted, or
+/// dictation waiting on permissions. A voiced state carries how loud it
+/// is, 0 to 1.
 public enum WooferIconState: Equatable {
     case atRest
     case dictating(level: Double)
     case agentSpeaking(level: Double)
     case paused
     case muted
+    case needsPermissions
 
     /// As the icon's accessibility value and the demo's menu say it.
     public var label: String {
@@ -19,6 +21,7 @@ public enum WooferIconState: Equatable {
         case .agentSpeaking: "Agent speaking"
         case .paused: "Paused"
         case .muted: "Muted"
+        case .needsPermissions: "Needs permissions"
         }
     }
 }
@@ -31,8 +34,9 @@ let quiet = 0.02
 /// given, tells when an agent first sounds, however quiet; `was`, the state last shown, keeps an agent speaking through the gaps
 /// between its sentences. A dictation comes first, as what agents say
 /// waits for it, then an agent speaking, then `live`, live mode listening
-/// between turns as a dictation does, then a mute.
-public func iconState(dictating: Bool, speaking: Bool, muted: Bool, live: Bool = false, level: Double, heard: Double? = nil, was: WooferIconState = .atRest) -> WooferIconState {
+/// between turns as a dictation does, then a mute, then dictation
+/// `waiting` on permissions.
+public func iconState(dictating: Bool, speaking: Bool, muted: Bool, live: Bool = false, waiting: Bool = false, level: Double, heard: Double? = nil, was: WooferIconState = .atRest) -> WooferIconState {
     if dictating {
         return .dictating(level: level)
     }
@@ -43,7 +47,10 @@ public func iconState(dictating: Bool, speaking: Bool, muted: Bool, live: Bool =
     if live {
         return .dictating(level: level)
     }
-    return muted ? .muted : .atRest
+    if muted {
+        return .muted
+    }
+    return waiting ? .needsPermissions : .atRest
 }
 
 /// `state` under reduced motion: a voiced state at one size whatever the
@@ -174,11 +181,22 @@ public struct IconPause: Equatable {
     }
 }
 
+/// A dot at the bottom right, centred `offset` right of the icon's centre
+/// and as far below it, in points, in a colour of its own, `margin` clear
+/// around it.
+public struct IconBadge: Equatable {
+    public let tint: IconTint
+    public let radius: Double
+    public let offset: Double
+    public let margin: Double
+}
+
 /// What to draw for a state, in the icon's 20 points about its centre:
 /// a woofer. The driver, a disc of radius `driver`, none for 0, at
 /// `driverOpacity`, or a pause sign in its place; its rings, the flare and
-/// the bezel at the edge; all at `opacity`; and a slash from top
-/// left to bottom right `slash` wide, none for 0.
+/// the bezel at the edge; all at `opacity`; a slash from top
+/// left to bottom right `slash` wide, none for 0; and `badge`, if any,
+/// whole over it all.
 public struct IconShape: Equatable {
     public let tint: IconTint
     public let opacity: Double
@@ -187,8 +205,9 @@ public struct IconShape: Equatable {
     public let pause: IconPause?
     public let rings: [IconRing]
     public let slash: Double
+    public let badge: IconBadge?
 
-    init(tint: IconTint, opacity: Double, driver: Double, driverOpacity: Double = 1, pause: IconPause?, rings: [IconRing], slash: Double) {
+    init(tint: IconTint, opacity: Double, driver: Double, driverOpacity: Double = 1, pause: IconPause?, rings: [IconRing], slash: Double, badge: IconBadge? = nil) {
         self.tint = tint
         self.opacity = opacity
         self.driver = driver
@@ -196,6 +215,7 @@ public struct IconShape: Equatable {
         self.pause = pause
         self.rings = rings
         self.slash = slash
+        self.badge = badge
     }
 }
 
@@ -205,6 +225,7 @@ private let driver = 2.9
 private let flare = IconRing(radius: 5.85, width: 0.65, opacity: 0.85)
 private let bezel = IconRing(radius: 9.05, width: 1.1, opacity: 1)
 private let pause = IconPause(width: 1.6, height: 5.6, gap: 2)
+private let badge = IconBadge(tint: .dictating, radius: 2.8, offset: 6.9, margin: 1.2)
 
 /// The woofer in a voice, silent and at its peak: the driver and the flare
 /// pump and brighten between the two, a clear gap between each part even
@@ -226,6 +247,8 @@ public func iconShape(_ state: WooferIconState) -> IconShape {
         return IconShape(tint: .template, opacity: 1, driver: 0, pause: pause, rings: rest, slash: 0)
     case .muted:
         return IconShape(tint: .template, opacity: 0.4, driver: driver, pause: nil, rings: rest, slash: 1.5)
+    case .needsPermissions:
+        return IconShape(tint: .template, opacity: 0.75, driver: driver, pause: nil, rings: rest, slash: 0, badge: badge)
     }
 }
 
@@ -263,4 +286,5 @@ public let iconSheet: [(label: String, state: WooferIconState)] = [
     ("Agent, peak", .agentSpeaking(level: 1)),
     ("Paused", .paused),
     ("Muted", .muted),
+    ("Needs permissions", .needsPermissions),
 ]

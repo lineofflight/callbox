@@ -11,6 +11,9 @@ public enum DictationState: String, Equatable {
         case .off, .failed: return false
         }
     }
+
+    /// Whether it waits for a grant or starts, and so may change unasked.
+    public var isOnItsWay: Bool { self == .waiting || self == .starting }
 }
 
 /// What the menu needs of `woofer status --json`: whether the daemon

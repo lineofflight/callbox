@@ -5,16 +5,19 @@ import WooferMenuBarKit
 /// 20 by 20 point image. At rest, paused and muted it is a template image,
 /// so macOS colours it for the menu bar, light, dark or tinted; a
 /// dictation and an agent speaking take their own colours, a shade for a
-/// light menu bar and one for a dark, resolved as the image is drawn.
+/// light menu bar and one for a dark, resolved as the image is drawn. A
+/// badge has a colour of its own, which a template would lose, so under
+/// one the woofer is drawn black or white here.
 enum Icon {
     static let size = NSSize(width: iconSize, height: iconSize)
 
     static func image(_ shape: IconShape) -> NSImage {
+        let template = shape.tint == .template && shape.badge == nil
         let image = NSImage(size: size, flipped: false) { rect in
-            draw(shape, in: rect, color: color(shape.tint))
+            draw(shape, in: rect, color: template || shape.tint != .template ? color(shape.tint) : dynamic(light: 0x000000, dark: 0xFFFFFF))
             return true
         }
-        image.isTemplate = shape.tint == .template
+        image.isTemplate = template
         return image
     }
 
@@ -41,9 +44,9 @@ enum Icon {
     }
 
     /// `shape` in `color`, in `rect`'s 20 point space. The cone is drawn
-    /// in a layer of its own, so the slash's margin cuts through it alone,
-    /// and the layer laid down at the shape's opacity; the slash over it,
-    /// whole.
+    /// in a layer of its own, so the slash's and the badge's margins cut
+    /// through it alone, and the layer laid down at the shape's opacity;
+    /// the slash and the badge over it, whole.
     static func draw(_ shape: IconShape, in rect: NSRect, color: NSColor) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
         let center = NSPoint(x: rect.midX, y: rect.midY)
@@ -76,11 +79,19 @@ enum Icon {
         if shape.slash > 0 {
             slash(center, width: shape.slash + 1.6).stroke()
         }
+        let dot = shape.badge.map { NSPoint(x: center.x + $0.offset, y: center.y - $0.offset) }
+        if let badge = shape.badge, let dot {
+            NSBezierPath(ovalIn: circle(dot, badge.radius + badge.margin)).fill()
+        }
         context.endTransparencyLayer()
         context.restoreGState()
         if shape.slash > 0 {
             color.set()
             slash(center, width: shape.slash).stroke()
+        }
+        if let badge = shape.badge, let dot {
+            Self.color(badge.tint).set()
+            NSBezierPath(ovalIn: circle(dot, badge.radius)).fill()
         }
     }
 
@@ -117,7 +128,7 @@ enum Icon {
     /// it, a template black, and one as a dark one does, white; each
     /// state named under it.
     static func sheet(scale: CGFloat) -> Data? {
-        let cell = NSSize(width: 52, height: 40)
+        let cell = NSSize(width: 56, height: 40)
         let light: (NSAppearance.Name, NSColor, NSColor, NSColor) = (.aqua, rgb(0xF2F2F2), .black, rgb(0x6E6E73))
         let dark: (NSAppearance.Name, NSColor, NSColor, NSColor) = (.darkAqua, rgb(0x1F1F1F), .white, rgb(0x98989D))
         let states = iconSheet.map { ($0.label, iconShape($0.state)) }

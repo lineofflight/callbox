@@ -5,6 +5,9 @@ public enum MenuEntry: Equatable {
     /// Live Mode, a title over a line saying how it is, beside a switch
     /// that runs `woofer live on` or `off`.
     case live(LiveSwitch)
+    /// What dictation waits for; clicking it opens Settings' You tab, where
+    /// it is granted.
+    case permissions(title: String)
     /// A dictation; clicking it copies it, as `woofer history copy <number>`.
     case dictation(number: Int, label: String)
     /// Forget every dictation kept, as `woofer history clear`.
@@ -148,15 +151,19 @@ public func liveSwitch(status: Status?, turning: Bool?) -> LiveSwitch {
 
 /// What the dropdown shows for `status`, nil when `woofer status` did not
 /// answer, and `history`: Live Mode's switch, held while `turningLive` it
-/// on or off; a line saying what clicking one does, the dictations,
-/// newest first, and Delete All History; `pending`, what an action still
-/// running is doing, such as `muting agents…`; then mute or unmute, under
+/// on or off; what to grant, while dictation waits for it, named as
+/// `macOS27` does or as before; a line saying what clicking one does, the
+/// dictations, newest first, and Delete All History; `pending`, what an
+/// action still running is doing, such as `muting agents…`; then mute or unmute, under
 /// a line saying it is muted, and until when, disabled, under a line
 /// saying why, when woofer is not running or `woofer status` did not
 /// answer, then Settings and Quit. Dictation's switch is on
 /// Settings' You tab.
-public func menuEntries(status: Status?, history: [Dictation], pending: String? = nil, turningLive: Bool? = nil, now: Date = Date(), calendar: Calendar = .current) -> [MenuEntry] {
+public func menuEntries(status: Status?, history: [Dictation], pending: String? = nil, turningLive: Bool? = nil, macOS27: Bool = false, now: Date = Date(), calendar: Calendar = .current) -> [MenuEntry] {
     var entries: [MenuEntry] = [.live(liveSwitch(status: status, turning: turningLive)), .separator]
+    if let status, status.dictation == .waiting {
+        entries.append(contentsOf: [.permissions(title: permissionsTitle(status.grants, macOS27: macOS27)), .separator])
+    }
     if !history.isEmpty {
         entries.append(contentsOf: [.disabled("Add to clipboard"), .separator])
         entries.append(contentsOf: history.map { .dictation(number: $0.number, label: menuLabel($0.text)) })
