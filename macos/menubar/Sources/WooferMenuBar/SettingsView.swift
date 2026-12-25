@@ -124,7 +124,8 @@ struct AgentsTab: View {
     }
 }
 
-/// Dictation's switch, then the key, the volume while you dictate, the
+/// Dictation's switch, with the permissions it needs under it while one is
+/// missing, then the key, the volume while you dictate, the
 /// sound, history and, where woofer offers them, learning a project's
 /// vocabulary and the apps dictation types into, grayed out while the
 /// switch is off.
@@ -147,6 +148,11 @@ struct YouTab: View {
                 .toggleStyle(.switch)
                 .labelsHidden()
                 .disabled(!dictation.enabled)
+            }
+            if !model.permissions.isEmpty {
+                Row("Permissions:", help: "The Microphone to hear you, Accessibility to watch the key and type.") {
+                    Permissions(rows: model.permissions) { model.give($0) }
+                }
             }
             if let config = model.config {
                 Group {
@@ -212,6 +218,33 @@ struct YouTab: View {
                 Errors(error: model.error)
             } else {
                 Loading(error: model.error)
+            }
+        }
+    }
+}
+
+/// Each permission dictation needs: a green checkmark once granted, and
+/// beside one missing the button that gives it.
+private struct Permissions: View {
+    let rows: [PermissionRow]
+    let give: (PermissionButton) -> Void
+
+    var body: some View {
+        Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 10, verticalSpacing: 8) {
+            ForEach(rows) { row in
+                GridRow {
+                    Text(row.permission.title)
+                    Label {
+                        Text(row.words).foregroundStyle(.secondary)
+                    } icon: {
+                        Image(systemName: row.granted ? "checkmark.circle.fill" : "circle.dashed")
+                            .foregroundStyle(row.granted ? AnyShapeStyle(.green) : AnyShapeStyle(.secondary))
+                    }
+                    if let button = row.button {
+                        Button(button.title) { give(button) }
+                            .accessibilityLabel("\(button.title), \(row.permission.title)")
+                    }
+                }
             }
         }
     }

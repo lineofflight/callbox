@@ -367,10 +367,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         settings.load()
         let pointer = NSEvent.mouseLocation
         let screen = NSScreen.screens.first { NSMouseInRect(pointer, $0.frame, false) } ?? NSScreen.main
-        settingsWindow().map(joinActiveSpace)
+        NSApp.settingsWindow.map(joinActiveSpace)
         NSApp.activate()
         NSApp.sendAction(Selector(("showSettingsWindow:")), to: nil, from: nil)
-        guard let window = settingsWindow() else { return }
+        guard let window = NSApp.settingsWindow else { return }
         joinActiveSpace(window)
         if let screen, let frame = moved(window.frame, to: screen.frame, visible: screen.visibleFrame) {
             window.setFrameOrigin(frame.origin)
@@ -380,11 +380,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             let shown = NSApp.windows.filter(\.isVisible).map { "\($0.title) (\($0.identifier?.rawValue ?? "no id"))" }
             log("settings opened; windows showing: \(shown)")
         }
-    }
-
-    /// The Settings window, once SwiftUI has made it.
-    private func settingsWindow() -> NSWindow? {
-        NSApp.windows.first { $0.identifier?.rawValue == "com_apple_SwiftUI_Settings_window" }
     }
 
     /// Opens `window` in the Space you are in, over an app in full screen
@@ -520,6 +515,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         } catch {
             log("could not write \(path): \(error.localizedDescription)")
         }
+    }
+}
+
+extension NSApplication {
+    /// The Settings window, once SwiftUI has made it.
+    var settingsWindow: NSWindow? {
+        windows.first { $0.identifier?.rawValue == "com_apple_SwiftUI_Settings_window" }
     }
 }
 

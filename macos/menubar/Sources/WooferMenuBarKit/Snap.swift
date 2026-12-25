@@ -7,9 +7,10 @@ public func snapped(_ value: Double, step: Double, in range: ClosedRange<Double>
 }
 
 /// A setting's help as a sentence, its first letter a capital and a full
-/// stop at the end: `woofer config`'s dictation help is written as fragments.
+/// stop at the end, unless it trails off: `woofer config`'s dictation help
+/// is written as fragments.
 public func sentence(_ help: String) -> String {
     guard let first = help.first else { return help }
     let capital = help.hasPrefix("macOS") ? help : first.uppercased() + help.dropFirst()
-    return capital.hasSuffix(".") ? capital : capital + "."
+    return capital.hasSuffix(".") || capital.hasSuffix("…") ? capital : capital + "."
 }

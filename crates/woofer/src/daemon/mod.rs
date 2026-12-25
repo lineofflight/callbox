@@ -6,14 +6,14 @@
 //! On a Mac listen turns on only once macOS has granted it what it needs,
 //! Accessibility and the Microphone, which the daemon checks without
 //! prompting; until then listen waits, saying which is missing, and the
-//! daemon asks only when `woofer dictation on` tells it to. Accessibility
-//! granted after woofer started has woofer start itself again, since a key
-//! tap sees keys only in a process started after the grant. macOS answers
-//! woofer as it did when woofer started, so while listen waits for
-//! Accessibility a fresh process, woofer run as `woofer trusted`, checks it
-//! once a second. Under launchd woofer then exits, for a new process;
-//! in a terminal it runs itself again in place, once: still unable to
-//! see the grant, it waits and says so.
+//! daemon asks only when `woofer dictation on` or the menu bar tells it
+//! to. Accessibility granted after woofer started has woofer start itself
+//! again, since a key tap sees keys only in a process started after the
+//! grant. macOS answers woofer as it did when woofer started, so while
+//! listen waits for Accessibility a fresh process, woofer run as `woofer
+//! trusted`, checks it once a second. Under launchd woofer then exits, for
+//! a new process; in a terminal it runs itself again in place, once: still
+//! unable to see the grant, it waits and says so.
 //!
 //! A client can have listen hear it once, `woofer transcribe`: the words go
 //! back over its connection as they come, never typed, and the daemon

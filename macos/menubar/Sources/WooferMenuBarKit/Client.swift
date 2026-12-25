@@ -160,6 +160,12 @@ public final class Client {
         failure(["dictation", on ? "on" : "off"])
     }
 
+    /// `woofer grant`: has the daemon show macOS's prompt for
+    /// `permission`, so the grant is its own.
+    public func ask(for permission: Permission) -> String? {
+        failure(["grant", permission.rawValue])
+    }
+
     /// `woofer live on` or `woofer live off`; it fails while dictation
     /// is off.
     public func live(on: Bool) -> String? {

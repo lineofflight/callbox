@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use tokio_util::sync::CancellationToken;
 use tracing::info;
-use woofer::daemon::protocol::{self, DaemonStatus, Request, Verb};
+use woofer::daemon::protocol::{self, DaemonStatus, Grant, Request, Verb};
 use woofer::daemon::{self, Forced};
 use woofer::logging::{self, noted};
 use woofer::part::{self, Part};
@@ -179,6 +179,13 @@ enum Command {
     /// it did when that process started.
     #[command(hide = true)]
     Trusted,
+    /// Have the daemon show macOS's prompt for a grant dictation waits
+    /// for, for the menu bar: the grant is then the daemon's own.
+    #[command(hide = true)]
+    Grant {
+        #[arg(value_enum)]
+        which: Grant,
+    },
 }
 
 /// Whether `woofer dictation` turns it on or off.
@@ -653,6 +660,12 @@ fn key(verb: Verb) -> anyhow::Result<()> {
     Ok(())
 }
 
+fn grant(which: Grant) -> anyhow::Result<()> {
+    let reply = protocol::ask(&common::paths::socket(), &Request::Grant(which))?;
+    protocol::outcome(&reply)?;
+    Ok(())
+}
+
 /// Hears `wav` through dictation's recogniser for the language set, as the
 /// daemon would, printing the text, then with `timings` the timings to
 /// stderr.
@@ -874,6 +887,7 @@ fn dispatch(command: Command) -> anyhow::Result<()> {
                 anyhow::bail!("Accessibility is not granted")
             }
         }
+        Command::Grant { which } => grant(which),
     }
 }
 
@@ -1285,6 +1299,26 @@ mod tests {
         Cli::command().write_long_help(&mut help).unwrap();
         let help = String::from_utf8(help).unwrap();
         assert!(!help.contains(trusted), "hidden: {help}");
+    }
+
+    /// What the menu bar has the daemon ask macOS with, never in the help.
+    #[test]
+    fn a_hidden_command_asks_for_a_grant() {
+        for (word, asked) in [
+            ("microphone", Grant::Microphone),
+            ("accessibility", Grant::Accessibility),
+        ] {
+            assert!(matches!(
+                Cli::try_parse_from(["woofer", "grant", word]).unwrap().command,
+                Command::Grant { which } if which == asked
+            ));
+        }
+        assert!(Cli::try_parse_from(["woofer", "grant"]).is_err());
+        assert!(Cli::try_parse_from(["woofer", "grant", "camera"]).is_err());
+        let mut help = Vec::new();
+        Cli::command().write_long_help(&mut help).unwrap();
+        let help = String::from_utf8(help).unwrap();
+        assert!(!help.contains("  grant"), "hidden: {help}");
     }
 
     #[test]

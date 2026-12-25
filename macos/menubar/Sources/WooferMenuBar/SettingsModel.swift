@@ -10,7 +10,11 @@ import WooferMenuBarKit
 /// is restarted here.
 final class SettingsModel: ObservableObject {
     /// The tab showing, General first, then whichever was last.
-    @Published var tab = SettingsTab.general
+    @Published var tab = SettingsTab.general {
+        didSet {
+            if tab != oldValue { followStatus() }
+        }
+    }
     /// Whether the menu bar starts at login, as System Settings > General
     /// > Login Items has it.
     @Published var launchAtLogin = false
@@ -44,8 +48,11 @@ final class SettingsModel: ObservableObject {
     }
     /// Told at once as `showHud` changes.
     var onHudSettingChanged: ((Bool) -> Void)?
-    /// woofer's state as last read, for the Dictation switch.
+    /// woofer's state as last read, for the Dictation switch and the
+    /// Permissions under it.
     @Published private(set) var status: Status?
+    /// Decides that state, and whether to read it again soon.
+    private var watch = StatusWatch()
     /// Which way the switch is being turned while `woofer dictation on` or
     /// `off` runs, which may fetch a model first; else nil.
     @Published private(set) var turning: Bool?
@@ -68,6 +75,12 @@ final class SettingsModel: ObservableObject {
     init(client: Client?, installed: Bool) {
         self.client = client
         canLaunchAtLogin = installed
+        // Back from System Settings, where a grant may have been given.
+        for returned in [NSApplication.didBecomeActiveNotification, NSWindow.didBecomeKeyNotification] {
+            NotificationCenter.default.addObserver(forName: returned, object: nil, queue: .main) { [weak self] _ in
+                self?.followStatus()
+            }
+        }
     }
 
     /// The name of the voice chosen, for the preview.
@@ -131,10 +144,39 @@ final class SettingsModel: ObservableObject {
         turning = on
         DispatchQueue.global().async {
             let failed = client.dictation(on: on)
+            let status = client.status()
             DispatchQueue.main.async {
                 self.turning = nil
-                self.error = failed
+                self.error = dictationError(failed, status: status)
+                // Turned off, it is not on its way, whether or not woofer
+                // answers.
+                self.watch = StatusWatch()
                 log(failed.map { "could not turn dictation \(on ? "on" : "off"): \($0)" } ?? "turned dictation \(on ? "on" : "off")")
+                self.readStatus()
+            }
+        }
+    }
+
+    /// What the Permissions show; none while there is nothing to give.
+    var permissions: [PermissionRow] {
+        permissionRows(status: status)
+    }
+
+    /// Gives a permission as `button` does: the daemon has macOS ask, and
+    /// System Settings opens at its pane. The daemon sees the grant come,
+    /// starting again for Accessibility, by itself.
+    func give(_ button: PermissionButton) {
+        guard let client else { return }
+        DispatchQueue.global().async {
+            let failed = button.asks.flatMap { client.ask(for: $0) }
+            DispatchQueue.main.async {
+                self.error = failed
+                if let failed {
+                    log("could not ask for a permission: \(failed)")
+                }
+                if let pane = button.opens {
+                    NSWorkspace.shared.open(pane)
+                }
                 self.readStatus()
             }
         }
@@ -143,9 +185,30 @@ final class SettingsModel: ObservableObject {
     private func readStatus() {
         guard let client else { return }
         queue.async {
-            let status = client.status()
-            DispatchQueue.main.async { self.status = status }
+            let status = autoreleasepool { client.status() }
+            DispatchQueue.main.async { self.show(status) }
         }
+    }
+
+    /// Shows `read`, and reads again in a second while dictation is on its
+    /// way and You is on screen.
+    private func show(_ read: Status?) {
+        watch.read(read, at: Date())
+        if status != watch.status {
+            status = watch.status
+        }
+        waiting.removeValue(forKey: "status")?.cancel()
+        if watch.polls {
+            later("status", after: 1) { [weak self] in
+                guard let self, NSApp.settingsWindow?.isVisible == true else { return }
+                self.followStatus()
+            }
+        }
+    }
+
+    /// Reads the status, if You shows it.
+    private func followStatus() {
+        if tab == .you { readStatus() }
     }
 
     /// The volume as slid, or stepped by a key; written 0.6 s after it
@@ -257,12 +320,12 @@ final class SettingsModel: ObservableObject {
         return path.map { workspace.icon(forFile: ($0 as NSString).resolvingSymlinksInPath) } ?? workspace.icon(for: .applicationBundle)
     }
 
-    /// Runs `work` 0.6 s from now, in place of any `key` still waiting.
-    private func later(_ key: String, _ work: @escaping () -> Void) {
+    /// Runs `work` in `seconds`, in place of any `key` still waiting.
+    private func later(_ key: String, after seconds: Double = 0.6, _ work: @escaping () -> Void) {
         waiting[key]?.cancel()
         let item = DispatchWorkItem(block: work)
         waiting[key] = item
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: item)
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: item)
     }
 
     /// Writes `change`, then `saved` on the main thread; the window
