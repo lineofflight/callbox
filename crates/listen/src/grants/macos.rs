@@ -49,7 +49,7 @@ impl Granter for System {
         })
     }
 
-    fn fresh_accessibility(&self) -> anyhow::Result<bool> {
+    fn fresh(&self) -> anyhow::Result<Grants> {
         super::fresh()
     }
 

@@ -7,12 +7,12 @@
 //! Accessibility and the Microphone, which the daemon checks without
 //! prompting; until then listen waits, saying which is missing, and the
 //! daemon asks only when `woofer dictation on` or the menu bar tells it
-//! to. Accessibility granted after woofer started has woofer start itself
-//! again, since a key tap sees keys only in a process started after the
-//! grant. macOS answers woofer as it did when woofer started, so while
-//! listen waits for Accessibility a fresh process, woofer run as `woofer
-//! trusted`, checks it once a second. Under launchd woofer then exits, for
-//! a new process; in a terminal it runs itself again in place, once: still
+//! to. A grant given after woofer started has woofer start itself again:
+//! macOS answers woofer as it did when woofer started, and a key tap sees
+//! keys only in a process started after Accessibility was granted. So
+//! while listen waits a fresh process, woofer run as `woofer trusted`,
+//! checks both once a second. Under launchd woofer then exits, for a new
+//! process; in a terminal it runs itself again in place, once: still
 //! unable to see the grant, it waits and says so.
 //!
 //! A client can have listen hear it once, `woofer transcribe`: the words go
@@ -66,7 +66,7 @@ const RECHECK: Duration = Duration::from_secs(1);
 /// What listen starting is doing.
 const FETCHING: &str = "fetching dictation's model";
 const LOADING: &str = "loading the recogniser";
-const RESTARTING: &str = "starting again to watch the key";
+const RESTARTING: &str = "starting again to use the grant";
 /// How often a recording for `woofer clone` is taken and sent.
 const TAKE: Duration = Duration::from_millis(250);
 /// The longest agents are kept quiet for a recording, should its thread
@@ -101,9 +101,9 @@ pub struct Options {
     pub capturer: Box<dyn Capturer>,
 }
 
-/// Set on woofer run again in place for Accessibility, which, still
-/// unable to see it, waits rather than run again a second time.
-const RESTARTED: &str = "WOOFER_RESTARTED_FOR_ACCESSIBILITY";
+/// Set on woofer run again in place for a grant, which, still unable to
+/// see it, waits rather than run again a second time.
+const RESTARTED: &str = "WOOFER_RESTARTED_FOR_GRANT";
 
 /// What a dictation hushes: say's speech, in this process, once say is
 /// on; none in a run of listen alone.
@@ -192,9 +192,9 @@ struct Recorder {
 /// SIGTERM, which turn listen off, then say. say runs from the start, and
 /// listen too when it is saved on; a part that fails is kept as failed,
 /// and the daemon runs on. With a part forced, that part alone runs, and
-/// the run lasts as long as it does (`forced_outcome`). Accessibility
-/// granted since it started ends it the same way, then starts it again
-/// (`restart`), once. Before its parts start it removes what an older woofer
+/// the run lasts as long as it does (`forced_outcome`). A grant given
+/// since it started ends it the same way, then starts it again (`restart`),
+/// once. Before its parts start it removes what an older woofer
 /// cached that nothing reads now (`say::models::prune`).
 pub async fn run(options: Options) -> anyhow::Result<()> {
     let (messages, mut received) = mpsc::channel(16);
@@ -233,38 +233,35 @@ pub(crate) fn reload_due(changed: bool, listen_on: bool, recording: bool) -> boo
 pub(crate) enum ListenPlan {
     /// A grant it needs is missing: which.
     Wait(String),
-    /// Accessibility came after woofer started, whose key tap would see
-    /// no keys: woofer starts again.
-    Restart,
-    /// Accessibility came, but woofer, started again for it already,
-    /// still cannot see it: listen waits, as starting again would repeat.
-    Unseen,
+    /// A grant came after woofer started, which this process cannot use:
+    /// which. woofer starts again.
+    Restart(String),
+    /// A grant came, but woofer, started again for one already, still
+    /// cannot see it: which. listen waits, as starting again would repeat.
+    Unseen(String),
     Start,
 }
 
 /// What turning listen on comes to, from the `grants` as they are, what
-/// this run `needs`, whether woofer had Accessibility when it started, and
-/// whether it is woofer `restarted` for Accessibility already.
+/// this run `needs`, the grants this process itself has `seen`, and
+/// whether it is woofer `restarted` for a grant already.
 pub(crate) fn plan_listen(
     grants: Grants,
     needs: Needs,
-    trusted_at_start: bool,
+    seen: Grants,
     restarted: bool,
 ) -> ListenPlan {
     if let Some(missing) = grants.missing_for(needs) {
         return ListenPlan::Wait(missing);
     }
-    if needs.accessibility && grants.accessibility && !trusted_at_start {
-        return if restarted {
-            ListenPlan::Unseen
-        } else {
-            ListenPlan::Restart
-        };
+    match seen.missing_for(needs) {
+        None => ListenPlan::Start,
+        Some(unseen) if restarted => ListenPlan::Unseen(unseen),
+        Some(unseen) => ListenPlan::Restart(unseen),
     }
-    ListenPlan::Start
 }
 
-/// How woofer starts again for Accessibility.
+/// How woofer starts again for a grant.
 #[cfg(any(unix, test))]
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Restart {
@@ -414,15 +411,14 @@ struct Daemon {
     /// Whether woofer had Accessibility as it started: a key tap made
     /// without it sees no keys, even once it is granted.
     trusted_at_start: bool,
-    /// Accessibility, found granted by a fresh process since woofer
-    /// started: this one's own check still answers as it did then.
-    granted_since: bool,
+    /// The grants as a fresh process last found them, while listen waited
+    /// for one: this one's own check may answer as it did at the start.
+    fresh: Option<Grants>,
     /// A fresh check failed, which was logged: once is enough.
     recheck_failed: bool,
-    /// woofer run again in place for Accessibility, as `RESTARTED` says.
+    /// woofer run again in place for a grant, as `RESTARTED` says.
     restarted: bool,
-    /// Told, once, that Accessibility is granted but this process cannot
-    /// see it.
+    /// Told, once, that a grant is there but this process cannot see it.
     unseen: bool,
     /// `config.toml` as last read, and listen's settings in it.
     config_text: Option<String>,
@@ -432,7 +428,7 @@ struct Daemon {
     messages: mpsc::Sender<Message>,
     /// Asked to end: by a `stop`, or a `/shutdown` to say.
     stopping: bool,
-    /// To end, then run again: Accessibility came after woofer started.
+    /// To end, then run again: a grant came after woofer started.
     restarting: bool,
     /// What `woofer clone` records with.
     capturer: Arc<dyn Capturer>,
@@ -475,7 +471,7 @@ impl Daemon {
             options: Arc::new(options),
             granter,
             trusted_at_start,
-            granted_since: false,
+            fresh: None,
             recheck_failed: false,
             restarted,
             unseen: false,
@@ -777,8 +773,8 @@ impl Daemon {
 
     /// Turns listen on, unless it is on or starting, as its grants allow:
     /// it waits for one that is missing, saying which; once they are
-    /// there, it starts loading, or, Accessibility having come since woofer
-    /// started, woofer is to start again.
+    /// there, it starts loading, or, one having come since woofer started,
+    /// woofer is to start again.
     fn listen_on(&mut self) {
         if matches!(
             self.listen,
@@ -786,20 +782,22 @@ impl Daemon {
         ) {
             return;
         }
-        match plan_listen(
-            self.grants(),
-            Needs::of(&self.options),
-            self.trusted_at_start,
-            self.restarted,
-        ) {
+        // Not `check` alone: a key tap made by a process started without
+        // Accessibility sees no keys, whatever it answers since.
+        let seen = Grants {
+            accessibility: self.trusted_at_start,
+            ..self.granter.check()
+        };
+        let needs = Needs::of(&self.options);
+        match plan_listen(self.grants(), needs, seen, self.restarted) {
             ListenPlan::Wait(missing) => {
                 if !matches!(&self.listen, ListenPart::Waiting(was) if *was == missing) {
                     info!("dictation is waiting for {missing}");
                 }
                 self.listen = ListenPart::Waiting(missing);
             }
-            ListenPlan::Restart => {
-                info!("Accessibility granted; {RESTARTING}");
+            ListenPlan::Restart(unseen) => {
+                info!("{unseen} granted; {RESTARTING}");
                 self.restarting = true;
                 // So the answer that has it start again says so.
                 self.generation += 1;
@@ -809,14 +807,12 @@ impl Daemon {
                     doing: Arc::new(Mutex::new(RESTARTING)),
                 };
             }
-            ListenPlan::Unseen => {
+            ListenPlan::Unseen(unseen) => {
                 if !self.unseen {
-                    warn!(
-                        "Accessibility is granted, but this process cannot see it; start woofer again"
-                    );
+                    warn!("this process cannot see {unseen}, though granted; start woofer again");
                     self.unseen = true;
                 }
-                self.listen = ListenPart::Waiting("Accessibility".into());
+                self.listen = ListenPart::Waiting(unseen);
             }
             ListenPlan::Start => self.load_listen(),
         }
@@ -830,17 +826,17 @@ impl Daemon {
         }
     }
 
-    /// Every second: listen's grants while it waits for one, Accessibility
-    /// in a fresh process, since this one's own answer stays as it was
-    /// when woofer started. A fresh check that fails is logged once, and
-    /// listen waits on.
+    /// Every second: listen's grants while it waits for one, in a fresh
+    /// process, since this one's own answer stays as it was when woofer
+    /// started. A fresh check that fails is logged once, and listen waits
+    /// on.
     fn recheck(&mut self) {
         let waiting = matches!(self.listen, ListenPart::Waiting(_));
-        if waiting && Needs::of(&self.options).accessibility && !self.grants().accessibility {
-            match self.granter.fresh_accessibility() {
-                Ok(granted) => self.granted_since = granted,
+        if waiting && !self.grants().enough_for(Needs::of(&self.options)) {
+            match self.granter.fresh() {
+                Ok(grants) => self.fresh = Some(grants),
                 Err(e) if !self.recheck_failed => {
-                    warn!("cannot check Accessibility in a fresh process: {e:#}");
+                    warn!("cannot check the grants in a fresh process: {e:#}");
                     self.recheck_failed = true;
                 }
                 Err(_) => {}
@@ -849,11 +845,16 @@ impl Daemon {
         self.check_grants();
     }
 
-    /// The grants as this process finds them, but for Accessibility once
-    /// a fresh process has found it.
+    /// The grants as this process finds them, and, for one it does not
+    /// find, as a fresh process last did.
     fn grants(&self) -> Grants {
         let mut grants = self.granter.check();
-        grants.accessibility |= self.granted_since;
+        if let Some(fresh) = self.fresh {
+            grants.accessibility |= fresh.accessibility;
+            if grants.microphone != Microphone::Granted {
+                grants.microphone = fresh.microphone;
+            }
+        }
         grants
     }
 
@@ -985,7 +986,10 @@ impl Daemon {
         }
         let dictating =
             matches!(&self.listen, ListenPart::On { listen, .. } if listen.status().recording);
-        if let Some(why) = refuse_record(dictating, self.grants(), Needs::of(&self.options)) {
+        // As this process has them: it records, and a grant that only a
+        // fresh one sees does not let it.
+        let grants = self.granter.check();
+        if let Some(why) = refuse_record(dictating, grants, Needs::of(&self.options)) {
             return why;
         }
         let mut client = match connection.try_clone() {
@@ -1251,11 +1255,11 @@ fn fetched(models: &Path, config: &listen::config::Config) -> anyhow::Result<()>
 }
 
 /// Starts woofer again, `how` `restart_for` says, say and listen being
-/// off: a key tap sees keys only in a process started after Accessibility
-/// was granted. An exit, not clean, has launchd start a new process; else
-/// this program runs again in this process, as it was started, and if
-/// that fails, exits. Nothing logged is lost to either: off Windows the
-/// log has no queue to flush.
+/// off: a grant is sure to be seen only by a process started after it. An
+/// exit, not clean, has launchd start a new process; else this program
+/// runs again in this process, as it was started, and if that fails,
+/// exits. Nothing logged is lost to either: off Windows the log has no
+/// queue to flush.
 #[cfg(unix)]
 fn restart(how: Restart) -> ! {
     use std::os::unix::process::CommandExt;
@@ -1345,7 +1349,7 @@ mod tests {
             options: Arc::new(listen::part::Options::default()),
             granter: Box::new(Fake::new(grants)),
             trusted_at_start,
-            granted_since: false,
+            fresh: None,
             recheck_failed: false,
             restarted: false,
             unseen: false,
@@ -1720,8 +1724,8 @@ mod tests {
             self.0.check()
         }
 
-        fn fresh_accessibility(&self) -> anyhow::Result<bool> {
-            self.0.fresh_accessibility()
+        fn fresh(&self) -> anyhow::Result<Grants> {
+            self.0.fresh()
         }
 
         fn ask_microphone(&self) {
@@ -1905,7 +1909,7 @@ mod tests {
             d.listen_status(),
             part(
                 PartState::Starting,
-                Some("starting again to watch the key".into())
+                Some("starting again to use the grant".into())
             )
         );
     }
@@ -1928,7 +1932,7 @@ mod tests {
             d.listen_on();
             d.recheck();
             assert!(!d.restarting, "not granted yet");
-            fake.set_fresh(Some(true));
+            fake.set_fresh(Some(Grants::BOTH));
             d.recheck();
             assert!(d.restarting, "granted at the second check");
             d.recheck();
@@ -1938,7 +1942,7 @@ mod tests {
             log,
             [
                 "dictation is waiting for Accessibility",
-                "Accessibility granted; starting again to watch the key",
+                "Accessibility granted; starting again to use the grant",
             ]
         );
         assert_eq!(fake.fresh_checks(), 2, "none once woofer is to start again");
@@ -1974,7 +1978,7 @@ mod tests {
             log,
             [
                 "dictation is waiting for Accessibility",
-                "cannot check Accessibility in a fresh process: no fresh process",
+                "cannot check the grants in a fresh process: no fresh process",
             ]
         );
         assert_eq!(fake.fresh_checks(), 3, "asked again each time");
@@ -1983,17 +1987,16 @@ mod tests {
             d.listen_status(),
             part(PartState::Waiting, Some("waiting for Accessibility".into()))
         );
-        fake.set_fresh(Some(true));
+        fake.set_fresh(Some(Grants::BOTH));
         d.recheck();
         assert!(d.restarting);
     }
 
-    /// Accessibility there from the start is never checked anew, and
-    /// woofer never starts again for it: listen waits for the Microphone
-    /// alone.
+    /// The Microphone granted while woofer runs, as from the menu bar, is
+    /// seen in a fresh process too, and has woofer start again, once.
     #[cfg(target_os = "macos")]
     #[test]
-    fn accessibility_there_from_the_start_is_never_checked_anew() {
+    fn the_microphone_granted_while_woofer_runs_is_seen_and_has_it_start_again_once() {
         let (mut d, fake) = granted(
             Grants {
                 accessibility: true,
@@ -2001,97 +2004,177 @@ mod tests {
             },
             true,
         );
-        d.listen_on();
-        for _ in 0..3 {
-            d.recheck();
-        }
-        assert_eq!(fake.fresh_checks(), 0);
-        assert!(!d.restarting);
-        assert_eq!(
-            d.listen_status(),
-            part(
-                PartState::Waiting,
-                Some("waiting for the Microphone".into())
-            )
-        );
-    }
-
-    /// Accessibility seen in a fresh process holds while listen waits on
-    /// for the Microphone, which then has woofer start again.
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn accessibility_seen_anew_holds_while_the_microphone_is_awaited() {
-        let (mut d, fake) = granted(
-            Grants {
-                accessibility: false,
-                microphone: Microphone::NotAsked,
-            },
-            false,
-        );
         let log = logged(|| {
             d.listen_on();
-            fake.set_fresh(Some(true));
             d.recheck();
+            assert!(!d.restarting, "not granted yet");
+            fake.set_fresh(Some(Grants::BOTH));
             d.recheck();
-            d.check_grants();
-            assert!(!d.restarting, "the Microphone is still missing");
-            fake.set(Grants {
-                accessibility: false,
-                microphone: Microphone::Granted,
-            });
+            assert!(d.restarting, "granted at the second check");
             d.recheck();
         });
         assert_eq!(
             log,
             [
-                "dictation is waiting for the Microphone and Accessibility",
                 "dictation is waiting for the Microphone",
-                "Accessibility granted; starting again to watch the key",
+                "the Microphone granted; starting again to use the grant",
             ]
         );
-        assert_eq!(fake.fresh_checks(), 1);
-        assert!(d.restarting);
+        assert_eq!(fake.fresh_checks(), 2, "none once woofer is to start again");
+        assert_eq!(d.status().grants, Some(Grants::BOTH));
+        assert_eq!(
+            d.listen_status(),
+            part(PartState::Starting, Some(RESTARTING.into()))
+        );
     }
 
-    /// woofer started again for Accessibility in place, which macOS still
-    /// answers as untrusted while a fresh process finds it granted, waits
-    /// rather than start again a second time, and says so once: woofer
-    /// starts again once, never in a loop.
+    /// Whichever grant a fresh process finds first shows as granted while
+    /// listen waits on for the other, which then has woofer start again.
     #[cfg(target_os = "macos")]
     #[test]
-    fn woofer_started_again_that_still_cannot_see_accessibility_waits_and_says_so_once() {
-        let untrusted = Grants {
+    fn a_grant_seen_anew_shows_while_the_other_is_awaited() {
+        let neither = Grants {
             accessibility: false,
-            microphone: Microphone::Granted,
+            microphone: Microphone::NotAsked,
         };
-        let (mut first, fake) = granted(untrusted, false);
-        fake.set_fresh(Some(true));
-        first.listen_on();
-        first.recheck();
-        assert!(first.restarting, "the first starts again");
+        for (first, awaited) in [
+            (
+                Grants {
+                    accessibility: true,
+                    ..neither
+                },
+                "the Microphone",
+            ),
+            (
+                Grants {
+                    microphone: Microphone::Granted,
+                    ..neither
+                },
+                "Accessibility",
+            ),
+        ] {
+            let (mut d, fake) = granted(neither, false);
+            let log = logged(|| {
+                d.listen_on();
+                fake.set_fresh(Some(first));
+                d.recheck();
+                d.recheck();
+                d.check_grants();
+                assert!(!d.restarting, "{awaited} is still missing");
+                assert_eq!(d.status().grants, Some(first));
+                fake.set_fresh(Some(Grants::BOTH));
+                d.recheck();
+            });
+            assert_eq!(
+                log,
+                [
+                    "dictation is waiting for the Microphone and Accessibility".to_string(),
+                    format!("dictation is waiting for {awaited}"),
+                    "the Microphone and Accessibility granted; starting again to use the grant"
+                        .to_string(),
+                ]
+            );
+            assert_eq!(fake.fresh_checks(), 3);
+            assert!(d.restarting);
+        }
+    }
 
-        let (mut again, fake) = granted(untrusted, false);
-        again.restarted = true;
-        fake.set_fresh(Some(true));
-        let log = logged(|| {
-            again.listen_on();
-            for _ in 0..3 {
-                again.recheck();
-            }
-        });
-        assert_eq!(
-            log,
-            [
-                "dictation is waiting for Accessibility",
-                "Accessibility is granted, but this process cannot see it; start woofer again",
-            ]
+    /// Refused in the dialog the menu bar showed, the Microphone shows as
+    /// denied, not as yet to be asked for.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_microphone_denied_since_woofer_started_shows_as_denied() {
+        let (mut d, fake) = granted(
+            Grants {
+                accessibility: true,
+                microphone: Microphone::NotAsked,
+            },
+            true,
         );
-        assert!(!again.restarting, "never a second time");
-        assert_eq!(fake.fresh_checks(), 1);
-        assert_eq!(
-            again.listen_status(),
-            part(PartState::Waiting, Some("waiting for Accessibility".into()))
-        );
+        let denied = Grants {
+            accessibility: true,
+            microphone: Microphone::Denied,
+        };
+        fake.set_fresh(Some(denied));
+        d.listen_on();
+        d.recheck();
+        assert_eq!(d.status().grants, Some(denied));
+        assert!(!d.restarting);
+    }
+
+    /// A recording is made by this process, which a grant it cannot see
+    /// yet does not help.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn record_is_refused_while_only_a_fresh_process_sees_the_microphone() {
+        let neither = Grants {
+            accessibility: false,
+            microphone: Microphone::NotAsked,
+        };
+        let (mut d, fake) = granted(neither, false);
+        fake.set_fresh(Some(Grants {
+            microphone: Microphone::Granted,
+            ..neither
+        }));
+        d.listen_on();
+        d.recheck();
+        assert_eq!(d.record(&Nowhere), error(protocol::NO_MICROPHONE));
+    }
+
+    /// woofer started again for a grant in place, which macOS still answers
+    /// as missing while a fresh process finds it granted, waits rather than
+    /// start again a second time, and says so once: woofer starts again
+    /// once, never in a loop.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn woofer_started_again_that_still_cannot_see_a_grant_waits_and_says_so_once() {
+        for (own, missing) in [
+            (
+                Grants {
+                    accessibility: false,
+                    microphone: Microphone::Granted,
+                },
+                "Accessibility",
+            ),
+            (
+                Grants {
+                    accessibility: true,
+                    microphone: Microphone::NotAsked,
+                },
+                "the Microphone",
+            ),
+        ] {
+            let (mut first, fake) = granted(own, own.accessibility);
+            fake.set_fresh(Some(Grants::BOTH));
+            first.listen_on();
+            first.recheck();
+            assert!(first.restarting, "the first starts again");
+
+            let (mut again, fake) = granted(own, own.accessibility);
+            again.restarted = true;
+            fake.set_fresh(Some(Grants::BOTH));
+            let log = logged(|| {
+                again.listen_on();
+                for _ in 0..3 {
+                    again.recheck();
+                }
+            });
+            assert_eq!(
+                log,
+                [
+                    format!("dictation is waiting for {missing}"),
+                    format!(
+                        "this process cannot see {missing}, though granted; start woofer again"
+                    ),
+                ]
+            );
+            assert!(!again.restarting, "never a second time");
+            assert_eq!(fake.fresh_checks(), 1);
+            assert_eq!(
+                again.listen_status(),
+                part(PartState::Waiting, Some(format!("waiting for {missing}")))
+            );
+        }
     }
 
     /// launchd's job, or the one Windows' supervisor runs, both told
@@ -2158,60 +2241,68 @@ mod tests {
         };
         let wait = |why: &str| ListenPlan::Wait(why.to_string());
         let both = needs(true, true);
-        for trusted in [false, true] {
+        // What is missing is waited for, whatever this process sees.
+        for seen in [grants(false, Microphone::NotAsked), Grants::BOTH] {
             for (microphone, why) in [
                 (Microphone::NotAsked, "the Microphone"),
                 (Microphone::Denied, "the Microphone"),
                 (Microphone::Restricted, "the Microphone"),
             ] {
                 let missing = grants(true, microphone);
-                assert_eq!(plan_listen(missing, both, trusted, false), wait(why));
+                assert_eq!(plan_listen(missing, both, seen, false), wait(why));
             }
             let missing = grants(false, Microphone::Granted);
             assert_eq!(
-                plan_listen(missing, both, trusted, false),
+                plan_listen(missing, both, seen, false),
                 wait("Accessibility")
             );
             let neither = grants(false, Microphone::NotAsked);
             assert_eq!(
-                plan_listen(neither, both, trusted, false),
+                plan_listen(neither, both, seen, false),
                 wait("the Microphone and Accessibility")
             );
         }
-        // A key tap sees keys only in a process started after the grant.
         assert_eq!(
-            plan_listen(Grants::BOTH, both, false, false),
-            ListenPlan::Restart
-        );
-        assert_eq!(
-            plan_listen(Grants::BOTH, both, true, false),
+            plan_listen(Grants::BOTH, both, Grants::BOTH, false),
             ListenPlan::Start
         );
-        // Started again for it already, and still not seeing it: waits.
         assert_eq!(
-            plan_listen(Grants::BOTH, both, false, true),
-            ListenPlan::Unseen
-        );
-        assert_eq!(
-            plan_listen(Grants::BOTH, both, true, true),
+            plan_listen(Grants::BOTH, both, Grants::BOTH, true),
             ListenPlan::Start
         );
+        // Granted, but not as this process sees it: woofer starts again,
+        // unless it has already, when it waits.
+        for (seen, unseen) in [
+            (grants(false, Microphone::Granted), "Accessibility"),
+            (grants(true, Microphone::NotAsked), "the Microphone"),
+            (grants(true, Microphone::Denied), "the Microphone"),
+            (
+                grants(false, Microphone::NotAsked),
+                "the Microphone and Accessibility",
+            ),
+        ] {
+            assert_eq!(
+                plan_listen(Grants::BOTH, both, seen, false),
+                ListenPlan::Restart(unseen.into())
+            );
+            assert_eq!(
+                plan_listen(Grants::BOTH, both, seen, true),
+                ListenPlan::Unseen(unseen.into())
+            );
+        }
         // The Microphone alone needed: no key tap, so no start again.
-        let microphone = needs(false, true);
         let heard = grants(false, Microphone::Granted);
         assert_eq!(
-            plan_listen(heard, microphone, false, false),
+            plan_listen(heard, needs(false, true), heard, false),
             ListenPlan::Start
         );
         // `--no-keys --input --output` needs nothing.
         for given in [Grants::BOTH, grants(false, Microphone::Restricted)] {
-            for trusted in [false, true] {
-                assert_eq!(
-                    plan_listen(given, needs(false, false), trusted, false),
-                    ListenPlan::Start,
-                    "{given:?}"
-                );
-            }
+            assert_eq!(
+                plan_listen(given, needs(false, false), given, false),
+                ListenPlan::Start,
+                "{given:?}"
+            );
         }
     }
 

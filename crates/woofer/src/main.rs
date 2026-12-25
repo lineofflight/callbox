@@ -174,9 +174,9 @@ enum Command {
     /// Print the prompt speech gives agents, for clients that drop it.
     #[command(hide = true)]
     Prompt,
-    /// Exit 0 when Accessibility is granted, 1 when not: what the daemon
-    /// runs while dictation waits for it, since macOS answers a process as
-    /// it did when that process started.
+    /// Print the macOS grants as JSON: what the daemon runs while dictation
+    /// waits for one, since macOS answers a process as it did when that
+    /// process started.
     #[command(hide = true)]
     Trusted,
     /// Have the daemon show macOS's prompt for a grant dictation waits
@@ -881,11 +881,9 @@ fn dispatch(command: Command) -> anyhow::Result<()> {
             Ok(())
         }
         Command::Trusted => {
-            if listen::grants::system().check().accessibility {
-                Ok(())
-            } else {
-                anyhow::bail!("Accessibility is not granted")
-            }
+            let grants = listen::grants::system().check();
+            out!("{}", serde_json::to_string(&grants)?);
+            Ok(())
         }
         Command::Grant { which } => grant(which),
     }
@@ -1285,10 +1283,10 @@ mod tests {
         assert!(!help.contains("supervise"), "hidden: {help}");
     }
 
-    /// What the daemon runs to see Accessibility as a fresh process does,
+    /// What the daemon runs to see the grants as a fresh process does,
     /// under the name `listen::grants` runs it by, and never in the help.
     #[test]
-    fn a_hidden_command_checks_accessibility_in_a_fresh_process() {
+    fn a_hidden_command_checks_the_grants_in_a_fresh_process() {
         let trusted = listen::grants::TRUSTED;
         assert!(matches!(
             Cli::try_parse_from(["woofer", trusted]).unwrap().command,

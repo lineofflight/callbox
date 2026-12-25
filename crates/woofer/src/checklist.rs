@@ -10,7 +10,7 @@ use listen::grants::{Grants, Microphone};
 use std::time::{Duration, Instant};
 
 /// How long the daemon may go unanswering, as while it starts again to
-/// watch the key, before the checklist gives up on it: say takes up to
+/// use a grant, before the checklist gives up on it: say takes up to
 /// 12 s to stop, then up to 7 s to find its port free as it starts.
 const PATIENCE: Duration = Duration::from_secs(30);
 /// How long listen may be starting, since its state last changed, before
@@ -302,7 +302,7 @@ mod tests {
             ]
         );
         assert_eq!(checklist.next(Some(&microphone), at + secs(4)), []);
-        // woofer starting again, to watch the key: Accessibility came.
+        // woofer starting again, to use the grant: Accessibility came.
         assert_eq!(checklist.next(None, at + secs(6)), []);
         let starting = listen(PartState::Starting, Some("loading the recogniser"));
         assert_eq!(

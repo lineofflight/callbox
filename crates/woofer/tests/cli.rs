@@ -144,23 +144,21 @@ fn config_needs_a_terminal() {
     );
 }
 
-/// The daemon's fresh check of Accessibility: 0 granted, 1 not, as this
-/// test's own process has it on a Mac, which it never prompts for; 0
-/// elsewhere, with nothing to grant. Nothing is printed to stdout.
+/// The daemon's fresh check of the grants: both as JSON, as this test's own
+/// process has them on a Mac, which it never prompts for; both granted
+/// elsewhere, with nothing to grant.
 #[test]
-fn trusted_exits_0_or_1_by_accessibility() {
+fn trusted_prints_both_grants() {
     let home = tempfile::tempdir().unwrap();
     let output = woofer(home.path(), free_port())
         .arg(listen::grants::TRUSTED)
         .output()
         .unwrap();
-    let code = output.status.code();
-    if cfg!(target_os = "macos") {
-        assert!(matches!(code, Some(0 | 1)), "{:?}", output.status);
-    } else {
-        assert_eq!(code, Some(0));
+    assert!(output.status.success(), "{:?}", output.status);
+    let grants: listen::grants::Grants = serde_json::from_slice(&output.stdout).unwrap();
+    if !cfg!(target_os = "macos") {
+        assert_eq!(grants, listen::grants::Grants::BOTH);
     }
-    assert!(output.stdout.is_empty());
 }
 
 /// Refused before the daemon is asked, so nothing is spoken.
