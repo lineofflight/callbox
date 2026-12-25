@@ -22,7 +22,8 @@ public protocol Runner {
 /// `woofer` at a path, run as a child process, its output collected. No
 /// timeout: `woofer dictation on` may fetch a model first, and every call
 /// is made off the main thread. `terminate` ends what runs, as quitting
-/// does.
+/// does. Each run closes its pipes and drains what it autoreleased: the
+/// thread that waits on `woofer now` never ends, so nothing else would.
 public final class Shell: Runner {
     public let path: String
     private let lock = NSLock()
@@ -33,11 +34,21 @@ public final class Shell: Runner {
     }
 
     public func run(_ arguments: [String]) -> Outcome {
+        autoreleasepool { collect(arguments) }
+    }
+
+    private func collect(_ arguments: [String]) -> Outcome {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: path)
         process.arguments = arguments
         let out = Pipe()
         let err = Pipe()
+        defer {
+            for pipe in [out, err] {
+                try? pipe.fileHandleForReading.close()
+                try? pipe.fileHandleForWriting.close()
+            }
+        }
         process.standardOutput = out
         process.standardError = err
         process.standardInput = FileHandle.nullDevice
