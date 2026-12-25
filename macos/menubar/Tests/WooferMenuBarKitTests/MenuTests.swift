@@ -3,8 +3,8 @@ import Testing
 @testable import WooferMenuBarKit
 
 @Suite struct MenuTests {
-    func status(running: Bool = true, muted: Bool = false, dictation: DictationState = .on, live: Bool = false, recent: [MuteChoice] = [], quietUntil: String? = nil, mutedUntil: String? = nil) -> Status {
-        Status(running: running, muted: muted, dictation: dictation, live: live, recentMutes: recent, quietUntil: quietUntil, mutedUntil: mutedUntil)
+    func status(running: Bool = true, muted: Bool = false, dictation: DictationState = .on, live: Bool = false, recent: [MuteChoice] = [], quietUntil: String? = nil, mutedUntil: String? = nil, grants: Grants? = nil) -> Status {
+        Status(running: running, muted: muted, dictation: dictation, live: live, recentMutes: recent, quietUntil: quietUntil, mutedUntil: mutedUntil, grants: grants)
     }
 
     let off = MenuEntry.live(LiveSwitch(on: false, enabled: true, subtitle: "Off"))
@@ -163,10 +163,14 @@ import Testing
         #expect(dictationSwitch(status: status(dictation: .starting), turning: nil).note == "Starting…")
     }
 
+    /// The rows under it say what is missing, so it says nothing then.
     @Test func itSaysWhatDictationWaitsForOrWhyItStopped() {
-        let waiting = dictationSwitch(status: status(dictation: .waiting), turning: nil)
-        #expect(waiting.on && waiting.enabled)
-        #expect(waiting.note == "Waiting for macOS's permission; run woofer dictation on in a terminal to give it.")
+        let missing = Grants(accessibility: false, microphone: .notAsked)
+        #expect(dictationSwitch(status: status(dictation: .waiting, grants: missing), turning: nil) == DictationSwitch(on: true, enabled: true, note: nil))
+        let unknown = dictationSwitch(status: status(dictation: .waiting), turning: nil)
+        #expect(unknown == DictationSwitch(on: true, enabled: true, note: "Waiting for macOS's permission."))
+        let both = Grants(accessibility: true, microphone: .granted)
+        #expect(dictationSwitch(status: status(dictation: .waiting, grants: both), turning: nil).note == "Start Woofer again to use its new permissions.")
         let failed = dictationSwitch(status: status(dictation: .failed), turning: nil)
         #expect(!failed.on && failed.enabled)
         #expect(failed.note == "It could not start; woofer status says why.")
@@ -220,10 +224,11 @@ import Testing
     }
 
     @Test func liveModeWaitsForDictation() {
-        for state in [DictationState.off, .waiting, .failed] {
+        for state in [DictationState.off, .failed] {
             #expect(liveSwitch(status: status(dictation: state), turning: nil) == LiveSwitch(on: false, enabled: false, subtitle: "Dictation is off"), "\(state)")
         }
         #expect(liveSwitch(status: status(dictation: .starting), turning: nil) == LiveSwitch(on: false, enabled: false, subtitle: "Dictation is starting"))
+        #expect(liveSwitch(status: status(dictation: .waiting), turning: nil) == LiveSwitch(on: false, enabled: false, subtitle: "Needs permissions"))
     }
 
     @Test func theLiveSwitchIsHeldWhileTurning() {

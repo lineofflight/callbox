@@ -26,6 +26,7 @@ import Testing
         #expect(sentence("tap or hold to dictate") == "Tap or hold to dictate.")
         #expect(sentence("The voice that speaks agents' replies, in every language.") == "The voice that speaks agents' replies, in every language.")
         #expect(sentence("macOS 26 or higher") == "macOS 26 or higher.")
+        #expect(sentence("Starting…") == "Starting…")
         #expect(sentence("") == "")
     }
 }

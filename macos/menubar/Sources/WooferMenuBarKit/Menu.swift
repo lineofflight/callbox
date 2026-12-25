@@ -82,7 +82,8 @@ public struct DictationSwitch: Equatable {
 
 /// The switch for `status`, nil when `woofer status` did not answer, while
 /// `turning` it on or off, or nil when nothing is: on while dictation is on
-/// or on its way, held while `woofer dictation on` or `off` runs.
+/// or on its way, held while `woofer dictation on` or `off` runs. What
+/// dictation waits for is left to the Permissions under it, when they say.
 public func dictationSwitch(status: Status?, turning: Bool?) -> DictationSwitch {
     guard let status, status.running else {
         return DictationSwitch(on: false, enabled: false, note: "Woofer is not running.")
@@ -92,11 +93,18 @@ public func dictationSwitch(status: Status?, turning: Bool?) -> DictationSwitch 
     }
     let note: String? = switch status.dictation {
     case .starting: "Starting…"
-    case .waiting: "Waiting for macOS's permission; run woofer dictation on in a terminal to give it."
+    case .waiting: waitingNote(status.grants)
     case .failed: "It could not start; woofer status says why."
     case .on, .off: nil
     }
     return DictationSwitch(on: status.dictation.isOn, enabled: true, note: note)
+}
+
+/// Why dictation waits, when the Permissions do not say: the grants not
+/// known, or all there, which the daemon cannot see until it starts again.
+private func waitingNote(_ grants: Grants?) -> String? {
+    guard let grants else { return "Waiting for macOS's permission." }
+    return grants.missing ? nil : "Start Woofer again to use its new permissions."
 }
 
 /// The Live Mode switch at the top of the dropdown: whether it is on,
@@ -131,7 +139,9 @@ public func liveSwitch(status: Status?, turning: Bool?) -> LiveSwitch {
         return LiveSwitch(on: status.live, enabled: true, subtitle: status.live ? "Listening" : "Off")
     case .starting:
         return LiveSwitch(on: false, enabled: false, subtitle: "Dictation is starting")
-    case .off, .waiting, .failed:
+    case .waiting:
+        return LiveSwitch(on: false, enabled: false, subtitle: "Needs permissions")
+    case .off, .failed:
         return LiveSwitch(on: false, enabled: false, subtitle: "Dictation is off")
     }
 }

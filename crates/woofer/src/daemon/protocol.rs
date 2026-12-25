@@ -59,9 +59,10 @@ pub const RECORD_SECONDS: u32 = 10;
 /// sound dull.
 pub const RECORD_RATE: u32 = 24_000;
 
-/// What `woofer dictation on` has the daemon ask macOS for: the daemon
-/// asks, so the grant is its own.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What `woofer dictation on` and the menu bar have the daemon ask macOS
+/// for: the daemon asks, so the grant is its own.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+#[value(rename_all = "lower")]
 pub enum Grant {
     Microphone,
     Accessibility,

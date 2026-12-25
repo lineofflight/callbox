@@ -850,6 +850,22 @@ async fn commands_reach_the_daemon_past_a_proxy_in_the_environment() {
     assert_eq!(stdout, "woofer stopped\n");
 }
 
+/// `woofer grant` has the daemon ask, never itself: with none on the
+/// socket under its empty home, nothing is asked, and it fails.
+#[test]
+fn grant_asks_nothing_without_a_daemon() {
+    let home = tempfile::tempdir().unwrap();
+    for grant in ["microphone", "accessibility"] {
+        let (stdout, stderr, code) = run(home.path(), &["grant", grant]);
+        assert_eq!(stdout, "", "{grant}");
+        assert!(
+            stderr.starts_with("woofer: woofer is not running; `woofer start` starts it"),
+            "{grant}: {stderr}"
+        );
+        assert_eq!(code, Some(1), "{grant}");
+    }
+}
+
 /// `woofer now` with no daemon on the socket under its empty home says
 /// woofer is not running, as the other commands do, and fails.
 #[test]

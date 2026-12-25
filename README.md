@@ -27,7 +27,7 @@ Dictation stays off until you turn it on, in Settings on the You tab or with:
 
     woofer dictation on
 
-The first time, that downloads Parakeet (about 630 MB). The command also walks you through macOS Microphone and Accessibility permissions.
+The first time, that downloads Parakeet (about 630 MB). Both then walk you through macOS Microphone and Accessibility permissions.
 
 ## Connect your agents
 
