@@ -55,6 +55,20 @@ final class FakeRunner: Runner {
         #expect(client.set(.speechVolume(2)) == "speech.volume: 2.0 is outside 0.1 to 1.0")
     }
 
+    /// An older woofer left running by an update is stopped, then the new
+    /// one started; one that would not stop is not started over.
+    @Test func restartStopsThenStarts() {
+        let runner = FakeRunner()
+        runner.replies["stop"] = Outcome(status: 0, stdout: "", stderr: "")
+        runner.replies["start"] = Outcome(status: 0, stdout: "", stderr: "")
+        #expect(Client(runner: runner).restart() == nil)
+        #expect(runner.calls == [["stop"], ["start"]])
+        let stuck = FakeRunner()
+        stuck.replies["stop"] = Outcome(status: 1, stdout: "", stderr: "woofer: woofer did not stop within 20 s")
+        #expect(Client(runner: stuck).restart() == "woofer did not stop within 20 s")
+        #expect(stuck.calls == [["stop"]])
+    }
+
     @Test func eachActionIsItsCommand() {
         let runner = FakeRunner()
         for line in ["history copy 2", "history clear", "mute 30m", "mute", "unmute", "dictation on", "dictation off", "live on", "live off", "start", "grant microphone", "grant accessibility", "say --voice vera Hi, I'm Vera."] {
@@ -111,11 +125,12 @@ extension ShellTests {
         }
     }
 
-    /// Room for what the tests beside it open meanwhile.
+    /// Room for what the tests beside it open meanwhile: a file left open
+    /// by each run would be 100.
     @Test(arguments: ["/usr/bin/true", "/nowhere/woofer"])
     func runAfterRunLeavesNoFileOpen(path: String) async {
         let left = await Self.filesLeft(by: path, runs: 100)
-        #expect(left < 20)
+        #expect(left < 50)
     }
 
     @Test func aRunIsItsStatusAndBothOutputs() {

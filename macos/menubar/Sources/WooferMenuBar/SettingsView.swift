@@ -35,7 +35,7 @@ struct SettingsView: View {
     }
 }
 
-/// Launch at login, and where the settings are saved.
+/// Launch at login, updates, and where the settings are saved.
 struct GeneralTab: View {
     @ObservedObject var model: SettingsModel
 
@@ -47,6 +47,14 @@ struct GeneralTab: View {
                     set: { model.setLaunchAtLogin($0) }
                 ))
                 .disabled(!model.canLaunchAtLogin)
+            }
+            if model.updater != nil {
+                Row("Updates:") {
+                    Toggle("Check for updates automatically", isOn: Binding(
+                        get: { model.checksForUpdates },
+                        set: { model.setChecksForUpdates($0) }
+                    ))
+                }
             }
             if let config = model.config {
                 Row("Settings:") {

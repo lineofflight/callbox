@@ -24,6 +24,18 @@
 	<true/>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<!-- Sparkle, which updates the app. SUPublicEDKey is empty until the
+	     key is made, as AGENTS.md says under Releasing; without it the app
+	     looks for no updates and scripts/release.sh refuses. Updates are
+	     never installed unasked: Updater.swift says why. -->
+	<key>SUFeedURL</key>
+	<string>https://github.com/lineofflight/woofer/releases/latest/download/appcast.xml</string>
+	<key>SUPublicEDKey</key>
+	<string></string>
+	<key>SUEnableAutomaticChecks</key>
+	<true/>
+	<key>SUAllowsAutomaticUpdates</key>
+	<false/>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>woofer listens while you hold or tap its key, and types what you say.</string>
 </dict>

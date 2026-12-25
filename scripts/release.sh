@@ -1,15 +1,18 @@
 #!/bin/sh
 # Check the code, build Woofer.app signed with the Developer ID, have
 # Apple notarise it, staple the ticket and zip it for a GitHub release,
-# and render the Homebrew cask for the tap. Apple Silicon macOS only.
+# and render the Homebrew cask for the tap and the appcast Sparkle reads.
+# Apple Silicon macOS only.
 #
 # Usage: scripts/release.sh <version> [--dry-run | --no-wait | --publish]
 #
 #   --dry-run   signs with whichever identity scripts/bundle.sh finds and
 #               skips notarising and stapling. Produces
-#               dist/Woofer-<version>-macos-arm64.zip, its .sha256 and
-#               dist/woofer.rb, touching nothing outside dist/ and target/,
-#               and never GitHub. Safe to run any time.
+#               dist/Woofer-<version>-macos-arm64.zip, its .sha256,
+#               dist/appcast.xml, with a placeholder for its signature
+#               when there is no key to sign with, and dist/woofer.rb,
+#               touching nothing outside dist/ and target/, and never
+#               GitHub. Safe to run any time.
 #   --no-wait   submits to Apple and stops there, printing how to finish
 #               once Apple accepts it.
 #   --publish   also tags, pushes the tag, and creates the GitHub release.
@@ -24,6 +27,9 @@
 #     or, for CI or a locked screen, which hides that profile, with an
 #     App Store Connect key: NOTARY_KEY (the .p8 file), NOTARY_KEY_ID and
 #     NOTARY_ISSUER.
+#   - Sparkle's EdDSA key, SUPublicEDKey in macos/Info.plist and its
+#     private half in Keychain or SPARKLE_EDDSA_KEY (see Releasing in
+#     AGENTS.md and scripts/sign-update.sh).
 #   - `gh auth login`, for --publish.
 #
 # WOOFER_RELEASE_SKIP_CHANGELOG_CHECK=1 skips the CHANGELOG.md check.
@@ -114,6 +120,11 @@ if [ "${WOOFER_RELEASE_SKIP_CHANGELOG_CHECK:-0}" != "1" ]; then
 	fi
 fi
 
+# Any file will do to see, before the long part, that the key is there.
+if [ "$mode" != --dry-run ]; then
+	scripts/sign-update.sh LICENSE >/dev/null
+fi
+
 step "cargo fmt --all --check"
 cargo fmt --all --check
 
@@ -139,6 +150,13 @@ step "Bundling and signing"
 
 rm -rf "$dist"
 mkdir -p "$apps"
+# What changed, for the GitHub release and the update alert.
+notes_file="$dist/release-notes.md"
+awk -v heading="## $version" '
+	$0 == heading { found = 1; next }
+	found && /^## / { exit }
+	found && (NF || started) { started = 1; print }
+' CHANGELOG.md >"$notes_file"
 # Into the app's Resources, by scripts/bundle.sh, before it signs.
 sh scripts/notices.sh "$apps/THIRD_PARTY_NOTICES.md"
 if [ "$mode" = --dry-run ]; then
@@ -168,7 +186,8 @@ else
 	if [ "$mode" = --no-wait ]; then
 		xcrun notarytool submit "$zip" "$@"
 		echo "when Apple accepts it: xcrun stapler staple $app, zip it again with ditto -c -k $apps $zip,"
-		echo "and fill in packaging/homebrew/woofer.rb with its shasum -a 256"
+		echo "fill in packaging/homebrew/woofer.rb with its shasum -a 256, and make its appcast with"
+		echo "scripts/appcast.sh $version $zip \"\$(scripts/sign-update.sh $zip)\" $notes_file >$dist/appcast.xml"
 		exit 0
 	fi
 
@@ -205,6 +224,18 @@ sha256=$(awk '{print $1}' "$checksum_file")
 echo "Wrote $zip"
 echo "Wrote $checksum_file"
 
+step "Rendering the appcast"
+
+# The zip as it ships, stapled, or Sparkle would refuse it.
+appcast="$dist/appcast.xml"
+if ! signature=$(scripts/sign-update.sh "$zip"); then
+	[ "$mode" = --dry-run ] || exit 1
+	signature="unsigned-dry-run"
+	echo "No key to sign with, so $appcast has a placeholder: no app takes this update"
+fi
+scripts/appcast.sh "$version" "$zip" "$signature" "$notes_file" >"$appcast"
+echo "Wrote $appcast"
+
 step "Rendering the Homebrew cask"
 
 # The template's opening comment is for this repo, not the tap.
@@ -216,17 +247,9 @@ echo "Wrote $cask"
 if [ "$mode" = --publish ]; then
 	step "Publishing v$version"
 
-	changelog_notes=$(awk -v heading="## $version" '
-		$0 == heading { found = 1; next }
-		found && /^## / { exit }
-		found { print }
-	' CHANGELOG.md)
-	notes_file="$dist/release-notes.md"
-	printf '%s\n' "$changelog_notes" >"$notes_file"
-
 	git tag "v$version"
 	git push origin "v$version"
-	gh release create "v$version" "$zip" "$checksum_file" \
+	gh release create "v$version" "$zip" "$checksum_file" "$appcast" \
 		--title "v$version" --notes-file "$notes_file"
 
 	cat <<EOT
@@ -240,7 +263,7 @@ Release published. Now copy the cask into the tap and push it:
 EOT
 else
 	step "Done"
-	echo "Review $zip and $cask."
+	echo "Review $zip, $appcast and $cask."
 	if [ -z "$mode" ]; then
 		echo "Run again with --publish to tag, push and create the GitHub release."
 	fi

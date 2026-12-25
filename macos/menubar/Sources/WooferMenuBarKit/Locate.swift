@@ -45,21 +45,33 @@ public func registersAtLogin(installed: Bool, offered: Bool, registered: Bool) -
 /// The flags that only do or show one thing, rather than open the app.
 let soleFlags = ["--icon", "--icon-demo", "--hud-preview", "--hud-notice", "--unregister", extractVocabularyFlag]
 
-/// Whether the app runs `woofer start` as it starts: installed, opened
-/// with none of the flags that only do or show one thing, and when the
-/// first status check finds woofer not running. That check alone
-/// decides, so `woofer stop` afterwards stays stopped.
+/// What the app does about woofer as it starts: installed, opened with
+/// none of `soleFlags`, it runs `woofer start` when the first status
+/// check finds woofer not running, and starts it again when that finds
+/// one older than the app, left running as the app was updated under it.
+/// That check alone decides, so `woofer stop` afterwards stays stopped.
 public struct Autostart {
-    private var armed: Bool
+    public enum Action {
+        case start, restart
+    }
 
-    public init(installed: Bool, arguments: [String]) {
+    private var armed: Bool
+    private let version: String?
+
+    /// `version` is the app's own.
+    public init(installed: Bool, arguments: [String], version: String?) {
         armed = installed && !arguments.contains(where: soleFlags.contains)
+        self.version = version
     }
 
     /// Told each status read, nil when `woofer status` did not answer:
-    /// true at most once, and only for the first.
-    public mutating func starts(status: Status?) -> Bool {
+    /// what to do, at most once, and only for the first. A newer woofer is
+    /// left alone: another install's app would only restart it back.
+    public mutating func action(status: Status?) -> Action? {
         defer { armed = false }
-        return armed && status?.running == false
+        guard armed, let status else { return nil }
+        guard status.running else { return .start }
+        guard let version, let running = status.version else { return nil }
+        return running.compare(version, options: .numeric) == .orderedAscending ? .restart : nil
     }
 }

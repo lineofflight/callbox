@@ -21,8 +21,8 @@ import Testing
     }
 
     /// The dropdown at noon.
-    func dropdown(status: Status?, history: [Dictation], pending: String? = nil, turningLive: Bool? = nil) -> [MenuEntry] {
-        menuEntries(status: status, history: history, pending: pending, turningLive: turningLive, now: at(12), calendar: calendar)
+    func dropdown(status: Status?, history: [Dictation], pending: String? = nil, turningLive: Bool? = nil, updates: Bool = false) -> [MenuEntry] {
+        menuEntries(status: status, history: history, pending: pending, turningLive: turningLive, updates: updates, now: at(12), calendar: calendar)
     }
 
     var plain: [MuteItem] { muteItems(recent: [], now: at(12), calendar: calendar) }
@@ -48,8 +48,17 @@ import Testing
             .mute(items: plain, enabled: true),
             .separator,
             .settings,
+            .checkForUpdates(enabled: false),
             .quit,
         ])
+    }
+
+    /// Whether or not woofer runs: the app updates itself.
+    @Test func updatesAreCheckedForOnlyWhenTheAppCan() {
+        for status in [status(), status(running: false), nil] {
+            #expect(dropdown(status: status, history: [], updates: true).suffix(2) == [.checkForUpdates(enabled: true), .quit])
+            #expect(dropdown(status: status, history: [], updates: false).suffix(2) == [.checkForUpdates(enabled: false), .quit])
+        }
     }
 
     @Test func noHistoryShowsNothingOfIt() {
@@ -89,7 +98,7 @@ import Testing
             let entries = dropdown(status: status, history: two)
             #expect(entries[9] == .disabled(line))
             #expect(entries[10] == .mute(items: plain, enabled: false))
-            #expect(entries.suffix(3) == [.separator, .settings, .quit])
+            #expect(entries.suffix(4) == [.separator, .settings, .checkForUpdates(enabled: false), .quit])
         }
     }
 
