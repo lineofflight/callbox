@@ -146,7 +146,7 @@ fn sound_first(os: Os) -> bool {
 /// Plays a cue: the system's player, or a test's.
 type Player = Arc<dyn Fn(Cue) + Send + Sync>;
 
-/// What `callbox status` reports.
+/// What `woofer status` reports.
 #[derive(Debug, Clone, Default)]
 pub struct Status {
     pub engine: String,
@@ -756,7 +756,7 @@ impl Session {
         self.publish(false);
     }
 
-    /// A dictation records, as `callbox status` and `callbox now` say: one
+    /// A dictation records, as `woofer status` and `woofer now` say: one
     /// the key runs, a turn of live mode, or one stopped whose text would
     /// wait for the key to come up, in its tail or after.
     fn dictating(&self) -> bool {
@@ -775,8 +775,8 @@ impl Session {
     }
 
     /// Whether a dictation records, or is `stopping` with text that will
-    /// wait for the key, and whether live mode is on, as `callbox status`
-    /// and `callbox now` read them; Esc is dictation's while either is. A
+    /// wait for the key, and whether live mode is on, as `woofer status`
+    /// and `woofer now` read them; Esc is dictation's while either is. A
     /// change is told.
     fn publish(&self, stopping: bool) {
         let recording = self.dictating() || stopping;
@@ -897,7 +897,7 @@ impl Session {
     }
 
     /// Live mode on, off, or flipped with `None`, from the menu bar or
-    /// `callbox live`: whether it now is on. Not while the key or a client
+    /// `woofer live`: whether it now is on. Not while the key or a client
     /// dictates.
     fn switch_live(&mut self, on: Option<bool>) -> Result<bool, Refusal> {
         let was = self.live.is_some();
@@ -919,7 +919,7 @@ impl Session {
         if self.config.sounds && self.sound_first {
             (self.play)(Cue::LiveOn);
         }
-        // Waited for: the menu bar or `callbox live` asked, and is told
+        // Waited for: the menu bar or `woofer live` asked, and is told
         // if it cannot start.
         let recording = self.capturer.start().map_err(|e| {
             let why = format!("cannot record: {e:#}");
@@ -991,7 +991,7 @@ impl Session {
     }
 
     /// The window a turn of live mode starting now is for, its last one
-    /// `target`: that, or the one in front as live mode began, callbox's
+    /// `target`: that, or the one in front as live mode began, woofer's
     /// own passed over. With `apps`, as for any dictation, the one in
     /// front if it is of an app there; else `target` until it closes; else
     /// the topmost of those apps', if any is open.
@@ -2199,7 +2199,7 @@ pub(crate) mod tests {
     pub(crate) struct Typed {
         pub(crate) text: Arc<Mutex<String>>,
         front: Arc<Mutex<Option<i64>>>,
-        /// The window in front with callbox's own passed over, where that
+        /// The window in front with woofer's own passed over, where that
         /// is not the one in front.
         other: Arc<Mutex<Option<i64>>>,
         /// The folder the app in front works in.
@@ -2969,12 +2969,12 @@ pub(crate) mod tests {
     /// sounds finished too, and is waited on where it doesn't.
     #[test]
     fn a_finished_thought_the_voice_doubts_is_waited_on() {
-        let said = || withholding(vec!["Change the port"], " to 2255.");
+        let said = || withholding(vec!["Change the port"], " to 9663.");
         let (ended, _) = tapped_judged(said(), Some(0.9));
         assert!(at(ended, turn::FINISHED), "{ended:?}");
         let (ended, typed) = tapped_judged(said(), Some(0.2));
         assert!(at(ended, turn::DOUBTED), "{ended:?}");
-        assert_eq!(typed, "Change the port to 2255. ");
+        assert_eq!(typed, "Change the port to 9663. ");
     }
 
     /// Ended within a tick of `at`.
@@ -2986,16 +2986,16 @@ pub(crate) mod tests {
     /// thought said as finished, the words still held back looked at.
     #[test]
     fn a_finished_thought_ends_a_tapped_dictation_a_second_into_the_pause() {
-        let (ended, typed) = tapped(withholding(vec!["Change the port"], " to 2255."));
+        let (ended, typed) = tapped(withholding(vec!["Change the port"], " to 9663."));
         assert!(at(ended, turn::FINISHED), "{ended:?}");
-        assert_eq!(typed, "Change the port to 2255. ");
+        assert_eq!(typed, "Change the port to 9663. ");
     }
 
     /// From a recogniser that cannot show what it holds back, the end is
     /// known once it has heard the pause out.
     #[test]
     fn without_a_look_a_finished_thought_ends_once_the_pause_is_heard_out() {
-        let (ended, _) = tapped(Box::new(Script(vec!["Change the port to 2255. "])));
+        let (ended, _) = tapped(Box::new(Script(vec!["Change the port to 9663. "])));
         let heard_out = turn::heard_out(engine::step(Config::default().language));
         assert!(at(ended, heard_out), "{ended:?}");
     }
@@ -3556,7 +3556,7 @@ pub(crate) mod tests {
     fn a_turn_is_typed_and_sent() {
         let (room, typed, say) = (OpenMic::default(), Typed::default(), Say::default());
         room.then(1000, 600);
-        let engine = withholding(vec!["Change the port"], " to 2255.");
+        let engine = withholding(vec!["Change the port"], " to 9663.");
         let mut s = live(engine, &room, &typed, &System::default(), &say);
         assert_eq!(turn_live(&mut s, Some(true)), Ok(true));
         ticks(&mut s, 12);
@@ -3565,7 +3565,7 @@ pub(crate) mod tests {
         assert!(s.current.is_some(), "no turn started");
         assert_eq!(say.held(), 1, "say is held while a turn is said");
         let took = until_typed(&mut s, &typed, 60).expect("never typed");
-        assert_eq!(typed_now(&typed), "Change the port to 2255.\n");
+        assert_eq!(typed_now(&typed), "Change the port to 9663.\n");
         // Speech ended 1.6 s in; the turn a second, and a second of grace,
         // into the pause; the tail after.
         let pause = Duration::from_millis(80) * (16 + took as u32) - Duration::from_millis(1600);
@@ -3653,7 +3653,7 @@ pub(crate) mod tests {
         for (finished, at) in [(0.9, turn::FINISHED), (0.6, turn::FINISHED + live::GRACE)] {
             let (room, typed, say) = (OpenMic::default(), Typed::default(), Say::default());
             room.then(1000, 600);
-            let engine = withholding(vec!["Change the port"], " to 2255.");
+            let engine = withholding(vec!["Change the port"], " to 9663.");
             let mut s = live(engine, &room, &typed, &System::default(), &say)
                 .judging(Box::new(move |_| Some(finished)));
             turn_live(&mut s, Some(true)).unwrap();
@@ -3677,7 +3677,7 @@ pub(crate) mod tests {
         for (again, at) in [(0.9, turn::FINISHED), (0.7, turn::DOUBTED)] {
             let (room, typed, say) = (OpenMic::default(), Typed::default(), Say::default());
             room.then(1000, 600);
-            let engine = withholding(vec!["Change the port"], " to 2255.");
+            let engine = withholding(vec!["Change the port"], " to 9663.");
             let mut scores = vec![again, 0.1];
             let mut s = live(engine, &room, &typed, &System::default(), &say)
                 .judging(Box::new(move |_| scores.pop()));
@@ -3727,7 +3727,7 @@ pub(crate) mod tests {
     fn a_pause_a_turn_went_on_after_is_logged() {
         let (room, typed, say) = (OpenMic::default(), Typed::default(), Say::default());
         room.then(1000, 600).then(1700, 600);
-        let engine = withholding(vec!["Change the port"], " to 2255.");
+        let engine = withholding(vec!["Change the port"], " to 9663.");
         let mut s =
             live(engine, &room, &typed, &System::default(), &say).judging(Box::new(|_| Some(0.2)));
         s.config.language = Language::Any;
@@ -3756,7 +3756,7 @@ pub(crate) mod tests {
         for (spoke, said, held, at) in [
             (false, "Okay", ".", turn::UNMARKED + live::GRACE),
             (true, "Okay", ".", turn::FINISHED),
-            (false, "Change the port", " to 2255.", turn::FINISHED),
+            (false, "Change the port", " to 9663.", turn::FINISHED),
         ] {
             let (room, typed, say) = (OpenMic::default(), Typed::default(), Say::default());
             let system = System::default();
@@ -3814,7 +3814,7 @@ pub(crate) mod tests {
         let (room, typed, say) = (OpenMic::default(), Typed::default(), Say::default());
         room.then(600, 400).then(3500, 400);
         let engine = Box::new(Turns(
-            vec!["Change the port to 2255. ", "Then run the tests. "],
+            vec!["Change the port to 9663. ", "Then run the tests. "],
             false,
         ));
         let mut s = live(engine, &room, &typed, &System::default(), &say);
@@ -3822,7 +3822,7 @@ pub(crate) mod tests {
         ticks(&mut s, 150);
         assert_eq!(
             typed_now(&typed),
-            "Change the port to 2255.\nThen run the tests.\n"
+            "Change the port to 9663.\nThen run the tests.\n"
         );
         assert_eq!(room.opened(), 1, "the microphone stays open");
     }
@@ -4283,10 +4283,10 @@ pub(crate) mod tests {
         assert!(is_live(&s));
     }
 
-    /// A turn started with callbox's own in front, as its menu bar's menu
+    /// A turn started with woofer's own in front, as its menu bar's menu
     /// that turned live mode on, is for the window behind it.
     #[test]
-    fn a_live_turn_passes_over_callbox_s_own_window() {
+    fn a_live_turn_passes_over_woofer_s_own_window() {
         let (room, typed, say) = (OpenMic::default(), Typed::default(), Say::default());
         room.then(600, 400);
         let engine = Box::new(Turns(vec!["Change the port. "], false));
@@ -4488,7 +4488,7 @@ pub(crate) mod tests {
     fn in_a_noisy_room_a_turn_ends_once_its_words_stop() {
         let (room, typed, say) = (OpenMic::default(), Typed::default(), Say::default());
         room.then(600, 400).babble(8000);
-        let engine = Box::new(Turns(vec!["Change the port to 2255. "], false));
+        let engine = Box::new(Turns(vec!["Change the port to 9663. "], false));
         let mut s = live(engine, &room, &typed, &System::default(), &say);
         turn_live(&mut s, Some(true)).unwrap();
         let started = (0..12).any(|_| {
@@ -4497,7 +4497,7 @@ pub(crate) mod tests {
         });
         assert!(started, "no turn started");
         let took = until_typed(&mut s, &typed, 60).expect("never typed");
-        assert_eq!(typed_now(&typed), "Change the port to 2255.\n");
+        assert_eq!(typed_now(&typed), "Change the port to 9663.\n");
         // Its word came on its first take; the words' pause, then the
         // tail, which the noise grows to its longest.
         let after = Duration::from_millis(80) * took as u32;
@@ -4870,7 +4870,7 @@ pub(crate) mod tests {
         let (room, typed, say) = (OpenMic::default(), Typed::default(), Say::default());
         let system = System::default();
         room.then(1000, 600);
-        let engine = withholding(vec!["Change the port"], " to 2255.");
+        let engine = withholding(vec!["Change the port"], " to 9663.");
         let mut s = live(engine, &room, &typed, &system, &say);
         turn_live(&mut s, Some(true)).unwrap();
         ticks(&mut s, 16);
@@ -5386,7 +5386,7 @@ pub(crate) mod tests {
     }
 
     /// A microphone that sent only exact zeros heard nothing, and says so,
-    /// so it does not look as if callbox missed you.
+    /// so it does not look as if woofer missed you.
     #[test]
     fn a_microphone_that_sent_only_zeros_says_so() {
         let typed = past_held();

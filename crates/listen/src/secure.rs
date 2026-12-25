@@ -7,7 +7,7 @@
 //!
 //! So it is watched, about once a second (`EVERY`), and once held for
 //! `LASTS`, longer than a password field holds it, the key starts no
-//! dictation, and the window says which app holds it, as `callbox
+//! dictation, and the window says which app holds it, as `woofer
 //! status` does. The app is found as the window server tells the I/O
 //! Registry, through IOKit, best effort: it may be missing, a parent, or
 //! loginwindow, and where the holder is not in front, the window server
@@ -393,7 +393,7 @@ mod tests {
     /// and once let go, none. Which: the window server names the app in
     /// front, not a test in the background (seen 2026-12-08). Ignored:
     /// while it runs, under a second, every other app's key taps go blind,
-    /// the user's callbox's included.
+    /// the user's woofer's included.
     #[test]
     #[ignore]
     #[cfg(target_os = "macos")]

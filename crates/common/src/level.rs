@@ -1,4 +1,4 @@
-//! How loud what callbox hears or plays is now, for a client to show: the
+//! How loud what woofer hears or plays is now, for a client to show: the
 //! microphone while a dictation records or live mode keeps it open,
 //! speech while it plays, and speech alone while it plays under an open
 //! microphone. Each audio callback notes its buffer's mean square, one

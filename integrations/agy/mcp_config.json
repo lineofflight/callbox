@@ -1,5 +1,5 @@
 {
   "mcpServers": {
-    "callbox": { "serverUrl": "http://127.0.0.1:2255/mcp" }
+    "woofer": { "serverUrl": "http://127.0.0.1:9663/mcp" }
   }
 }

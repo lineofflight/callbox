@@ -29,7 +29,7 @@ pub trait Output: Send {
     /// where the system will not say.
     fn front(&self) -> Option<i64>;
 
-    /// The window in front, for live mode, passing over callbox's own, as
+    /// The window in front, for live mode, passing over woofer's own, as
     /// its menu bar's menu that turned it on.
     fn front_other(&self) -> Option<i64> {
         self.front()
@@ -56,7 +56,7 @@ pub trait Output: Send {
     }
 
     /// Whether `window` is of an app in `apps`, by name (`named`), and not
-    /// callbox's own. Where the system will not say whose a window is,
+    /// woofer's own. Where the system will not say whose a window is,
     /// none is.
     fn of_app(&self, _window: i64, _apps: &[String]) -> bool {
         false

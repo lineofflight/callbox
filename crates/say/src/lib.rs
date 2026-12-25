@@ -1,7 +1,7 @@
-//! say, the part of callbox that speaks for coding agents: an MCP server,
-//! named `callbox`, whose `say` tool queues what an agent says for Pocket
+//! say, the part of woofer that speaks for coding agents: an MCP server,
+//! named `woofer`, whose `say` tool queues what an agent says for Pocket
 //! TTS to speak on this machine, in the agent's own voice. It was PSST, cut
-//! down to speech; the `callbox` binary runs it as `callbox run speech` and
+//! down to speech; the `woofer` binary runs it as `woofer run speech` and
 //! drives it over HTTP.
 //!
 //! Code for one OS keeps to one rule, so that every OS tests it: tables

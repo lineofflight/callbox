@@ -1,5 +1,5 @@
 #!/bin/sh
-# Check the code, build Callbox.app signed with the Developer ID, have
+# Check the code, build Woofer.app signed with the Developer ID, have
 # Apple notarise it, staple the ticket and zip it for a GitHub release,
 # and render the Homebrew cask for the tap. Apple Silicon macOS only.
 #
@@ -7,8 +7,8 @@
 #
 #   --dry-run   signs with whichever identity scripts/bundle.sh finds and
 #               skips notarising and stapling. Produces
-#               dist/Callbox-<version>-macos-arm64.zip, its .sha256 and
-#               dist/callbox.rb, touching nothing outside dist/ and target/,
+#               dist/Woofer-<version>-macos-arm64.zip, its .sha256 and
+#               dist/woofer.rb, touching nothing outside dist/ and target/,
 #               and never GitHub. Safe to run any time.
 #   --no-wait   submits to Apple and stops there, printing how to finish
 #               once Apple accepts it.
@@ -17,16 +17,16 @@
 #               zip and the cask have been reviewed.
 #
 # Requires, for a real (non---dry-run) release:
-#   - a Developer ID Application identity in Keychain: CALLBOX_SIGN_IDENTITY,
+#   - a Developer ID Application identity in Keychain: WOOFER_SIGN_IDENTITY,
 #     else the first there is (see scripts/bundle.sh).
-#   - Apple reached with the notarytool profile CALLBOX_NOTARY_PROFILE, by
+#   - Apple reached with the notarytool profile WOOFER_NOTARY_PROFILE, by
 #     default `lineofflight` (see `xcrun notarytool store-credentials`),
 #     or, for CI or a locked screen, which hides that profile, with an
 #     App Store Connect key: NOTARY_KEY (the .p8 file), NOTARY_KEY_ID and
 #     NOTARY_ISSUER.
 #   - `gh auth login`, for --publish.
 #
-# CALLBOX_RELEASE_SKIP_CHANGELOG_CHECK=1 skips the CHANGELOG.md check.
+# WOOFER_RELEASE_SKIP_CHANGELOG_CHECK=1 skips the CHANGELOG.md check.
 set -eu
 
 usage() {
@@ -72,8 +72,8 @@ fi
 dist="dist"
 # The app, and nothing else, so the zip holds it at its root.
 apps="$dist/apps"
-app="$apps/Callbox.app"
-zip="$dist/Callbox-$version-macos-arm64.zip"
+app="$apps/Woofer.app"
+zip="$dist/Woofer-$version-macos-arm64.zip"
 
 step "Checking release prerequisites for $version"
 
@@ -107,7 +107,7 @@ if ! command -v cargo-about >/dev/null 2>&1; then
 	exit 1
 fi
 
-if [ "${CALLBOX_RELEASE_SKIP_CHANGELOG_CHECK:-0}" != "1" ]; then
+if [ "${WOOFER_RELEASE_SKIP_CHANGELOG_CHECK:-0}" != "1" ]; then
 	if [ ! -f CHANGELOG.md ] || ! grep -qF "## $version" CHANGELOG.md; then
 		echo "release: CHANGELOG.md has no '## $version' entry" >&2
 		exit 1
@@ -126,7 +126,7 @@ cargo test --workspace
 step "cargo build --release"
 cargo build --release
 
-version_output=$(target/release/callbox --version)
+version_output=$(target/release/woofer --version)
 case "$version_output" in
 *"$version"*) ;;
 *)
@@ -152,7 +152,7 @@ else
 fi
 mv "$apps/.signed-by" "$dist/.signed-by"
 codesign --display --verbose=2 "$app"
-codesign --display --verbose=2 "$app/Contents/MacOS/callbox"
+codesign --display --verbose=2 "$app/Contents/MacOS/woofer"
 ditto -c -k "$apps" "$zip"
 
 if [ "$mode" = --dry-run ]; then
@@ -162,13 +162,13 @@ else
 	if [ -n "${NOTARY_KEY:-}" ]; then
 		set -- --key "$NOTARY_KEY" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER"
 	else
-		set -- --keychain-profile "${CALLBOX_NOTARY_PROFILE:-lineofflight}"
+		set -- --keychain-profile "${WOOFER_NOTARY_PROFILE:-lineofflight}"
 	fi
 
 	if [ "$mode" = --no-wait ]; then
 		xcrun notarytool submit "$zip" "$@"
 		echo "when Apple accepts it: xcrun stapler staple $app, zip it again with ditto -c -k $apps $zip,"
-		echo "and fill in packaging/homebrew/callbox.rb with its shasum -a 256"
+		echo "and fill in packaging/homebrew/woofer.rb with its shasum -a 256"
 		exit 0
 	fi
 
@@ -208,9 +208,9 @@ echo "Wrote $checksum_file"
 step "Rendering the Homebrew cask"
 
 # The template's opening comment is for this repo, not the tap.
-cask="$dist/callbox.rb"
+cask="$dist/woofer.rb"
 sed -e '/^#/d' -e "s/@@VERSION@@/$version/" -e "s/@@SHA256@@/$sha256/" \
-	packaging/homebrew/callbox.rb >"$cask"
+	packaging/homebrew/woofer.rb >"$cask"
 echo "Wrote $cask"
 
 if [ "$mode" = --publish ]; then
@@ -232,10 +232,10 @@ if [ "$mode" = --publish ]; then
 	cat <<EOT
 
 Release published. Now copy the cask into the tap and push it:
-  cp $cask ../homebrew-tap/Casks/callbox.rb
+  cp $cask ../homebrew-tap/Casks/woofer.rb
   cd ../homebrew-tap
-  git add Casks/callbox.rb
-  git commit -m "callbox $version"
+  git add Casks/woofer.rb
+  git commit -m "woofer $version"
   git push
 EOT
 else

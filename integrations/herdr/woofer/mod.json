@@ -1,0 +1,6 @@
+{
+  "place": "none",
+  "title": "woofer",
+  "overlay": { "kind": "window", "frame": "none" },
+  "palette": [{ "title": "woofer", "command": "mod.open", "args": { "name": "woofer" }, "words": "speaking agent card" }]
+}

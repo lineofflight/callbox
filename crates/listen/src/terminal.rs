@@ -35,7 +35,7 @@ const TYPE: Duration = Duration::from_secs(2);
 /// Between the text and Return, so the program takes them apart.
 const PAUSE: Duration = Duration::from_millis(30);
 
-/// Set where callbox was started from a terminal of theirs, these would
+/// Set where woofer was started from a terminal of theirs, these would
 /// have a command act for that terminal, or on it.
 const INHERITED: [&str; 5] = [
     "HC_TERMINAL_ID",

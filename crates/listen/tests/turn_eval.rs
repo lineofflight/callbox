@@ -411,7 +411,7 @@ fn latest(look: &Look, twice: bool) -> Duration {
 type Policy = (&'static str, fn(&Look) -> Duration);
 
 const SECOND: Duration = Duration::from_secs(1);
-/// One look, and callbox's own; the others were measured against them.
+/// One look, and woofer's own; the others were measured against them.
 const ONE_LOOK: Policy = ("one look at 0.3 s", |l| live::wait(&l.first, true));
 const OURS: Policy = ("a doubt heard again at 1 s, let go from 0.8", |l| {
     live::wait(&l.last, true)

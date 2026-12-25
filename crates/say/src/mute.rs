@@ -1,6 +1,6 @@
 //! Agents' speech muted until unmuted, for a span, or until a time of
 //! day, and through quiet hours, a window of every day. The user's mute
-//! is kept in a file, so callbox restarting leaves it as it was; a hold's
+//! is kept in a file, so woofer restarting leaves it as it was; a hold's
 //! lives in memory alone.
 
 use anyhow::{Result, anyhow};
@@ -52,7 +52,7 @@ enum State {
     On,
     /// After a span.
     Until(SystemTime),
-    /// At a time of day, as `callbox mute 7:00` names one.
+    /// At a time of day, as `woofer mute 7:00` names one.
     At(SystemTime),
     /// Off, and unmuted in quiet hours, which stay off until they end,
     /// at this time.
@@ -240,7 +240,7 @@ fn load(file: &Path) -> State {
 
 /// Keeps `state` in `file`, written beside it and put in its place, so a
 /// crash never leaves half of one; off, removes it. Logged when it
-/// cannot, and muted all the same until callbox ends.
+/// cannot, and muted all the same until woofer ends.
 fn keep(file: &Path, state: State) {
     let kept = match state {
         State::Off => match std::fs::remove_file(file) {
@@ -263,7 +263,7 @@ fn write(file: &Path, state: State) -> std::io::Result<()> {
     std::fs::rename(&written, file)
 }
 
-/// When a mute `callbox mute` asks for ends.
+/// When a mute `woofer mute` asks for ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ending {
     /// After a span.
@@ -302,7 +302,7 @@ impl fmt::Display for Time {
 }
 
 impl fmt::Display for Ending {
-    /// As `callbox mute` takes it, the same however it was typed: `1h30m`
+    /// As `woofer mute` takes it, the same however it was typed: `1h30m`
     /// for `90m`, `07:00` for `7am`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
@@ -371,7 +371,7 @@ impl fmt::Display for Window {
 }
 
 /// What the quiet hours setting takes: `off`, or a window of the day,
-/// such as `22:00-07:00`, each end a time as `callbox mute` takes one.
+/// such as `22:00-07:00`, each end a time as `woofer mute` takes one.
 pub fn hours(text: &str) -> Result<Option<Window>, String> {
     let trimmed = text.trim();
     if trimmed.eq_ignore_ascii_case(OFF) {
@@ -442,7 +442,7 @@ pub fn remember(file: &Path, ending: Ending) {
     }
 }
 
-/// What `callbox mute` takes: a span, such as `30m` or `1h30m`, or a time
+/// What `woofer mute` takes: a span, such as `30m` or `1h30m`, or a time
 /// of day, such as `7:00` or `7pm`.
 pub fn parse(text: &str) -> Result<Ending> {
     let trimmed = text.trim();
@@ -976,7 +976,7 @@ mod tests {
     #[test]
     fn a_kept_mute_outlasts_its_process() {
         let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("share/callbox/mute.json");
+        let file = dir.path().join("share/woofer/mute.json");
         let now = SystemTime::now();
         let end = now + Duration::from_secs(3600);
 
@@ -1033,7 +1033,7 @@ mod tests {
     }
 
     #[test]
-    fn an_ending_is_written_as_callbox_mute_takes_it_and_titled_as_the_menu_says_it() {
+    fn an_ending_is_written_as_woofer_mute_takes_it_and_titled_as_the_menu_says_it() {
         let after = |secs| Ending::After(Duration::from_secs(secs));
         let at = |hour, minute| Ending::At(Time { hour, minute });
         for (ending, written, title) in [

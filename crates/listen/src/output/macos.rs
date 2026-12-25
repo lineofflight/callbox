@@ -209,15 +209,15 @@ fn raise(id: i64) -> bool {
     }
 }
 
-/// Whether `program` is callbox's own: beside this one, as the menu bar
-/// is in Callbox.app.
+/// Whether `program` is woofer's own: beside this one, as the menu bar
+/// is in Woofer.app.
 fn ours(program: &Path, own: &Path) -> bool {
     program
         .parent()
         .is_some_and(|folder| own.parent() == Some(folder))
 }
 
-/// Whether process `pid` is callbox's own, or cannot be told from it.
+/// Whether process `pid` is woofer's own, or cannot be told from it.
 fn own(pid: i32) -> bool {
     let Ok(own) = std::env::current_exe() else {
         return true;
@@ -225,7 +225,7 @@ fn own(pid: i32) -> bool {
     executable(pid).is_none_or(|program| ours(&program, &own))
 }
 
-/// Whether process `pid` is of an app in `apps`, and not callbox's own.
+/// Whether process `pid` is of an app in `apps`, and not woofer's own.
 fn allowed(pid: i32, apps: &[String]) -> bool {
     !own(pid) && executable(pid).is_some_and(|program| super::named(&program, apps))
 }
@@ -243,8 +243,8 @@ fn front_but(skip: impl Fn(i32) -> bool) -> Option<i64> {
 /// Of `focused`, the app Accessibility says has focus, and `windows`, on
 /// screen front to back as (layer, pid), the app live mode is for: the
 /// focused one, if it has an ordinary window (layer 0) and is not one to
-/// `skip`, as callbox's own is; else the one with the frontmost such window.
-/// While the menu bar's menu is open, focus is said to be on callbox's
+/// `skip`, as woofer's own is; else the one with the frontmost such window.
+/// While the menu bar's menu is open, focus is said to be on woofer's
 /// menu bar, or on the system's, which has none.
 fn pick(focused: Option<i32>, windows: &[(i32, i32)], skip: impl Fn(i32) -> bool) -> Option<i32> {
     let mut ordinary = windows
@@ -532,19 +532,19 @@ mod tests {
     use std::path::Path;
 
     /// Live mode is for an app with an ordinary window, not
-    /// callbox's own menu bar or the system's that hosts its menu, which
+    /// woofer's own menu bar or the system's that hosts its menu, which
     /// Accessibility may say has focus while the menu is open.
     #[test]
     fn live_mode_picks_an_app_with_an_ordinary_window() {
         // Front to back, as (layer, pid): the menu bar (720), the window
-        // server (439), callbox's dictation window (25), Herdr (60), then
+        // server (439), woofer's dictation window (25), Herdr (60), then
         // Safari (21).
         let windows = [(25, 720), (24, 439), (0, 25), (0, 60), (0, 60), (0, 21)];
         let ours = |pid| pid == 25;
         assert_eq!(pick(Some(60), &windows, ours), Some(60));
         assert_eq!(pick(Some(21), &windows, ours), Some(21), "behind Herdr");
         assert_eq!(pick(Some(720), &windows, ours), Some(60), "the menu bar");
-        assert_eq!(pick(Some(25), &windows, ours), Some(60), "callbox's");
+        assert_eq!(pick(Some(25), &windows, ours), Some(60), "woofer's");
         assert_eq!(pick(None, &windows, ours), Some(60));
         assert_eq!(pick(Some(720), &[(25, 720), (0, 25)], ours), None);
     }
@@ -575,12 +575,12 @@ mod tests {
         assert!(gone(id) && gone(id | 7));
     }
 
-    /// The menu bar, beside callbox in its app, is callbox's own; an app
+    /// The menu bar, beside woofer in its app, is woofer's own; an app
     /// elsewhere is not.
     #[test]
-    fn a_program_beside_callbox_is_its_own() {
-        let own = Path::new("/Applications/Callbox.app/Contents/MacOS/callbox");
-        let menu = Path::new("/Applications/Callbox.app/Contents/MacOS/CallboxMenuBar");
+    fn a_program_beside_woofer_is_its_own() {
+        let own = Path::new("/Applications/Woofer.app/Contents/MacOS/woofer");
+        let menu = Path::new("/Applications/Woofer.app/Contents/MacOS/WooferMenuBar");
         let herdr = Path::new("/Applications/Herdr.app/Contents/MacOS/Herdr");
         assert!(ours(menu, own));
         assert!(ours(own, own));

@@ -1,6 +1,6 @@
 # Acknowledgements
 
-callbox is GPL-3.0-only and uses the open source models, voices and code
+woofer is GPL-3.0-only and uses the open source models, voices and code
 below, none of it GPL, LGPL or AGPL. Models and voices download as
 they're needed.
 
@@ -21,7 +21,7 @@ they're needed.
 ## Voices
 
 21 from Kyutai's [tts-voices](https://huggingface.co/kyutai/tts-voices).
-A voice you make with `callbox clone` is your own.
+A voice you make with `woofer clone` is your own.
 
  - `alba`: Alba MacKenna ([CC BY 4.0])
  - `anna`: [VCTK] p228 ([CC BY 4.0])

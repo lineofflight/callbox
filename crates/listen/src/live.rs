@@ -1,9 +1,9 @@
 //! Live mode: the microphone stays open, and each turn you say is typed
-//! into the window in front as it starts, callbox's own passed over, and
+//! into the window in front as it starts, woofer's own passed over, and
 //! sent with Return there, brought back if another window has come to the
 //! front by then (see `session`).
-//! A double tap of the key, the menu bar's switch or `callbox live` turn
-//! it on; a double tap, Esc, the switch, `callbox live off`, 5 minutes
+//! A double tap of the key, the menu bar's switch or `woofer live` turn
+//! it on; a double tap, Esc, the switch, `woofer live off`, 5 minutes
 //! without a turn or the screen locking turn it off, each with its own
 //! cue.
 //!

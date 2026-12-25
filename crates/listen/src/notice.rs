@@ -1,8 +1,8 @@
 //! Why a dictation or a turn of live mode typed nothing, or the key
 //! started none, for the window shown while you dictate to say for a few
 //! seconds: only when nothing came of it at all, so it never looks as if
-//! callbox missed you when it did not. A reason, never the words. It
-//! reaches the menu bar through `callbox now --json`, which words it.
+//! woofer missed you when it did not. A reason, never the words. It
+//! reaches the menu bar through `woofer now --json`, which words it.
 
 use serde::{Deserialize, Serialize};
 

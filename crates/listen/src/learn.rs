@@ -13,12 +13,12 @@
 //! millisecond; where there is none yet, or the docs have changed since,
 //! the model reads them again on a thread of its own, for the dictations
 //! after, while the terms learned before still count. Each stamp of a
-//! project's docs is read once while callbox runs, learned or not.
+//! project's docs is read once while woofer runs, learned or not.
 //!
-//! On a Mac the model is asked through the menu bar beside callbox, run as
-//! `CallboxMenuBar --extract-vocab FILE...`, which prints a term a line.
-//! What callbox runs has its grants, so it runs it only where it is
-//! signed as callbox is (`focus::signed::ours`).
+//! On a Mac the model is asked through the menu bar beside woofer, run as
+//! `WooferMenuBar --extract-vocab FILE...`, which prints a term a line.
+//! What woofer runs has its grants, so it runs it only where it is
+//! signed as woofer is (`focus::signed::ours`).
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -285,7 +285,7 @@ pub fn ask(
 ) -> Option<Vec<String>> {
     if !trusted(app) {
         tracing::warn!(
-            "not running {}: it is not signed as callbox is",
+            "not running {}: it is not signed as woofer is",
             app.display()
         );
         return None;
@@ -300,8 +300,8 @@ pub fn ask(
     Some(terms.map(String::from).collect())
 }
 
-/// What learns on this system: on a Mac, the menu bar beside callbox,
-/// where there is one, into callbox's cache; nothing elsewhere.
+/// What learns on this system: on a Mac, the menu bar beside woofer,
+/// where there is one, into woofer's cache; nothing elsewhere.
 pub fn system() -> Option<Learner> {
     #[cfg(target_os = "macos")]
     {
@@ -309,7 +309,7 @@ pub fn system() -> Option<Learner> {
         const WAIT: std::time::Duration = std::time::Duration::from_secs(120);
         let app = std::env::current_exe()
             .ok()?
-            .with_file_name("CallboxMenuBar");
+            .with_file_name("WooferMenuBar");
         if !app.is_file() {
             return None;
         }
@@ -508,7 +508,7 @@ mod tests {
         assert_eq!(asked.load(Ordering::SeqCst), 2);
     }
 
-    /// A project learned by an older callbox, under its docs' stamp alone,
+    /// A project learned by an older woofer, under its docs' stamp alone,
     /// is learned again as this one learns, its docs unchanged.
     #[test]
     fn a_project_learned_another_way_is_learned_again() {
@@ -653,7 +653,7 @@ mod tests {
             "printf '%s\\n' \"$@\" > {:?}\nprintf 'ISBN\\n\\n  MARC \\nDNB\\n'",
             said.to_str().unwrap()
         );
-        let menu_bar = app(tmp.path(), "CallboxMenuBar", &script);
+        let menu_bar = app(tmp.path(), "WooferMenuBar", &script);
         let docs = [tmp.path().join("AGENTS.md"), tmp.path().join("README.md")];
         let soon = Instant::now() + std::time::Duration::from_secs(5);
         let terms = ask(&menu_bar, &docs, &|_| true, soon).unwrap();
@@ -671,7 +671,7 @@ mod tests {
         assert_eq!(ask(&failed, &docs, &|_| true, soon), None, "it failed");
     }
 
-    /// What callbox runs has its grants: a menu bar not signed as callbox
+    /// What woofer runs has its grants: a menu bar not signed as woofer
     /// is never run, and one that hangs is killed.
     #[test]
     #[cfg(unix)]

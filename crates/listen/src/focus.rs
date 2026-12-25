@@ -13,7 +13,7 @@
 //! as it asks every machine, over SSH. A terminal on another machine has
 //! no folder here.
 //!
-//! callbox holds the user's grants, the microphone's and Accessibility's,
+//! woofer holds the user's grants, the microphone's and Accessibility's,
 //! and a program it runs has them too. So it runs Herdr's two commands
 //! only where each is Herdr's own: on a Mac, code signed by Herdr's
 //! developer and whole on disk (`signed`), checked once for each build
@@ -393,7 +393,7 @@ pub mod signed {
         }
     }
 
-    /// What this program, callbox, is signed as, as a requirement's text:
+    /// What this program, woofer, is signed as, as a requirement's text:
     /// its identifier, and the developer whose Developer ID signed it.
     /// Built ad hoc, its own hash alone, which nothing else meets.
     pub fn own() -> Option<String> {
@@ -422,9 +422,9 @@ pub mod signed {
         }
     }
 
-    /// Whether the program at `path` is callbox's own: signed as callbox
+    /// Whether the program at `path` is woofer's own: signed as woofer
     /// is (`own`), as the menu bar in its bundle is. Checked each time,
-    /// never remembered, as what callbox runs has its grants: a file
+    /// never remembered, as what woofer runs has its grants: a file
     /// swapped for another as long and as old is not the one checked.
     pub fn ours(path: &Path) -> bool {
         own().is_some_and(|requirement| satisfies(path, &requirement))
@@ -508,14 +508,14 @@ pub mod signed {
             assert!(!satisfies(ls, "not a requirement"));
         }
 
-        /// What callbox runs as its own, its menu bar, is signed as callbox
+        /// What woofer runs as its own, its menu bar, is signed as woofer
         /// is: by the same developer, as the same app. Apple's programs are
         /// not, nor is a script.
         #[test]
-        fn a_program_is_callbox_s_own_only_by_its_signature() {
+        fn a_program_is_woofer_s_own_only_by_its_signature() {
             assert!(!ours(Path::new("/bin/ls")));
             let dir = tempfile::tempdir().unwrap();
-            let script = dir.path().join("CallboxMenuBar");
+            let script = dir.path().join("WooferMenuBar");
             std::fs::write(&script, "#!/bin/sh\n").unwrap();
             assert!(!ours(&script));
             assert!(!ours(&dir.path().join("none")));
@@ -543,13 +543,13 @@ pub mod signed {
             assert!(!checked(&copy, &own));
         }
 
-        /// What callbox runs has its grants, so its signature is checked
+        /// What woofer runs has its grants, so its signature is checked
         /// each time: a file swapped for another as long, its time set
         /// back, is not taken for the one checked before.
         #[test]
         fn a_program_is_checked_again_each_time() {
             let dir = tempfile::tempdir().unwrap();
-            let copy = dir.path().join("CallboxMenuBar");
+            let copy = dir.path().join("WooferMenuBar");
             std::fs::copy(std::env::current_exe().unwrap(), &copy).unwrap();
             assert!(ours(&copy));
             let meta = std::fs::metadata(&copy).unwrap();
@@ -674,7 +674,7 @@ mod tests {
     const LS: &str = r#"{"spaces": [
       {"id": "sp1", "name": "agent", "folder": "/Users/me/code/agent", "machine": null,
        "tabs": [{"id": "tb1", "terminals": [{"terminal": "t1", "pane": "p1", "sub_agents": []}]}]},
-      {"id": "sp2", "name": "callbox", "folder": "/Users/me/code/callbox", "machine": null,
+      {"id": "sp2", "name": "woofer", "folder": "/Users/me/code/woofer", "machine": null,
        "tabs": [
          {"id": "tb2", "terminals": [{"terminal": "t2", "pane": "p2"}]},
          {"id": "tb3", "terminals": [{"terminal": "t3", "pane": "p3"}, {"terminal": "t4", "pane": "p4"}]}
@@ -706,12 +706,12 @@ mod tests {
 
     #[test]
     fn herdr_s_listing_says_which_terminal_a_pane_shows() {
-        let callbox = Some(PathBuf::from("/Users/me/code/callbox"));
+        let woofer = Some(PathBuf::from("/Users/me/code/woofer"));
         assert_eq!(
             herdr::place(LS, &focused("sp2", "p4")),
             Some(Place {
                 terminal: Some("t4".into()),
-                folder: callbox.clone(),
+                folder: woofer.clone(),
             })
         );
         // A pane that shows no terminal, as a mod's, is still in its space.
@@ -719,7 +719,7 @@ mod tests {
             herdr::place(LS, &focused("sp2", "p9")),
             Some(Place {
                 terminal: None,
-                folder: callbox,
+                folder: woofer,
             })
         );
         // Another machine's folders are not this one's.
@@ -748,16 +748,16 @@ mod tests {
     #[cfg(unix)]
     fn herdr_s_core_says_where_a_terminal_works() {
         let get = r#"{"address": "t4", "argv": ["claude", "--token", "secret"],
-          "cwd": "/Users/me/code/callbox",
-          "foreground": {"argv": ["claude"], "cwd": "/Users/me/code/callbox/.worktrees/x", "pid": 7}}"#;
+          "cwd": "/Users/me/code/woofer",
+          "foreground": {"argv": ["claude"], "cwd": "/Users/me/code/woofer/.worktrees/x", "pid": 7}}"#;
         assert_eq!(
             herdr::cwd(get),
-            Some(PathBuf::from("/Users/me/code/callbox/.worktrees/x"))
+            Some(PathBuf::from("/Users/me/code/woofer/.worktrees/x"))
         );
-        let started = r#"{"address": "t4", "cwd": "/Users/me/code/callbox", "foreground": null}"#;
+        let started = r#"{"address": "t4", "cwd": "/Users/me/code/woofer", "foreground": null}"#;
         assert_eq!(
             herdr::cwd(started),
-            Some(PathBuf::from("/Users/me/code/callbox"))
+            Some(PathBuf::from("/Users/me/code/woofer"))
         );
         for get in [
             "",
@@ -794,7 +794,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let app = command(dir.path(), "app", &[("status", STATUS), ("ls", LS)]);
         let get =
-            r#"{"cwd": "/Users/me/code/callbox", "foreground": {"cwd": "/Users/me/code/agent"}}"#;
+            r#"{"cwd": "/Users/me/code/woofer", "foreground": {"cwd": "/Users/me/code/agent"}}"#;
         let core = command(dir.path(), "core", &[("get", get)]);
         let soon = || Instant::now() + Duration::from_secs(5);
         let none = dir.path().join("none");
@@ -806,7 +806,7 @@ mod tests {
         // With no core to ask, the space's folder.
         assert_eq!(
             herdr::folder(&app, std::slice::from_ref(&none), &|_| true, soon()),
-            Some(PathBuf::from("/Users/me/code/callbox"))
+            Some(PathBuf::from("/Users/me/code/woofer"))
         );
         assert_eq!(
             herdr::folder(&none, &[], &|_| true, soon()),
@@ -815,7 +815,7 @@ mod tests {
         );
     }
 
-    /// What callbox runs has its grants, the microphone's among them, so a
+    /// What woofer runs has its grants, the microphone's among them, so a
     /// command it cannot trust to be Herdr's own is never run: these
     /// would hang until the deadline if they were.
     #[test]
@@ -831,7 +831,7 @@ mod tests {
         let only_app = |path: &Path| path == app;
         assert_eq!(
             herdr::folder(&app, std::slice::from_ref(&hung), &only_app, later),
-            Some(PathBuf::from("/Users/me/code/callbox"))
+            Some(PathBuf::from("/Users/me/code/woofer"))
         );
         assert!(
             started.elapsed() < Duration::from_secs(2),
@@ -866,7 +866,7 @@ mod tests {
         let deadline = started + Duration::from_millis(300);
         assert_eq!(
             herdr::folder(&app, &[hung], &|_| true, deadline),
-            Some(PathBuf::from("/Users/me/code/callbox"))
+            Some(PathBuf::from("/Users/me/code/woofer"))
         );
         assert!(
             started.elapsed() < Duration::from_secs(2),
