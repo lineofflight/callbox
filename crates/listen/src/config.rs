@@ -52,9 +52,11 @@ impl Key {
 /// What listen hears, and off the Mac which model hears it: English,
 /// through Parakeet Unified, which was made to stream; or any of the 25
 /// languages Parakeet TDT v3 tells apart itself, which hears English a
-/// little worse and later. On a Mac Parakeet Ultra hears both, so there
-/// it is no setting (`offered`): the file's is read, and picks nothing.
-/// Neither v3 nor Ultra can be told a language, so there is no list.
+/// little worse and later. On a Mac Parakeet Ultra hears both, and English
+/// keeps it to the letters English is spelt in: a short word it takes for
+/// another language, as "stop" for "Стоп", is heard as the likeliest
+/// English spelling. Neither v3 nor Ultra can be told a language, so there
+/// is no list.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Language {
@@ -65,10 +67,14 @@ pub enum Language {
 impl Language {
     pub const ALL: [Language; 2] = [Language::English, Language::Any];
 
-    /// Whether the language is a setting on `os`: where it picks the
-    /// model, everywhere but a Mac, whose one model hears every language.
-    pub fn offered(os: Os) -> bool {
-        os != Os::Mac
+    /// What is heard on `os` until the file says: any language on a Mac,
+    /// whose one model hears them all; elsewhere English, which has the
+    /// better model.
+    pub fn untold(os: Os) -> Language {
+        match os {
+            Os::Mac => Language::Any,
+            Os::Linux | Os::Windows => Language::English,
+        }
     }
 
     /// The name people say, for menus.
@@ -127,7 +133,7 @@ impl Default for Config {
     fn default() -> Self {
         Config {
             key: Key::RightCommand,
-            language: Language::English,
+            language: Language::untold(Os::HERE),
             sounds: true,
             background: Background::default(),
             history: true,
@@ -380,32 +386,22 @@ mod tests {
         assert!(warnings[0].contains("voice"), "{warnings:?}");
     }
 
+    /// A Mac's one model hears every language, and is kept to English only
+    /// when asked; elsewhere English has the better model.
     #[test]
-    fn listen_hears_english_unless_told_any_language() {
-        assert_eq!(Config::default().language, Language::English);
+    fn a_mac_hears_any_language_and_others_english_unless_told() {
+        assert_eq!(Language::untold(Os::Mac), Language::Any);
+        assert_eq!(Language::untold(Os::Linux), Language::English);
+        assert_eq!(Language::untold(Os::Windows), Language::English);
+        assert_eq!(Config::default().language, Language::untold(Os::HERE));
+        assert_eq!(Config::parse("").0.language, Language::untold(Os::HERE));
         let (config, warnings) = Config::parse("[dictation]\nlanguage = \"any\"\n");
         assert!(warnings.is_empty(), "{warnings:?}");
         assert_eq!(config.language, Language::Any);
         let (config, warnings) = Config::parse("[dictation]\nlanguage = \"french\"\n");
-        assert_eq!(config.language, Language::English);
+        assert_eq!(config.language, Language::untold(Os::HERE));
         assert_eq!(warnings.len(), 1, "{warnings:?}");
         assert!(warnings[0].contains("language"), "{warnings:?}");
-    }
-
-    /// A Mac's one model hears every language, so there is none to pick
-    /// there; the file's is still read, with no warning, as it was
-    /// written when there was, or on another system.
-    #[test]
-    fn the_language_is_a_setting_everywhere_but_a_mac() {
-        assert!(!Language::offered(Os::Mac));
-        assert!(Language::offered(Os::Linux));
-        assert!(Language::offered(Os::Windows));
-        for language in Language::ALL {
-            let text = format!("[dictation]\nlanguage = \"{}\"\n", language.name());
-            let (config, warnings) = Config::parse(&text);
-            assert!(warnings.is_empty(), "{warnings:?}");
-            assert_eq!(config.language, language);
-        }
     }
 
     #[test]

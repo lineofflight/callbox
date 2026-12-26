@@ -2141,10 +2141,17 @@ mod tests {
             "    Background  50%                   of your volume, for other sound while you dictate",
             "    History     on                    keeps the last 10 for woofer history; off forgets them",
         ];
-        // Where the language picks the model, a row for it after Key.
-        if listen::config::Language::offered(common::Os::HERE) {
-            listen.insert(1, "    Language    English               English only");
-        }
+        listen.insert(
+            1,
+            match listen::config::Language::untold(common::Os::HERE) {
+                listen::config::Language::English => {
+                    "    Language    English               English only"
+                }
+                listen::config::Language::Any => {
+                    "    Language    Any language          any of 25 languages"
+                }
+            },
+        );
         assert_eq!(rows[3..3 + listen.len()], listen);
         // The heading, not the tab of the same name.
         let status = rows.iter().position(|r| r == "  Status").unwrap();

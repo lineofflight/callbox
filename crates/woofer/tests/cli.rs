@@ -241,14 +241,11 @@ fn clone_refuses_a_bad_name_and_touches_nothing() {
     );
 }
 
-/// dictation's settings line for `dictation.language`, which a system
-/// whose language picks the model has, after `dictation.key`.
-fn language_line() -> &'static str {
-    if listen::config::Language::offered(Os::HERE) {
-        "dictation.language = \"english\"\n"
-    } else {
-        ""
-    }
+/// dictation's settings line for `dictation.language`, after
+/// `dictation.key`, as `config get` prints it untouched.
+fn language_line() -> String {
+    let untold = listen::config::Language::untold(Os::HERE);
+    format!("dictation.language = \"{}\"\n", untold.name())
 }
 
 /// Learning a project's vocabulary, which only a Mac offers, as `config
@@ -343,11 +340,6 @@ fn config_set_refuses_what_a_setting_cannot_take_and_leaves_the_file() {
 
     let (stdout, stderr, code) = run(home.path(), &["config", "get", "colour"]);
     assert_eq!((stdout.as_str(), code), ("", Some(1)));
-    let language = if language_line().is_empty() {
-        ""
-    } else {
-        "dictation.language, "
-    };
     let learning = if learning_line().is_empty() {
         ""
     } else {
@@ -361,7 +353,7 @@ fn config_set_refuses_what_a_setting_cannot_take_and_leaves_the_file() {
     assert_eq!(
         stderr,
         format!(
-            "woofer: no setting \"colour\"; the settings are speech.voice, speech.volume, speech.quiet_hours, speech.character, dictation.key, {language}dictation.sounds, dictation.background.volume, dictation.history{learning}{live}\n"
+            "woofer: no setting \"colour\"; the settings are speech.voice, speech.volume, speech.quiet_hours, speech.character, dictation.key, dictation.language, dictation.sounds, dictation.background.volume, dictation.history{learning}{live}\n"
         )
     );
 }
@@ -389,10 +381,7 @@ fn config_get_json_shows_every_setting_and_what_it_can_be() {
         keys("speech"),
         ["character", "quiet_hours", "voice", "volume"]
     );
-    let mut dictation = vec!["background", "history", "key", "sounds"];
-    if !language_line().is_empty() {
-        dictation.push("language");
-    }
+    let mut dictation = vec!["background", "history", "key", "language", "sounds"];
     if !learning_line().is_empty() {
         dictation.push("learn_vocabulary");
     }
@@ -417,17 +406,13 @@ fn config_get_json_shows_every_setting_and_what_it_can_be() {
 
     let listen = &json["dictation"];
     assert_eq!(listen["key"]["choices"].as_array().unwrap().len(), 5);
-    if language_line().is_empty() {
-        assert!(listen.get("language").is_none(), "one model on a Mac");
-    } else {
-        assert_eq!(
-            listen["language"]["choices"],
-            serde_json::json!([
-                {"id": "english", "label": "English"},
-                {"id": "any", "label": "Any language"},
-            ])
-        );
-    }
+    assert_eq!(
+        listen["language"]["choices"],
+        serde_json::json!([
+            {"id": "english", "label": "English"},
+            {"id": "any", "label": "Any language"},
+        ])
+    );
     let volume = &listen["background"]["volume"];
     assert_eq!(volume["value"], 50);
     assert_eq!(volume["min"], 0);

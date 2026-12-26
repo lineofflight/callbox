@@ -4,8 +4,7 @@ import Foundation
 /// and dictation's, each with its value, its help line and its choices
 /// or range, so the Settings window offers what `woofer config` does. The
 /// character agents speak in, which only `woofer config set` changes, is
-/// left out. There is no language to pick: on a Mac one model hears
-/// every language.
+/// left out, and so is the language dictation is kept to.
 public struct Config: Decodable, Equatable {
     public let file: String
     public let speech: Speech

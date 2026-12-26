@@ -47,14 +47,13 @@ pub fn rows() -> Vec<Row> {
     rows_on(Os::HERE)
 }
 
-/// The rows offered on `os`: Language only where it picks the model, and
-/// Vocabulary only on a Mac, whose model learns a project's.
+/// The rows offered on `os`: Vocabulary only on a Mac, whose model learns
+/// a project's.
 pub fn rows_on(os: Os) -> Vec<Row> {
     ALL.into_iter()
         .filter(|&row| match row {
-            Row::Language => Language::offered(os),
             Row::Vocabulary => os == Os::Mac,
-            Row::Key | Row::Sounds | Row::BackgroundVolume | Row::History => true,
+            Row::Key | Row::Language | Row::Sounds | Row::BackgroundVolume | Row::History => true,
         })
         .collect()
 }
@@ -306,9 +305,9 @@ mod tests {
     }
 
     #[test]
-    #[cfg(not(target_os = "macos"))]
     fn enter_flips_the_language() {
         let mut a = app();
+        a.language = Language::English;
         down_to(&mut a, Row::Language);
         assert_eq!(
             a.update(Key::Enter),
@@ -369,16 +368,14 @@ mod tests {
         );
     }
 
-    /// A Mac's one model hears every language, so there is no Language
-    /// there, and hears every dictation again, with nothing to turn off.
-    /// Elsewhere Language picks the model. Only a Mac has Apple's model to
-    /// learn a project's vocabulary with.
+    /// Only a Mac has Apple's model to learn a project's vocabulary with.
     #[test]
-    fn language_is_a_row_everywhere_but_a_mac_and_vocabulary_on_a_mac_alone() {
+    fn vocabulary_is_a_row_on_a_mac_alone() {
         assert_eq!(
             rows_on(Os::Mac),
             [
                 Row::Key,
+                Row::Language,
                 Row::Sounds,
                 Row::BackgroundVolume,
                 Row::History,

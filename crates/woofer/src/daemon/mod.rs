@@ -2204,17 +2204,17 @@ mod tests {
     /// is on does: switching back to a model that is there brings it back.
     #[test]
     fn a_failed_listen_starts_again_once_its_settings_change() {
-        let english = listen::config::Config::default();
+        let config = listen::config::Config::default();
         let failed = ListenPart::Failed {
             why: "could not fetch the model".into(),
-            config: english.clone(),
+            config: config.clone(),
         };
         let mut daemon = daemon(failed, Grants::BOTH, true);
         assert!(!daemon.reload_wanted(), "nothing changed");
-        daemon.listen_config.language = listen::config::Language::Any;
+        daemon.listen_config.sounds = !config.sounds;
         assert!(daemon.reload_wanted());
         let mut off = self::daemon(ListenPart::Off, Grants::BOTH, true);
-        off.listen_config.language = listen::config::Language::Any;
+        off.listen_config.sounds = !config.sounds;
         assert!(!off.reload_wanted(), "off stays off");
     }
 

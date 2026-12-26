@@ -2,8 +2,8 @@ import Foundation
 import Testing
 @testable import WooferMenuBarKit
 
-/// As woofer prints it on a Mac: no language among dictation's, as one
-/// model hears every language there.
+/// As woofer prints it on a Mac, but for dictation's language, which the
+/// window doesn't show.
 let sampleConfig = """
 {
   "file": "~/.config/woofer/config.toml",
