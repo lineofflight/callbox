@@ -226,7 +226,7 @@ enum ConfigAction {
     Get {
         /// The setting: speech.voice, speech.volume, speech.quiet_hours,
         /// speech.character,
-        /// dictation.key, dictation.language (off a Mac),
+        /// dictation.key, dictation.language,
         /// dictation.sounds, dictation.background.volume,
         /// dictation.history, dictation.learn_vocabulary (on a Mac) or
         /// dictation.apps (on a Mac).
@@ -666,8 +666,9 @@ fn grant(which: Grant) -> anyhow::Result<()> {
 }
 
 /// Hears `wav` through dictation's recogniser for the language set, as the
-/// daemon would, printing the text, then with `timings` the timings to
-/// stderr.
+/// daemon streams it, printing the text, then with `timings` the timings
+/// to stderr. On a Mac the stream isn't kept to English, as what the daemon
+/// types is.
 fn transcribe(wav: &Path, timings: bool, chunk_ms: u32) -> anyhow::Result<()> {
     use listen::engine::{self, SAMPLE_RATE};
     let (config, _) = listen::config::Config::load(&common::paths::config_file());

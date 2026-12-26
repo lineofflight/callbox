@@ -19,7 +19,8 @@
 //! Ultra tells the languages apart itself and can't be told one. A short
 //! stretch it can take for another, and then spells an English word in
 //! Cyrillic. Kept to English (`Ultra::keep_to`), a whole pass picks only
-//! pieces English is spelt with; the stream, only shown, picks any.
+//! pieces English is spelt with. The stream picks any: it is shown while
+//! you speak, and is all that `woofer transcribe` has.
 
 use super::bias::{self, Joint, Pending, Probs, Terms, Token};
 use super::coreml::{self, CoreMl};

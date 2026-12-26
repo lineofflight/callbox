@@ -2,9 +2,8 @@
 //! edits, the character agents speak in and the apps dictation types
 //! into, read and written one at a time, for scripts and the menu bar app.
 //! Each goes by its place in the file: say's four user-wide settings as
-//! `speech.<key>`, listen's as `dictation.<key>`, off a Mac `language`
-//! among them, where it picks the model, and on one `apps`; a
-//! project's or an agent's entry is the screen's alone. A value is
+//! `speech.<key>`, listen's as `dictation.<key>`, on a Mac `apps` among
+//! them; a project's or an agent's entry is the screen's alone. A value is
 //! written as the screen writes it, keeping the file's comments, and a
 //! value the setting cannot take is refused, never clamped.
 
