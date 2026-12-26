@@ -7,6 +7,7 @@
 mod wer;
 
 use common::paths;
+use listen::config::Language;
 use listen::engine::bias::Terms;
 use listen::engine::ultra::{self, Ultra};
 use listen::engine::{self, Recognizer, SAMPLE_RATE};
@@ -28,7 +29,7 @@ const PIECE: usize = SAMPLE_RATE as usize * 80 / 1000;
 
 /// One recogniser for every test, as each holds the encoder in memory,
 /// keeping each dictation to hear it again, and its words wanted as they
-/// come, whatever the test before wanted.
+/// come, in any language, whatever the test before wanted.
 fn engine() -> MutexGuard<'static, Ultra> {
     static ENGINE: OnceLock<Mutex<Ultra>> = OnceLock::new();
     let mut engine = ENGINE
@@ -41,6 +42,7 @@ fn engine() -> MutexGuard<'static, Ultra> {
         .lock()
         .unwrap_or_else(|e| e.into_inner());
     engine.preview(true);
+    engine.keep_to(Language::Any);
     engine
 }
 
@@ -99,6 +101,31 @@ fn every_recording_is_heard_within_ten_percent_as_it_streams_and_again() {
         assert!(before <= 0.10, "{name}: {streamed:?} for {:?}", said(name));
         assert!(rate <= 0.10, "{name}: {again:?} for {:?}", said(name));
         assert!(waited < 10.0, "{name}: {waited} ms");
+    }
+}
+
+/// "Fix the bug.", said by a macOS voice with a Russian accent (`say -v
+/// Milena`): heard in any language it is English spelt in Cyrillic, kept
+/// to English it is what was said. What is English already is heard as
+/// before.
+#[test]
+#[ignore = "needs the Core ML model"]
+fn kept_to_english_a_short_dictation_is_spelt_in_its_letters() {
+    let mut engine = engine();
+    engine.bias(&Vocabulary::default());
+    let mut heard = |language, name| {
+        engine.keep_to(language);
+        hear(&mut engine, name);
+        engine.reread().unwrap().expect("heard again")
+    };
+    let any = heard(Language::Any, "accent");
+    let english = heard(Language::English, "accent");
+    println!("{any:?}, kept to English {english:?}");
+    assert!(any.chars().any(|c| ('а'..='я').contains(&c)), "{any:?}");
+    assert_eq!(english.trim(), said("accent").trim());
+    for name in FIXTURES {
+        let any = heard(Language::Any, name);
+        assert_eq!(heard(Language::English, name), any, "{name}");
     }
 }
 

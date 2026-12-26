@@ -15,12 +15,18 @@
 //! the stream (`Recognizer::reread`). A dictation over 15 s, its long
 //! pauses cut already (`crate::pauses`), is heard whole in pieces, each
 //! cut where it is quietest.
+//!
+//! Ultra tells the languages apart itself and can't be told one. A short
+//! stretch it can take for another, and then spells an English word in
+//! Cyrillic. Kept to English (`Ultra::keep_to`), a whole pass picks only
+//! pieces English is spelt with; the stream, only shown, picks any.
 
 use super::bias::{self, Joint, Pending, Probs, Terms, Token};
 use super::coreml::{self, CoreMl};
 use super::tdt::{self, BLANK, Backend, DURATIONS, MAX_SYMBOLS_PER_FRAME, Tdt};
 use super::window::{FRAME_SAMPLES, Layout};
 use super::{CHUNK, HOLDBACK, Recognizer, SAMPLE_RATE};
+use crate::config::Language;
 use crate::vocabulary::Vocabulary;
 use anyhow::{Context, Result};
 use common::coreml as ml;
@@ -125,6 +131,15 @@ struct Heard {
 }
 
 impl Ultra {
+    /// Hear `language` from now on: English alone, in the letters it is
+    /// spelt in, or any.
+    pub fn keep_to(&mut self, language: Language) {
+        self.net.allowed = match language {
+            Language::English => Some(self.pieces.iter().map(|piece| english(piece)).collect()),
+            Language::Any => None,
+        };
+    }
+
     /// `samples`, no more than the encoder hears, in one pass.
     fn pass(&mut self, samples: &[f32]) -> Result<Heard> {
         let encoded = self.stream.backend_mut().encode(samples, samples.len())?;
@@ -359,6 +374,32 @@ fn split(audio: &[f32]) -> Vec<&[f32]> {
     pieces
 }
 
+/// Whether English is spelt with `piece`: ASCII, the accented letters of
+/// its loan words, as in "fiancé", and the pound and euro signs, but no
+/// marker, as `<unk>` is. Without the accents "fiancé" is heard as
+/// "fiancet".
+fn english(piece: &str) -> bool {
+    let marker = piece.len() > 1 && piece.starts_with('<') && piece.ends_with('>');
+    !marker
+        && piece
+            .chars()
+            .all(|c| c.is_ascii() || matches!(c, '£' | '€' | 'À'..='Ö' | 'Ø'..='ö' | 'ø'..='ÿ'))
+}
+
+/// The likeliest of the joint's best `ids`, by their `logits`, that is
+/// `allowed`, or none. The blank, past the last piece, never is.
+fn likeliest(ids: &[i32], logits: &[f32], allowed: &[bool]) -> Option<i32> {
+    ids.iter()
+        .zip(logits)
+        .filter(|(id, _)| may(allowed, **id))
+        .max_by(|(_, a), (_, b)| a.total_cmp(b))
+        .map(|(&id, _)| id)
+}
+
+fn may(allowed: &[bool], id: i32) -> bool {
+    usize::try_from(id).is_ok_and(|id| allowed.get(id) == Some(&true))
+}
+
 /// The prediction network's output for the tokens so far, and its state
 /// after them.
 #[derive(Clone)]
@@ -392,6 +433,8 @@ struct Net {
     joint: Retained<MLModel>,
     names: Names,
     zero: Retained<MLMultiArray>,
+    /// Which pieces may be picked, by id, or all of them.
+    allowed: Option<Vec<bool>>,
 }
 
 impl Net {
@@ -420,6 +463,7 @@ impl Net {
                 &[tdt::LAYERS, 1, tdt::HIDDEN],
                 &[0.0; tdt::LAYERS * tdt::HIDDEN],
             )?,
+            allowed: None,
         })
     }
 
@@ -453,7 +497,8 @@ impl Net {
     }
 
     /// The token the joint picks for `frame` after `step`, and the frames
-    /// it advances.
+    /// it advances. A piece not `allowed` gives way to the likeliest that
+    /// is; with none among the joint's best, nothing was said.
     fn decide(&self, frame: &MLMultiArray, step: &Step) -> Result<(i32, usize)> {
         let out = self.joint(frame, step)?;
         let first = |name: &NSString| -> Result<i32> {
@@ -468,6 +513,14 @@ impl Net {
             .ok()
             .and_then(|bin| DURATIONS.get(bin))
             .with_context(|| format!("the joint gave duration bin {bin}"))?;
+        if let Some(allowed) = &self.allowed
+            && token != BLANK
+            && !may(allowed, token)
+        {
+            let ids = ml::read_i32(&*ml::output(&out, &self.names.top_k_ids)?)?;
+            let (logits, _) = ml::read_f32(&*ml::output(&out, &self.names.top_k_logits)?)?;
+            return Ok((likeliest(&ids, &logits, allowed).unwrap_or(BLANK), duration));
+        }
         Ok((token, duration))
     }
 
@@ -599,6 +652,34 @@ mod tests {
     use super::*;
 
     const SECOND: usize = SAMPLE_RATE as usize;
+
+    #[test]
+    fn english_is_spelt_in_its_own_letters_digits_and_signs() {
+        for piece in [
+            " the", "'s", "ing", " 10", "%", "?", " £", "€", "-", "é", " façade",
+        ] {
+            assert!(english(piece), "{piece:?}");
+        }
+        for piece in [" Да", "ом", " και", "ł", "ă", "ž", "×"] {
+            assert!(!english(piece), "{piece:?}");
+        }
+        for marker in ["<unk>", "<pad>", "<|de|>", "<|nospeech|>"] {
+            assert!(!english(marker), "{marker:?} is no word");
+        }
+        assert!(english("<"), "a sign, no marker");
+    }
+
+    #[test]
+    fn a_word_not_english_gives_way_to_the_likeliest_that_is() {
+        let allowed = [true, false, true, true];
+        let blank = allowed.len() as i32;
+        let pick = |ids: &[i32], logits: &[f32]| likeliest(ids, logits, &allowed);
+        assert_eq!(pick(&[1, 3, 0, 2], &[9.0, 5.0, 4.0, 1.0]), Some(3));
+        assert_eq!(pick(&[1, 0, 3], &[9.0, 4.0, 5.0]), Some(3), "in no order");
+        assert_eq!(pick(&[1, blank, 2], &[9.0, 8.0, 1.0]), Some(2), "no blank");
+        assert_eq!(pick(&[1, blank], &[9.0, 8.0]), None);
+        assert_eq!(pick(&[], &[]), None);
+    }
 
     /// Speech, as far as a cut can tell: noise at `level`, never quiet.
     fn speech(n: usize, level: f32, seed: &mut u32) -> Vec<f32> {

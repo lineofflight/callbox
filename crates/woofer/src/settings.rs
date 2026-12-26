@@ -552,10 +552,9 @@ mod tests {
         })
     }
 
-    /// Whether this system picks a language, and so has
-    /// `dictation.language`: all but a Mac.
-    fn languages() -> bool {
-        Language::offered(common::Os::HERE)
+    /// The language heard until the file says, as `get` prints it.
+    fn untold() -> &'static str {
+        Language::untold(common::Os::HERE).name()
     }
 
     /// Whether this system learns a project's vocabulary from its docs,
@@ -570,15 +569,13 @@ mod tests {
 
     /// dictation's settings this system has, as `get` names them, in order.
     fn listen_names() -> Vec<&'static str> {
-        let mut names = vec!["dictation.key"];
-        if languages() {
-            names.push("dictation.language");
-        }
-        names.extend([
+        let mut names = vec![
+            "dictation.key",
+            "dictation.language",
             "dictation.sounds",
             "dictation.background.volume",
             "dictation.history",
-        ]);
+        ];
         if learns() {
             names.push("dictation.learn_vocabulary");
         }
@@ -598,14 +595,11 @@ mod tests {
         ];
         want.extend(listen_names());
         assert_eq!(names(), want);
-        let language = usize::from(languages());
-        let learning = usize::from(learns());
         assert_eq!(
             names().len(),
-            8 + language + learning + usize::from(LISTED),
-            "language off a Mac alone, learning and dictation's apps on one"
+            9 + usize::from(learns()) + usize::from(LISTED),
+            "learning and dictation's apps on a Mac alone"
         );
-        assert_eq!(language + learning, 1);
     }
 
     #[test]
@@ -641,9 +635,8 @@ mod tests {
         ] {
             assert_eq!(get(&path, Some(key), false), want, "{key}");
         }
-        if languages() {
-            assert_eq!(get(&path, Some("dictation.language"), false), "english\n");
-        }
+        let language = format!("{}\n", untold());
+        assert_eq!(get(&path, Some("dictation.language"), false), language);
         if learns() {
             assert_eq!(
                 get(&path, Some("dictation.learn_vocabulary"), false),
@@ -655,36 +648,11 @@ mod tests {
         }
     }
 
-    /// A Mac's one model hears every language: the file's is read, as it
-    /// may have been written elsewhere, but is no setting to get or set.
-    #[test]
-    #[cfg(target_os = "macos")]
-    fn the_language_is_no_setting_on_a_mac() {
-        let before = "[dictation]\nlanguage = \"any\"\n";
-        let (_dir, path) = file(before);
-        let why = format!(
-            "no setting \"dictation.language\"; the settings are {}",
-            names().join(", ")
-        );
-        let e = read(&path, None, Some("dictation.language"), false).unwrap_err();
-        assert_eq!(e.to_string(), why);
-        let e = write(&path, "dictation.language", "english").unwrap_err();
-        assert_eq!(e.to_string(), why);
-        assert_eq!(text(&path), before);
-        assert!(!get(&path, None, false).contains("language"));
-        write(&path, "dictation.sounds", "false").unwrap();
-        assert_eq!(text(&path), format!("{before}sounds = false\n"), "kept");
-    }
-
     #[test]
     fn with_no_file_get_lists_the_defaults_as_toml() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("config.toml");
-        let language = if languages() {
-            "dictation.language = \"english\"\n"
-        } else {
-            ""
-        };
+        let language = format!("dictation.language = \"{}\"\n", untold());
         let learning = if learns() {
             "dictation.learn_vocabulary = false\n"
         } else {
@@ -742,12 +710,9 @@ mod tests {
         assert_eq!(speech, ["character", "quiet_hours", "voice", "volume"]);
         let mut dictation = keys("dictation");
         dictation.sort();
-        let mut want = vec!["background", "history", "key", "sounds"];
-        if languages() {
-            want.insert(want.len() - 1, "language");
-        }
+        let mut want = vec!["background", "history", "key", "language", "sounds"];
         if learns() {
-            want.insert(3, "learn_vocabulary");
+            want.insert(4, "learn_vocabulary");
         }
         if LISTED {
             want.insert(0, "apps");
@@ -776,7 +741,7 @@ mod tests {
                     "\"character\"",
                     "\"dictation\"",
                     "\"key\"",
-                    if languages() { "\"language\"" } else { "" },
+                    "\"language\"",
                     "\"sounds\"",
                     "\"background\"",
                     "\"volume\"",
@@ -823,19 +788,17 @@ mod tests {
         assert_eq!(key_choices[4], json!({"id": "fn", "label": "Fn"}));
         assert_eq!(listen["key"]["value"], "right-command");
         assert_eq!(listen["key"]["help"], "tap or hold to dictate");
-        if languages() {
-            assert_eq!(
-                listen["language"],
-                json!({
-                    "value": "english",
-                    "help": "English, or any of 25 languages",
-                    "choices": [
-                        {"id": "english", "label": "English"},
-                        {"id": "any", "label": "Any language"},
-                    ],
-                })
-            );
-        }
+        assert_eq!(
+            listen["language"],
+            json!({
+                "value": untold(),
+                "help": "English, or any of 25 languages",
+                "choices": [
+                    {"id": "english", "label": "English"},
+                    {"id": "any", "label": "Any language"},
+                ],
+            })
+        );
         assert_eq!(
             listen["sounds"],
             json!({"value": true, "help": "a sound as dictation starts and stops"})
@@ -955,10 +918,8 @@ mod tests {
             ("dictation.sounds", "false"),
             ("dictation.background.volume", "20"),
             ("dictation.history", "false"),
+            ("dictation.language", "any"),
         ];
-        if languages() {
-            settings.push(("dictation.language", "any"));
-        }
         if learns() {
             settings.push(("dictation.learn_vocabulary", "true"));
         }
@@ -969,11 +930,6 @@ mod tests {
             write(&path, key, value).unwrap();
             assert_eq!(get(&path, Some(key), false), format!("{value}\n"), "{key}");
         }
-        let language = if languages() {
-            "language = \"any\"\n"
-        } else {
-            ""
-        };
         let learning = if learns() {
             "learn_vocabulary = true\n"
         } else {
@@ -983,7 +939,7 @@ mod tests {
         assert_eq!(
             text(&path),
             format!(
-                "# mine\n[speech]\nvoice = \"vera\"  # the voice\nvolume = 0.5\nquiet_hours = \"22:00-07:00\"\ncharacter = \"Calm, and brief.\"\n\n[dictation]\nkey = \"right-option\"\nsounds = false\nbackground.volume = 20\nhistory = false\n{language}{learning}{live}"
+                "# mine\n[speech]\nvoice = \"vera\"  # the voice\nvolume = 0.5\nquiet_hours = \"22:00-07:00\"\ncharacter = \"Calm, and brief.\"\n\n[dictation]\nkey = \"right-option\"\nsounds = false\nbackground.volume = 20\nhistory = false\nlanguage = \"any\"\n{learning}{live}"
             )
         );
     }
@@ -1126,14 +1082,12 @@ mod tests {
             );
             assert_eq!(text(&path), before);
         }
-        if languages() {
-            let e = write(&path, "dictation.language", "french").unwrap_err();
-            assert_eq!(
-                e.to_string(),
-                "dictation.language: \"french\" is not a language; the languages are english, any"
-            );
-            assert_eq!(text(&path), before);
-        }
+        let e = write(&path, "dictation.language", "french").unwrap_err();
+        assert_eq!(
+            e.to_string(),
+            "dictation.language: \"french\" is not a language; the languages are english, any"
+        );
+        assert_eq!(text(&path), before);
         // The old names are no settings now.
         let all = names().join(", ");
         for old in ["voice", "listen.key", "listen.fix", "dictation.fix"] {

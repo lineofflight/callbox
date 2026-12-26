@@ -159,14 +159,12 @@ mod tests {
     #[test]
     fn the_screen_shows_settings_and_status() {
         let text = render(&App::keyed(&Config::default(), true));
-        // A Mac's one model hears every language: none to pick there.
-        let language = ["Language    English", "English only"];
-        if Language::offered(common::Os::HERE) {
-            for want in language {
-                assert!(text.contains(want), "no {want:?} in\n{text}");
-            }
-        } else {
-            assert!(!text.contains("Language"), "{text}");
+        let language = match Language::untold(common::Os::HERE) {
+            Language::English => ["Language    English", "English only"],
+            Language::Any => ["Language    Any language", "any of 25 languages"],
+        };
+        for want in language {
+            assert!(text.contains(want), "no {want:?} in\n{text}");
         }
         for want in [
             "Right Command",

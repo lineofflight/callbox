@@ -602,15 +602,13 @@ fn the_listen_tab_changes_listen_s_settings() {
     let text = screen.wait_for_text("Sounds      on");
     assert!(text.contains("Key"), "{text:?}");
 
-    // Off a Mac the language picks the model, in a row before Sounds.
-    let language = listen::config::Language::offered(common::Os::HERE);
-    if language {
-        screen.send(DOWN); // to Language
-        screen.send(RIGHT); // English -> Any language, saved at once
-        screen.wait_for_text("Language    Any language");
-    } else {
-        assert!(!text.contains("Language"), "{text:?}");
-    }
+    screen.send(DOWN); // to Language
+    screen.send(RIGHT); // to the other of the 2, saved at once
+    let language = match listen::config::Language::untold(common::Os::HERE) {
+        listen::config::Language::English => listen::config::Language::Any,
+        listen::config::Language::Any => listen::config::Language::English,
+    };
+    screen.wait_for_text(&format!("Language    {}", language.label()));
     screen.send(DOWN); // to Sounds
     screen.send(RIGHT); // on -> off
     screen.wait_for_text("Sounds      off");
@@ -627,10 +625,9 @@ fn the_listen_tab_changes_listen_s_settings() {
         text.starts_with("[speech]\nvoice = \"charles\"\nvolume = 0.8\n"),
         "{text}"
     );
-    let saved = if language {
-        "[dictation]\nlanguage = \"any\"\nsounds = false\n"
-    } else {
-        "[dictation]\nsounds = false\n"
-    };
-    assert!(text.ends_with(saved), "{text}");
+    let saved = format!(
+        "[dictation]\nlanguage = \"{}\"\nsounds = false\n",
+        language.name()
+    );
+    assert!(text.ends_with(&saved), "{text}");
 }

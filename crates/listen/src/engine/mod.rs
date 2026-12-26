@@ -129,15 +129,16 @@ pub fn model(language: Language) -> (&'static str, &'static str) {
 }
 
 /// Load the recogniser for `language` on this system: Ultra on Core ML on
-/// a Mac, where nothing else is tried, whatever the language; Unified or
+/// a Mac, where nothing else is tried, kept to English for it; Unified or
 /// v3 on ONNX Runtime elsewhere. With `reread`, Ultra keeps each
 /// dictation to hear it again whole (`Recognizer::reread`); nothing else
 /// does.
 pub fn load(language: Language, models: &Path, reread: bool) -> Result<Box<dyn Recognizer>> {
     #[cfg(target_os = "macos")]
     {
-        let _ = language;
-        Ok(Box::new(ultra::load(models, reread)?))
+        let mut ultra = ultra::load(models, reread)?;
+        ultra.keep_to(language);
+        Ok(Box::new(ultra))
     }
     #[cfg(not(target_os = "macos"))]
     {
