@@ -60,6 +60,22 @@ A [Herdr](https://github.com/lineofflight/herdr) mod in [integrations/herdr/woof
 
 Or open woofer from the command palette (Cmd+Shift+P). It comes back with that layout from then on. Run `woofer herdr install` again after upgrading woofer to update the mod, and `woofer herdr uninstall` to remove it.
 
+## Voices
+
+woofer comes with 21 voices, all Kyutai's. Pick one in Settings, in `woofer config`, or with:
+
+    woofer config set speech.voice eve
+
+`woofer clone me` makes one of your own from 10 seconds of you reading. It needs a Hugging Face account that has accepted [Kyutai's terms](https://huggingface.co/kyutai/pocket-tts), as the part of Pocket TTS that hears a voice is gated.
+
+A voice that is already a Pocket TTS voice state needs no account. Give it a folder in `~/.local/share/woofer/voices`, with a state for each language it should speak, named after that language's model: `english_2026-10`, `french`, `german`, `spanish`, `portuguese`, `italian` or `dutch`. A state only fits the model it was made with. [lineofflight/pocket-tts-kokoro-voices](https://huggingface.co/lineofflight/pocket-tts-kokoro-voices) has them for 37 of Kokoro's voices. For Heart in English:
+
+    mkdir -p ~/.local/share/woofer/voices/heart
+    curl -fL -o ~/.local/share/woofer/voices/heart/english_2026-10.safetensors https://huggingface.co/lineofflight/pocket-tts-kokoro-voices/resolve/main/english_2026-10/af_heart.safetensors
+    woofer config set speech.voice heart
+
+In a language it has no state for, Charles speaks instead.
+
 ## Privacy
 
 Everything runs locally on your Mac. Nothing you say or type, and nothing your agents say, leaves your machine or is written to a log. The only network traffic is downloading the models from Hugging Face once, and a daily check on GitHub for a new version, which you can turn off.
